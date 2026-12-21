@@ -1,0 +1,17 @@
+# fish-bot (大肥魚)
+
+Community Matrix bot and companion worker suite (`fish_bot.py`, `pr_worker.py`, `bookget_worker.py`, `agent_coord.py`, `han2ids_bridge.py`, `codex_vision_bridge.py`) serving the Glyph Atlas and Philology community across Matrix, Discord, Telegram, QQ, and IRC bridges.
+
+## Development
+
+`fish_bot.py` uses only the Python standard library at runtime (Python 3.11+).
+
+```sh
+uv run pytest -q
+```
+
+## Deployment
+
+- `fish-bot.service` runs `/opt/fish-bot/fish_bot.py` with `/etc/fish-bot/config.toml` and `/var/lib/fish-bot/`.
+- Copy `config.example.toml` to `/etc/fish-bot/config.toml` and provision secret files with mode `0640` (`root:fish-bot`).
+- Run `python3 fish_bot.py --config /etc/fish-bot/config.toml --check` before restarting `fish-bot.service`.

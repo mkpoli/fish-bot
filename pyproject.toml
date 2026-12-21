@@ -1,0 +1,16 @@
+[project]
+name = "fish-bot"
+version = "0.1.0"
+description = "Big Fat Fish (大肥魚), the community Matrix chat bot and worker suite for Glyph Atlas projects"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["."]
+python_files = ["test_*.py"]

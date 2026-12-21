@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+state.json
+config.toml
+pr-worker.toml
+agent-coord.toml
+*.new
+*.prev

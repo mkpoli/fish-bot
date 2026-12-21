@@ -2064,7 +2064,7 @@ class Sticker:
 # "欢迎大家取用！" (everyone is welcome to take them), https://x.com/wr3162/status/2122581552219734149,
 # read through https://api.fxtwitter.com/status/2122581552219734149. The post states no further terms.
 # The bot fetches those 16 images from the post (this repository holds no copy of them) and reads 16
-# additional 240 x 240 px stickers from apps/fish-bot/stickers/, checks each against its hash and keeps
+# additional 240 x 240 px stickers from stickers/, checks each against its hash and keeps
 # it in the homeserver's media repository.
 STICKERS = (
     Sticker("stare", "staring quietly, deadpan", "HXTsf21awAA7qFi",
