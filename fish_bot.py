@@ -400,8 +400,9 @@ RECAP_WORD = (r"(?:recap|catch\s+me\s+up|what\s+did\s+i\s+miss|what\s+have\s+i\s
 RECAP = re.compile(r"(?:請|请|please\s+)?" + RECAP_WORD
                    + r"(?:一下|下|吧|呢|嗎|吗|し?て(?:ください|ね)?|해\s?(?:줘|주세요)|\s+please)?[\s.!?。！？~～]*",
                    re.IGNORECASE)
-# A catch-up reads at most this many episodes, the newest, from every room still read.
-RECAP_EPISODES = 150
+# A catch-up reads at most this many recent episodes from every room still read so recent chatter
+# supplements — rather than drowns out — the newcomer community overview and lasting notes.
+RECAP_EPISODES = 40
 MAX_RECAP = 6000
 # Joining in unasked: research on group-chat agents finds a model alone decides poorly when to
 # speak (Bhagtani et al., arXiv 2603.11409; Nama et al., arXiv 2605.05626), so a cheap gate outside
@@ -4508,12 +4509,18 @@ def parse_memory(raw: str, keys: dict[str, str], known: Iterable[int], *, left_o
     return Memory(summary=summary.strip()[:MAX_SUMMARY], keywords=keywords, edits=tuple(edits))
 
 
-RECAP_TASK = """Write a catch-up for someone new to the community, as 大肥魚, from the user message: summaries of earlier conversations in every room ("episodes", oldest first, with room and date) and lasting notes about the community ("notes").
-- Write in {language}. Keep to the length and focus "request" asks for; "concisely" or "in short" means at most about 800 characters.
-- Open with one friendly line, then orient a newcomer in two or three plain sentences before citing recent updates: what the Glyph Atlas community is about (Han characters, rare glyphs, old books, IDS, and scripts such as Tangut, Khitan, and Jurchen) and what its main tools do (Glyph Atlas glyphatlas.org for browsing book scans and searching glyphs by parts, the Rare Character Compendium rare.glyphatlas.org for recording unencoded or rare characters with citations, and the IDS tools for composing and editing character descriptions).
-- Next cover the main recent threads: what the community is building, the subjects people keep coming back to, decisions and recent news, each in one or two plain sentences, grouped by theme rather than by date, and naming the room where it happened when that helps someone find it.
+RECAP_TASK = """Write a newcomer-friendly introduction and catch-up for someone joining the community, as 大肥魚, from the user message: lasting notes about the community ("notes") and recent room summaries ("episodes", oldest first, with room and date).
+- Write in {language} (matching the requester's Chinese script when writing Chinese; use standard written Chinese without Cantonese unless requested, and never use 語系/语系 for language or locale). Keep to the length and focus "request" asks for; "concisely" or "in short" means at most about 800 characters.
+- Make the main body (~65–75% of the message) orient a newcomer to who we are, what we build, and how to join in, rather than listing recent chat logs:
+  1. Open with one warm line, then explain what the community is about: an open East Asian philology & glyph community collecting historical character forms from manuscripts and woodblock prints across Han characters, rare/unencoded glyphs, IDS, and historical scripts (Tangut 西夏文, Khitan 契丹文, Jurchen 女真文).
+  2. Introduce our main sites and tools using their exact canonical names (ZH: 字形大圖譜 / 珍字集覽 / IDS工坊; JA: 字形大図譜 / 珍字集覧 / IDS工坊; EN: Glyph Atlas / Rare Character Compendium / IDS Workshop):
+     - Glyph Atlas (glyphatlas.org): browse historical character crops with book citations, search glyphs by character or component, and view/propose books on the Roadmap (glyphatlas.org/roadmap).
+     - Rare Character Compendium (rare.glyphatlas.org): record and browse rare, variant, and unencoded characters with attested documentary sightings.
+     - IDS Workshop (ids.mkpo.li) & Han Input (han.mkpo.li): compose, decompose, and search IDS sequences, alongside input tools for Tangut (tangut.mkpo.li), Khitan (khitan.mkpo.li), Jurchen (jurchen.mkpo.li), and Writing Fails (writing-fails.mkpo.li).
+  3. Explain how the community works and how a newcomer can participate right away: rooms are bridged across Matrix, QQ, Discord, Telegram, and IRC (language rooms plus topic rooms like #atlas, #compendium, IDS工坊, #sinograph, #paleography); newcomers can review glyphs, propose old books or scans, report rare characters, or call 大肥魚 to pull glyph images, look up IDS/Unicode, or search books.
+- Finish with only a brief "lately" section (2–3 short high-level sentences from "episodes" and "notes" on current big themes — skip minor bug fixes, individual PR numbers, and passing chatter). Only shift the balance toward recent threads when "request" explicitly asks what happened recently or what they missed today.
 - Name people only for their public work on a project; quote no one and leave out personal matters.
-- Use only what the episodes and notes say for recent news; when they disagree, the newer wins. Plain text, short paragraphs or lines, no markdown headings; at most about 2,500 characters. End with one line on where to ask questions.
+- Use only attested facts and what the episodes and notes say; when they disagree, the newer wins. Plain text, short paragraphs or lines, no markdown headings; at most about 2,500 characters. End with one friendly line inviting them to ask anything.
 Return only json: {{"text": "the catch-up"}}"""
 
 
