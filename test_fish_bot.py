@@ -5045,8 +5045,17 @@ def test_deepseek_gates_quiet_visit_and_follow_turns_before_calling_gemini(tmp_p
 
 def test_recap_prompt_includes_community_and_tools_orientation():
     prompt = fish_bot.RECAP_TASK.format(language="Chinese")
-    for token in ("glyphatlas.org", "rare.glyphatlas.org", "IDS", "orient a newcomer"):
+    for token in (
+        "glyphatlas.org",
+        "rare.glyphatlas.org",
+        "ids.mkpo.li",
+        "IDS",
+        "orient a newcomer",
+        "65–75%",
+        "skip minor bug fixes",
+    ):
         assert token in prompt
+    assert fish_bot.RECAP_EPISODES <= 60
 
 
 def test_chat_system_instructs_fallback_compendium_lookups():
