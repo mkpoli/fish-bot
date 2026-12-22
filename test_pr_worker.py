@@ -768,3 +768,29 @@ def test_foreign_repo_reason_declines_fallback_issues_without_agent():
     assert reason == "target repository is mkpoli/matrix-relay-hub, not mkpoli/glyph-atlas"
     assert w.foreign_repo_reason("mkpoli/matrix-relay-hub", issue) is None
     assert w.foreign_repo_reason("mkpoli/glyph-atlas", {"number": 1, "body": "Normal issue"}) is None
+
+
+def test_unsuitable_issue_reason_skips_bookget_and_upload_intake():
+    bookget_issue = {
+        "number": 3000,
+        "title": "bookget: [楝亭五種]",
+        "body": "Download from NLC.",
+        "labels": [{"name": "bookget-done"}],
+    }
+    assert "bookget-worker" in (w.unsuitable_issue_reason("mkpoli/glyph-atlas", bookget_issue) or "")
+
+    upload_issue = {
+        "number": 3117,
+        "title": "Ingest uploaded files (f8147423-4786-4551-ba4a-602685dcda59-Files)",
+        "body": "Reference ID: f8147423-4786-4551-ba4a-602685dcda59-Files",
+        "labels": [{"name": "enhancement"}],
+    }
+    assert "file.mkpo.li" in (w.unsuitable_issue_reason("mkpoli/glyph-atlas", upload_issue) or "")
+
+    normal_issue = {
+        "number": 3133,
+        "title": "Add four 1930s simplification lists",
+        "body": "Add four historical lists to the page.",
+        "labels": [{"name": "enhancement"}],
+    }
+    assert w.unsuitable_issue_reason("mkpoli/glyph-atlas", normal_issue) is None

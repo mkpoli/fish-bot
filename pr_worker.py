@@ -52,6 +52,8 @@ ATTRIBUTION = re.compile(r"co-authored-by|\b(?:generated|written|created|authore
                          r"(?:ai|llm|codex|chatgpt|openai|gpt|claude|anthropic|copilot|agent|assistant|model)\b|🤖", re.IGNORECASE)
 COMMIT_TITLE = re.compile(r"^(?:feat|fix|docs|refactor|test|chore|perf)(?:\([a-z0-9-]+\))?: \S.{0,90}$")
 TARGET_REPO_RE = re.compile(r"(?m)^>\s*Target repository:\s*`([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`")
+UPLOAD_INTAKE_TITLE_RE = re.compile(r"^\s*(?:ingest\s+uploaded|re-track\b)", re.IGNORECASE)
+UPLOAD_REF_ID_RE = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\bReference ID\b|file\.mkpo\.li", re.IGNORECASE)
 
 
 def foreign_repo_reason(repo_name: str, issue: dict[str, Any]) -> str | None:
@@ -63,6 +65,25 @@ def foreign_repo_reason(repo_name: str, issue: dict[str, Any]) -> str | None:
     target = match.group(1).strip()
     if target.lower() != repo_name.strip().lower():
         return f"target repository is {target}, not {repo_name}"
+    return None
+
+
+def unsuitable_issue_reason(repo_name: str, issue: dict[str, Any]) -> str | None:
+    """Decline issues that cannot be resolved by a code PR before launching an agent."""
+    foreign = foreign_repo_reason(repo_name, issue)
+    if foreign:
+        return foreign
+    title = str(issue.get("title") or "").strip()
+    body = str(issue.get("body") or "")
+    labels = {
+        str(item.get("name") or "").lower()
+        for item in (issue.get("labels") or [])
+        if isinstance(item, dict)
+    }
+    if title.lower().startswith("bookget:") or labels & {"bookget", "bookget-done", "bookget-failed"}:
+        return "bookget download requests are handled by bookget-worker, not a code PR"
+    if UPLOAD_INTAKE_TITLE_RE.search(title) and UPLOAD_REF_ID_RE.search(f"{title}\n{body}"):
+        return "raw file.mkpo.li upload ingestion requires local Received files, not a code PR"
     return None
 # Of the system, the agent sees the programs and what they need to run, and nothing a person keeps.
 SYSTEM_DIRS = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/nix/store")
@@ -817,9 +838,9 @@ class Worker:
 
     def attempt(self, repo: Repo, issue: dict[str, Any], branch: str, worktree: Path, made: list[str]) -> str:
         number = int(issue["number"])
-        foreign = foreign_repo_reason(repo.name, issue)
-        if foreign:
-            raise Declined(foreign)
+        unsuitable = unsuitable_issue_reason(repo.name, issue)
+        if unsuitable:
+            raise Declined(unsuitable)
         run(["git", "fetch", "origin", "main"], cwd=repo.path, timeout=300)
         if (run(["git", "ls-remote", "--heads", "origin", branch], cwd=repo.path, timeout=120).strip()
                 or run(["git", "branch", "--list", branch], cwd=repo.path).strip() or worktree.exists()):

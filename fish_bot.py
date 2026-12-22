@@ -11580,6 +11580,11 @@ class Lookup:
         elif source.startswith(("http://", "https://")):
             if self.library is not None and self.library.matches_host(source):
                 raise ValueError("private philology-library PDFs cannot be fetched with read_pdf; use lib_get_record and lib_read_page instead")
+            if self._is_file_receiver_url(source):
+                raise ValueError(
+                    "file.mkpo.li uploads are private and cannot be downloaded with read_pdf; "
+                    "use list_received_files(query=...) to inspect filenames, counts, sizes, and upload times instead"
+                )
             resolved = _encode_url(_resolve_pdf_url(source))
             _assert_public_url(resolved)
             opener = urllib.request.build_opener(_PublicRedirectHandler)
@@ -11754,6 +11759,13 @@ class Lookup:
             filename = self.store.room_media_filename(self.here, source)
             data = self._download_mxc(source, limit=max_file_bytes, allow_thumbnail=False)
         elif source.startswith(("http://", "https://")):
+            if self.library is not None and self.library.matches_host(source):
+                raise ValueError("private philology-library files cannot be fetched with read_file; use lib_get_record and lib_read_page instead")
+            if self._is_file_receiver_url(source):
+                raise ValueError(
+                    "file.mkpo.li uploads are private and cannot be downloaded with read_file; "
+                    "use list_received_files(query=...) to inspect filenames, counts, sizes, and upload times instead"
+                )
             resolved = _encode_url(source)
             _assert_public_url(resolved)
             opener = urllib.request.build_opener(_PublicRedirectHandler)
@@ -12459,6 +12471,14 @@ class Lookup:
         url = self.file_receiver_url or os.environ.get("FILE_RECEIVER_URL", "").strip()
         token = self.file_receiver_token or os.environ.get("FILE_RECEIVER_TOKEN", "").strip()
         return bool(url and token)
+
+    def _is_file_receiver_url(self, url: str) -> bool:
+        host = (urllib.parse.urlsplit(url.strip()).hostname or "").lower().rstrip(".")
+        if not host:
+            return False
+        raw_base = (self.file_receiver_url or os.environ.get("FILE_RECEIVER_URL", "")).strip()
+        configured = (urllib.parse.urlsplit(raw_base).hostname or "").lower().rstrip(".") if raw_base else ""
+        return host == "file.mkpo.li" or (bool(configured) and host == configured)
 
     def _file_receiver_get(self, params: dict[str, str]) -> dict[str, Any]:
         base = (self.file_receiver_url or os.environ.get("FILE_RECEIVER_URL", "").strip()).rstrip("/")
