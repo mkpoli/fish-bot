@@ -12797,3 +12797,49 @@ def test_inbox_room_files_issue_and_stays_out_of_public_log(tmp_path: Path) -> N
     # Re-processing the same event does not file a duplicate
     bot.process(sync_resp, live=True)
     assert len(created) == 1
+
+
+def test_direct_write_handled_covers_compendium_and_local_writes():
+    from types import SimpleNamespace
+
+    bot = fish_bot.Bot.__new__(fish_bot.Bot)
+    lookup = SimpleNamespace(
+        bookget_issues_created=[],
+        library_writes_succeeded=set(),
+        roadmap_writes_succeeded=set(),
+        compendium_writes_succeeded=set(),
+        local_writes_succeeded=set(),
+        received_files_inspected=False,
+    )
+    bot.lookup = lookup
+    assert not bot._direct_write_handled()
+
+    lookup.compendium_writes_succeeded.add("R+1234")
+    assert bot._direct_write_handled()
+
+    lookup.compendium_writes_succeeded.clear()
+    lookup.local_writes_succeeded.add("learn_memory")
+    assert bot._direct_write_handled()
+
+    lookup.local_writes_succeeded.clear()
+    lookup.local_writes_succeeded.add("user_identity")
+    assert bot._direct_write_handled()
+
+
+def test_should_notice_skips_ref_id_when_received_files_inspected():
+    from types import SimpleNamespace
+
+    bot = fish_bot.Bot.__new__(fish_bot.Bot)
+    bot.store = SimpleNamespace(recent_room_issue=lambda *_a, **_k: None)
+    bot.lookup = SimpleNamespace(received_files_inspected=False)
+    act = fish_bot.Act(say=["看了下文件列表"], react_to=None, react=None, issue=False, feedback=False)
+    prompt = "大肥鱼检查这个 f8147423-4786-4551-ba4a-602685dcda59-Files"
+
+    assert bot._should_notice("!room:x", prompt, act, allow_followup=True)
+    bot.lookup.received_files_inspected = True
+    assert not bot._should_notice("!room:x", prompt, act, allow_followup=True)
+
+
+def test_deepseek_free_tools_includes_list_received_files():
+    assert "list_received_files" in fish_bot.DEEPSEEK_FREE_TOOLS
+    assert fish_bot._deepseek_allowed_tool("list_received_files")

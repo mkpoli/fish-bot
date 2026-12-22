@@ -756,3 +756,15 @@ def test_local_mode_config_commands_effort_and_dependency_links(tmp_path):
 
 
 
+
+
+def test_foreign_repo_reason_declines_fallback_issues_without_agent():
+    issue = {
+        "number": 2711,
+        "title": "[matrix-relay-hub] Discord bridge drops large QQ file uploads",
+        "body": "> Target repository: `mkpoli/matrix-relay-hub` (token lacks write access there)\n\n## Symptom\nTimeout.",
+    }
+    reason = w.foreign_repo_reason("mkpoli/glyph-atlas", issue)
+    assert reason == "target repository is mkpoli/matrix-relay-hub, not mkpoli/glyph-atlas"
+    assert w.foreign_repo_reason("mkpoli/matrix-relay-hub", issue) is None
+    assert w.foreign_repo_reason("mkpoli/glyph-atlas", {"number": 1, "body": "Normal issue"}) is None

@@ -51,6 +51,19 @@ SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]
 ATTRIBUTION = re.compile(r"co-authored-by|\b(?:generated|written|created|authored|made|drafted) (?:with|by) (?:an? |the )?"
                          r"(?:ai|llm|codex|chatgpt|openai|gpt|claude|anthropic|copilot|agent|assistant|model)\b|🤖", re.IGNORECASE)
 COMMIT_TITLE = re.compile(r"^(?:feat|fix|docs|refactor|test|chore|perf)(?:\([a-z0-9-]+\))?: \S.{0,90}$")
+TARGET_REPO_RE = re.compile(r"(?m)^>\s*Target repository:\s*`([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`")
+
+
+def foreign_repo_reason(repo_name: str, issue: dict[str, Any]) -> str | None:
+    """Decline fallback issues whose target repository differs from the worker's checkout."""
+    body = str(issue.get("body") or "")
+    match = TARGET_REPO_RE.search(body)
+    if match is None:
+        return None
+    target = match.group(1).strip()
+    if target.lower() != repo_name.strip().lower():
+        return f"target repository is {target}, not {repo_name}"
+    return None
 # Of the system, the agent sees the programs and what they need to run, and nothing a person keeps.
 SYSTEM_DIRS = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/nix/store")
 SYSTEM_FILES = ("ssl", "ca-certificates", "pki", "hosts", "nsswitch.conf", "alternatives", "ld.so.cache", "ld.so.conf",
@@ -804,6 +817,9 @@ class Worker:
 
     def attempt(self, repo: Repo, issue: dict[str, Any], branch: str, worktree: Path, made: list[str]) -> str:
         number = int(issue["number"])
+        foreign = foreign_repo_reason(repo.name, issue)
+        if foreign:
+            raise Declined(foreign)
         run(["git", "fetch", "origin", "main"], cwd=repo.path, timeout=300)
         if (run(["git", "ls-remote", "--heads", "origin", branch], cwd=repo.path, timeout=120).strip()
                 or run(["git", "branch", "--list", branch], cwd=repo.path).strip() or worktree.exists()):
