@@ -9408,6 +9408,7 @@ def test_sister_emoji_strict_roadmap_discipline_and_localized_low_confidence(tmp
     assert "## Work & Edition" in fish_bot.SYSTEM_PROMPT and "## Symptom" in fish_bot.SYSTEM_PROMPT
     assert "NO copyright or license gate" in fish_bot.PERSONA_CORE
     assert "NEVER add modern copyrighted publications" in fish_bot.PERSONA_CORE
+    assert "Do not open Roadmap addition issues for modern copyrighted publications" in fish_bot.SYSTEM_PROMPT
 
     # 2. Low-confidence issue notice in a Chinese room replies in Chinese instead of hardcoded English.
     low_dec = decision(confidence=0.3, title="Keep roadmap version notes on version rows")
