@@ -4214,7 +4214,8 @@ Open an issue only when all of these hold:
 - The outcome is not already implemented or already tracked in the open issues provided.
 - A maintainer or the participants state or clearly imply that someone should act on it. Prefer explicit requests ("we should...", "can you add...", "this is broken", "make a tracking issue").
 - The issue can be described from the log without inventing facts. When one person originally shared a link, book, or suggestion and a different person only @-mentioned the bot to pass it along, attribute credit to the original proposer (preserving their exact display name and capitalization), not the person who merely pinged the bot.
-- Whenever someone shares a `file.mkpo.li` upload (`Reference ID: <uuid>-<filename>`, or the bare `<uuid>-<filename>` name, which is the same Reference ID), ALWAYS open a tracking issue (or comment on the existing open issue for that book) preserving the exact Reference ID verbatim so maintainers can ingest it.
+- Whenever someone shares a `file.mkpo.li` upload (`Reference ID: <uuid>-<filename>`, or the bare `<uuid>-<filename>` name, which is the same Reference ID) for Glyph Atlas / Roadmap ingestion, open a tracking issue (or comment on the existing open issue for that book) preserving the exact Reference ID verbatim so maintainers can ingest it. Do NOT open an issue when the user only asked to inspect the upload (`list_received_files`) or when it is a `文獻學書庫` paper/book already handled directly via `lib_create_record` / `lib_update_record`.
+- Do NOT open an issue for changes that the bot already completed or can complete directly via its live write tools (`edit_roadmap_entry`, `update_roadmap_submission`, `rare_*`, `lib_*`, `learn_memory`, `user_identity`).
 - Follow "reply_to" and "replied_thread" strictly: when the triggering message ("call"."trigger_index") replies to an earlier message or "replied_thread", base the issue's topic, edition/source, and links on that replied-to thread — NEVER conflate details (such as edition names, titles, or links) from an unrelated side conversation elsewhere in "messages". If "replied_thread" already cites an existing issue number (even if closed), reference that issue number in the body instead of inventing an unrelated edition.
 - Scope each issue strictly to ONE single topic: NEVER mention unrelated topics, other books/editions, side conversations, or "related but separate" issues from elsewhere in the chat slice in the title, body, background, notes, or comments. Keep every section focused solely on the requested item.
 - Follow these structured Markdown templates for `body` (pick the matching category; keep only verified facts from the log, NEVER extrapolate bibliographic qualifiers like 「刻本」 when unstated, NEVER add redundant negative disclaimers like 「不是xxx」「與某本不同版」, and NEVER put internal workflow phrases like 「PDF掃描已上傳，待入庫」 inside public Roadmap edition labels):
@@ -4242,7 +4243,7 @@ Return only JSON with this shape:
   "reason": "English, at most 200 characters",
   "duplicate_of": null or an integer issue number,
   "comment": "" or "English Markdown follow-up or closing note to post on duplicate_of or close_issue",
-  "repo": "" or "owner/name from allowed_repos — ALWAYS set the matching repository when the discussion is about another project (mkpoli/han-compose for 漢字組字器/組字器/han.mkpo.li, mkpoli/ids-input for IDS工坊/IDS Workshop/ids.mkpo.li, mkpoli/unencoded-db for 珍字集覽/珍字/rare.glyphatlas.org, mkpoli/writing-fails for Writing fails/文字事故集/글자 참사집/writing-fails.mkpo.li, mkpoli/matrix-relay-hub for QQ/Discord/Telegram/WeCom bridges & parenbot, mkpoli/glyph-cutter for 切圖器, mkpoli/han2ids for han2ids, mkpoli/tangut-input or khitan-input or jurchen-input for those IMEs); leave empty ONLY when it belongs to {repo} (including glyphatlas.org, fish-bot, and ids-bot)",
+  "repo": "" or "owner/name from allowed_repos — ALWAYS set the matching repository when the discussion is about another project (mkpoli/han-input for Han Input/han.mkpo.li UI, mkpoli/han-compose for 漢字組字器/組字器/glyph composition, mkpoli/ids-input for IDS工坊/IDS Workshop/ids.mkpo.li, mkpoli/unencoded-db for 珍字集覽/珍字/rare.glyphatlas.org, mkpoli/writing-fails for Writing fails/文字事故集/글자 참사집/writing-fails.mkpo.li, mkpoli/matrix-relay-hub for QQ/Discord/Telegram/WeCom bridges & parenbot, mkpoli/glyph-cutter for 切圖器, mkpoli/han2ids for han2ids, mkpoli/tangut-input or khitan-input or jurchen-input for those IMEs); leave empty ONLY when it belongs to {repo} (including glyphatlas.org, fish-bot, and ids-bot)",
   "close_issue": null or an integer open issue number to close,
   "close_reason": "" or "completed" or "not_planned"
 }"""
@@ -5593,7 +5594,7 @@ class Model:
 DEEPSEEK_FREE_TOOLS = frozenset({
     "characters", "unicode", "ids_lookup", "search_chat", "chat_overview", "recall", "site_state", "screenshot_page", "show_glyph_images", "show_rare_evidence",
     "rooms", "room_info", "members", "web_search", "read_page", "github_search", "github_read", "github_item",
-    "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "queue_bookget", "submit_writing_fail", "user_identity", "learn_memory", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "work_overview", "render_diagram",
+    "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "queue_bookget", "submit_writing_fail", "user_identity", "learn_memory", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
     "search_rare_catalog", "search_wikimedia",
 })
 DEEPSEEK_THINKING_TASKS = frozenset({"called", "follow", "catchup"})
@@ -9936,6 +9937,8 @@ class Lookup:
         self._library_told = False
         self.library_writes_succeeded: set[str] = set()
         self.roadmap_writes_succeeded: set[str] = set()
+        self.local_writes_succeeded: set[str] = set()
+        self.received_files_inspected: bool = False
         self.allow_screenshot = False
         self.allow_roadmap_submit = False
         self._roadmap_request = ""
@@ -10591,7 +10594,10 @@ class Lookup:
         if name == "learn_memory":
             if not self.memory:
                 raise ValueError("memory is off")
-            return self._learn_memory(args)
+            result = self._learn_memory(args)
+            if str(args.get("action") or "").strip().lower() in ("save", "forget"):
+                self.local_writes_succeeded.add("learn_memory")
+            return result
         if name == "user_identity":
             action = text("action", limit=16).lower()
             if action == "list":
@@ -10616,6 +10622,7 @@ class Lookup:
                         if cur_name and cur_name != canonical and cur_name not in aliases:
                             aliases.append(cur_name)
                 saved = self.store.set_identity(canonical, github=github, account_id=account_id, aliases=aliases, mxids=mxids)
+                self.local_writes_succeeded.add("user_identity")
                 return {"saved": saved}
             raise ValueError("action must be list, lookup, or set")
         if name == "search_chat":
@@ -10926,11 +10933,13 @@ class Lookup:
         if name == "list_received_files":
             raw_limit = args.get("limit")
             limit = raw_limit if isinstance(raw_limit, int) and not isinstance(raw_limit, bool) else 50
-            return self._list_received_files(
+            result = self._list_received_files(
                 text("query", limit=200, required=False),
                 limit=limit,
                 cursor=text("cursor", limit=500, required=False),
             )
+            self.received_files_inspected = True
+            return result
         if name == "recall" and self.memory:
             return self.recall(text("query"))
         if name == "render_diagram":
@@ -11196,8 +11205,11 @@ class Lookup:
         self._roadmap_request = request
         self._roadmap_reply = reply
         self.bookget_issues_created: list[int] = []
+        self.library_writes_succeeded = set()
         self.roadmap_writes_succeeded = set()
         self.compendium_writes_succeeded: set[str] = set()
+        self.local_writes_succeeded = set()
+        self.received_files_inspected = False
         self.compendium_seen_codes: set[str] = set()
         self.reply_image_mxc = ""
         self._host_timeouts = {}
@@ -15605,13 +15617,15 @@ class Bot:
         self.store.mark_handled(event_id, "remembered" if keep else "forgot")
 
     def _direct_write_handled(self) -> bool:
-        """Whether the last turn already completed a direct Roadmap/library write or queued a bookget/writing-fails issue."""
+        """Whether the last turn already completed a direct Roadmap/library/compendium/local write or queued a bookget/writing-fails issue."""
         return bool(
             self.lookup is not None
             and (
                 getattr(self.lookup, "bookget_issues_created", None)
                 or getattr(self.lookup, "library_writes_succeeded", None)
                 or getattr(self.lookup, "roadmap_writes_succeeded", None)
+                or getattr(self.lookup, "compendium_writes_succeeded", None)
+                or getattr(self.lookup, "local_writes_succeeded", None)
             )
         )
 
@@ -15621,7 +15635,11 @@ class Bot:
             return True
         if act.say and PROMISED_NOTE_RE.search(" ".join(act.say)):
             return True
-        if allow_followup and _REF_ID_RE.search(prompt):
+        if (
+            allow_followup
+            and _REF_ID_RE.search(prompt)
+            and not getattr(self.lookup, "received_files_inspected", False)
+        ):
             return True
         return bool(
             allow_followup
@@ -16850,13 +16868,13 @@ class Bot:
         body = issue_body(decision, room_id, room_name, events, names, day or today,
                           bot_user_id=self.user_id)
         assert self.github is not None
-        target_repo = self._target_repo(decision)
-        target_repo, issue = self._create_issue_with_fallback(decision, body, target_repo)
+        requested_repo = self._target_repo(decision)
+        target_repo, issue = self._create_issue_with_fallback(decision, body, requested_repo)
         self.github._issues = []
         self.store.add_issue(target_repo, issue.number, issue.title, issue.url, room_id, event_id)
         self.store.clear_pending(room_id)
         text = f"#{issue.number}: {issue.url}" if after_chat else reply_for(decision, issue)
-        if asker is not None:
+        if asker is not None and target_repo == requested_repo:
             queued = self._queue(room_id, issue, asker, repo=target_repo)
             text = queued if after_chat else f"{text}\n{queued}"[:MAX_REPLY]
         self._tell(room_id, event_id, text)
