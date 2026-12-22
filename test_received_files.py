@@ -207,3 +207,18 @@ def test_list_received_files_preserves_batch_suffix_case_and_exposes_next_cursor
     assert res["truncated"] is True
     assert res["next_cursor"] == "c5"
     assert len(seen_urls) == 5
+
+
+def test_read_file_and_read_pdf_redirect_file_receiver_urls_to_list_received_files(tmp_path: Path):
+    lookup = fish_bot.Lookup(
+        None,
+        None,
+        fish_bot.Store(tmp_path / "recv5.sqlite3"),
+        owner="mkpoli",
+        file_receiver_url="https://file.mkpo.li",
+        file_receiver_token="tok",
+    )
+    with pytest.raises(ValueError, match="list_received_files"):
+        lookup._read_file("https://file.mkpo.li/d2b05109-0412-47e5-8ba1-82529d1dce27-Files")
+    with pytest.raises(ValueError, match="list_received_files"):
+        lookup._read_pdf("https://file.mkpo.li/d2b05109-0412-47e5-8ba1-82529d1dce27-Files/69-502.pdf")
