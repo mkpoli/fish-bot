@@ -73,8 +73,30 @@ def test_list_received_files_reference_id_and_ellipsis_prefix(tmp_path: Path, mo
 
 
 def test_list_received_files_top_level_and_keyword_filter(tmp_path: Path, monkeypatch):
+    seen_urls: list[str] = []
+
     def fake_urlopen(req, timeout=15.0):
-        assert "delimiter=%2F" in req.full_url
+        seen_urls.append(req.full_url)
+        if "delimiter=%2F" in req.full_url:
+            return _FakeResponse({
+                "files": [
+                    {
+                        "key": "00fbea1d-a383-459d-b119-397bbb4072bc-大广益会玉篇.zip",
+                        "size": 120207666,
+                        "uploaded": "2026-12-20T01:00:00Z",
+                    },
+                    {
+                        "key": "0bf0c8fd-ef6b-4a57-8fab-c89c3d8f3b79-钜宋广韵.zip",
+                        "size": 149821412,
+                        "uploaded": "2026-12-21T02:00:00Z",
+                    },
+                ],
+                "prefixes": [
+                    "f8147423-4786-4551-ba4a-602685dcda59-Files/",
+                    "d2b05109-1111-2222-3333-444444444444-Files/",
+                ],
+                "truncated": False,
+            })
         return _FakeResponse({
             "files": [
                 {
@@ -87,10 +109,18 @@ def test_list_received_files_top_level_and_keyword_filter(tmp_path: Path, monkey
                     "size": 149821412,
                     "uploaded": "2026-12-21T02:00:00Z",
                 },
+                {
+                    "key": "d2b05109-1111-2222-3333-444444444444-Files/",
+                    "size": 0,
+                    "uploaded": "2026-12-21T12:40:00Z",
+                },
+                {
+                    "key": "d2b05109-1111-2222-3333-444444444444-Files/69-502.pdf",
+                    "size": 5347737,
+                    "uploaded": "2026-12-21T12:41:00Z",
+                },
             ],
-            "prefixes": [
-                "f8147423-4786-4551-ba4a-602685dcda59-Files/",
-            ],
+            "prefixes": [],
             "truncated": False,
         })
 
@@ -107,15 +137,25 @@ def test_list_received_files_top_level_and_keyword_filter(tmp_path: Path, monkey
     all_res = lookup.run("list_received_files", {})
     assert all_res["mode"] == "list"
     assert all_res["total_files"] == 2
-    assert all_res["total_batches"] == 1
+    assert all_res["total_batches"] == 2
     # Sorted newest-first
     assert all_res["files"][0]["key"].endswith("钜宋广韵.zip")
-    assert all_res["batches"] == ["f8147423-4786-4551-ba4a-602685dcda59-Files/"]
+    assert all_res["batches"][0] == "f8147423-4786-4551-ba4a-602685dcda59-Files/"
+    assert "delimiter=%2F" in seen_urls[0]
 
     filtered = lookup.run("list_received_files", {"query": "玉篇"})
+    assert filtered["mode"] == "search"
     assert filtered["total_files"] == 1
     assert filtered["files"][0]["key"].endswith("大广益会玉篇.zip")
     assert filtered["total_batches"] == 0
+    assert "delimiter=" not in seen_urls[1]
+
+    nested = lookup.run("list_received_files", {"query": "69-502"})
+    assert nested["mode"] == "search"
+    assert nested["total_files"] == 1
+    assert nested["files"][0]["key"] == "d2b05109-1111-2222-3333-444444444444-Files/69-502.pdf"
+    assert nested["batches"] == ["d2b05109-1111-2222-3333-444444444444-Files/"]
+    assert nested["total_batches"] == 1
 
 
 def test_list_received_files_hidden_when_unconfigured_and_token_file_parsing(tmp_path: Path):

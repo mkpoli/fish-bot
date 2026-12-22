@@ -12557,12 +12557,16 @@ class Lookup:
                 out["next_cursor"] = cur
             return out
 
+        needle = cleaned.lower()
         files: list[dict[str, Any]] = []
         batches_list: list[str] = []
         cur = cursor.strip()
         truncated = False
-        for _ in range(3):
-            params = {"delimiter": "/", "limit": "1000"}
+        max_pages = 5 if needle else 3
+        for _ in range(max_pages):
+            params: dict[str, str] = {"limit": "1000"}
+            if not needle:
+                params["delimiter"] = "/"
             if cur:
                 params["cursor"] = cur
             page = self._file_receiver_get(params)
@@ -12571,36 +12575,41 @@ class Lookup:
                 if not isinstance(obj, dict):
                     continue
                 key = str(obj.get("key") or "")
-                if not key:
+                size = int(obj.get("size") or 0)
+                if not key or (key.endswith("/") and size == 0):
                     continue
                 files.append({
                     "key": key,
-                    "size": int(obj.get("size") or 0),
+                    "size": size,
                     "uploaded": str(obj.get("uploaded") or ""),
                 })
-            raw_prefixes = page.get("prefixes") if isinstance(page.get("prefixes"), list) else []
-            for pfx in raw_prefixes:
-                if isinstance(pfx, str) and pfx:
-                    batches_list.append(pfx)
+            if not needle:
+                raw_prefixes = page.get("prefixes") if isinstance(page.get("prefixes"), list) else []
+                for pfx in raw_prefixes:
+                    if isinstance(pfx, str) and pfx:
+                        batches_list.append(pfx)
             truncated = bool(page.get("truncated"))
             cur = str(page.get("cursor") or "")
             if not truncated or not cur:
                 break
 
-        needle = cleaned.lower()
         if needle:
             files = [f for f in files if needle in f["key"].lower()]
-            batches_list = [b for b in batches_list if needle in b.lower()]
+            batches_list = sorted({f["key"].split("/", 1)[0] + "/" for f in files if "/" in f["key"]})
         files.sort(key=lambda item: item["uploaded"], reverse=True)
         out = {
-            "mode": "list",
+            "mode": "search" if needle else "list",
             "query": query,
             "total_files": len(files),
             "total_batches": len(batches_list),
             "truncated": truncated,
             "files": files[:limit],
             "batches": batches_list[:limit],
-            "note": "Searches top-level filenames and batch folder names; to inspect files inside a batch folder (e.g. '<uuid>-Files/'), call list_received_files with that Reference ID prefix.",
+            "note": (
+                "Searched all top-level and nested batch files (case-insensitive substring match)."
+                if needle
+                else "Lists top-level files and batch folders; pass a keyword query to search across all nested batch files, or pass a Reference ID prefix to list one batch."
+            ),
         }
         if truncated and cur:
             out["next_cursor"] = cur
