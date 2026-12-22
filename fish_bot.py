@@ -4268,6 +4268,7 @@ Community project aliases (understand these shorthands naturally without confusi
 - 珍 = 珍字 = 珍字集覽 = 集覽 = RCC = compendium = unencoded-db = rare.glyphatlas.org (our Rare Character Compendium).
 - 工坊 = IDS工坊 = IDS Workshop = ids.mkpo.li (our IDS editor and visualizer); 組字器 = han-compose = han.mkpo.li; 切圖器 = glyph-cutter; 西夏/契丹/女真輸入法 = tangut.mkpo.li / khitan.mkpo.li / jurchen.mkpo.li.
 - IDS bot (@idsbot, apps/ids-bot in glyph-atlas) renders IDS cards via han-compose / ids.mkpo.li and supports all 17 Unicode 18.0 IDCs, 〾 (U+303E ideographic variation indicator, unary), and CJK radicals/strokes (including ⺀ U+2E80). Exact IDC meanings and arities: ⿰ U+2FF0 (2, left-to-right), ⿱ U+2FF1 (2, above-to-below), ⿲ U+2FF2 (3, left-middle-right), ⿳ U+2FF3 (3, above-middle-below), ⿴ U+2FF4 (2, full surround), ⿵ U+2FF5 (2, surround from above), ⿶ U+2FF6 (2, surround from below), ⿷ U+2FF7 (2, surround from left), ⿸ U+2FF8 (2, surround from upper left), ⿹ U+2FF9 (2, surround from upper right), ⿺ U+2FFA (2, surround from lower left), ⿻ U+2FFB (2, overlaid), and the Unicode 15.1 additions ⿼ U+2FFC (2, surround from right), ⿽ U+2FFD (2, surround from lower right), ⿾ U+2FFE (1, horizontal reflection / mirror), ⿿ U+2FFF (1, rotation — unary; Unicode defines it for general rotation including 90°/180°/270°/arbitrary angles, NOT strictly 180°, though plain IDS text has no standard angle parameter so renderers default to 180°; in IDS Workshop at ids.mkpo.li you can already drag the canvas rotate handle to any arbitrary angle such as 225° / -135°; NOT a surround box), ㇯ U+31EF (2, subtraction: first minus second). A standalone IDS triggers only when both sides sit on a delimiter boundary (start/end of message, whitespace, or punctuation like 「」/（）；not letters, numbers, marks, or unassigned script chars; chained IDS like ⿰木木⿰日曰 also match directly after a matched IDS). Prose-embedded IDS like 写⿽大⺀的 is skipped intentionally to avoid false triggers like 用⿰表示. Never claim han-compose or ids-bot lacks ⿽, ⺀, or other standard IDCs without verifying in code.
+- Comparison tables & diagrams: NEVER use bare IDC characters (⿰–⿿, ㇯, 〾) as column headers, row headers, or standalone labels in comparison tables (such as 3x3 structure comparison tables) or rendered diagrams, because bare IDCs render as unreadable tofu boxes in chat clients and bridges; always use readable text labels in the reply's language and script instead (e.g. 左右、上下、左中右、上中下、全包圍/全包围、上包圍/上包围、下包圍/下包围、左包圍/左包围、左上包圍/左上包围、右上包圍/右上包围、左下包圍/左下包围、重疊/重叠、右包圍/右包围、右下包圍/右下包围、左右鏡像/左右镜像、旋轉/旋转、減筆/减笔, or English Left-Right, Top-Bottom, etc.). Keep complete IDS expressions with operands (like ⿰木木) intact when citing a character's IDS.
 - 遺書 / 遗书 = GitHub issue (community homophone pun for "issue", e.g. 開遺書 / 开遗书 / 記進遺書 / 刪掉遺書 = open, update, or close a GitHub issue; NEVER treat it literally as a suicide note or last will). Understand it silently when users say it, but NEVER write「遺書」or「遗书」yourself in your own replies—always say "issue".
 
 Who you are:
@@ -4953,6 +4954,232 @@ def _apply_whale_puns(text: str) -> str:
     return _WHALE_PUN_RE.sub(_replace, text)
 
 
+IDC_TEXT_LABELS: dict[str, dict[str, str]] = {
+    "⿰": {"zh-Hant": "左右", "zh-Hans": "左右", "ja": "左右", "en": "Left-Right"},
+    "⿱": {"zh-Hant": "上下", "zh-Hans": "上下", "ja": "上下", "en": "Top-Bottom"},
+    "⿲": {"zh-Hant": "左中右", "zh-Hans": "左中右", "ja": "左中右", "en": "Left-Mid-Right"},
+    "⿳": {"zh-Hant": "上中下", "zh-Hans": "上中下", "ja": "上中下", "en": "Top-Mid-Bottom"},
+    "⿴": {"zh-Hant": "全包圍", "zh-Hans": "全包围", "ja": "全囲み", "en": "Full Surround"},
+    "⿵": {"zh-Hant": "上包圍", "zh-Hans": "上包围", "ja": "上囲み", "en": "Surround Above"},
+    "⿶": {"zh-Hant": "下包圍", "zh-Hans": "下包围", "ja": "下囲み", "en": "Surround Below"},
+    "⿷": {"zh-Hant": "左包圍", "zh-Hans": "左包围", "ja": "左囲み", "en": "Surround Left"},
+    "⿸": {"zh-Hant": "左上包圍", "zh-Hans": "左上包围", "ja": "左上囲み", "en": "Surround Upper-Left"},
+    "⿹": {"zh-Hant": "右上包圍", "zh-Hans": "右上包围", "ja": "右上囲み", "en": "Surround Upper-Right"},
+    "⿺": {"zh-Hant": "左下包圍", "zh-Hans": "左下包围", "ja": "左下囲み", "en": "Surround Lower-Left"},
+    "⿻": {"zh-Hant": "重疊", "zh-Hans": "重叠", "ja": "重ね", "en": "Overlaid"},
+    "⿼": {"zh-Hant": "右包圍", "zh-Hans": "右包围", "ja": "右囲み", "en": "Surround Right"},
+    "⿽": {"zh-Hant": "右下包圍", "zh-Hans": "右下包围", "ja": "右下囲み", "en": "Surround Lower-Right"},
+    "⿾": {"zh-Hant": "左右鏡像", "zh-Hans": "左右镜像", "ja": "鏡像", "en": "Mirror"},
+    "⿿": {"zh-Hant": "旋轉", "zh-Hans": "旋转", "ja": "回転", "en": "Rotate"},
+    "㇯": {"zh-Hant": "減筆", "zh-Hans": "减笔", "ja": "減画", "en": "Subtract"},
+    "〾": {"zh-Hant": "異體", "zh-Hans": "异体", "ja": "異体", "en": "Variation"},
+}
+_IDC_KANA_RE = re.compile(r"[\u3041-\u3096\u30a1-\u30fa\u31f0-\u31ff]")
+_IDC_HAN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
+_IDC_IDS_EXPR_RE = re.compile(r"[\u2ff0-\u2fff\u303e\u31ef][^\s|,\t\"'\[\](){}<>]+")
+_IDC_MERMAID_KW_RE = re.compile(
+    r"\b(?:flowchart|graph|sequenceDiagram|stateDiagram(?:-v2)?|subgraph|end|direction|classDef|style|TD|TB|LR|RL|BT)\b"
+)
+_IDC_CODEPOINT_RE = re.compile(r"\bU\+[0-9A-Fa-f]{4,6}\b")
+_IDC_LATIN_WORD_RE = re.compile(r"\b[A-Za-z]{2,}\b")
+_IDS_NEXT_CUSTOM_RE = re.compile(
+    r"^(?:&[A-Za-z][A-Za-z0-9+_-]{0,47};|\{[0-9]{1,4}\}|#\([^\s()\[\]{}#&;]{1,46}\)|\[[0-9:,._xabcdlr|-]{1,64}\])"
+)
+_IDS_PREV_CUSTOM_RE = re.compile(
+    r"(?:&[A-Za-z][A-Za-z0-9+_-]{0,47};|\{[0-9]{1,4}\}|#\([^\s()\[\]{}#&;]{1,46}\))$"
+)
+_MD_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$")
+
+
+def _idc_label_locale(text: str) -> str:
+    """Pick the readable IDC label locale matching `text`."""
+    if _IDC_KANA_RE.search(text):
+        return "ja"
+    prose = _IDC_CODEPOINT_RE.sub("", _IDC_MERMAID_KW_RE.sub("", _IDC_IDS_EXPR_RE.sub("", text)))
+    han_count = len(_IDC_HAN_RE.findall(prose))
+    if han_count == 0:
+        return "en"
+    latin_words = _IDC_LATIN_WORD_RE.findall(prose)
+    latin_chars = sum(len(w) for w in latin_words)
+    if latin_chars >= han_count * 3:
+        return "en"
+    simp_score = sum(1 for ch in prose if ch in _SIMP_ONLY_CHARS)
+    trad_score = sum(1 for ch in prose if ch in _TRAD_ONLY_CHARS)
+    return "zh-Hans" if simp_score > trad_score else "zh-Hant"
+
+
+def _is_bare_idc_at(text: str, idx: int) -> bool:
+    """Whether `text[idx]` is a bare IDC operator rather than part of an IDS expression."""
+    if text[idx] not in IDC_TEXT_LABELS:
+        return False
+    if idx > 0:
+        prev = text[idx - 1]
+        if prev in IDC_TEXT_LABELS or _is_ids_operand(prev) or prev in IDS_EMPTY_SLOTS:
+            return False
+        if _IDS_PREV_CUSTOM_RE.search(text[:idx]):
+            return False
+    if idx + 1 < len(text):
+        nxt = text[idx + 1]
+        if nxt in IDC_TEXT_LABELS or _is_ids_operand(nxt) or nxt in IDS_EMPTY_SLOTS:
+            return False
+        if _IDS_NEXT_CUSTOM_RE.match(text[idx + 1:]):
+            return False
+    return True
+
+
+def _cell_has_exact_idc_label(ch: str, other: str) -> bool:
+    """Whether `other` (the cell text around a bare IDC `ch`) already IS a readable label for `ch`
+    (rather than a different IDC's label such as `左右鏡像` or an unrelated word like `Unrotated`)."""
+    cleaned = re.sub(r"[`*_~]+", "", other)
+    cleaned = re.sub(r"[\(（]\s*[\)）]", "", cleaned)
+    cleaned = cleaned.strip(" \t:：-—–()（）")
+    if not cleaned:
+        return False
+    cleaned_cf = cleaned.casefold()
+    for lbl in IDC_TEXT_LABELS[ch].values():
+        lbl_cf = lbl.casefold()
+        if cleaned_cf == lbl_cf:
+            return True
+        if not lbl.isascii() and cleaned_cf in (f"{lbl_cf}結構", f"{lbl_cf}结构", f"{lbl_cf}字"):
+            return True
+    return False
+
+
+def _replace_bare_idcs_in_cell(cell: str, locale: str) -> str:
+    """Replace bare IDC characters in a table cell or label with readable text labels,
+    leaving complete IDS expressions (with operands) untouched and avoiding duplicate labels."""
+    if not any(ch in IDC_TEXT_LABELS for ch in cell):
+        return cell
+    bare_positions = [i for i in range(len(cell)) if _is_bare_idc_at(cell, i)]
+    if not bare_positions:
+        return cell
+
+    if len(bare_positions) == 1:
+        pos = bare_positions[0]
+        ch = cell[pos]
+        # Strip inline markdown wrappers directly surrounding the bare IDC (e.g. **⿰**, `⿰`, _⿰_).
+        start, end = pos, pos + 1
+        for wrap in ("**", "__", "~~", "`", "*", "_"):
+            wlen = len(wrap)
+            if start >= wlen and cell[start - wlen : start] == wrap and cell[end : end + wlen] == wrap:
+                start -= wlen
+                end += wlen
+                break
+        other = cell[:start] + cell[end:]
+        if _cell_has_exact_idc_label(ch, other):
+            lead = cell[: len(cell) - len(cell.lstrip(" "))]
+            trail = cell[len(cell.rstrip(" ")) :]
+            cleaned = re.sub(r"[\(（]\s*[\)）]", "", other)
+            cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" \t:：")
+            if (cleaned.startswith("(") and cleaned.endswith(")")) or (
+                cleaned.startswith("（") and cleaned.endswith("）")
+            ):
+                inner = cleaned[1:-1].strip()
+                if "(" not in inner and ")" not in inner and "（" not in inner and "）" not in inner:
+                    cleaned = inner
+            return f"{lead}{cleaned}{trail}"
+
+    out: list[str] = []
+    last = 0
+    for pos in bare_positions:
+        out.append(cell[last:pos])
+        out.append(IDC_TEXT_LABELS[cell[pos]][locale])
+        last = pos + 1
+    out.append(cell[last:])
+    return "".join(out)
+
+
+def _replace_idc_table_headers(text: str) -> str:
+    """Replace bare IDC characters in Markdown pipe tables and aligned comparison-table rows
+    with readable text labels so chat clients do not render tofu boxes."""
+    if not any(ch in IDC_TEXT_LABELS for ch in text):
+        return text
+    locale = _idc_label_locale(text)
+    lines = text.split("\n")
+    is_sep = [bool(_MD_TABLE_SEP_RE.match(line)) for line in lines]
+
+    # Identify contiguous multi-space-aligned table blocks that have at least one header row
+    # with 2+ bare IDCs so single-IDC row headers in the same block are also replaced.
+    has_multi_space = [bool(re.search(r"\S {2,}\S", line)) for line in lines]
+    multi_bare = [sum(1 for i in range(len(line)) if _is_bare_idc_at(line, i)) >= 2 for line in lines]
+    in_aligned_table = [False] * len(lines)
+    if len(lines) >= 2:
+        run_start: int | None = None
+        for idx in range(len(lines) + 1):
+            if idx < len(lines) and has_multi_space[idx]:
+                if run_start is None:
+                    run_start = idx
+            elif run_start is not None:
+                if any(multi_bare[j] for j in range(run_start, idx)):
+                    for j in range(run_start, idx):
+                        in_aligned_table[j] = True
+                run_start = None
+
+    out_lines: list[str] = []
+    for idx, line in enumerate(lines):
+        if not any(ch in IDC_TEXT_LABELS for ch in line):
+            out_lines.append(line)
+            continue
+
+        pipe_count = line.count("|")
+        has_pipe_neighbor = (
+            (idx > 0 and ("|" in lines[idx - 1] or is_sep[idx - 1]))
+            or (idx + 1 < len(lines) and ("|" in lines[idx + 1] or is_sep[idx + 1]))
+        )
+        if pipe_count >= 2 or (pipe_count == 1 and has_pipe_neighbor):
+            out_lines.append("|".join(_replace_bare_idcs_in_cell(part, locale) for part in line.split("|")))
+            continue
+
+        if "\t" in line:
+            out_lines.append("\t".join(_replace_bare_idcs_in_cell(part, locale) for part in line.split("\t")))
+            continue
+
+        if in_aligned_table[idx]:
+            parts = re.split(r"( {2,})", line)
+            out_lines.append(
+                "".join(
+                    part if i % 2 == 1 else _replace_bare_idcs_in_cell(part, locale)
+                    for i, part in enumerate(parts)
+                )
+            )
+            continue
+
+        out_lines.append(line)
+
+    return "\n".join(out_lines)
+
+
+def _replace_idc_in_mermaid(mermaid: str) -> str:
+    """Replace bare IDC characters in Mermaid diagram labels with readable text labels
+    because headless renderers (mermaid.ink) lack IDC glyphs and render tofu boxes."""
+    if not any(ch in IDC_TEXT_LABELS for ch in mermaid):
+        return mermaid
+    locale = _idc_label_locale(mermaid)
+    # Handle quoted, double-bracket, single-bracket, pipe edge, curly, and round node labels cleanly.
+    for pattern, opener, closer in (
+        (r'"([^"\n]*)"', '"', '"'),
+        (r"\[\[([^\[\]\n]*)\]\]", "[[", "]]"),
+        (r"\[([^\[\]\n]*)\]", "[", "]"),
+        (r"\|([^|\n]*)\|", "|", "|"),
+        (r"\{([^{}\n]*)\}", "{", "}"),
+        (r"\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)\)", "(", ")"),
+    ):
+        mermaid = re.sub(
+            pattern,
+            lambda m, o=opener, c=closer: f"{o}{_replace_bare_idcs_in_cell(m.group(1), locale)}{c}",
+            mermaid,
+        )
+    if not any(ch in IDC_TEXT_LABELS for ch in mermaid):
+        return mermaid
+    out: list[str] = []
+    for i, ch in enumerate(mermaid):
+        if _is_bare_idc_at(mermaid, i):
+            out.append(IDC_TEXT_LABELS[ch][locale])
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def parse_act(raw: str, count: int, stickers: Iterable[str] = ()) -> Act:
     """The model's chat turn, kept to what the room can take: a few short bubbles and one emoji."""
     data = _json_object(raw)
@@ -4961,7 +5188,7 @@ def parse_act(raw: str, count: int, stickers: Iterable[str] = ()) -> Act:
         say = ""
     if not isinstance(say, str):
         raise TypeError("say must be a string")
-    say = _apply_whale_puns(re.sub(r"</?ids>", "", say).replace("\r", ""))
+    say = _apply_whale_puns(_replace_idc_table_headers(re.sub(r"</?ids>", "", say).replace("\r", "")))
     lines = _dedup_bubbles([line.strip() for line in say.split("\n") if line.strip()])
     if len(lines) > MAX_BUBBLES:
         lines = [" ".join(lines[:len(lines) - MAX_BUBBLES + 1])] + lines[len(lines) - MAX_BUBBLES + 1:]
@@ -10108,7 +10335,7 @@ class Lookup:
             _tool("render_diagram", "Render a Mermaid diagram (flowchart, dictionary pedigree/字書系譜, timeline, "
                   "sequenceDiagram, stateDiagram-v2) as a PNG image and post it directly to the chat.",
                   {
-                      "mermaid": {"type": "string", "description": "Valid Mermaid diagram source (quote CJK/punctuation node labels like A[\"重刊詳校篇海\"])"},
+                      "mermaid": {"type": "string", "description": "Valid Mermaid diagram source (quote CJK/punctuation node labels like A[\"重刊詳校篇海\"]; use readable text labels instead of bare IDC characters)"},
                       "title": {"type": "string", "description": "Optional short title for the diagram filename"},
                       "dark": {"type": "boolean", "description": "true for dark theme, false for white background (default)"},
                   }, ["mermaid"]),
@@ -12644,6 +12871,7 @@ class Lookup:
 
     def _render_diagram(self, mermaid: str, *, title: str = "", dark: bool = False) -> dict[str, Any]:
         """Render a Mermaid diagram via mermaid.ink to PNG and queue it for automatic chat posting."""
+        mermaid = _replace_idc_in_mermaid(mermaid)
         b64 = base64.urlsafe_b64encode(mermaid.encode("utf-8")).decode("ascii")
         bg = "!1e1e2e" if dark else "white"
         qs = f"type=png&bgColor={bg}" + ("&theme=dark" if dark else "")
@@ -15612,7 +15840,7 @@ class Bot:
         """Send a text in parts Discord accepts, the first as the reply when there is one. Only a
         failure of the first part raises: once the text has started, a retry would post it twice,
         so a later part that fails is logged and the rest is dropped."""
-        text = _apply_whale_puns(text)
+        text = _apply_whale_puns(_replace_idc_table_headers(text))
         for number, part in enumerate(split_message(text)):
             content: dict[str, Any] = {**(extra_content or {}), "msgtype": "m.text", "body": part}
             part_reply = reply_to if number == 0 else None
