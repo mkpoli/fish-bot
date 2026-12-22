@@ -12843,3 +12843,34 @@ def test_should_notice_skips_ref_id_when_received_files_inspected():
 def test_deepseek_free_tools_includes_list_received_files():
     assert "list_received_files" in fish_bot.DEEPSEEK_FREE_TOOLS
     assert fish_bot._deepseek_allowed_tool("list_received_files")
+
+
+def test_apply_roadmap_overrides_supports_add_work_and_add_edition():
+    updated = fish_bot._apply_roadmap_overrides(
+        [],
+        [
+            {
+                "target_type": "work",
+                "work_title": "測試新書",
+                "op": "add_work",
+                "patch": {"stage": "dictionaries", "credit": "Syzygy"},
+            },
+            {
+                "target_type": "edition",
+                "work_title": "測試新書",
+                "op": "add_edition",
+                "patch": {
+                    "edition": "明刊本（四冊）",
+                    "holder": "國立故宮博物院",
+                    "href": "https://example.org/work/1",
+                    "status": "planned",
+                },
+            },
+        ],
+    )
+    assert len(updated) == 1
+    assert updated[0]["title"] == "測試新書"
+    assert updated[0]["stage"] == "dictionaries"
+    assert updated[0]["edition"] == "明刊本（四冊）"
+    assert updated[0]["holder"] == "國立故宮博物院"
+    assert updated[0]["credit"] == "Syzygy"

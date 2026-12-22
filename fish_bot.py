@@ -8106,7 +8106,20 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
         if not work_title:
             continue
         if target_type == "work":
-            if op == "delete":
+            if op == "add_work":
+                if not any(e.get("title") == work_title for e in out):
+                    out.append({
+                        "title": work_title,
+                        "stage": str(patch.get("stage") or ""),
+                        "edition": "(版本待定)",
+                        "holder": "",
+                        "credit": str(patch.get("credit") or ""),
+                        "status": "planned",
+                        "href": "",
+                        "iiif": "",
+                        "source": "",
+                    })
+            elif op == "delete":
                 out = [e for e in out if e.get("title") != work_title]
             elif op == "merge_work":
                 dest = str(patch.get("merge_into") or "").strip()
@@ -8125,6 +8138,34 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                     if "credit" in patch:
                         e["credit"] = str(patch["credit"] or "")
         elif target_type == "edition":
+            if op == "add_edition":
+                existing = [e for e in out if e.get("title") == work_title]
+                stage = str(existing[0].get("stage") or "") if existing else ""
+                default_credit = str(existing[0].get("credit") or "") if existing else ""
+                ed_label = str(patch.get("edition") or "")
+                href = str(patch.get("href") or "")
+                out = [
+                    e for e in out
+                    if not (e.get("title") == work_title and e.get("edition") in ("", "(版本待定)", "版本待定"))
+                ]
+                if not any(
+                    e.get("title") == work_title
+                    and ((ed_label and e.get("edition") == ed_label) or (href and e.get("href") == href))
+                    for e in out
+                ):
+                    out.append({
+                        "title": work_title,
+                        "stage": stage,
+                        "edition": ed_label,
+                        "holder": str(patch.get("holder") or ""),
+                        "href": href,
+                        "iiif": str(patch.get("iiif") or ""),
+                        "brief": str(patch.get("brief") or ""),
+                        "credit": str(patch.get("credit") or default_credit),
+                        "status": str(patch.get("status") or "planned"),
+                        "source": href,
+                    })
+                continue
             ed_match = str(ov.get("edition_match") or "").strip()
             if not ed_match:
                 continue
@@ -10178,17 +10219,19 @@ class Lookup:
             ))
             tools.append(_tool(
                 "edit_roadmap_entry",
-                "Directly edit, rename, move, merge, or delete ANY curated Roadmap work or edition on glyphatlas.org/roadmap "
-                "(live immediately via D1 overrides — no PR or deploy needed). Use target_type='work' to rename a work, edit "
-                "its desc/by/volumes/stage/credit, merge it into another work (op='merge_work', patch={'merge_into': '...'}), "
-                "or delete it. Use target_type='edition' with edition_match (exact edition label, substring, or URL) to edit "
-                "or delete a specific edition's label, holder, href, iiif, brief, credit, or status.",
-                {"target_type": {"type": "string", "enum": ["work", "edition"], "description": "whether to edit a work or a specific edition"},
-                 "work_title": {"type": "string", "description": "exact current title of the work on the Roadmap (check via site_state kind='roadmap' first)"},
-                 "edition_match": {"type": "string", "description": "required when target_type='edition': exact edition label, distinguishing substring, or href/iiif URL"},
-                 "op": {"type": "string", "enum": ["patch", "delete", "merge_work"], "description": "operation (default: patch)"},
-                 "patch": {"type": "object", "description": "fields to update: for work (title, by, volumes, desc, stage, credit, lang, or merge_into for merge_work); for edition (edition, holder, href, iiif, brief, volumes, credit, status)"},
-                 "reason": {"type": "string", "description": "short audit note (e.g. 'Renamed per Syzygy request')"}},
+                "Directly add, edit, rename, move, merge, or delete ANY curated Roadmap work or edition on glyphatlas.org/roadmap "
+                "(live immediately via D1 overrides — no PR or deploy needed). Use target_type='work' with op='add_work' "
+                "(patch={'stage': ..., 'by': ..., 'volumes': ..., 'desc': ..., 'credit': ...}) to add a new planned work with no scan yet, "
+                "or op='patch'/'merge_work'/'delete' on an existing work. Use target_type='edition' with op='add_edition' "
+                "(patch={'edition': ..., 'holder': ..., 'href': ..., 'iiif': ..., 'brief': ..., 'volumes': ..., 'credit': ..., 'status': 'planned'}) "
+                "to add a non-IIIF, 403-manifest, or viewer-only edition directly to an existing work (no edition_match needed), or "
+                "op='patch'/'delete' with edition_match (exact edition label, substring, or URL) to edit or delete a specific edition.",
+                {"target_type": {"type": "string", "enum": ["work", "edition"], "description": "whether to add/edit a work or a specific edition"},
+                 "work_title": {"type": "string", "description": "exact title of the work on the Roadmap (check via site_state kind='roadmap' first)"},
+                 "edition_match": {"type": "string", "description": "required when target_type='edition' and op is 'patch' or 'delete'; omit for op='add_edition'"},
+                 "op": {"type": "string", "enum": ["patch", "delete", "merge_work", "add_work", "add_edition"], "description": "operation (default: patch)"},
+                 "patch": {"type": "object", "description": "fields to add/update: for work (title, by, volumes, desc, stage, credit, lang, or merge_into for merge_work); for edition (edition, holder, href, iiif, brief, volumes, credit, status)"},
+                 "reason": {"type": "string", "description": "short audit note (e.g. 'Added planned work per Syzygy request')"}},
                 ["target_type", "work_title"],
             ))
             tools.append(_tool(
