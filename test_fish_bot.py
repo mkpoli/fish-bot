@@ -2033,10 +2033,21 @@ def test_posts_the_digest_once_a_day_from_its_hour(tmp_path):
     bot.digest()
     bot.digest()
     assert [(room, content["body"]) for room, content, _ in matrix.sent] == [("!ja:example", "digest in Japanese")]
+    assert all(content.get("org.glyphatlas.digest") is True for _, content, _ in matrix.sent)
     _, _, changes, others = bot.gemini.digests[0]
     assert changes[0]["merged"][0]["title"] == "Add X"
     assert [row["body"] for row in others["Test room"]] == ["we talked about 𠀀"]
     assert store.digested("2026-11-19", "!ja:example")
+
+
+def test_digest_marks_every_split_part_with_digest_flag(tmp_path):
+    bot, matrix, _ = digest_bot(tmp_path, merged=[{"number": 1, "title": "Add X", "url": "u"}])
+    long_digest = ("a" * 1000) + "\n\n" + ("b" * 1000)
+    bot.gemini.digest = lambda *args, **kwargs: long_digest
+    bot._clock = at(21)
+    bot.digest()
+    assert len(matrix.sent) >= 2
+    assert all(content.get("org.glyphatlas.digest") is True for _, content, _ in matrix.sent)
 
 
 def test_skips_a_quiet_day_without_posting(tmp_path):

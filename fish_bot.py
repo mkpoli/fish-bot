@@ -15507,7 +15507,12 @@ class Bot:
         else:
             with self.gemini.purse.unasked("digest"):
                 digest = self.gemini.digest(language, room_name, changes, others)
-        self._post(room_id, digest, "fish-d-" + hashlib.sha256(f"{day}{room_id}".encode()).hexdigest()[:36])
+        self._post(
+            room_id,
+            digest,
+            "fish-d-" + hashlib.sha256(f"{day}{room_id}".encode()).hexdigest()[:36],
+            extra_content={"org.glyphatlas.digest": True},
+        )
         self.store.mark_digested(day, room_id)
 
     def _resolve_mentions(self, room_id: str, text: str, *, reply_to: str | None = None) -> list[str]:
@@ -15595,13 +15600,21 @@ class Bot:
                 break
         return mentioned
 
-    def _post(self, room_id: str, text: str, key: str, *, reply_to: str | None = None) -> None:
+    def _post(
+        self,
+        room_id: str,
+        text: str,
+        key: str,
+        *,
+        reply_to: str | None = None,
+        extra_content: dict[str, Any] | None = None,
+    ) -> None:
         """Send a text in parts Discord accepts, the first as the reply when there is one. Only a
         failure of the first part raises: once the text has started, a retry would post it twice,
         so a later part that fails is logged and the rest is dropped."""
         text = _apply_whale_puns(text)
         for number, part in enumerate(split_message(text)):
-            content: dict[str, Any] = {"msgtype": "m.text", "body": part}
+            content: dict[str, Any] = {**(extra_content or {}), "msgtype": "m.text", "body": part}
             part_reply = reply_to if number == 0 else None
             if part_reply:
                 content["m.relates_to"] = {"m.in_reply_to": {"event_id": part_reply}}
