@@ -12911,11 +12911,20 @@ def test_replace_idc_table_headers_replaces_3x3_pipe_table_headers_by_locale():
     en = (
         "| Category | ⿰ | ⿱ | ⿼ |\n"
         "| --- | --- | --- | --- |\n"
-        "| Example | ⿰日月 | ⿱二山 | ⿿ |\n"
+        "| Example | 明 | 昌 | 國 |\n"
     )
     out_en = fish_bot._replace_idc_table_headers(en)
     assert "| Category | Left-Right | Top-Bottom | Surround Right |" in out_en
-    assert "| Example | ⿰日月 | ⿱二山 | Rotate |" in out_en
+    assert "| Example | 明 | 昌 | 國 |" in out_en
+
+    zh_middle_dot = (
+        "| 項目・分類 | ⿴ | ⿼ |\n"
+        "| --- | --- | --- |\n"
+        "| 範例 | ⿴囗玉 | ⿿ |\n"
+    )
+    out_dot = fish_bot._replace_idc_table_headers(zh_middle_dot)
+    assert "| 項目・分類 | 全包圍 | 右包圍 |" in out_dot
+    assert "| 範例 | ⿴囗玉 | 旋轉 |" in out_dot
 
     ja = (
         "| 比較 | ⿴ | ⿼ | ⿿ |\n"
@@ -12929,16 +12938,20 @@ def test_replace_idc_table_headers_replaces_3x3_pipe_table_headers_by_locale():
 
 def test_replace_idc_table_headers_avoids_duplicate_labels_and_keeps_prose_intact():
     dedup = (
-        "| 類型 | ⿰ (左右) | 左右 (⿰) | ⿼ (U+2FFC) | ⿰/⿱ |\n"
-        "| --- | --- | --- | --- | --- |\n"
-        "| 結果 | 1 | 2 | 3 | 4 |\n"
+        "| 類型 | ⿰ (左右) | **⿰** (左右) | `⿰` (左右) | ⿰：左右 | ⿰ 與 左右鏡像 | ⿼ (U+2FFC) | ⿰/⿱ |\n"
+        "| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+        "| 實體 | ⿰&CDP-8BB0;木 | ⿰{1}木 | 1 | 2 | 3 | 4 | 5 |\n"
     )
     out = fish_bot._replace_idc_table_headers(dedup)
-    assert "| 類型 | 左右 | 左右 | 右包圍 (U+2FFC) | 左右/上下 |" in out
+    assert "| 類型 | 左右 | 左右 | 左右 | 左右 | 左右 與 左右鏡像 | 右包圍 (U+2FFC) | 左右/上下 |" in out
+    assert "| 實體 | ⿰&CDP-8BB0;木 | ⿰{1}木 | 1 | 2 | 3 | 4 | 5 |" in out
 
-    aligned = "項目    ⿰    ⿱    ⿴\n例1     明    昌    國\n例2     林    炎    回"
+    aligned = "項目    ⿰    ⿱    ⿴\n⿼      明    昌    國\n⿽      林    炎    回"
     out_aligned = fish_bot._replace_idc_table_headers(aligned)
-    assert out_aligned.splitlines()[0] == "項目    左右    上下    全包圍"
+    aligned_lines = out_aligned.splitlines()
+    assert aligned_lines[0] == "項目    左右    上下    全包圍"
+    assert aligned_lines[1].startswith("右包圍")
+    assert aligned_lines[2].startswith("右下包圍")
 
     tabbed = "類別\t⿼\t⿽\t⿾\n示例\tA\tB\tC"
     out_tabbed = fish_bot._replace_idc_table_headers(tabbed)
@@ -12991,15 +13004,20 @@ def test_render_diagram_replaces_bare_idc_labels(tmp_path, monkeypatch):
 
     monkeypatch.setattr(fish_bot.urllib.request, "urlopen", fake_urlopen)
     lookup = fish_bot.Lookup(FakeGemini(), None, store, owner="mkpoli")
-    src = 'flowchart TD\nA["左右"] --> B[⿰]\nC["⿼"] --> D["⿰木木"]\nE["⿽ (右下包圍)"] --> F["⿿"]'
+    src = (
+        'flowchart TD\n'
+        'A["左右"] -->|⿰ (左右)| B[⿰]\n'
+        'C[["⿼ (右包圍)"]] --> D["⿰木木"]\n'
+        'E(⿽ (右下包圍)) --> F{⿿ (旋轉)}'
+    )
     res = lookup.run("render_diagram", {"mermaid": src, "title": "idc-compare"})
     assert res["ok"] is True
     assert len(captured_urls) == 1
     b64_part = captured_urls[0].split("/img/", 1)[1].split("?", 1)[0]
     decoded = fish_bot.base64.urlsafe_b64decode(b64_part.encode("ascii")).decode("utf-8")
-    assert 'A["左右"] --> B[左右]' in decoded
-    assert 'C["右包圍"] --> D["⿰木木"]' in decoded
-    assert 'E["右下包圍"] --> F["旋轉"]' in decoded
+    assert 'A["左右"] -->|左右| B[左右]' in decoded
+    assert 'C[["右包圍"]] --> D["⿰木木"]' in decoded
+    assert 'E(右下包圍) --> F{旋轉}' in decoded
 
 
 def test_persona_core_forbids_bare_idc_table_headers():

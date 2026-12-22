@@ -4974,9 +4974,20 @@ IDC_TEXT_LABELS: dict[str, dict[str, str]] = {
     "㇯": {"zh-Hant": "減筆", "zh-Hans": "减笔", "ja": "減画", "en": "Subtract"},
     "〾": {"zh-Hant": "異體", "zh-Hans": "异体", "ja": "異体", "en": "Variation"},
 }
-_IDC_KANA_RE = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]")
+_IDC_KANA_RE = re.compile(r"[\u3041-\u3096\u30a1-\u30fa\u31f0-\u31ff]")
 _IDC_HAN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 _IDC_IDS_EXPR_RE = re.compile(r"[\u2ff0-\u2fff\u303e\u31ef][^\s|,\t\"'\[\](){}<>]+")
+_IDC_MERMAID_KW_RE = re.compile(
+    r"\b(?:flowchart|graph|sequenceDiagram|stateDiagram(?:-v2)?|subgraph|end|direction|classDef|style|TD|TB|LR|RL|BT)\b"
+)
+_IDC_CODEPOINT_RE = re.compile(r"\bU\+[0-9A-Fa-f]{4,6}\b")
+_IDC_LATIN_WORD_RE = re.compile(r"\b[A-Za-z]{2,}\b")
+_IDS_NEXT_CUSTOM_RE = re.compile(
+    r"^(?:&[A-Za-z][A-Za-z0-9+_-]{0,47};|\{[0-9]{1,4}\}|#\([^\s()\[\]{}#&;]{1,46}\)|\[[0-9:,._xabcdlr|-]{1,64}\])"
+)
+_IDS_PREV_CUSTOM_RE = re.compile(
+    r"(?:&[A-Za-z][A-Za-z0-9+_-]{0,47};|\{[0-9]{1,4}\}|#\([^\s()\[\]{}#&;]{1,46}\))$"
+)
 _MD_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$")
 
 
@@ -4984,12 +4995,17 @@ def _idc_label_locale(text: str) -> str:
     """Pick the readable IDC label locale matching `text`."""
     if _IDC_KANA_RE.search(text):
         return "ja"
-    prose = _IDC_IDS_EXPR_RE.sub("", text)
-    if _IDC_HAN_RE.search(prose):
-        simp_score = sum(1 for ch in prose if ch in _SIMP_ONLY_CHARS)
-        trad_score = sum(1 for ch in prose if ch in _TRAD_ONLY_CHARS)
-        return "zh-Hans" if simp_score > trad_score else "zh-Hant"
-    return "en"
+    prose = _IDC_CODEPOINT_RE.sub("", _IDC_MERMAID_KW_RE.sub("", _IDC_IDS_EXPR_RE.sub("", text)))
+    han_count = len(_IDC_HAN_RE.findall(prose))
+    if han_count == 0:
+        return "en"
+    latin_words = _IDC_LATIN_WORD_RE.findall(prose)
+    latin_chars = sum(len(w) for w in latin_words)
+    if latin_chars >= han_count * 3:
+        return "en"
+    simp_score = sum(1 for ch in prose if ch in _SIMP_ONLY_CHARS)
+    trad_score = sum(1 for ch in prose if ch in _TRAD_ONLY_CHARS)
+    return "zh-Hans" if simp_score > trad_score else "zh-Hant"
 
 
 def _is_bare_idc_at(text: str, idx: int) -> bool:
@@ -5000,11 +5016,33 @@ def _is_bare_idc_at(text: str, idx: int) -> bool:
         prev = text[idx - 1]
         if prev in IDC_TEXT_LABELS or _is_ids_operand(prev) or prev in IDS_EMPTY_SLOTS:
             return False
+        if _IDS_PREV_CUSTOM_RE.search(text[:idx]):
+            return False
     if idx + 1 < len(text):
         nxt = text[idx + 1]
         if nxt in IDC_TEXT_LABELS or _is_ids_operand(nxt) or nxt in IDS_EMPTY_SLOTS:
             return False
+        if _IDS_NEXT_CUSTOM_RE.match(text[idx + 1:]):
+            return False
     return True
+
+
+def _cell_has_exact_idc_label(ch: str, other: str) -> bool:
+    """Whether `other` (the cell text around a bare IDC `ch`) already IS a readable label for `ch`
+    (rather than a different IDC's label such as `左右鏡像` or an unrelated word like `Unrotated`)."""
+    cleaned = re.sub(r"[`*_~]+", "", other)
+    cleaned = re.sub(r"[\(（]\s*[\)）]", "", cleaned)
+    cleaned = cleaned.strip(" \t:：-—–()（）")
+    if not cleaned:
+        return False
+    cleaned_cf = cleaned.casefold()
+    for lbl in IDC_TEXT_LABELS[ch].values():
+        lbl_cf = lbl.casefold()
+        if cleaned_cf == lbl_cf:
+            return True
+        if not lbl.isascii() and cleaned_cf in (f"{lbl_cf}結構", f"{lbl_cf}结构", f"{lbl_cf}字"):
+            return True
+    return False
 
 
 def _replace_bare_idcs_in_cell(cell: str, locale: str) -> str:
@@ -5019,14 +5057,20 @@ def _replace_bare_idcs_in_cell(cell: str, locale: str) -> str:
     if len(bare_positions) == 1:
         pos = bare_positions[0]
         ch = cell[pos]
-        other = cell[:pos] + cell[pos + 1:]
-        other_cf = other.casefold()
-        if any(lbl.casefold() in other_cf for lbl in IDC_TEXT_LABELS[ch].values()):
-            # Cell already carries a readable label (e.g. `⿰ (左右)` or `左右 (⿰)`): strip the bare IDC.
+        # Strip inline markdown wrappers directly surrounding the bare IDC (e.g. **⿰**, `⿰`, _⿰_).
+        start, end = pos, pos + 1
+        for wrap in ("**", "__", "~~", "`", "*", "_"):
+            wlen = len(wrap)
+            if start >= wlen and cell[start - wlen : start] == wrap and cell[end : end + wlen] == wrap:
+                start -= wlen
+                end += wlen
+                break
+        other = cell[:start] + cell[end:]
+        if _cell_has_exact_idc_label(ch, other):
             lead = cell[: len(cell) - len(cell.lstrip(" "))]
             trail = cell[len(cell.rstrip(" ")) :]
             cleaned = re.sub(r"[\(（]\s*[\)）]", "", other)
-            cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+            cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" \t:：")
             if (cleaned.startswith("(") and cleaned.endswith(")")) or (
                 cleaned.startswith("（") and cleaned.endswith("）")
             ):
@@ -5053,8 +5097,25 @@ def _replace_idc_table_headers(text: str) -> str:
     locale = _idc_label_locale(text)
     lines = text.split("\n")
     is_sep = [bool(_MD_TABLE_SEP_RE.match(line)) for line in lines]
-    out_lines: list[str] = []
 
+    # Identify contiguous multi-space-aligned table blocks that have at least one header row
+    # with 2+ bare IDCs so single-IDC row headers in the same block are also replaced.
+    has_multi_space = [bool(re.search(r"\S {2,}\S", line)) for line in lines]
+    multi_bare = [sum(1 for i in range(len(line)) if _is_bare_idc_at(line, i)) >= 2 for line in lines]
+    in_aligned_table = [False] * len(lines)
+    if len(lines) >= 2:
+        run_start: int | None = None
+        for idx in range(len(lines) + 1):
+            if idx < len(lines) and has_multi_space[idx]:
+                if run_start is None:
+                    run_start = idx
+            elif run_start is not None:
+                if any(multi_bare[j] for j in range(run_start, idx)):
+                    for j in range(run_start, idx):
+                        in_aligned_table[j] = True
+                run_start = None
+
+    out_lines: list[str] = []
     for idx, line in enumerate(lines):
         if not any(ch in IDC_TEXT_LABELS for ch in line):
             out_lines.append(line)
@@ -5073,17 +5134,15 @@ def _replace_idc_table_headers(text: str) -> str:
             out_lines.append("\t".join(_replace_bare_idcs_in_cell(part, locale) for part in line.split("\t")))
             continue
 
-        if len(lines) >= 2:
-            bare_count = sum(1 for i in range(len(line)) if _is_bare_idc_at(line, i))
-            if bare_count >= 2 and re.search(r" {2,}", line):
-                parts = re.split(r"( {2,})", line)
-                out_lines.append(
-                    "".join(
-                        part if i % 2 == 1 else _replace_bare_idcs_in_cell(part, locale)
-                        for i, part in enumerate(parts)
-                    )
+        if in_aligned_table[idx]:
+            parts = re.split(r"( {2,})", line)
+            out_lines.append(
+                "".join(
+                    part if i % 2 == 1 else _replace_bare_idcs_in_cell(part, locale)
+                    for i, part in enumerate(parts)
                 )
-                continue
+            )
+            continue
 
         out_lines.append(line)
 
@@ -5096,17 +5155,20 @@ def _replace_idc_in_mermaid(mermaid: str) -> str:
     if not any(ch in IDC_TEXT_LABELS for ch in mermaid):
         return mermaid
     locale = _idc_label_locale(mermaid)
-    # First handle quoted labels like A["⿰ (左右)"] and bracketed labels like A[⿰] cleanly.
-    mermaid = re.sub(
-        r'"([^"\n]*)"',
-        lambda m: f'"{_replace_bare_idcs_in_cell(m.group(1), locale)}"',
-        mermaid,
-    )
-    mermaid = re.sub(
-        r'\[([^\]\n]*)\]',
-        lambda m: f'[{_replace_bare_idcs_in_cell(m.group(1), locale)}]',
-        mermaid,
-    )
+    # Handle quoted, double-bracket, single-bracket, pipe edge, curly, and round node labels cleanly.
+    for pattern, opener, closer in (
+        (r'"([^"\n]*)"', '"', '"'),
+        (r"\[\[([^\[\]\n]*)\]\]", "[[", "]]"),
+        (r"\[([^\[\]\n]*)\]", "[", "]"),
+        (r"\|([^|\n]*)\|", "|", "|"),
+        (r"\{([^{}\n]*)\}", "{", "}"),
+        (r"\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)\)", "(", ")"),
+    ):
+        mermaid = re.sub(
+            pattern,
+            lambda m, o=opener, c=closer: f"{o}{_replace_bare_idcs_in_cell(m.group(1), locale)}{c}",
+            mermaid,
+        )
     if not any(ch in IDC_TEXT_LABELS for ch in mermaid):
         return mermaid
     out: list[str] = []
