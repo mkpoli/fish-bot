@@ -13035,3 +13035,27 @@ def test_persona_core_forbids_bare_idc_table_headers():
     assert "NEVER use bare IDC characters" in fish_bot.PERSONA_CORE
     assert "tofu boxes" in fish_bot.PERSONA_CORE
     assert "readable text labels" in fish_bot.PERSONA_CORE
+
+
+def test_shared_identity_table_adds_aliases_without_renaming_or_stealing(tmp_path, monkeypatch):
+    store = fish_bot.Store(tmp_path / "ids.db")
+    allen = store.find_identity("allen")
+    table = {"identities": [
+        {"canonical": "玄晖allen", "github": "", "account_id": allen["account_id"], "aliases": ["allen", "新暱稱"]},
+        {"canonical": "渚", "github": "", "account_id": "", "aliases": ["Nagisa"]},
+        {"canonical": "Misura", "github": "", "account_id": "", "aliases": ["千千结"]},
+    ]}
+    bot = fish_bot.Bot.__new__(fish_bot.Bot)
+    bot.store = store
+    monkeypatch.setattr(fish_bot, "_site_get", lambda url, **_: (200, {}, json.dumps(table).encode()))
+    bot.refresh_identities()
+    assert store.canonical_name("新暱稱") == "allen"
+    assert store.canonical_name("Nagisa") == "渚"
+    assert store.canonical_name("千千结") == "千千结"
+    assert store.merge_identities(table["identities"]) == 0
+
+    before = store.list_identities()
+    for answer in ((404, {}, b""), (200, {}, b"not json"), (200, {}, b"[]")):
+        monkeypatch.setattr(fish_bot, "_site_get", lambda url, answer=answer, **_: answer)
+        bot.refresh_identities()
+    assert store.list_identities() == before
