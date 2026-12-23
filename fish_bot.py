@@ -134,6 +134,7 @@ CALL_CONTEXT = 60
 MAX_BUBBLES = 3
 # A call older than this gets no chat answer: the moment has passed.
 CHAT_WINDOW_SECONDS = 600
+# Offline starting point; the shared table at IDENTITIES_URL is merged over it while running.
 # (canonical, github, account_id, aliases)
 SEED_IDENTITIES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("mkpoli", "mkpoli", "77817473-3b96-4101-acd7-c40263b902bb", ("まくぽり", "♪ まくぽり ☆彡", "你家胡妹")),
@@ -2967,6 +2968,42 @@ class Store:
             self.db.execute("UPDATE identities SET aliases=? WHERE canonical='mkpoli'",
                             (json.dumps(cleaned, ensure_ascii=False),))
         self.db.commit()
+
+    def merge_identities(self, records: Iterable[dict[str, Any]]) -> int:
+        """Add the shared table's people and aliases. A person already known keeps the name used here,
+        and an alias that belongs to someone else stays with them. Returns how many entries changed."""
+        changed = 0
+        for record in records:
+            canonical = str(record.get("canonical") or "").strip()[:80]
+            if not canonical:
+                continue
+            github = re.sub(r"^(?:https?://)?github\.com/|^@|/+$", "", str(record.get("github") or "").strip())[:80]
+            account_id = str(record.get("account_id") or "").strip()[:80]
+            names = [canonical, *(str(a).strip()[:80] for a in record.get("aliases") or ())]
+            # A nickname two people share is no evidence, so only identifiers and main names match.
+            main_names = {name.casefold() for name in names if name}
+            matches = [entry for entry in self.list_identities()
+                       if (account_id and entry["account_id"].casefold() == account_id.casefold())
+                       or (github and entry["github"].casefold() == github.casefold())
+                       or entry["canonical"].casefold() in main_names]
+            existing = matches[0] if matches else None
+            holders = [self.find_identity(probe) for probe in (canonical, github, account_id)]
+            if len(matches) > 1 or any(holder is not None and holder != existing for holder in holders) or (
+                    existing is not None and any(
+                        ours and theirs and ours.casefold() != theirs.casefold()
+                        for ours, theirs in ((existing["account_id"], account_id), (existing["github"], github)))):
+                log.warning("identity %s: the shared table conflicts with the names stored here", canonical)
+                continue
+            fresh = [name for name in names if name and self.find_identity(name) is None]
+            if existing is None:
+                self.set_identity(canonical, github=github, account_id=account_id, aliases=fresh)
+            elif fresh or (github and not existing["github"]) or (account_id and not existing["account_id"]):
+                self.set_identity(existing["canonical"], github=existing["github"] or github,
+                                  account_id=existing["account_id"] or account_id, aliases=fresh)
+            else:
+                continue
+            changed += 1
+        return changed
 
     @staticmethod
     def _row_to_identity(row: sqlite3.Row) -> dict[str, Any]:
@@ -8011,6 +8048,8 @@ COMMUNITY_SITES: dict[str, str] = {
     "jurchen": "https://jurchen.mkpo.li",
 }
 ATLAS_CROP_URL = re.compile(r"https?://glyphatlas\.org/(?:[a-z]{2}(?:-[A-Za-z]{2,4})?/)?crop/([^/?#\s]+)", re.IGNORECASE)
+IDENTITIES_URL = "https://raw.githubusercontent.com/mkpoli/glyph-atlas/main/data/identities.json"
+IDENTITIES_REFRESH_SECONDS = 3600
 ROADMAP_JS_URL = "https://raw.githubusercontent.com/mkpoli/glyph-atlas/main/apps/review/src/lib/roadmap.js"
 PROMISED_NOTE_RE = re.compile(
     r"记下来|記下來|记进|記進|记成|記成|补标|補標|补记|補記|补到|補到|补进|補進|补上|補上|写进|寫進"
@@ -14852,6 +14891,7 @@ class Bot:
             log.warning("stickers: %s", error)
         self.join_rooms()
         self.prune()
+        self.refresh_identities()
         since = self.state.load()
         if since is None:
             since = self.initial_sync()
@@ -14879,6 +14919,22 @@ class Bot:
                 self.join_rooms()
             if time.monotonic() - self._pruned_at >= 86_400:
                 self.prune()
+            if time.monotonic() - self._identities_at >= IDENTITIES_REFRESH_SECONDS:
+                self.refresh_identities()
+
+    def refresh_identities(self) -> None:
+        """Merge the shared contributor table; on failure the names already stored stay in use."""
+        self._identities_at = time.monotonic()
+        try:
+            status, _, raw = _site_get(IDENTITIES_URL, timeout=10.0)
+            if status != 200:
+                raise ValueError(f"HTTP {status}")
+            changed = self.store.merge_identities(json.loads(raw)["identities"])
+        except (ModelError, ValueError, KeyError, TypeError, AttributeError, OSError) as error:
+            log.warning("identities: %s", error)
+            return
+        if changed:
+            log.info("identities: %s updated from the shared table", changed)
 
     def prune(self) -> None:
         self.store.prune(now_ms() - self.config.retention_days * 86_400_000,

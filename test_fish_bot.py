@@ -13037,6 +13037,66 @@ def test_persona_core_forbids_bare_idc_table_headers():
     assert "readable text labels" in fish_bot.PERSONA_CORE
 
 
+def test_shared_identity_table_adds_aliases_without_renaming_or_stealing(tmp_path, monkeypatch):
+    store = fish_bot.Store(tmp_path / "ids.db")
+    allen = store.find_identity("allen")
+    table = {"identities": [
+        {"canonical": "玄晖allen", "github": "", "account_id": allen["account_id"], "aliases": ["allen", "新暱稱"]},
+        {"canonical": "渚", "github": "", "account_id": "", "aliases": ["Nagisa"]},
+        {"canonical": "Misura", "github": "", "account_id": "", "aliases": ["千千结"]},
+    ]}
+    bot = fish_bot.Bot.__new__(fish_bot.Bot)
+    bot.store = store
+    monkeypatch.setattr(fish_bot, "_site_get", lambda url, **_: (200, {}, json.dumps(table).encode()))
+    bot.refresh_identities()
+    assert store.canonical_name("新暱稱") == "allen"
+    assert store.canonical_name("Nagisa") == "渚"
+    assert store.canonical_name("千千结") == "千千结"
+    assert store.merge_identities(table["identities"]) == 0
+
+    before = store.list_identities()
+    for answer in ((404, {}, b""), (200, {}, b"not json"), (200, {}, b"[]")):
+        monkeypatch.setattr(fish_bot, "_site_get", lambda url, answer=answer, **_: answer)
+        bot.refresh_identities()
+    assert store.list_identities() == before
+
+
+def test_shared_identity_table_keeps_people_with_a_common_nickname_apart(tmp_path):
+    store = fish_bot.Store(tmp_path / "ids.db")
+    store.set_identity("Alice", github="alice-gh", aliases=["SharedName"])
+    store.merge_identities([
+        {"canonical": "Bob", "github": "bob-gh", "aliases": ["SharedName", "Bobby"]},
+        {"canonical": "Carol", "aliases": ["SharedName"]},
+        {"canonical": "Alice", "github": "other-gh", "aliases": ["Mallory"]},
+    ])
+    assert store.canonical_name("bob-gh") == store.canonical_name("Bobby") == "Bob"
+    assert store.canonical_name("Carol") == "Carol"
+    assert store.canonical_name("SharedName") == store.canonical_name("alice-gh") == "Alice"
+    assert store.find_identity("Mallory") is None
+
+
+def test_shared_identity_table_skips_records_that_point_at_two_people(tmp_path):
+    store = fish_bot.Store(tmp_path / "ids.db")
+    store.set_identity("Alice", account_id="account-a", aliases=["Dana"])
+    store.set_identity("Bob", github="bob-gh")
+    store.set_identity("Fay", github="fay-gh", aliases=["gus-gh"])
+    before = store.list_identities()
+    assert store.merge_identities([
+        {"canonical": "Alice", "account_id": "account-a", "github": "bob-gh"},
+        {"canonical": "Dana", "github": "dana-gh", "aliases": ["Dee"]},
+        {"canonical": "Eve", "aliases": ["Alice", "Bob"]},
+        {"canonical": "Gus", "github": "gus-gh"},
+    ]) == 0
+    assert store.list_identities() == before
+
+    store.merge_identities([{"canonical": "Bob", "github": "https://github.com/bob-gh/", "aliases": ["Bobby"]}])
+    assert store.canonical_name("Bobby") == "Bob"
+
+    long = {"canonical": "x" * 100, "aliases": ["y" * 100]}
+    assert store.merge_identities([long]) == 1
+    assert store.merge_identities([long]) == 0
+
+
 def checked_lookup(tmp_path, *, ran=("characters",), evidence=()):
     """A lookup in a turn where these tools ran and returned these texts."""
     lookup = fish_bot.Lookup(FakeWeb(), None, fish_bot.Store(tmp_path / "checked.sqlite3"), owner="mkpoli")
