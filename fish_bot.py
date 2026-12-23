@@ -657,6 +657,7 @@ _CLAUSE_RE = re.compile(r"[^。！？!?；;\n，,～~]+[。！？!?；;\n，,～
 # A clause that offers, asks, denies or supposes is no statement that something was done.
 _NOT_A_CLAIM_RE = re.compile(
     r"[？?]|可以|能不能|要不要|需要|如果|要是|若|的[话話]|[吗嗎]|[没沒]|未|别|別|不[会會能用必]|之前|上次|昨天"
+    r"|请|請(?!求)|麻[烦煩]|[您你](?:可|把|自己|直接)|ください|\bplease\b"
     r"|\b(?:can|could|if|would|should|not|never|shall)\b|n't", re.IGNORECASE)
 _HANDOVER_RE = re.compile(
     r"(?:[记記][下录錄]?|[报報]|[转轉]|[反][馈饋]|[补補]|提交|交)(?:[来來]|[进進]|到|成)?[给給][^，。！？\n]{0,6}(?:殿下|[维維][护護])"
@@ -759,7 +760,9 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append(f"A character and its code point do not match: {'; '.join(miscoded)}. Find out which one is right "
                       "with the characters tool, and check any IDS that uses it.")
     asked = _QUOTED_RE.sub("", request)
-    if (asked.strip() and _reply_language(asked, room_name=room_name).startswith("zh") and language_of(own) == "ja"
+    kana = re.compile(r"[\u3040-\u30ff]")
+    if (asked.strip() and kana.search(request) and not kana.search(asked)
+            and _reply_language(asked, room_name=room_name).startswith("zh") and language_of(own) == "ja"
             and not re.search(r"日[语語文本]|翻[译譯]|[译譯]", request)):
         faults.append("The caller wrote Chinese and only quoted Japanese. Answer in the caller's language.")
     if lookup is None:
@@ -776,7 +779,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if may_write and not getattr(lookup, "library_writes_succeeded", None) and _claims(_LIBRARY_DONE_RE, own):
         faults.append("You say 文献学書庫 was changed, but no lib_ write tool succeeded in this turn. Make the change now, "
                       "or say that it is not done.")
-    if not (act.issue or act.feedback or act.pr) and (
+    if not (act.issue or act.feedback or act.pr or getattr(lookup, "bookget_issues_created", None)) and (
             promises_handover(act.say)
             or (_claims(_NOTED_RE, own) and not getattr(lookup, "local_writes_succeeded", None))):
         faults.append('You say something was noted, filed or passed to 殿下, but nothing is recorded unless you set "issue" '
@@ -799,6 +802,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
 
 def _reports_search(text: str) -> bool:
     """Whether a text reports what a search found, or that something is not there."""
+    text = re.sub(r"(?:[没沒](?:有)?|未|不曾)[^，。！？\n]{0,4}(?:查|翻|搜|[检檢]索)(?:[过過了完遍])", "", text)
     return any(_SEARCHED_RE.search(clause) and not re.search(r"[？?吗嗎]|如果|要是|若|的[话話]", clause)
                for clause in _CLAUSE_RE.findall(text))
 
@@ -16146,13 +16150,14 @@ class Bot:
     def _direct_write_handled(self, act: Act | None = None) -> bool:
         """Whether the last turn's own writes settle the ask, so the issue desk has nothing to do. A reply that
         tells the room 殿下 will get it still goes to the desk, whatever else was written."""
+        if self.lookup is not None and getattr(self.lookup, "bookget_issues_created", None):
+            return True
         if act is not None and promises_handover(act.say):
             return False
         return bool(
             self.lookup is not None
             and (
-                getattr(self.lookup, "bookget_issues_created", None)
-                or getattr(self.lookup, "library_writes_succeeded", None)
+                getattr(self.lookup, "library_writes_succeeded", None)
                 or getattr(self.lookup, "roadmap_writes_succeeded", None)
                 or getattr(self.lookup, "compendium_writes_succeeded", None)
                 or getattr(self.lookup, "local_writes_succeeded", None)
@@ -16236,12 +16241,13 @@ class Bot:
         if owed:
             self._own_up(room_id, event_id, prompt)
 
-    def _own_up(self, room_id: str, event_id: str, prompt: str) -> None:
-        """Tell the room that what the last reply said was passed on was not recorded."""
+    def _own_up(self, room_id: str, event_id: str, prompt: str, *, reason: str = "") -> None:
+        """Tell the room that what the last reply said was passed on was not recorded, after the desk's reason."""
         log.warning("a promise in %s for %s came to nothing", room_id, event_id)
         room_name, _ = self._room(room_id)
         lang = _reply_language(prompt, room_name=room_name, aliases=self.config.aliases)
-        self._tell(room_id, event_id, NOT_RECORDED.get(lang, NOT_RECORDED["en"]), tag="owed")
+        note = NOT_RECORDED.get(lang, NOT_RECORDED["en"])
+        self._tell(room_id, event_id, f"{reason.strip()}\n\n{note}".strip(), tag="owed")
 
     def _feedback_read(self) -> dict[str, Any]:
         """When feedback was last read unasked, kept in the database so a restart resets no limit: the
@@ -16274,7 +16280,8 @@ class Bot:
         full_prompt = f"{prompt}\n(Your chat reply just promised: {promised})"[:MAX_PROMPT] if promised else prompt
         self._after_chat_event = event_id if promised else ""
         try:
-            self._answer(room_id, event_id, Call(mode="draft" if draft else "auto", prompt=full_prompt, sender=sender))
+            self._answer(room_id, event_id, Call(mode="draft" if draft else "auto", prompt=full_prompt, sender=sender),
+                         owed=promises_handover((promised,)))
         finally:
             self._after_chat_event = ""
 
@@ -17067,7 +17074,7 @@ class Bot:
         if quiet:
             return self._decide_quietly(room_id, event_id, decision, events, names, open_issues,
                                         after_chat=after_chat, owed=owed)
-        self._decide(room_id, event_id, call, decision, events, names, open_issues, after_chat=after_chat)
+        self._decide(room_id, event_id, call, decision, events, names, open_issues, after_chat=after_chat, owed=owed)
         return True
 
     def _decide_quietly(self, room_id: str, event_id: str, decision: Decision, events: list[sqlite3.Row],
@@ -17144,7 +17151,7 @@ class Bot:
 
     def _decide(self, room_id: str, event_id: str, call: Call, decision: Decision,
                 events: list[sqlite3.Row], names: dict[str, str], open_issues: list[IssueRef], *,
-                after_chat: bool = False) -> None:
+                after_chat: bool = False, owed: bool = False) -> None:
         asker = call.sender if call.mode == "draft" else None
         if decision.close_issue is not None and self.github is not None and call.mode != "review":
             target = next((item for item in open_issues if item.number == decision.close_issue), None)
@@ -17198,7 +17205,11 @@ class Bot:
             self.store.mark_handled(event_id, "duplicate")
             return
         if not decision.open:
-            self._tell(room_id, event_id, decision.reply)
+            if owed:
+                last_line = str(events[-1]["body"]) if events else ""
+                self._own_up(room_id, event_id, last_line, reason=decision.reply)
+            else:
+                self._tell(room_id, event_id, decision.reply)
             self.store.mark_handled(event_id, "declined")
             return
         if call.mode == "review":

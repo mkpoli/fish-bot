@@ -5832,7 +5832,7 @@ def test_noticed_empty_reply_tool_hint_and_chat_promise_handoff(tmp_path):
     bot, _, store = make_bot(tmp_path / "handoff")
     bot.gemini.act_value = act("收到！这就把每日任务连胜记进 issue～", issue=True)
     seen_calls = []
-    bot._answer = lambda room_id, event_id, call, quiet=False: seen_calls.append(call)
+    bot._answer = lambda room_id, event_id, call, quiet=False, owed=False: seen_calls.append(call)
     store.add_event("$h1", ROOM, "@alice:example", fish_bot.now_ms(), "@大肥魚 可以加进issue吗", "m.text", backfilled=False)
     bot.chat(ROOM, "$h1", fish_bot.Call(mode="auto", prompt="可以加进issue吗"), sender="@alice:example")
     assert len(seen_calls) == 1
@@ -13169,3 +13169,34 @@ def test_a_saved_memory_does_not_swallow_a_promised_issue(tmp_path):
     promise = fish_bot.Act(say=("這就補開成 issue 記給殿下",), react_to=None, react="", issue=True)
     assert bot._direct_write_handled(plain)
     assert not bot._direct_write_handled(promise)
+
+
+def test_a_promise_kept_by_a_queued_download_is_not_sent_to_the_desk(tmp_path):
+    bot, _, store = make_bot(tmp_path)
+    bot.lookup = checked_lookup(tmp_path)
+    bot.lookup.bookget_issues_created = [42]
+    said = fish_bot.Act(say=("本鯨已開好issue #42。",), react_to=None, react="", issue=False)
+    assert bot._direct_write_handled(said)
+    assert not faults(bot.lookup, *said.say, shown="#42")
+
+
+def test_advice_and_admissions_are_not_claims(tmp_path):
+    lookup = checked_lookup(tmp_path, ran=())
+    for line in ("請把問題交給維護者。", "您可以直接转给殿下", "我還沒查過。", "本鲸还没有搜过"):
+        assert not faults(lookup, line), line
+    assert faults(lookup, "本鯨沒查到")
+
+
+def test_kanji_only_requests_in_a_japanese_room_get_japanese(tmp_path):
+    act = fish_bot.Act(say=("詳しく説明します。",), react_to=None, react="", issue=False)
+    assert not fish_bot.reply_faults(act, checked_lookup(tmp_path), request="詳細希望", room_name="日本語", shown="chat")
+
+
+def test_an_asked_for_issue_the_desk_declines_is_corrected_too(tmp_path):
+    promise = fish_bot.Act(say=("本鯨轉給殿下了。",), react_to=None, react="", issue=True)
+    bot, matrix, store = make_bot(tmp_path, decision_value=decision(open=False, reply="收到，謝謝。"),
+                                  github=FakeGitHub(), act=promise)
+    store.add_event("$d", ROOM, "@alice:example", fish_bot.now_ms(), "大肥魚，字圖太小了", "m.text", backfilled=False)
+    bot.chat(ROOM, "$d", fish_bot.Call(mode="chat", prompt="字圖太小了"), "@alice:example")
+    bodies = [message["body"] for _, message, _ in matrix.sent]
+    assert bodies == ["本鯨轉給殿下了。", "收到，謝謝。\n\n" + fish_bot.NOT_RECORDED["zh-Hant"]]
