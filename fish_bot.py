@@ -2785,7 +2785,7 @@ class Store:
             canonical = str(record.get("canonical") or "").strip()[:80]
             if not canonical:
                 continue
-            github = str(record.get("github") or "").strip()[:80]
+            github = re.sub(r"^(?:https?://)?github\.com/|^@|/+$", "", str(record.get("github") or "").strip())[:80]
             account_id = str(record.get("account_id") or "").strip()[:80]
             names = [canonical, *(str(a).strip()[:80] for a in record.get("aliases") or ())]
             # A nickname two people share is no evidence, so only identifiers and main names match.
@@ -2795,7 +2795,8 @@ class Store:
                        or (github and entry["github"].casefold() == github.casefold())
                        or entry["canonical"].casefold() in main_names]
             existing = matches[0] if matches else None
-            if len(matches) > 1 or (existing is None and self.find_identity(canonical) is not None) or (
+            holders = [self.find_identity(probe) for probe in (canonical, github, account_id)]
+            if len(matches) > 1 or any(holder is not None and holder != existing for holder in holders) or (
                     existing is not None and any(
                         ours and theirs and ours.casefold() != theirs.casefold()
                         for ours, theirs in ((existing["account_id"], account_id), (existing["github"], github)))):

@@ -13079,13 +13079,18 @@ def test_shared_identity_table_skips_records_that_point_at_two_people(tmp_path):
     store = fish_bot.Store(tmp_path / "ids.db")
     store.set_identity("Alice", account_id="account-a", aliases=["Dana"])
     store.set_identity("Bob", github="bob-gh")
+    store.set_identity("Fay", github="fay-gh", aliases=["gus-gh"])
     before = store.list_identities()
     assert store.merge_identities([
         {"canonical": "Alice", "account_id": "account-a", "github": "bob-gh"},
         {"canonical": "Dana", "github": "dana-gh", "aliases": ["Dee"]},
         {"canonical": "Eve", "aliases": ["Alice", "Bob"]},
+        {"canonical": "Gus", "github": "gus-gh"},
     ]) == 0
     assert store.list_identities() == before
+
+    store.merge_identities([{"canonical": "Bob", "github": "https://github.com/bob-gh/", "aliases": ["Bobby"]}])
+    assert store.canonical_name("Bobby") == "Bob"
 
     long = {"canonical": "x" * 100, "aliases": ["y" * 100]}
     assert store.merge_identities([long]) == 1
