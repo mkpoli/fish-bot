@@ -2782,23 +2782,24 @@ class Store:
         and an alias that belongs to someone else stays with them. Returns how many entries changed."""
         changed = 0
         for record in records:
-            canonical = str(record.get("canonical") or "").strip()
+            canonical = str(record.get("canonical") or "").strip()[:80]
             if not canonical:
                 continue
-            github = str(record.get("github") or "").strip()
-            account_id = str(record.get("account_id") or "").strip()
-            names = [canonical, *(str(a).strip() for a in record.get("aliases") or ())]
-            existing = next((found for probe in (account_id, github, canonical)
-                             if (found := self.find_identity(probe)) is not None), None)
-            if existing is None:
-                # The person may be known here under a name the table lists as an alias. A nickname two
-                # people share is no evidence, so only a main name counts.
-                existing = next((found for name in names[1:] if (found := self.find_identity(name)) is not None
-                                 and found["canonical"].casefold() == name.casefold()), None)
-            if existing is not None and any(
-                    ours and theirs and ours.casefold() != theirs.casefold()
-                    for ours, theirs in ((existing["account_id"], account_id), (existing["github"], github))):
-                log.warning("identity %s: the shared table disagrees about the account or GitHub handle", canonical)
+            github = str(record.get("github") or "").strip()[:80]
+            account_id = str(record.get("account_id") or "").strip()[:80]
+            names = [canonical, *(str(a).strip()[:80] for a in record.get("aliases") or ())]
+            # A nickname two people share is no evidence, so only identifiers and main names match.
+            main_names = {name.casefold() for name in names if name}
+            matches = [entry for entry in self.list_identities()
+                       if (account_id and entry["account_id"].casefold() == account_id.casefold())
+                       or (github and entry["github"].casefold() == github.casefold())
+                       or entry["canonical"].casefold() in main_names]
+            existing = matches[0] if matches else None
+            if len(matches) > 1 or (existing is None and self.find_identity(canonical) is not None) or (
+                    existing is not None and any(
+                        ours and theirs and ours.casefold() != theirs.casefold()
+                        for ours, theirs in ((existing["account_id"], account_id), (existing["github"], github)))):
+                log.warning("identity %s: the shared table conflicts with the names stored here", canonical)
                 continue
             fresh = [name for name in names if name and self.find_identity(name) is None]
             if existing is None:
