@@ -13200,3 +13200,27 @@ def test_an_asked_for_issue_the_desk_declines_is_corrected_too(tmp_path):
     bot.chat(ROOM, "$d", fish_bot.Call(mode="chat", prompt="字圖太小了"), "@alice:example")
     bodies = [message["body"] for _, message, _ in matrix.sent]
     assert bodies == ["本鯨轉給殿下了。", "收到，謝謝。\n\n" + fish_bot.NOT_RECORDED["zh-Hant"]]
+
+
+def test_a_check_that_breaks_lets_the_reply_through(tmp_path):
+    act = fish_bot.Act(say=("⿰" * 1100 + "木",), react_to=None, react="", issue=False)
+    assert fish_bot.reply_correction(act, checked_lookup(tmp_path), shown="chat") == ""
+
+
+def test_a_correction_survives_a_long_reason(tmp_path):
+    bot, matrix, _ = make_bot(tmp_path)
+    bot._own_up(ROOM, "$long", "字圖太小了", reason="收到。" * 1000)
+    assert "".join(message["body"] for _, message, _ in matrix.sent).endswith(fish_bot.NOT_RECORDED["zh-Hant"])
+
+
+@pytest.mark.parametrize("error, corrected", [(fish_bot.ModelError("busy"), True), (sqlite3.OperationalError("locked"), False)])
+def test_a_promise_is_denied_only_when_no_issue_can_exist(tmp_path, error, corrected):
+    bot, matrix, _ = make_bot(tmp_path, github=FakeGitHub())
+    bot._last_say[ROOM] = "本鯨轉給殿下了"
+
+    def fails(*args, **kwargs):
+        raise error
+
+    bot._answer = fails
+    bot._notice(ROOM, "$x", "字圖太小了", direct=True)
+    assert bool(matrix.sent) is corrected

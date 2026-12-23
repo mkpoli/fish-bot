@@ -809,7 +809,12 @@ def _reports_search(text: str) -> bool:
 
 def reply_correction(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> str:
     """The note that sends a reply back to the model, or an empty string for a reply that may be posted."""
-    faults = reply_faults(act, lookup, request=request, room_name=room_name, shown=shown)
+    try:
+        faults = reply_faults(act, lookup, request=request, room_name=room_name, shown=shown)
+    except Exception:
+        # A check that breaks must not cost the room its answer.
+        log.exception("checking a reply")
+        return ""
     if not faults:
         return ""
     listed = "\n".join(f"- {fault}" for fault in faults)
@@ -16236,7 +16241,11 @@ class Bot:
                 self._after_chat_event = ""
         except SpendError as error:
             log.info("feedback in %s not read: %s", room_id, error)
+        except ModelError as error:
+            log.warning("feedback in %s not read: %s", room_id, error)
         except Exception:
+            # The issue may exist although its answer or its record was lost, so nothing is denied here.
+            owed = False
             log.exception("reading feedback in %s", room_id)
         if owed:
             self._own_up(room_id, event_id, prompt)
@@ -16247,7 +16256,7 @@ class Bot:
         room_name, _ = self._room(room_id)
         lang = _reply_language(prompt, room_name=room_name, aliases=self.config.aliases)
         note = NOT_RECORDED.get(lang, NOT_RECORDED["en"])
-        self._tell(room_id, event_id, f"{reason.strip()}\n\n{note}".strip(), tag="owed")
+        self._tell(room_id, event_id, f"{reason.strip()[:MAX_REPLY - len(note) - 2]}\n\n{note}".strip(), tag="owed")
 
     def _feedback_read(self) -> dict[str, Any]:
         """When feedback was last read unasked, kept in the database so a restart resets no limit: the
