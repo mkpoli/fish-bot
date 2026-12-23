@@ -2788,13 +2788,17 @@ class Store:
             github = str(record.get("github") or "").strip()
             account_id = str(record.get("account_id") or "").strip()
             names = [canonical, *(str(a).strip() for a in record.get("aliases") or ())]
-            existing = None
-            for probe in (account_id, github, *names):
-                existing = self.find_identity(probe)
-                if existing is not None:
-                    break
-            if existing is not None and account_id and existing["account_id"] and existing["account_id"] != account_id:
-                log.warning("identity %s: the shared table has a different account", canonical)
+            existing = next((found for probe in (account_id, github, canonical)
+                             if (found := self.find_identity(probe)) is not None), None)
+            if existing is None:
+                # The person may be known here under a name the table lists as an alias. A nickname two
+                # people share is no evidence, so only a main name counts.
+                existing = next((found for name in names[1:] if (found := self.find_identity(name)) is not None
+                                 and found["canonical"].casefold() == name.casefold()), None)
+            if existing is not None and any(
+                    ours and theirs and ours.casefold() != theirs.casefold()
+                    for ours, theirs in ((existing["account_id"], account_id), (existing["github"], github))):
+                log.warning("identity %s: the shared table disagrees about the account or GitHub handle", canonical)
                 continue
             fresh = [name for name in names if name and self.find_identity(name) is None]
             if existing is None:

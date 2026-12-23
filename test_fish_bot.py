@@ -13059,3 +13059,17 @@ def test_shared_identity_table_adds_aliases_without_renaming_or_stealing(tmp_pat
         monkeypatch.setattr(fish_bot, "_site_get", lambda url, answer=answer, **_: answer)
         bot.refresh_identities()
     assert store.list_identities() == before
+
+
+def test_shared_identity_table_keeps_people_with_a_common_nickname_apart(tmp_path):
+    store = fish_bot.Store(tmp_path / "ids.db")
+    store.set_identity("Alice", github="alice-gh", aliases=["SharedName"])
+    store.merge_identities([
+        {"canonical": "Bob", "github": "bob-gh", "aliases": ["SharedName", "Bobby"]},
+        {"canonical": "Carol", "aliases": ["SharedName"]},
+        {"canonical": "Alice", "github": "other-gh", "aliases": ["Mallory"]},
+    ])
+    assert store.canonical_name("bob-gh") == store.canonical_name("Bobby") == "Bob"
+    assert store.canonical_name("Carol") == "Carol"
+    assert store.canonical_name("SharedName") == store.canonical_name("alice-gh") == "Alice"
+    assert store.find_identity("Mallory") is None
