@@ -650,6 +650,198 @@ def _write_claim_correction(lookup: Any, say: Sequence[str]) -> str:
     )
 
 
+# --- Checking a reply before it is posted -----------------------------------------------------
+# A reply is compared with what the turn really had in front of it: the chat it was shown, the tool
+# results it got, and the writes that succeeded. What does not match goes back to the model once.
+_QUOTED_RE = re.compile(r"「[^」]*」|『[^』]*』|“[^”]*”|《[^》]*》|\"[^\"]*\"")
+_CLAUSE_RE = re.compile(r"[^。！？!?；;\n，,～~]+[。！？!?；;\n，,～~]?")
+# A clause that offers, asks, denies or supposes is no statement that something was done.
+_NOT_A_CLAIM_RE = re.compile(
+    r"[？?]|可以|能不能|要不要|需要|如果|要是|若|的[话話]|[吗嗎]|[没沒]|未|别|別|不[会會能用必]|之前|上次|昨天"
+    r"|请|請(?!求)|麻[烦煩]|[您你](?:可|把|自己|直接)|ください|\bplease\b"
+    r"|\b(?:can|could|if|would|should|not|never|shall)\b|n't", re.IGNORECASE)
+_HANDOVER_RE = re.compile(
+    r"(?:[记記][下录錄]?|[报報]|[转轉]|[反][馈饋]|[补補]|提交|交)(?:[来來]|[进進]|到|成)?[给給][^，。！？\n]{0,6}(?:殿下|[维維][护護])"
+    r"|(?:[记記]|[写寫]|[补補]|[录錄]|加|[开開]|建|提)(?:[进進]|[开開]|好|到|成|了|[个個]|一|[条條]|\s){0,4}\s*(?:issue|[遗遺][书書])"
+    r"|\b(?:filed|opened|logged|reported)\b[^.!?\n]{0,30}\b(?:issue|maintainers?)\b",
+    re.IGNORECASE)
+_NOTED_RE = re.compile(r"[记記]下(?:[来來]?了|啦|[来來])|\bnoted (?:it|this|that) down\b", re.IGNORECASE)
+_DONE = (r"(?:已[经經]?[^，。！？\n]{0,8}(?:改|更正|修正|加|添|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)"
+         r"|(?:改|加|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)(?:好|上|[进進]去?|完)[^，。！？\n]{0,6}[了啦])")
+_ROADMAP_DONE_RE = re.compile(
+    rf"(?:roadmap|路[线線][图圖])[^，。！？\n]{{0,16}}{_DONE}|{_DONE}[^，。！？\n]{{0,16}}(?:roadmap|路[线線][图圖])", re.IGNORECASE)
+_LIBRARY_DONE_RE = re.compile(
+    rf"(?:文[献獻][学學][书書][库庫]|[书書][库庫])[^，。！？\n]{{0,16}}{_DONE}|{_DONE}[^，。！？\n]{{0,16}}(?:文[献獻][学學][书書][库庫]|[书書][库庫])")
+_SEARCHED_RE = re.compile(
+    r"(?:查|翻|搜|[检檢]索)(?:[过過了]|[遍完]了|不到)|找不到|[没沒](?:有)?(?:收[录錄入]|[查搜找]到)|[还還][没沒]有?(?:收|建|加|入)|尚未收"
+    r"|\b(?:I (?:checked|searched|looked)|could not find|couldn't find)\b", re.IGNORECASE)
+_CODE_AFTER_CHAR_RE = re.compile(
+    r"(?P<open>[「『])?(?P<char>[\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U0003347f])(?P<close>[」』])?"
+    r"\s?(?P<paren>[（(])?\s?U\+(?P<code>[0-9A-Fa-f]{4,6})(?![0-9A-Fa-f])")
+_LINK_RE = re.compile(r"https?://[^\s<>「」『』（）()，。、！？；\"'`\]]+", re.IGNORECASE)
+_ISSUE_NUMBER_RE = re.compile(r"(?<![\w/&])#(\d{2,6})\b")
+_CITED_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:L2/\d\d-\d{3}|(?:IRG\s?)?N\d{4}R?\d*|(?:pp?|vol|v)\.?\s?\d{1,5}|第?\s?\d{1,5}\s?[页頁册冊葉叶]|卷[一二三四五六七八九十百〇]+|1\d{3}\s?年)",
+    re.IGNORECASE)
+REPLY_FAULTS_SHOWN = 6
+
+
+def _is_rare_component(char: str) -> bool:
+    """An ideograph outside the basic block: easily mistaken for a lookalike, and seldom known by heart."""
+    return 0x3400 <= ord(char) <= 0x4DBF or 0x20000 <= ord(char) <= 0x3347F
+
+
+def _unseen_components(expressions: Iterable[str], evidence: str) -> list[str]:
+    """The rare components of IDS that nothing in the turn showed, as a character or as a code point."""
+    parts = dict.fromkeys(char for text in expressions for char in text if _is_rare_component(char))
+    folded = evidence.upper()
+    return [char for char in parts if char not in evidence and not re.search(rf"U\+{ord(char):X}(?![0-9A-F])", folded)]
+
+
+def _named(chars: Iterable[str]) -> str:
+    return ", ".join(f"{char} U+{ord(char):04X}" for char in chars)
+
+
+def _claims(pattern: re.Pattern[str], text: str) -> bool:
+    """Whether a clause of a text states what the pattern describes as done."""
+    return any(pattern.search(clause) and not _NOT_A_CLAIM_RE.search(clause) for clause in _CLAUSE_RE.findall(text))
+
+
+def promises_handover(say: Sequence[str]) -> bool:
+    """Whether a reply tells the room that something was, or is being, passed to 殿下 or put in an issue."""
+    return _claims(_HANDOVER_RE, _QUOTED_RE.sub("", "\n".join(say)))
+
+
+def _miscoded(text: str) -> list[str]:
+    """Characters written next to a code point that is another ideograph's. A common character counts only in
+    quotes, or alone before a parenthesis: in 「缺筆字（U+200D2）」 and 「是 U+25380」 it is a word of the sentence."""
+    found = []
+    for pair in _CODE_AFTER_CHAR_RE.finditer(text):
+        char, point = pair["char"], int(pair["code"], 16)
+        alone = bool(pair["open"] and pair["close"]) or _is_rare_component(char) or (
+            bool(pair["paren"]) and not re.match(rf"[{HAN}]", text[max(0, pair.start() - 1):pair.start()]))
+        ideograph = 0x3400 <= point <= 0x4DBF or 0x4E00 <= point <= 0x9FFF or 0x20000 <= point <= 0x3347F
+        if alone and ideograph and point != ord(char):
+            found.append(f"{char} is U+{ord(char):04X}, while U+{point:04X} is {chr(point)}")
+    return list(dict.fromkeys(found))
+
+
+def _unsupported_details(text: str, evidence: str) -> list[str]:
+    """Links, issue numbers and citation details of a reply that nothing in the turn contained."""
+    known = re.sub(r"\s+", "", evidence).casefold()
+    missing: list[str] = []
+    for link in _LINK_RE.findall(text):
+        bare = re.sub(r"^https?://(?:www\.)?", "", link.rstrip(".,:;*_/").casefold())
+        # A record's own link is as good as its code, which the 珍字集覽 checks cover.
+        if _RCC_CODE_RE.search(link):
+            continue
+        if bare not in known and urllib.parse.unquote(bare) not in urllib.parse.unquote(known):
+            missing.append(link)
+    rest = _LINK_RE.sub(" ", text)
+    for number in _ISSUE_NUMBER_RE.findall(rest):
+        if not re.search(rf"(?<!\d){number}(?!\d)", evidence):
+            missing.append(f"#{number}")
+    for cited in _CITED_RE.findall(rest):
+        # Ordinals and labels are written many ways; what has to be there is the number.
+        digits = re.search(r"\d+", cited.split("/")[-1] if cited.upper().startswith("L2/") else cited)
+        if not (re.search(rf"(?<!\d){digits[0]}(?!\d)", evidence) if digits else cited.casefold() in known):
+            missing.append(cited.strip())
+    return list(dict.fromkeys(missing))
+
+
+def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
+    """What a reply says that its turn does not bear out, each fault with what to do about it."""
+    if not act.say:
+        return []
+    text = "\n".join(act.say)
+    own = _QUOTED_RE.sub("", text)
+    faults: list[str] = []
+    miscoded = _miscoded(text)
+    if miscoded:
+        faults.append(f"A character and its code point do not match: {'; '.join(miscoded)}. Find out which one is right "
+                      "with the characters tool, and check any IDS that uses it.")
+    asked = _QUOTED_RE.sub("", request)
+    kana = re.compile(r"[\u3040-\u30ff]")
+    if (asked.strip() and kana.search(request) and not kana.search(asked)
+            and _reply_language(asked, room_name=room_name).startswith("zh") and language_of(own) == "ja"
+            and not re.search(r"日[语語文本]|翻[译譯]|[译譯]", request)):
+        faults.append("The caller wrote Chinese and only quoted Japanese. Answer in the caller's language.")
+    if lookup is None:
+        return faults
+    claim = _write_claim_correction(lookup, act.say)
+    if claim:
+        faults.append(claim)
+    ran = getattr(lookup, "ran", [])
+    evidence = f"{shown}\n" + "\n".join(getattr(lookup, "evidence", []))
+    may_write = getattr(lookup, "allow_roadmap_submit", False)
+    if may_write and not getattr(lookup, "roadmap_writes_succeeded", None) and _claims(_ROADMAP_DONE_RE, own):
+        faults.append("You say the Roadmap was changed, but no Roadmap tool succeeded in this turn. Make the change now "
+                      "with the Roadmap tools, or say that it is not done.")
+    if may_write and not getattr(lookup, "library_writes_succeeded", None) and _claims(_LIBRARY_DONE_RE, own):
+        faults.append("You say 文献学書庫 was changed, but no lib_ write tool succeeded in this turn. Make the change now, "
+                      "or say that it is not done.")
+    if not (act.issue or act.feedback or act.pr or getattr(lookup, "bookget_issues_created", None)) and (
+            promises_handover(act.say)
+            or (_claims(_NOTED_RE, own) and not getattr(lookup, "local_writes_succeeded", None))):
+        faults.append('You say something was noted, filed or passed to 殿下, but nothing is recorded unless you set "issue" '
+                      'or "feedback" to true, or save it with learn_memory. Do one of these, or drop the claim.')
+    if not ran and _reports_search(own):
+        faults.append("You say what a search found, or that something is not there, but no tool ran in this turn. "
+                      "Look it up now.")
+    if shown:
+        expressions = _annotate_ids(text)[1]
+        unseen = _unseen_components(expressions, evidence)
+        if unseen:
+            faults.append(f"Your IDS uses components nothing in this turn showed: {_named(unseen)}. Check them with the "
+                          "characters tool; a lookalike is easily written instead.")
+        details = _unsupported_details(text, evidence)
+        if details:
+            faults.append(f"Nothing in the chat or in your tool results contains: {', '.join(details[:REPLY_FAULTS_SHOWN])}. "
+                          "Look each up now, or leave it out; say plainly when something is only from memory.")
+    return faults
+
+
+def _reports_search(text: str) -> bool:
+    """Whether a text reports what a search found, or that something is not there."""
+    text = re.sub(r"(?:[没沒](?:有)?|未|不曾)[^，。！？\n]{0,4}(?:查|翻|搜|[检檢]索)(?:[过過了完遍])", "", text)
+    return any(_SEARCHED_RE.search(clause) and not re.search(r"[？?吗嗎]|如果|要是|若|的[话話]", clause)
+               for clause in _CLAUSE_RE.findall(text))
+
+
+def reply_correction(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> str:
+    """The note that sends a reply back to the model, or an empty string for a reply that may be posted."""
+    try:
+        faults = reply_faults(act, lookup, request=request, room_name=room_name, shown=shown)
+    except Exception:
+        # A check that breaks must not cost the room its answer.
+        log.exception("checking a reply")
+        return ""
+    if not faults:
+        return ""
+    listed = "\n".join(f"- {fault}" for fault in faults)
+    return (f"Your reply was not posted. Check it before it goes out:\n{listed}\n"
+            "Use tools if you need them, then return the whole json object again with the corrected reply. "
+            "Do not mention this check in the chat.")
+
+
+NOT_RECORDED = {
+    "zh-Hans": "更正：刚才说要记给殿下的这件事还没有开成 issue。需要记录的话，请回复 `!fish issue` 加上要记的内容。",
+    "zh-Hant": "更正：剛才說要記給殿下的這件事還沒有開成 issue。需要記錄的話，請回覆 `!fish issue` 加上要記的內容。",
+    "ja": "訂正：先ほど殿下に伝えると書いた件は、まだissueになっていません。記録する場合は`!fish issue`に続けて内容を返信してください。",
+    "en": "Correction: what I said I would pass on has not been recorded as an issue yet. Reply `!fish issue` followed by what to record.",
+}
+
+
+def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None, room_name: str,
+                 shown: str) -> Callable[[Act], str]:
+    """The check for one turn's replies, holding what the turn was shown: its chat and its standing instructions."""
+    shown = f"{shown}\n{PERSONA_PROMPT}"
+    if lookup is not None:
+        lookup.shown = shown
+    request = str(events[trigger]["body"]) if trigger is not None and 0 <= trigger < len(events) else ""
+    return lambda act: reply_correction(act, lookup, request=request, room_name=room_name, shown=shown)
+
+
 def _has_compendium_pictures(args: dict[str, Any]) -> bool:
     """Return True if a rare_add_record / rare_add_sighting payload includes at least one picture URL."""
     def _nonempty_pics(value: Any) -> bool:
@@ -6082,6 +6274,7 @@ class DeepSeek(Model):
                            memory=memory, room_facts=room_facts, seen=[index for index, _ in images],
                            replied_thread=replied_thread)
         pictures = [(_picture_caption(events, names, index, trigger), url) for index, url in images]
+        checked = _reply_check(lookup, events, trigger, room_name, user)
         tools = [
             {"type": "function", "function": {
                 "name": spec["name"], "description": spec["description"], "parameters": spec["parameters"],
@@ -6247,10 +6440,10 @@ class DeepSeek(Model):
                     if isinstance(said, str) and said.strip():
                         try:
                             parsed = parse_act(said, len(events), stickers)
-                            correction = "" if held is not None else _write_claim_correction(lookup, parsed.say)
+                            correction = "" if held is not None else checked(parsed)
                             if correction and round_idx + 2 < max_rounds and not past_deadline:
                                 held = parsed
-                                log.info("sending back a reply that claims an unmade 珍字集覽 write")
+                                log.info("sending back a reply: %s", correction[:400].replace("\n", " "))
                                 answered = {"role": "assistant", "content": said[:4000]}
                                 if msg.get("reasoning_content"):
                                     answered["reasoning_content"] = msg["reasoning_content"]
@@ -6478,6 +6671,7 @@ class Gemini(Model):
                            bot_user_id=bot_user_id, stickers=stickers, sticker_mood=sticker_mood, rooms=rooms,
                            memory=memory, room_facts=room_facts, seen=[index for index, _ in images],
                            replied_thread=replied_thread)
+        checked = _reply_check(lookup, events, trigger, room_name, user)
         content: str | list[dict[str, Any]] = user
         if images:
             content = [{"type": "text", "text": user}]
@@ -6547,12 +6741,12 @@ class Gemini(Model):
                 act = parse_act(text, len(events), stickers)
                 if held is not None and not act.say and not act.recap:
                     return held
-                correction = "" if held is not None else _write_claim_correction(lookup, act.say)
+                correction = "" if held is not None else checked(act)
                 answered_id = answer.get("id")
                 if (correction and lookup is not None and isinstance(answered_id, str) and answered_id
                         and rounds < lookup.rounds() and time.monotonic() <= deadline):
                     held = act
-                    log.info("sending back a reply that claims an unmade 珍字集覽 write")
+                    log.info("sending back a reply: %s", correction[:400].replace("\n", " "))
                     body = {
                         "model": self.model,
                         "system_instruction": PERSONA_PROMPT,
@@ -10260,6 +10454,10 @@ class Lookup:
         self.bookget_issues_created: list[int] = []
         self.compendium_writes_succeeded: set[str] = set()
         self.compendium_seen_codes: set[str] = set()
+        # What this turn has seen, for checking its reply: tool results as the model got them, and the tools that ran.
+        self.evidence: list[str] = []
+        self.ran: list[str] = []
+        self.shown = ""
         self.model_label = ""
         self.reply_image_mxc: str = ""
         self.on_slow: Callable[[str], None] | None = None
@@ -10709,6 +10907,9 @@ class Lookup:
             self.roadmap_writes_succeeded.add(name)
         if isinstance(result, dict) and "error" not in result:
             self.compendium_seen_codes.update(_extract_rcc_codes_from_result(result))
+        self.ran.append(name)
+        if not (isinstance(result, dict) and "error" in result):
+            self.evidence.append(json.dumps(result, ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
         log.info("lookup %s", name)
         return result
 
@@ -10732,6 +10933,11 @@ class Lookup:
                 ids_error = validate_compendium_ids(args.get("ids"))
                 if ids_error is not None:
                     return {"error": ids_error}
+                unseen = _unseen_components(args["ids"] or (), "\n".join([self.shown, *self.evidence])) if self.shown else []
+                if unseen:
+                    return {"error": (
+                        f"not written: nothing in this turn showed the component {_named(unseen)}. Call characters on it, "
+                        "compare what it returns with the glyph the submitter means, then write again with the right one")}
             dedupe_args = {key: value for key, value in args.items() if key != "agent"}
             key = hashlib.sha256(f"{name} {json.dumps(dedupe_args, ensure_ascii=False, sort_keys=True)}".encode()).hexdigest()
             if self.compendium.agent and self.compendium.takes_agent(name):
@@ -10771,6 +10977,10 @@ class Lookup:
                 found_codes = {m.upper() for m in _RCC_CODE_RE.findall(json.dumps(answer, ensure_ascii=False))}
                 self.compendium_writes_succeeded.update(found_codes)
                 self.compendium_seen_codes.update(found_codes)
+                parts = "".join(dict.fromkeys(
+                    char for ids in args.get("ids") or () for char in str(ids) if _is_rare_component(char)))
+                if parts:
+                    answer = {**answer, "components_written": self._run("characters", {"text": parts[:20]})["characters"]}
         else:
             answer = self.compendium.call(name, args)
             if isinstance(answer, dict) and "error" not in answer:
@@ -10899,6 +11109,9 @@ class Lookup:
                     seqs = decomps.get(item.get("char", ""))
                     if seqs:
                         item["ids"] = seqs
+            for item in chars:
+                if item.get("char"):
+                    item["utf8"] = item["char"].encode().hex(" ").upper()
             return {"characters": chars}
         if name == "unicode":
             return unicode_data().search(text("query", limit=100, required=False))
@@ -11527,6 +11740,9 @@ class Lookup:
         self.local_writes_succeeded = set()
         self.received_files_inspected = False
         self.compendium_seen_codes: set[str] = set()
+        self.evidence = []
+        self.ran = []
+        self.shown = ""
         self.reply_image_mxc = ""
         self._host_timeouts = {}
 
@@ -15365,7 +15581,7 @@ class Bot:
                         talk.quiet_partner += 1
                     else:
                         talk.quiet_others += 1
-                handled_direct = self._direct_write_handled()
+                handled_direct = self._direct_write_handled(act)
                 if act is not None and partner and (act.pr or (act.issue and not handled_direct)):
                     self._to_desk(room_id, event_id, body, sender, draft=act.pr)
                 elif act is not None and not handled_direct and self._should_notice(
@@ -15419,7 +15635,7 @@ class Bot:
                         if part] if act is not None else []
                 log.info("visited %s: %s unread, interest %s, %s", room_id, unread["count"],
                          act.interest if act is not None else "-", ", ".join(done) or "stayed quiet")
-                if act is not None and act.feedback and not self._direct_write_handled():
+                if act is not None and act.feedback and not self._direct_write_handled(act):
                     self._notice(room_id, str(unread["first"]), "")
             except SpendError as error:
                 log.info("not visited %s: %s", room_id, error)
@@ -15605,7 +15821,7 @@ class Bot:
             return
         self.store.finish_deferred(event_ids, "caught-up")
         log.info("caught up on %s missed calls in %s", len(rows), room_id)
-        handled_direct = self._direct_write_handled()
+        handled_direct = self._direct_write_handled(act)
         catchup_prompt = str(newest["body"])[:MAX_PROMPT]
         if act is not None and (act.pr or (act.issue and not handled_direct)):
             self._to_desk(room_id, event_id, catchup_prompt, sender, draft=act.pr)
@@ -15992,13 +16208,17 @@ class Bot:
         self.turn(room_id, event_id, task="remember-me" if keep else "forgot", reply_to=event_id)
         self.store.mark_handled(event_id, "remembered" if keep else "forgot")
 
-    def _direct_write_handled(self) -> bool:
-        """Whether the last turn already completed a direct Roadmap/library/compendium/local write or queued a bookget/writing-fails issue."""
+    def _direct_write_handled(self, act: Act | None = None) -> bool:
+        """Whether the last turn's own writes settle the ask, so the issue desk has nothing to do. A reply that
+        tells the room 殿下 will get it still goes to the desk, whatever else was written."""
+        if self.lookup is not None and getattr(self.lookup, "bookget_issues_created", None):
+            return True
+        if act is not None and promises_handover(act.say):
+            return False
         return bool(
             self.lookup is not None
             and (
-                getattr(self.lookup, "bookget_issues_created", None)
-                or getattr(self.lookup, "library_writes_succeeded", None)
+                getattr(self.lookup, "library_writes_succeeded", None)
                 or getattr(self.lookup, "roadmap_writes_succeeded", None)
                 or getattr(self.lookup, "compendium_writes_succeeded", None)
                 or getattr(self.lookup, "local_writes_succeeded", None)
@@ -16009,7 +16229,7 @@ class Bot:
         """Whether a completed turn should hand feedback to the issue desk."""
         if act.feedback:
             return True
-        if act.say and PROMISED_NOTE_RE.search(" ".join(act.say)):
+        if act.say and (promises_handover(act.say) or PROMISED_NOTE_RE.search(" ".join(act.say))):
             return True
         if (
             allow_followup
@@ -16028,7 +16248,7 @@ class Bot:
         within the desk's own limits."""
         act = self.turn(room_id, event_id, task="called", reply_to=event_id)
         self.store.mark_handled(event_id, "chatted")
-        handled_direct = self._direct_write_handled()
+        handled_direct = self._direct_write_handled(act)
         if act is not None and (act.pr or (act.issue and not handled_direct)):
             self._to_desk(room_id, event_id, call.prompt, sender, draft=act.pr)
         elif act is not None and not handled_direct and self._should_notice(
@@ -16043,6 +16263,7 @@ class Bot:
         so follow-up remarks right after an issue is filed are appended instead of silently dropped."""
         if self.github is None or not self.config.file_feedback:
             return
+        owed = False
         try:
             now = now_ms()
             read = self._feedback_read()
@@ -16052,7 +16273,8 @@ class Bot:
             replied = direct if after_chat is None else after_chat
             promised = self._last_say.pop(room_id, "") if replied else ""
             has_ref_id = bool(_REF_ID_RE.search(prompt))
-            promised_note = bool(promised and PROMISED_NOTE_RE.search(promised))
+            owed = bool(promised and promises_handover((promised,)))
+            promised_note = owed or bool(promised and PROMISED_NOTE_RE.search(promised))
             recent_followup = bool(direct and self.store.recent_room_issue(room_id, now - 3_600_000) is not None)
             cooldown_hit = (not has_ref_id and not promised_note and not recent_followup) and (
                 now - last < NOTICE_ROOM_SECONDS * 1000
@@ -16069,13 +16291,28 @@ class Bot:
             self._after_chat_event = event_id if (replied or promised_note or bool(promised)) else ""
             try:
                 with self.gemini.purse.unasked("feedback"):
-                    self._answer(room_id, event_id, Call(mode="noticed", prompt=full_prompt), quiet=True)
+                    if self._answer(room_id, event_id, Call(mode="noticed", prompt=full_prompt), quiet=True, owed=owed):
+                        owed = False
             finally:
                 self._after_chat_event = ""
         except SpendError as error:
             log.info("feedback in %s not read: %s", room_id, error)
+        except ModelError as error:
+            log.warning("feedback in %s not read: %s", room_id, error)
         except Exception:
+            # The issue may exist although its answer or its record was lost, so nothing is denied here.
+            owed = False
             log.exception("reading feedback in %s", room_id)
+        if owed:
+            self._own_up(room_id, event_id, prompt)
+
+    def _own_up(self, room_id: str, event_id: str, prompt: str, *, reason: str = "") -> None:
+        """Tell the room that what the last reply said was passed on was not recorded, after the desk's reason."""
+        log.warning("a promise in %s for %s came to nothing", room_id, event_id)
+        room_name, _ = self._room(room_id)
+        lang = _reply_language(prompt, room_name=room_name, aliases=self.config.aliases)
+        note = NOT_RECORDED.get(lang, NOT_RECORDED["en"])
+        self._tell(room_id, event_id, f"{reason.strip()[:MAX_REPLY - len(note) - 2]}\n\n{note}".strip(), tag="owed")
 
     def _feedback_read(self) -> dict[str, Any]:
         """When feedback was last read unasked, kept in the database so a restart resets no limit: the
@@ -16094,10 +16331,12 @@ class Bot:
         """Hand a discussion to the issue desk, within the desk's own limits; with a draft pull request
         asked for its issue when that was the ask."""
         last = self._last_answer.get(room_id)
-        if last is not None and time.monotonic() - last < self.config.room_cooldown_seconds:
-            return
-        if not self._within_budget(sender):
-            log.info("call budget reached for %s in %s", sender, room_id)
+        cooling = last is not None and time.monotonic() - last < self.config.room_cooldown_seconds
+        if cooling or not self._within_budget(sender):
+            log.info("%s for %s in %s", "room cooldown" if cooling else "call budget reached", sender, room_id)
+            if promises_handover((self._last_say.pop(room_id, ""),)):
+                self.deliver(room_id, everything=True)
+                self._own_up(room_id, event_id, prompt)
             return
         self._record_call(sender)
         self._last_answer[room_id] = time.monotonic()
@@ -16106,7 +16345,8 @@ class Bot:
         full_prompt = f"{prompt}\n(Your chat reply just promised: {promised})"[:MAX_PROMPT] if promised else prompt
         self._after_chat_event = event_id if promised else ""
         try:
-            self._answer(room_id, event_id, Call(mode="draft" if draft else "auto", prompt=full_prompt, sender=sender))
+            self._answer(room_id, event_id, Call(mode="draft" if draft else "auto", prompt=full_prompt, sender=sender),
+                         owed=promises_handover((promised,)))
         finally:
             self._after_chat_event = ""
 
@@ -16841,8 +17081,8 @@ class Bot:
         if sender and self.config.max_calls_per_user_per_hour > 0:
             self._user_calls.setdefault(sender, []).append(now)
 
-    def _answer(self, room_id: str, event_id: str, call: Call, *, quiet: bool = False) -> None:
-        """Have the issue desk read a room. A quiet reading was asked for by nobody: it reads up to
+    def _answer(self, room_id: str, event_id: str, call: Call, *, quiet: bool = False, owed: bool = False) -> bool:
+        """Have the issue desk read a room, and say whether the room heard the outcome. A quiet reading was asked for by nobody: it reads up to
         now, and says something only when an issue is filed or open already."""
         room_name, room_topic = self._room(room_id)
         # Read the last few messages again: sync can be behind, and a call often follows the lines
@@ -16860,7 +17100,7 @@ class Bot:
             if not quiet:
                 self.store.mark_handled(event_id, "no-context")
                 self._tell(room_id, event_id, "I can't read this room's history yet.")
-            return
+            return not quiet
         event_ids = {str(_column(row, "event_id") or "") for row in events}
         trigger_reply_to = str(trigger["reply_to"] or "") if trigger else ""
         replied_thread = (
@@ -16897,16 +17137,18 @@ class Bot:
             decision = secondary.decide(room_name, room_topic, events, names, call, open_issues, **decide_kw)
         after_chat = getattr(self, "_after_chat_event", "") == event_id
         if quiet:
-            self._decide_quietly(room_id, event_id, decision, events, names, open_issues, after_chat=after_chat)
-        else:
-            self._decide(room_id, event_id, call, decision, events, names, open_issues, after_chat=after_chat)
+            return self._decide_quietly(room_id, event_id, decision, events, names, open_issues,
+                                        after_chat=after_chat, owed=owed)
+        self._decide(room_id, event_id, call, decision, events, names, open_issues, after_chat=after_chat, owed=owed)
+        return True
 
     def _decide_quietly(self, room_id: str, event_id: str, decision: Decision, events: list[sqlite3.Row],
                         names: dict[str, str], open_issues: list[IssueRef], *,
-                        after_chat: bool = False) -> None:
+                        after_chat: bool = False, owed: bool = False) -> bool:
         """What comes of feedback nobody asked to have filed: an issue when it is new and clear,
         closing an open issue confirmed resolved, a pointer to the open one once a day, and otherwise
-        nothing, neither said nor kept. When `after_chat` is True (the bot just answered in chat
+        nothing, neither said nor kept. Returns whether the room heard of it; with `owed` a reply just
+        promised this, so an open issue is pointed to again. When `after_chat` is True (the bot just answered in chat
         seconds earlier), post only the compact issue link to avoid repeating the chat reply."""
         if decision.close_issue is not None and self.github is not None and decision.confidence >= NOTICE_CONFIDENCE:
             target = next((item for item in open_issues if item.number == decision.close_issue), None)
@@ -16923,7 +17165,7 @@ class Bot:
                 reply = decision.reply.strip()
                 text = link if after_chat else (f"{reply[:MAX_REPLY - len(link) - 2]}\n\n{link}".strip() if reply else f"Closed {link}")
                 self._tell(room_id, event_id, text)
-                return
+                return True
         duplicate = next((item for item in open_issues if item.number == decision.duplicate_of), None)
         if duplicate is None and decision.open:
             duplicate = find_duplicate(decision.title, open_issues)
@@ -16941,18 +17183,19 @@ class Bot:
                 link = f"#{duplicate.number}: {url}"
                 text = link if after_chat else f"{decision.reply.strip()[:MAX_REPLY - len(link) - 2]}\n\n{link}".strip()
                 self._tell(room_id, event_id, text)
-                return
+                return True
             read = self._feedback_read()
-            if f"{room_id}#{duplicate.number}" not in read["pointed"]:
+            if f"{room_id}#{duplicate.number}" not in read["pointed"] or owed:
                 read["pointed"][f"{room_id}#{duplicate.number}"] = now_ms()
                 self.store.set_setting("feedback-read", json.dumps(read))
                 link = f"#{duplicate.number}: {duplicate.url}"
                 text = link if after_chat else f"{decision.reply.strip()[:MAX_REPLY - len(link) - 2]}\n\n{link}".strip()
                 self._tell(room_id, event_id, text)
-            return
+                return True
+            return False
         if not decision.open or decision.confidence < NOTICE_CONFIDENCE:
             log.info("feedback in %s not filed: %s", room_id, decision.reason[:200])
-            return
+            return False
         assert self.github is not None
         room_name, _ = self._room(room_id)
         today = local_day(now_ms())
@@ -16969,10 +17212,11 @@ class Bot:
         self.store.set_setting("feedback-read", json.dumps(read))
         log.info("filed #%s from feedback in %s", issue.number, room_id)
         self._tell(room_id, event_id, f"#{issue.number}: {issue.url}" if after_chat else reply_for(decision, issue))
+        return True
 
     def _decide(self, room_id: str, event_id: str, call: Call, decision: Decision,
                 events: list[sqlite3.Row], names: dict[str, str], open_issues: list[IssueRef], *,
-                after_chat: bool = False) -> None:
+                after_chat: bool = False, owed: bool = False) -> None:
         asker = call.sender if call.mode == "draft" else None
         if decision.close_issue is not None and self.github is not None and call.mode != "review":
             target = next((item for item in open_issues if item.number == decision.close_issue), None)
@@ -17026,7 +17270,11 @@ class Bot:
             self.store.mark_handled(event_id, "duplicate")
             return
         if not decision.open:
-            self._tell(room_id, event_id, decision.reply)
+            if owed:
+                last_line = str(events[-1]["body"]) if events else ""
+                self._own_up(room_id, event_id, last_line, reason=decision.reply)
+            else:
+                self._tell(room_id, event_id, decision.reply)
             self.store.mark_handled(event_id, "declined")
             return
         if call.mode == "review":

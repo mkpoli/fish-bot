@@ -5832,7 +5832,7 @@ def test_noticed_empty_reply_tool_hint_and_chat_promise_handoff(tmp_path):
     bot, _, store = make_bot(tmp_path / "handoff")
     bot.gemini.act_value = act("收到！这就把每日任务连胜记进 issue～", issue=True)
     seen_calls = []
-    bot._answer = lambda room_id, event_id, call, quiet=False: seen_calls.append(call)
+    bot._answer = lambda room_id, event_id, call, quiet=False, owed=False: seen_calls.append(call)
     store.add_event("$h1", ROOM, "@alice:example", fish_bot.now_ms(), "@大肥魚 可以加进issue吗", "m.text", backfilled=False)
     bot.chat(ROOM, "$h1", fish_bot.Call(mode="auto", prompt="可以加进issue吗"), sender="@alice:example")
     assert len(seen_calls) == 1
@@ -6085,7 +6085,7 @@ def test_site_state_roadmap_parses_curated_siku_editions_and_direct_feedback_byp
     store.set_setting("feedback-read", json.dumps({"times": [fish_bot.now_ms()], "rooms": {ROOM: fish_bot.now_ms()}, "pointed": {}}))
     bot.gemini.act_value = act("收到！洪武正韵也会一并补标好～", feedback=True)
     answered = []
-    bot._answer = lambda room_id, event_id, call, quiet=False: answered.append((call, quiet))
+    bot._answer = lambda room_id, event_id, call, quiet=False, owed=False: answered.append((call, quiet))
     store.add_event("$fb2", ROOM, "@alice:example", fish_bot.now_ms(), "肥鱼，你首页这里也得标好啊，洪武正韵", "m.text", backfilled=False)
     bot.chat(ROOM, "$fb2", fish_bot.Call(mode="auto", prompt="肥鱼，你首页这里也得标好啊，洪武正韵"), sender="@alice:example")
     assert len(answered) == 1 and answered[0][1] is True
@@ -6374,7 +6374,7 @@ def test_working_ack_cooldown_notice_outbox_flush_and_decide_retry_thinking_off(
     bot2._outbox[ROOM] = [{"content": {"msgtype": "m.text", "body": "queued bubble"}, "key": "t-q", "type": "m.room.message", "due": 1e18, "task": "called"}]
     order = []
 
-    def fake_answer(room_id, event_id, call, *, quiet=False):
+    def fake_answer(room_id, event_id, call, *, quiet=False, owed=False):
         order.append(("answer", [msg["body"] for _, msg, _ in matrix2.sent]))
 
     bot2._answer = fake_answer
@@ -13095,3 +13095,192 @@ def test_shared_identity_table_skips_records_that_point_at_two_people(tmp_path):
     long = {"canonical": "x" * 100, "aliases": ["y" * 100]}
     assert store.merge_identities([long]) == 1
     assert store.merge_identities([long]) == 0
+
+
+def checked_lookup(tmp_path, *, ran=("characters",), evidence=()):
+    """A lookup in a turn where these tools ran and returned these texts."""
+    lookup = fish_bot.Lookup(FakeWeb(), None, fish_bot.Store(tmp_path / "checked.sqlite3"), owner="mkpoli")
+    lookup.allow_roadmap_submit = True
+    lookup.ran = list(ran)
+    lookup.evidence = list(evidence)
+    return lookup
+
+
+def faults(lookup, *say, shown="chat", request="", **flags):
+    act = fish_bot.Act(say=say, react_to=None, react="", issue=flags.pop("issue", False), **flags)
+    return fish_bot.reply_faults(act, lookup, request=request, room_name="中文", shown=shown)
+
+
+def test_a_promise_to_pass_something_on_needs_a_record(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    for line in ("這條建議本鯨已經轉給殿下了 🐳", "本鲸把 U+25B9F 这条建议记进 issue 了", "收到，本鲸记下了 🐳",
+                 "把這條 IDS 有誤也一併記下來報給殿下了"):
+        shown = "U+25B9F"
+        assert any("recorded" in fault for fault in faults(lookup, line, shown=shown)), line
+        assert not faults(lookup, line, shown=shown, issue=True), line
+        assert not faults(lookup, line, shown=shown, feedback=True), line
+    for line in ("要是您觉得它不该在，本鲸可以帮您记给殿下核一下", "要不要本鯨記給殿下？", "这条还没开 issue"):
+        assert not faults(lookup, line), line
+    lookup.local_writes_succeeded.add("learn_memory")
+    assert not faults(lookup, "收到，本鲸记下了 🐳")
+    assert faults(lookup, "本鯨轉給殿下了")
+
+
+def test_a_claimed_roadmap_or_library_change_needs_a_write(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    assert "Roadmap" in faults(lookup, "Roadmap 上的版本已经改好了")[0]
+    assert "文献学書庫" in faults(lookup, "文獻學書庫那筆已經補上了")[0]
+    lookup.roadmap_writes_succeeded.add("edit_roadmap_entry")
+    lookup.library_writes_succeeded.add("update_record")
+    assert not faults(lookup, "Roadmap 上的版本已经改好了", "文獻學書庫那筆已經補上了")
+
+
+def test_a_character_must_match_the_code_point_beside_it(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    assert "𠝦 is U+20766" in faults(lookup, "左邊是 𠝦（U+2009D）", shown="𠝦")[0]
+    assert "武 is U+6B66" in faults(lookup, "「武」U+4E16")[0]
+    for line in ("武（U+6B66）", "缺筆字（U+200D2）", "這個是 U+25380", "以前挂 U+25FAC", "相容漢字（如 U+FA5E）"):
+        assert not faults(lookup, line), line
+
+
+def test_rare_ids_components_must_have_been_seen(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    assert "𠝦 U+20766" in faults(lookup, "寫成 ⿸𠝦丶 🐳", shown="⿸𠂝丶")[0]
+    assert not faults(lookup, "寫成 ⿸𠂝丶 🐳", shown="⿸𠂝丶")
+    assert not faults(lookup, "寫成 ⿸𠂝丶 🐳", shown="U+2009D")
+    assert not faults(lookup, "寫成 ⿰木日 🐳")
+    lookup.evidence.append('{"char": "𠝦"}')
+    assert not faults(lookup, "寫成 ⿸𠝦丶 🐳")
+
+
+def test_links_and_citations_must_come_from_the_turn(tmp_path):
+    lookup = checked_lookup(tmp_path, evidence=['{"url": "https://example.org/iiif/10354384", "text": "p. 3594, #3244"}'])
+    assert not faults(lookup, "見 https://example.org/iiif/10354384 ，p3594，#3244")
+    found = faults(lookup, "見 https://example.org/iiif/10388FA7 ，p3595，#3246")[0]
+    assert "10388FA7" in found and "p3595" in found and "#3246" in found
+    assert not faults(lookup, "第三個字是 3 畫，共 12 條")
+
+
+def test_a_reported_search_needs_a_tool_call(tmp_path):
+    assert "no tool ran" in faults(checked_lookup(tmp_path, ran=()), "本鯨剛查過了，書庫裡沒有收錄")[0]
+    assert not faults(checked_lookup(tmp_path), "本鯨剛查過了，書庫裡沒有收錄")
+    assert not faults(checked_lookup(tmp_path, ran=()), "您查过了吗？")
+
+
+def test_a_quoted_language_does_not_choose_the_reply_language(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    request = "大肥魚，這句「ちょっと調べてください」出自哪裡"
+    assert "caller's language" in faults(lookup, "りょーかい、ちょっと調べてくるね～", request=request)[0]
+    assert not faults(lookup, "好，本鯨去看看「ちょっと」", request=request)
+    assert not faults(lookup, "りょーかい、ちょっと調べてくるね～", request="ちょっと調べてください")
+
+
+def test_a_rare_component_is_looked_up_before_it_is_written_to_the_compendium(tmp_path, monkeypatch):
+    monkeypatch.setitem(globals(), "COMPENDIUM_TOOLS", [*COMPENDIUM_TOOLS, {
+        "name": "add_record", "description": "Add a record", "annotations": {"readOnlyHint": False},
+        "inputSchema": {"type": "object", "properties": {"ids": {"type": "array", "items": {"type": "string"}}}}}])
+    lookup, _, _ = compendium_lookup(tmp_path, monkeypatch)
+    lookup.shown = "大肥魚，把 ⿸𠂝丶 入珍"
+    refused = lookup.run("rare_add_record", {"ids": ["⿸𠝦丶"]})
+    assert "not written" in refused["error"] and "U+20766" in refused["error"]
+    assert "not written" in lookup.run("rare_add_record", {"ids": ["⿸𠝦丶"]})["error"]
+    written = lookup.run("rare_add_record", {"ids": ["⿸𠂝丶"]})
+    assert written["components_written"][0]["code_point"] == "U+2009D"
+    lookup.run("characters", {"text": "𠝦"})
+    assert "error" not in lookup.run("rare_add_record", {"ids": ["⿸𠝦丶"]})
+
+
+def test_characters_gives_the_utf8_bytes(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    assert lookup.run("characters", {"text": "𠂝"})["characters"][0]["utf8"] == "F0 A0 82 9D"
+
+
+def test_deepseek_sends_back_an_unrecorded_promise_once(tmp_path):
+    calls = []
+
+    class Promises(fish_bot.DeepSeek):
+        def _post(self, body, *, timeout=None, kind="chat"):
+            calls.append(body)
+            issue = "true" if len(calls) > 1 else "false"
+            return {"choices": [{"message": {"role": "assistant", "content":
+                    f'{{"say": "本鯨轉給殿下了 🐳", "react": null, "sticker": null, "issue": {issue}}}'}}]}
+
+    act = Promises("key").act("中文", "", [message_row("字圖太小了")], {}, task="called", trigger=0,
+                              bot_user_id=USER, lookup=checked_lookup(tmp_path))
+    assert act.issue and len(calls) == 2
+    assert "was not posted" in calls[1]["messages"][-1]["content"]
+
+
+def test_a_promise_the_desk_does_not_keep_is_corrected_in_the_room(tmp_path):
+    promise = fish_bot.Act(say=("本鯨轉給殿下了 🐳",), react_to=None, react="", issue=False, feedback=True)
+    declined = decision(open=False)
+    bot, matrix, store = make_bot(tmp_path, decision_value=declined, github=FakeGitHub(), act=promise)
+    store.add_event("$p", ROOM, "@alice:example", fish_bot.now_ms(), "大肥魚，字圖太小了", "m.text", backfilled=False)
+    bot.chat(ROOM, "$p", fish_bot.Call(mode="chat", prompt="字圖太小了"), "@alice:example")
+    bodies = [message["body"] for _, message, _ in matrix.sent]
+    assert bodies[-1] == fish_bot.NOT_RECORDED["zh-Hant"]
+
+
+def test_a_saved_memory_does_not_swallow_a_promised_issue(tmp_path):
+    bot, _, store = make_bot(tmp_path)
+    bot.lookup = fish_bot.Lookup(FakeWeb(), None, store, owner="mkpoli")
+    bot.lookup.local_writes_succeeded.add("learn_memory")
+    plain = fish_bot.Act(say=("記住了",), react_to=None, react="", issue=True)
+    promise = fish_bot.Act(say=("這就補開成 issue 記給殿下",), react_to=None, react="", issue=True)
+    assert bot._direct_write_handled(plain)
+    assert not bot._direct_write_handled(promise)
+
+
+def test_a_promise_kept_by_a_queued_download_is_not_sent_to_the_desk(tmp_path):
+    bot, _, store = make_bot(tmp_path)
+    bot.lookup = checked_lookup(tmp_path)
+    bot.lookup.bookget_issues_created = [42]
+    said = fish_bot.Act(say=("本鯨已開好issue #42。",), react_to=None, react="", issue=False)
+    assert bot._direct_write_handled(said)
+    assert not faults(bot.lookup, *said.say, shown="#42")
+
+
+def test_advice_and_admissions_are_not_claims(tmp_path):
+    lookup = checked_lookup(tmp_path, ran=())
+    for line in ("請把問題交給維護者。", "您可以直接转给殿下", "我還沒查過。", "本鲸还没有搜过"):
+        assert not faults(lookup, line), line
+    assert faults(lookup, "本鯨沒查到")
+
+
+def test_kanji_only_requests_in_a_japanese_room_get_japanese(tmp_path):
+    act = fish_bot.Act(say=("詳しく説明します。",), react_to=None, react="", issue=False)
+    assert not fish_bot.reply_faults(act, checked_lookup(tmp_path), request="詳細希望", room_name="日本語", shown="chat")
+
+
+def test_an_asked_for_issue_the_desk_declines_is_corrected_too(tmp_path):
+    promise = fish_bot.Act(say=("本鯨轉給殿下了。",), react_to=None, react="", issue=True)
+    bot, matrix, store = make_bot(tmp_path, decision_value=decision(open=False, reply="收到，謝謝。"),
+                                  github=FakeGitHub(), act=promise)
+    store.add_event("$d", ROOM, "@alice:example", fish_bot.now_ms(), "大肥魚，字圖太小了", "m.text", backfilled=False)
+    bot.chat(ROOM, "$d", fish_bot.Call(mode="chat", prompt="字圖太小了"), "@alice:example")
+    bodies = [message["body"] for _, message, _ in matrix.sent]
+    assert bodies == ["本鯨轉給殿下了。", "收到，謝謝。\n\n" + fish_bot.NOT_RECORDED["zh-Hant"]]
+
+
+def test_a_check_that_breaks_lets_the_reply_through(tmp_path):
+    act = fish_bot.Act(say=("⿰" * 1100 + "木",), react_to=None, react="", issue=False)
+    assert fish_bot.reply_correction(act, checked_lookup(tmp_path), shown="chat") == ""
+
+
+def test_a_correction_survives_a_long_reason(tmp_path):
+    bot, matrix, _ = make_bot(tmp_path)
+    bot._own_up(ROOM, "$long", "字圖太小了", reason="收到。" * 1000)
+    assert "".join(message["body"] for _, message, _ in matrix.sent).endswith(fish_bot.NOT_RECORDED["zh-Hant"])
+
+
+@pytest.mark.parametrize("error, corrected", [(fish_bot.ModelError("busy"), True), (sqlite3.OperationalError("locked"), False)])
+def test_a_promise_is_denied_only_when_no_issue_can_exist(tmp_path, error, corrected):
+    bot, matrix, _ = make_bot(tmp_path, github=FakeGitHub())
+    bot._last_say[ROOM] = "本鯨轉給殿下了"
+
+    def fails(*args, **kwargs):
+        raise error
+
+    bot._answer = fails
+    bot._notice(ROOM, "$x", "字圖太小了", direct=True)
+    assert bool(matrix.sent) is corrected
