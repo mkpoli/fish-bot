@@ -9,6 +9,7 @@ import itertools
 import json
 import re
 import sqlite3
+import types
 import urllib.parse
 import zlib
 
@@ -258,7 +259,7 @@ def paid_gemini(*args, purse=None, **kwargs):
 
 def make_bot(tmp_path, *, decision_value=None, github=None, config=None, matrix=None, act=None):
     config = config or fish_bot.Config(
-        user_id=USER, display_name="Big Fat Fish", room_cooldown_seconds=0,
+        user_id=USER, display_name="Big Fat Fish",
         context_messages=20, min_confidence=0.7, max_issues_per_day=5,
     )
     store = fish_bot.Store(tmp_path / "chat.sqlite3")
@@ -276,19 +277,6 @@ def test_reads_a_mention_by_mxid_and_display_name():
     assert call.mode == "chat"
     assert fish_bot.call_of(event("Big Fat Fish, look"), USER, "Big Fat Fish") is not None
     assert fish_bot.call_of(event("@bigfatfish look"), USER, "Big Fat Fish") is not None
-
-
-def test_reads_explicit_command_modes():
-    review = fish_bot.call_of(event("@bigfatfish !fish review"), USER, "Big Fat Fish")
-    issue = fish_bot.call_of(event("@bigfatfish !fish issue"), USER, "Big Fat Fish")
-    assert review is not None and review.mode == "review"
-    assert issue is not None and issue.mode == "issue"
-    assert fish_bot.call_of(event("@bigfatfish please review this"), USER, "Big Fat Fish").mode == "chat"
-    assert fish_bot.call_of(event("@bigfatfish open an issue"), USER, "Big Fat Fish").mode == "chat"
-    assert fish_bot.call_of(event("!fish 大肥魚，你好呀！"), USER, "大肥魚").mode == "chat"
-    assert fish_bot.call_of(event("/fish review"), USER, "大肥魚").mode == "review"
-    assert fish_bot.call_of(event("the shell config is in a .fish file"), USER, "大肥魚") is None
-    assert fish_bot.call_of(event("see ~/.config/fish file"), USER, "大肥魚") is None
 
 
 def test_calls_on_multilingual_wiktionary_fish_and_whale_words():
@@ -340,9 +328,17 @@ def test_ignores_empty_and_malformed_messages():
     assert fish_bot.call_of(event("@bigfatfish", msgtype="m.image"), USER, "Big Fat Fish") is None
 
 
+def test_the_fish_prefix_is_a_call_like_any_other():
+    for body in ("@bigfatfish !fish review", "@bigfatfish !fish issue", "@bigfatfish please review this", "/fish review"):
+        assert fish_bot.call_of(event(body), USER, "Big Fat Fish").mode == "chat"
+    assert fish_bot.call_of(event("!fish 大肥魚，你好呀！"), USER, "大肥魚").mode == "chat"
+    assert fish_bot.call_of(event("the shell config is in a .fish file"), USER, "大肥魚") is None
+    assert fish_bot.call_of(event("see ~/.config/fish file"), USER, "大肥魚") is None
+
+
 def test_prompt_removes_the_call_and_keeps_the_request():
     call = fish_bot.call_of(event("@bigfatfish:example !fish issue support PUA fonts"), USER, "Big Fat Fish")
-    assert call == fish_bot.Call(mode="issue", prompt="support PUA fonts")
+    assert call == fish_bot.Call(mode="chat", prompt="issue support PUA fonts")
 
 
 def test_context_names_the_room_the_issues_and_the_call():
@@ -476,14 +472,14 @@ def test_store_prunes_old_text(tmp_path):
     store.close()
 
 
-def test_store_keeps_a_pending_proposal(tmp_path):
+def test_store_keeps_a_question_for_each_person(tmp_path):
     store = fish_bot.Store(tmp_path / "chat.sqlite3")
-    store.set_pending(ROOM, decision(), "$event")
-    pending = store.pending(ROOM)
-    assert pending is not None
-    assert pending[0].title == "Add a test"
-    store.clear_pending(ROOM)
-    assert store.pending(ROOM) is None
+    for name in ("alice", "bob"):
+        store.keep_question(ROOM, fish_bot.IssueQuestion(decision(title=name), f"${name}", fish_bot.now_ms(), f"@{name}:example"))
+    assert store.question(ROOM, "@alice:example").decision.title == "alice"
+    assert store.question(ROOM, "@carol:example") is None
+    store.drop_question(ROOM, "@alice:example")
+    assert store.question(ROOM, "@carol:example").decision.title == "bob"
     store.close()
 
 
@@ -560,42 +556,12 @@ def test_initial_sync_does_not_answer_old_mentions(tmp_path):
     assert store.event_count(ROOM) == 1
 
 
-def test_declines_a_discussion_that_is_not_an_issue(tmp_path):
-    bot, matrix, store = make_bot(tmp_path, decision_value=decision(open=False, reply="That is just chat."))
-    trigger = event("!fish review should this be an issue?", event_id="$call")
-    bot.ingest(ROOM, trigger, backfilled=False)
-    bot.answer(ROOM, trigger)
-    assert matrix.sent
-    assert matrix.sent[0][1]["body"] == "That is just chat."
-    assert store.outcome("$call")[0] == "declined"
-
-
-def test_review_stores_a_proposal_without_filing_it(tmp_path):
-    github = FakeGitHub()
-    bot, matrix, store = make_bot(tmp_path, decision_value=decision(), github=github)
-    trigger = event("@bigfatfish !fish review", event_id="$call")
-    bot.ingest(ROOM, trigger, backfilled=False)
-    bot.answer(ROOM, trigger)
-    assert github.created == []
-    assert store.pending(ROOM) is not None
-    assert "Reply `!fish issue`" in matrix.sent[0][1]["body"]
-
-
-def test_review_does_not_store_a_declined_discussion(tmp_path):
-    bot, matrix, store = make_bot(tmp_path, decision_value=decision(open=False, reply="No."))
-    trigger = event("@bigfatfish !fish review", event_id="$call")
-    bot.ingest(ROOM, trigger, backfilled=False)
-    bot.answer(ROOM, trigger)
-    assert store.pending(ROOM) is None
-    assert matrix.sent[0][1]["body"] == "No."
-
-
 def test_files_an_issue_and_replies_with_its_number(tmp_path):
     github = FakeGitHub()
     bot, matrix, store = make_bot(tmp_path, decision_value=decision(), github=github)
-    trigger = event("!fish issue this should be fixed", event_id="$call")
+    trigger = event("Big Fat Fish, open an issue, this should be fixed", event_id="$call")
     bot.ingest(ROOM, trigger, backfilled=False)
-    bot.answer(ROOM, trigger)
+    bot._to_desk(ROOM, "$call", "open an issue, this should be fixed", "@reader:example")
     assert len(github.created) == 1
     title, body, labels = github.created[0]
     assert title == "Add a test"
@@ -605,24 +571,12 @@ def test_files_an_issue_and_replies_with_its_number(tmp_path):
     assert store.outcome("$call")[0] == "opened"
 
 
-def test_issue_command_does_not_bypass_the_confidence_floor(tmp_path):
-    github = FakeGitHub()
-    bot, _matrix, store = make_bot(tmp_path, decision_value=decision(confidence=0.2), github=github)
-    trigger = event("@bigfatfish !fish issue", event_id="$call")
-    bot.ingest(ROOM, trigger, backfilled=False)
-    bot.answer(ROOM, trigger)
-    assert github.created == []
-    assert store.pending(ROOM) is not None
-    assert store.outcome("$call")[0] == "low-confidence"
-
-
 def test_file_rechecks_duplicates_before_filing(tmp_path):
     github = FakeGitHub(issues=[fish_bot.IssueRef(7, "Add a test", (), "u7")])
     bot, matrix, store = make_bot(tmp_path, decision_value=decision(), github=github)
-    trigger = event("@bigfatfish !fish issue", event_id="$call")
+    trigger = event("@bigfatfish yes please", event_id="$call")
     bot.ingest(ROOM, trigger, backfilled=False)
-    store.set_pending(ROOM, decision(), "$old")
-    bot.answer(ROOM, trigger)
+    bot._file_pending(ROOM, "$call", fish_bot.IssueQuestion(decision(), "$call", fish_bot.now_ms(), "@reader:example"))
     assert github.created == []
     assert store.outcome("$call")[0] == "duplicate"
     assert "already open as #7" in matrix.sent[0][1]["body"]
@@ -645,43 +599,15 @@ def test_ingest_skips_an_edit(tmp_path):
 
 def test_issues_are_not_blocked_by_daily_cap(tmp_path):
     github = FakeGitHub()
-    config = fish_bot.Config(user_id=USER, display_name="Big Fat Fish", room_cooldown_seconds=0,
+    config = fish_bot.Config(user_id=USER, display_name="Big Fat Fish",
                              context_messages=20, max_issues_per_day=0)
     bot, matrix, store = make_bot(tmp_path, decision_value=decision(), github=github, config=config)
-    trigger = event("!fish issue this should be fixed", event_id="$call")
+    trigger = event("Big Fat Fish, open an issue, this should be fixed", event_id="$call")
     bot.ingest(ROOM, trigger, backfilled=False)
-    bot.answer(ROOM, trigger)
+    bot._to_desk(ROOM, "$call", "open an issue, this should be fixed", "@reader:example")
     assert len(github.created) == 1
     assert store.outcome("$call")[0] == "opened"
     assert "issue limit" not in matrix.sent[0][1]["body"]
-
-
-def test_call_budget_stops_a_second_call(tmp_path):
-    config = fish_bot.Config(user_id=USER, display_name="Big Fat Fish", room_cooldown_seconds=0,
-                             context_messages=20, max_calls_per_hour=1)
-    bot, matrix, store = make_bot(tmp_path, decision_value=decision(), config=config)
-    first = event("!fish review one", event_id="$one")
-    second = event("!fish review two", event_id="$two")
-    bot.ingest(ROOM, first, backfilled=False)
-    bot.ingest(ROOM, second, backfilled=False)
-    bot.answer(ROOM, first)
-    bot.answer(ROOM, second)
-    assert len(matrix.sent) == 1
-    assert store.outcome("$two")[0] == "call-limit"
-
-
-def test_cooldown_marks_without_answering(tmp_path, monkeypatch):
-    monkeypatch.setattr(fish_bot.time, "monotonic", lambda: 10.0)
-    bot, matrix, store = make_bot(tmp_path, decision_value=decision())
-    bot.config = fish_bot.dataclasses.replace(bot.config, room_cooldown_seconds=3600)
-    first = event("!fish review one", event_id="$one")
-    second = event("!fish review two", event_id="$two")
-    bot.ingest(ROOM, first, backfilled=False)
-    bot.ingest(ROOM, second, backfilled=False)
-    bot.answer(ROOM, first)
-    bot.answer(ROOM, second)
-    assert len(matrix.sent) == 1
-    assert store.outcome("$two")[0] == "cooldown"
 
 
 def test_config_reads_toml_and_resolves_relative_paths(tmp_path):
@@ -731,9 +657,10 @@ def test_config_without_a_bot_table_uses_the_defaults(tmp_path):
     assert fish_bot.Config.load(path).room_ids == ()
 
 
-def act(*lines, react_to=None, react="", issue=False, sticker="", interest=0, feedback=False, pr=False):
+def act(*lines, react_to=None, react="", issue=False, sticker="", interest=0, feedback=False, pr=False,
+        proposal=""):
     return fish_bot.Act(say=tuple(lines), react_to=react_to, react=react, issue=issue, sticker=sticker, interest=interest,
-                        feedback=feedback, pr=pr)
+                        feedback=feedback, pr=pr, proposal=proposal)
 
 
 def test_reads_a_call_by_a_han_alias_inside_a_sentence():
@@ -778,7 +705,7 @@ def test_reads_the_introduction_command():
 
 
 def intro_bot(tmp_path):
-    config = fish_bot.Config(user_id=USER, room_cooldown_seconds=0, context_messages=20,
+    config = fish_bot.Config(user_id=USER, context_messages=20,
                              intro_rooms=("#welcome:example",))
     return make_bot(tmp_path, config=config, act=act("我是大肥魚！"))
 
@@ -852,12 +779,12 @@ def test_feedback_nobody_asked_to_file_is_filed_and_linked(tmp_path):
     assert store.outcome("$bug")[0] == "chatted"
 
 
-@pytest.mark.parametrize("value", [decision(open=False), decision(confidence=0.65)])
+@pytest.mark.parametrize("value", [decision(open=False), decision(open=False, confidence=0.65)])
 def test_feedback_that_is_unclear_is_dropped_without_a_word(tmp_path, value):
     bot, matrix, store, github = noticing_bot(tmp_path, value)
     report(bot)
     assert not github.created and sent_texts(matrix) == ["欸真的耶"]
-    assert store.pending(ROOM) is None
+    assert store.question(ROOM, "@alice:example") is None
 
 
 def test_feedback_already_open_is_pointed_to_once(tmp_path):
@@ -909,7 +836,7 @@ def test_a_failing_look_at_the_limits_leaves_the_chat_answered(tmp_path, monkeyp
 
 
 def test_feedback_is_not_filed_when_switched_off(tmp_path):
-    config = fish_bot.Config(user_id=USER, room_cooldown_seconds=0, context_messages=20, file_feedback=False)
+    config = fish_bot.Config(user_id=USER, context_messages=20, file_feedback=False)
     bot, _, _, github = noticing_bot(tmp_path, decision(), config=config)
     report(bot)
     assert not bot.gemini.calls and not github.created
@@ -968,7 +895,7 @@ def test_one_person_asks_for_one_draft_a_day_and_all_for_a_few(tmp_path, monkeyp
     monkeypatch.setattr(fish_bot, "DRAFTS_PER_PERSON", 1)
     issues = [fish_bot.IssueRef(number=number, title=f"Thing {number}", labels=(), url=f"https://github.com/mkpoli/glyph-atlas/issues/{number}")
               for number in (1, 2, 3)]
-    config = fish_bot.Config(user_id=USER, room_cooldown_seconds=0, context_messages=20, max_drafts_per_day=2)
+    config = fish_bot.Config(user_id=USER, context_messages=20, max_drafts_per_day=2)
     bot, matrix, _, github = drafting_bot(tmp_path, decision(duplicate_of=1), issues=issues, config=config)
     ask_for_a_draft(bot, "$a", sender="@one:example")
     bot.gemini.decision = decision(duplicate_of=2)
@@ -1018,7 +945,7 @@ def test_a_room_that_cannot_be_reached_does_not_hold_up_the_others(tmp_path, mon
 
 def test_drafts_are_off_without_a_label(tmp_path):
     known = fish_bot.IssueRef(number=12, title="Search pagination resets", labels=(), url="https://github.com/mkpoli/glyph-atlas/issues/12")
-    config = fish_bot.Config(user_id=USER, room_cooldown_seconds=0, context_messages=20, draft_label="")
+    config = fish_bot.Config(user_id=USER, context_messages=20, draft_label="")
     bot, matrix, _, github = drafting_bot(tmp_path, decision(duplicate_of=12), issues=[known], config=config)
     ask_for_a_draft(bot)
     assert not getattr(github, "labelled", []) and ("not set up" in sent_texts(matrix)[-1] or "還沒開草稿 PR" in sent_texts(matrix)[-1])
@@ -1124,19 +1051,6 @@ def test_joined_calls_count_once_toward_passive_limits(tmp_path, monkeypatch):
     hear(bot, clock, "大肥魚 last", "$last", after=fish_bot.CALL_PAUSE)
     assert store.outcome("$last")[0] == "chatted"
     assert len(bot._chats) == 5
-
-
-def test_an_issue_asked_in_chat_obeys_the_issue_limits(tmp_path):
-    github = FakeGitHub()
-    config = fish_bot.Config(user_id=USER, room_cooldown_seconds=0, context_messages=20,
-                             max_calls_per_user_per_hour=1)
-    bot, _matrix, _store = make_bot(tmp_path, decision_value=decision(), github=github, config=config,
-                                   act=act("好～", issue=True))
-    for number in range(2):
-        message = event(f"大肥魚 please file this {number}", event_id=f"$i{number}")
-        bot.ingest(ROOM, message, backfilled=False)
-        bot.answer(ROOM, message)
-    assert len(bot.gemini.calls) == 1
 
 
 def test_parse_act_keeps_a_few_bubbles_and_a_valid_reaction():
@@ -1281,7 +1195,7 @@ def reading_bot(tmp_path, monkeypatch, *, act_value=None, **overrides):
     about 17 minutes after its first unread line."""
     clock = {"now": 10_000.0}
     monkeypatch.setattr(fish_bot.time, "monotonic", lambda: clock["now"])
-    config = fish_bot.Config(user_id=USER, room_cooldown_seconds=0, context_messages=20, **overrides)
+    config = fish_bot.Config(user_id=USER, context_messages=20, **overrides)
     bot, matrix, store = make_bot(tmp_path, config=config, act=act_value or act("哈哈哈好可愛", interest=4))
     bot._random = lambda: 0.5
     return bot, matrix, store, clock
@@ -1736,7 +1650,7 @@ def door(tmp_path, monkeypatch, **overrides):
     """A bot that has met its rooms, where @reader is already a member."""
     matrix = FakeMatrix()
     matrix.room_state = [joins("@reader:example", name="Alice")]
-    config = fish_bot.Config(user_id=USER, room_cooldown_seconds=0, intro_rooms=("#welcome:example",), **overrides)
+    config = fish_bot.Config(user_id=USER, intro_rooms=("#welcome:example",), **overrides)
     clock = {"now": 10_000.0}
     monkeypatch.setattr(fish_bot.time, "monotonic", lambda: clock["now"])
     bot, _, store = make_bot(tmp_path, config=config, matrix=matrix)
@@ -2012,7 +1926,7 @@ def test_config_reads_the_chat_table(tmp_path):
 def digest_bot(tmp_path, *, hour=21, merged=()):
     github = FakeGitHub()
     github.merged = merged
-    config = fish_bot.Config(user_id=USER, room_cooldown_seconds=0, context_messages=20, digest_hour=hour,
+    config = fish_bot.Config(user_id=USER, context_messages=20, digest_hour=hour,
                              digest_rooms=(("#ja:example", "Japanese"),), digest_repos=("mkpoli/glyph-atlas",))
     bot, matrix, store = make_bot(tmp_path, config=config, github=github)
     bot.active_rooms = {ROOM, "!ja:example"}
@@ -2361,7 +2275,7 @@ def test_a_redaction_outside_an_episode_leaves_it(tmp_path):
 
 
 def test_forget_me_takes_effect_over_the_chat_budget(tmp_path):
-    config = fish_bot.Config(user_id=USER, room_cooldown_seconds=0, context_messages=20, max_chats_per_hour=1)
+    config = fish_bot.Config(user_id=USER, context_messages=20, max_chats_per_hour=1)
     bot, matrix, store = make_bot(tmp_path, config=config)
     save(store, ROOM, ts=fish_bot.now_ms() - HOUR, summary="Alice talked.", facts=[("@reader:example", "Alice likes rice.")])
     bot._chats = [fish_bot.time.monotonic()]
@@ -2664,11 +2578,9 @@ def test_the_characters_tool_costs_no_budget(tmp_path):
     assert "budget" in lookup.run("web_search", {"query": "x"})["error"]
 
 
-def test_default_quotas_are_unlimited_unless_explicitly_configured(tmp_path, monkeypatch):
+def test_default_quotas_are_unlimited_unless_explicitly_configured(tmp_path):
     cfg = fish_bot.Config(user_id=USER)
     assert cfg.lookup_per_hour is None
-    assert cfg.max_calls_per_hour == 0
-    assert cfg.max_calls_per_user_per_hour == 0
     assert cfg.max_chats_per_hour == 0
     assert cfg.max_chats_per_user_per_hour == 0
     assert cfg.max_drafts_per_day == 0
@@ -2686,25 +2598,6 @@ def test_default_quotas_are_unlimited_unless_explicitly_configured(tmp_path, mon
         res = lookup.run("web_search", {"query": "古本節用集の研究"})
         assert "error" not in res
     assert lookup._used == []
-
-    # Default unlimited calls keep call-history structures empty.
-    bot, _matrix, _store = make_bot(tmp_path / "unlim-bot", config=cfg)
-    for i in range(10):
-        assert bot._within_budget(f"@u{i}:example")
-        bot._record_call(f"@u{i}:example")
-    assert bot._calls == []
-    assert bot._user_calls == {}
-
-    # Explicit per-user cap evicts stale inactive senders once > 1h old.
-    now = [1000.0]
-    monkeypatch.setattr(fish_bot.time, "monotonic", lambda: now[0])
-    capped_cfg = fish_bot.Config(user_id=USER, max_calls_per_user_per_hour=2)
-    capped_bot, _, _ = make_bot(tmp_path / "cap-bot", config=capped_cfg)
-    capped_bot._record_call("@stale:example")
-    assert "@stale:example" in capped_bot._user_calls
-    now[0] += 3601.0
-    assert capped_bot._within_budget("@fresh:example")
-    assert "@stale:example" not in capped_bot._user_calls
 
     # Setting a global draft cap does not secretly impose a 1/person cap.
     draft_cfg = fish_bot.Config(user_id=USER, max_drafts_per_day=10)
@@ -5832,7 +5725,7 @@ def test_noticed_empty_reply_tool_hint_and_chat_promise_handoff(tmp_path):
     bot, _, store = make_bot(tmp_path / "handoff")
     bot.gemini.act_value = act("收到！这就把每日任务连胜记进 issue～", issue=True)
     seen_calls = []
-    bot._answer = lambda room_id, event_id, call, quiet=False, owed=False: seen_calls.append(call)
+    bot._answer = lambda room_id, event_id, call, quiet=False, **_: seen_calls.append(call)
     store.add_event("$h1", ROOM, "@alice:example", fish_bot.now_ms(), "@大肥魚 可以加进issue吗", "m.text", backfilled=False)
     bot.chat(ROOM, "$h1", fish_bot.Call(mode="auto", prompt="可以加进issue吗"), sender="@alice:example")
     assert len(seen_calls) == 1
@@ -6085,7 +5978,7 @@ def test_site_state_roadmap_parses_curated_siku_editions_and_direct_feedback_byp
     store.set_setting("feedback-read", json.dumps({"times": [fish_bot.now_ms()], "rooms": {ROOM: fish_bot.now_ms()}, "pointed": {}}))
     bot.gemini.act_value = act("收到！洪武正韵也会一并补标好～", feedback=True)
     answered = []
-    bot._answer = lambda room_id, event_id, call, quiet=False, owed=False: answered.append((call, quiet))
+    bot._answer = lambda room_id, event_id, call, quiet=False, **_: answered.append((call, quiet))
     store.add_event("$fb2", ROOM, "@alice:example", fish_bot.now_ms(), "肥鱼，你首页这里也得标好啊，洪武正韵", "m.text", backfilled=False)
     bot.chat(ROOM, "$fb2", fish_bot.Call(mode="auto", prompt="肥鱼，你首页这里也得标好啊，洪武正韵"), sender="@alice:example")
     assert len(answered) == 1 and answered[0][1] is True
@@ -6374,7 +6267,7 @@ def test_working_ack_cooldown_notice_outbox_flush_and_decide_retry_thinking_off(
     bot2._outbox[ROOM] = [{"content": {"msgtype": "m.text", "body": "queued bubble"}, "key": "t-q", "type": "m.room.message", "due": 1e18, "task": "called"}]
     order = []
 
-    def fake_answer(room_id, event_id, call, *, quiet=False, owed=False):
+    def fake_answer(room_id, event_id, call, *, quiet=False, **_):
         order.append(("answer", [msg["body"] for _, msg, _ in matrix2.sent]))
 
     bot2._answer = fake_answer
@@ -6858,7 +6751,7 @@ def test_format_context_preserves_reply_to_trigger_index_and_replied_thread(tmp_
 
 def test_bot_answer_and_turn_pass_replied_thread_for_older_reply_target(tmp_path):
     cfg = fish_bot.Config(
-        user_id=USER, display_name="Big Fat Fish", room_cooldown_seconds=0,
+        user_id=USER, display_name="Big Fat Fish",
         context_messages=3, min_confidence=0.7, max_issues_per_day=5,
     )
     dec = fish_bot.Decision(open=False, confidence=0.2, title="", body="", labels=(), reply="", reason="no", duplicate_of=None)
@@ -6906,7 +6799,7 @@ def test_http_402_opens_circuit_breaker_and_bot_bypasses_gemini(tmp_path, monkey
 
     # When Gemini's breaker is open and DeepSeek is ready, turn() and _answer() route straight to DeepSeek.
     cfg = fish_bot.Config(
-        user_id=USER, display_name="Big Fat Fish", room_cooldown_seconds=0,
+        user_id=USER, display_name="Big Fat Fish",
         context_messages=10, min_confidence=0.7, max_issues_per_day=5,
     )
     dec = fish_bot.Decision(open=False, confidence=0.2, title="", body="", labels=(), reply="", reason="no", duplicate_of=None)
@@ -7739,7 +7632,7 @@ def test_notice_after_chat_posts_only_compact_issue_link(tmp_path):
     github = FakeGitHub(issues=[issue])
     github.comment_issue = lambda number, body: f"https://github.com/mkpoli/glyph-atlas/issues/{number}#issuecomment-1"
     cfg = fish_bot.Config(
-        user_id=USER, display_name="Big Fat Fish", room_cooldown_seconds=0,
+        user_id=USER, display_name="Big Fat Fish",
         context_messages=10, min_confidence=0.7, max_issues_per_day=5, file_feedback=True,
     )
     bot, matrix, store = make_bot(tmp_path, decision_value=dec, github=github, config=cfg)
@@ -7781,7 +7674,7 @@ def test_no_copyright_claims_and_ref_id_bypasses_daily_notice_cap(tmp_path):
     )
     github = FakeGitHub()
     cfg = fish_bot.Config(
-        user_id=USER, display_name="Big Fat Fish", room_cooldown_seconds=0,
+        user_id=USER, display_name="Big Fat Fish",
         context_messages=10, min_confidence=0.7, max_issues_per_day=5, file_feedback=True,
     )
     bot, _matrix, store = make_bot(tmp_path, decision_value=dec, github=github, config=cfg)
@@ -9429,8 +9322,7 @@ def test_sister_emoji_strict_roadmap_discipline_and_localized_low_confidence(tmp
     bot._answer(ROOM, "$lc1", fish_bot.Call(mode="auto", prompt="肥鱼你应该调整一下roadmap的注明方式"))
     assert len(matrix.sent) == 1
     body = matrix.sent[0][1]["body"]
-    assert "不太确定" in body and "!fish issue" in body
-    assert "I'm not confident" not in body
+    assert body == fish_bot.ISSUE_QUESTIONS["confirm"]["zh-Hans"].format(title=low_dec.title)
 
 
 def test_recap_falls_back_to_deepseek_when_gemini_breaker_open(tmp_path):
@@ -12739,7 +12631,6 @@ def test_inbox_room_files_issue_and_stays_out_of_public_log(tmp_path: Path) -> N
     config = fish_bot.Config(
         user_id=USER,
         display_name="Big Fat Fish",
-        room_cooldown_seconds=0,
         context_messages=20,
         min_confidence=0.7,
         max_issues_per_day=5,
@@ -13211,16 +13102,6 @@ def test_deepseek_sends_back_an_unrecorded_promise_once(tmp_path):
     assert "was not posted" in calls[1]["messages"][-1]["content"]
 
 
-def test_a_promise_the_desk_does_not_keep_is_corrected_in_the_room(tmp_path):
-    promise = fish_bot.Act(say=("本鯨轉給殿下了 🐳",), react_to=None, react="", issue=False, feedback=True)
-    declined = decision(open=False)
-    bot, matrix, store = make_bot(tmp_path, decision_value=declined, github=FakeGitHub(), act=promise)
-    store.add_event("$p", ROOM, "@alice:example", fish_bot.now_ms(), "大肥魚，字圖太小了", "m.text", backfilled=False)
-    bot.chat(ROOM, "$p", fish_bot.Call(mode="chat", prompt="字圖太小了"), "@alice:example")
-    bodies = [message["body"] for _, message, _ in matrix.sent]
-    assert bodies[-1] == fish_bot.NOT_RECORDED["zh-Hant"]
-
-
 def test_a_saved_memory_does_not_swallow_a_promised_issue(tmp_path):
     bot, _, store = make_bot(tmp_path)
     bot.lookup = fish_bot.Lookup(FakeWeb(), None, store, owner="mkpoli")
@@ -13252,25 +13133,9 @@ def test_kanji_only_requests_in_a_japanese_room_get_japanese(tmp_path):
     assert not fish_bot.reply_faults(act, checked_lookup(tmp_path), request="詳細希望", room_name="日本語", shown="chat")
 
 
-def test_an_asked_for_issue_the_desk_declines_is_corrected_too(tmp_path):
-    promise = fish_bot.Act(say=("本鯨轉給殿下了。",), react_to=None, react="", issue=True)
-    bot, matrix, store = make_bot(tmp_path, decision_value=decision(open=False, reply="收到，謝謝。"),
-                                  github=FakeGitHub(), act=promise)
-    store.add_event("$d", ROOM, "@alice:example", fish_bot.now_ms(), "大肥魚，字圖太小了", "m.text", backfilled=False)
-    bot.chat(ROOM, "$d", fish_bot.Call(mode="chat", prompt="字圖太小了"), "@alice:example")
-    bodies = [message["body"] for _, message, _ in matrix.sent]
-    assert bodies == ["本鯨轉給殿下了。", "收到，謝謝。\n\n" + fish_bot.NOT_RECORDED["zh-Hant"]]
-
-
 def test_a_check_that_breaks_lets_the_reply_through(tmp_path):
     act = fish_bot.Act(say=("⿰" * 1100 + "木",), react_to=None, react="", issue=False)
     assert fish_bot.reply_correction(act, checked_lookup(tmp_path), shown="chat") == ""
-
-
-def test_a_correction_survives_a_long_reason(tmp_path):
-    bot, matrix, _ = make_bot(tmp_path)
-    bot._own_up(ROOM, "$long", "字圖太小了", reason="收到。" * 1000)
-    assert "".join(message["body"] for _, message, _ in matrix.sent).endswith(fish_bot.NOT_RECORDED["zh-Hant"])
 
 
 @pytest.mark.parametrize("error, corrected", [(fish_bot.ModelError("busy"), True), (sqlite3.OperationalError("locked"), False)])
@@ -13284,6 +13149,196 @@ def test_a_promise_is_denied_only_when_no_issue_can_exist(tmp_path, error, corre
     bot._answer = fails
     bot._notice(ROOM, "$x", "字圖太小了", direct=True)
     assert bool(matrix.sent) is corrected
+
+
+def issue_room(tmp_path, *, desk, act_value, github=None):
+    """A bot in #中文 whose chat turn and issue desk answer as given."""
+    github = github or FakeGitHub()
+    bot, matrix, store = make_bot(tmp_path, decision_value=desk, github=github, act=act_value)
+    bot.active_rooms = {ROOM}
+    store.set_room(ROOM, "中文", "")
+    return bot, matrix, store, github
+
+
+def talk_to(bot, body, event_id, *, sender="@alice:example"):
+    """One line of the room as sync brings it: a call is answered, a follow-up is read after its pause."""
+    arrive(bot, event(body, sender=sender, event_id=event_id))
+    for talk in bot._talks.values():
+        talk.due = 0.0
+    bot.follow()
+
+
+def test_every_issue_asked_for_is_opened_however_many_and_however_fast(tmp_path):
+    bot, matrix, _, github = issue_room(tmp_path, desk=None, act_value=act("好，這就記給殿下～", issue=True))
+    for number in range(8):
+        bot.gemini.decision = decision(title=f"{'甲乙丙丁戊己庚辛'[number]} taboo form")
+        talk_to(bot, f"大肥魚，開個 issue {number}", f"$i{number}")
+    assert len(github.created) == 8
+    assert not [text for text in sent_texts(matrix) if "?" in text or "？" in text]
+
+
+def test_an_unsure_desk_asks_and_a_bare_yes_opens_the_issue(tmp_path):
+    bot, matrix, store, github = issue_room(
+        tmp_path, desk=decision(confidence=0.4, reply="这条要记给殿下加袁世凯的避讳字吗？"), act_value=act("可以加的～", issue=True))
+    bot.deepseek = types.SimpleNamespace(gate=lambda *a, **k: pytest.fail("an answer to her question was gated"),
+                                         breaker_open=lambda: False)
+    talk_to(bot, "大肥魚，这个加不加，袁世凯避讳字", "$ask")
+    assert not github.created and sent_texts(matrix)[-1] == "这条要记给殿下加袁世凯的避讳字吗？"
+    bot.gemini.act_value = act("", proposal="file")
+    talk_to(bot, "好", "$yes")
+    question = bot.gemini.room_facts["open_issue_question"]
+    assert question["you_asked"] == "这条要记给殿下加袁世凯的避讳字吗？" and question["title"] == "Add a test"
+    assert len(github.created) == 1 and len(bot.gemini.calls) == 1
+    assert sent_texts(matrix)[-1] == "#42: https://github.com/mkpoli/glyph-atlas/issues/42"
+    assert store.question(ROOM, "@alice:example") is None
+
+
+def test_a_no_drops_the_question(tmp_path):
+    bot, matrix, store, github = issue_room(tmp_path, desk=decision(confidence=0.4), act_value=act("嗯嗯", issue=True))
+    talk_to(bot, "大肥魚，这个加不加", "$ask")
+    assert store.question(ROOM, "@alice:example") is not None
+    bot.gemini.act_value = act("好，那就不记啦～", proposal="drop")
+    talk_to(bot, "不用了", "$no")
+    assert store.question(ROOM, "@alice:example") is None and not github.created
+    assert sent_texts(matrix)[-1] == "好，那就不记啦～"
+
+
+def test_her_own_question_is_settled_by_the_answer(tmp_path):
+    bot, _, store, github = issue_room(tmp_path, desk=decision(confidence=0.4), act_value=act("能加！要开个 issue 给殿下吗？"))
+    talk_to(bot, "大肥魚，这个加不加", "$ask")
+    assert not bot.gemini.calls and store.question(ROOM, "@alice:example").text == "能加！要开个 issue 给殿下吗？"
+    bot.gemini.act_value = act("", proposal="file")
+    talk_to(bot, "开吧", "$yes")
+    call = bot.gemini.calls[0][4]
+    assert call.confirmed and "They confirmed the issue" in call.prompt
+    assert len(github.created) == 1
+
+
+def test_an_answer_with_changes_has_the_discussion_read_again(tmp_path):
+    bot, _, _, github = issue_room(tmp_path, desk=decision(confidence=0.4), act_value=act("嗯嗯", issue=True))
+    talk_to(bot, "大肥魚，这个加不加", "$ask")
+    bot.gemini.decision = decision(title="Add only the Qing forms", confidence=0.4)
+    bot.gemini.act_value = act("好～", issue=True, proposal="file")
+    talk_to(bot, "加，但只加清代的", "$yes")
+    assert [issue[0] for issue in github.created] == ["Add only the Qing forms"]
+
+
+def test_another_request_does_not_confirm_an_open_question(tmp_path):
+    bot, _, store, _ = issue_room(tmp_path, desk=decision(confidence=0.4), act_value=act("嗯嗯", issue=True))
+    talk_to(bot, "大肥魚，这个加不加", "$ask")
+    talk_to(bot, "大肥魚，另外网页字太小，开个 issue", "$other")
+    call = bot.gemini.calls[-1][4]
+    assert not call.confirmed and "confirmed" not in call.prompt
+
+
+def test_a_promise_the_desk_cannot_keep_ends_in_a_question(tmp_path):
+    bot, matrix, store, _ = issue_room(tmp_path, desk=decision(open=False, reply="收到，謝謝。"),
+                                       act_value=act("本鯨轉給殿下了。", feedback=True))
+    talk_to(bot, "大肥魚，字圖太小了", "$p")
+    assert sent_texts(matrix) == ["本鯨轉給殿下了。", "收到，謝謝。\n\n" + fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hant"]]
+    assert store.question(ROOM, "@alice:example") is not None
+
+
+def test_a_yes_opens_the_issue_its_writer_was_asked_about(tmp_path):
+    bot, _, store, github = issue_room(tmp_path, desk=decision(confidence=0.4, title="Alice's form"), act_value=act("嗯嗯", issue=True))
+    talk_to(bot, "大肥魚，這個加不加", "$a")
+    bot.gemini.decision = decision(confidence=0.4, title="Bob's page")
+    talk_to(bot, "大肥魚，那個改不改", "$b", sender="@bob:example")
+    bot.gemini.act_value = act("", proposal="file")
+    talk_to(bot, "大肥魚，好", "$yes")
+    assert [issue[0] for issue in github.created] == ["Alice's form"]
+    assert store.question(ROOM, "@bob:example").decision.title == "Bob's page"
+
+
+def test_a_plain_yes_counts_while_she_talks_with_someone_else(tmp_path):
+    bot, _, _, github = issue_room(tmp_path, desk=decision(confidence=0.4, title="Alice's form"), act_value=act("嗯嗯", issue=True))
+    talk_to(bot, "大肥魚，這個加不加", "$a")
+    bot.gemini.decision = decision(confidence=0.4, title="Bob's page")
+    talk_to(bot, "大肥魚，那個改不改", "$b", sender="@bob:example")
+    bot.gemini.act_value = act("", proposal="file")
+    talk_to(bot, "好", "$yes")
+    assert [issue[0] for issue in github.created] == ["Alice's form"]
+
+
+def test_a_failed_desk_keeps_what_was_asked_for(tmp_path):
+    bot, _, _, github = issue_room(tmp_path, desk=decision(confidence=0.4, title="Qing forms"), act_value=act("嗯嗯", issue=True))
+    talk_to(bot, "大肥魚，這個加不加", "$a")
+    decide = bot.gemini.decide
+
+    def busy(*_, **__):
+        raise fish_bot.ModelError("busy")
+
+    bot.gemini.decide = busy
+    bot.gemini.act_value = act("好～", issue=True, proposal="file")
+    talk_to(bot, "加，但只加清代的", "$yes")
+    bot.gemini.decide = decide
+    bot.gemini.act_value = act("", proposal="file")
+    talk_to(bot, "再試", "$again")
+    call = bot.gemini.calls[-1][4]
+    assert call.confirmed and "Qing forms" in call.prompt and "只加清代的" in call.prompt
+    assert len(github.created) == 1
+
+
+def test_a_plain_yes_is_heard_after_a_while(tmp_path, monkeypatch):
+    bot, _, _, github = issue_room(tmp_path, desk=decision(confidence=0.4), act_value=act("嗯嗯", issue=True))
+    talk_to(bot, "大肥魚，這個加不加", "$a")
+    later = fish_bot.time.monotonic() + 1200
+    monkeypatch.setattr(fish_bot.time, "monotonic", lambda: later)
+    bot.gemini.act_value = act("", proposal="file")
+    talk_to(bot, "好", "$yes")
+    assert len(github.created) == 1
+
+
+def test_a_retry_opens_the_issue_as_it_was(tmp_path):
+    bot, matrix, store, github = issue_room(tmp_path, desk=decision(title="Larger glyphs"), act_value=act("好，這就開～", issue=True))
+    github.error = fish_bot.GitHubError("GitHub answered 502")
+    talk_to(bot, "大肥魚，字圖太小，開個 issue", "$f")
+    bot.gemini.act_value = act("", proposal="file")
+    talk_to(bot, "好", "$again")
+    assert sent_texts(matrix)[-2:] == [fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"]] * 2
+    assert store.question(ROOM, "@alice:example").event_id == "$f"
+    github.error = None
+    talk_to(bot, "再試", "$third")
+    assert [issue[0] for issue in github.created] == ["Larger glyphs"] and len(bot.gemini.calls) == 1
+
+
+@pytest.mark.parametrize("fails", ["desk", "github"])
+def test_an_issue_that_did_not_go_through_is_offered_again(tmp_path, fails):
+    bot, matrix, _, github = issue_room(tmp_path, desk=decision(), act_value=act("好，這就開～", issue=True))
+    if fails == "github":
+        github.error = fish_bot.GitHubError("GitHub answered 502")
+    else:
+        def busy(*_, **__):
+            raise fish_bot.ModelError("busy")
+        bot.gemini.decide = busy
+    talk_to(bot, "大肥魚，字圖太小，開個 issue", "$f")
+    assert sent_texts(matrix)[-1] == fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"]
+
+
+def test_a_question_after_a_long_reason_is_whole(tmp_path):
+    bot, matrix, _, _ = issue_room(tmp_path, desk=None, act_value=None)
+    bot._ask_back(ROOM, "$long", decision(open=False, reply="收到。" * 1000), "detail")
+    assert "".join(sent_texts(matrix)).endswith(fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hant"])
+
+
+def test_no_text_of_hers_sends_people_to_a_command():
+    lines = [line for wording in fish_bot.ISSUE_QUESTIONS.values() for line in wording.values()]
+    lines += [line for wording in fish_bot.FAILED_LINES.values() for line in wording.values()]
+    assert not [line for line in lines if "!fish" in line]
+    assert {frozenset(wording) for wording in fish_bot.ISSUE_QUESTIONS.values()} == {frozenset(fish_bot.WORKING_LINES)}
+
+
+@pytest.mark.parametrize("line, offers", [
+    ("要开个 issue 给殿下吗？", True), ("Shall I open an issue for this?", True), ("これ、issueにしておく？", True),
+    ("这个 issue 是 #3340 哦", False), ("#3340 这条 issue 是您说的那个吗？", False), ("好，本鲸开个 issue～", False)])
+def test_an_offer_is_told_from_a_mention(line, offers):
+    assert fish_bot.offers_issue(act(line)) is offers
+
+
+def test_an_act_reads_only_known_proposals():
+    assert fish_bot.parse_act('{"say": "", "proposal": "file"}', 1).proposal == "file"
+    assert fish_bot.parse_act('{"say": "", "proposal": "maybe"}', 1).proposal == ""
+    assert fish_bot.parse_act('{"say": "", "proposal": ["file"]}', 1).proposal == ""
 
 
 def test_an_uploads_name_does_not_choose_the_reply_language():
