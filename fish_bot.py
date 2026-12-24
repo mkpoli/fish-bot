@@ -12246,7 +12246,7 @@ class Lookup:
         missing = [name for name in ("char", "dynasty", "ruler", "kind", "omissionZh", "citation") if not after.get(name)]
         if missing:
             raise ValueError(f"the entry still needs {', '.join(missing)}")
-        if "ids" in patch and patch["ids"]:
+        if patch.get("ids"):
             error = validate_ids(str(patch["ids"]))
             if error is not None:
                 raise ValueError(error)
