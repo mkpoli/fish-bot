@@ -199,13 +199,17 @@ def test_a_dialect_character_is_added_once(han):
     # The same use again, even with another source, points at the row that is there.
     assert body["id"] in han.run("edit_han_dialect", {"patch": {**ROW, "source": "另一書"}})["unchanged"]
     assert len(han.posted) == 1
+    two = [["石首", "mau"], ["荊州", "mau"]]
+    assert han.run("edit_han_dialect", {"id": body["id"], "rev": 1, "patch": {"readings": two}})["ok"] is True
+    assert body["id"] in han.run("edit_han_dialect", {"patch": {**ROW, "readings": two[::-1]}})["unchanged"]
+    assert len(han.posted) == 2
     assert han.run("edit_han_dialect", {"patch": {**ROW, "key": "冇"}})["url"] == "https://han.example/dialects?c=5187"
 
 
 def test_a_dialect_edit_keeps_every_field_it_does_not_name(han):
     entry = han.run("han_input_entries", {"kind": "dialect", "query": "冇"})["rows"][0]
     assert (entry["id"], entry["rev"], entry["varieties"]) == ("row-1", 0, ["官話", "粵語"])
-    done = han.run("edit_han_dialect", {"id": "row-1", "rev": 0, "patch": {"def": "沒有", "source": "《書》"}})
+    done = han.run("edit_han_dialect", {"id": "row-1", "rev": 0, "patch": {"def": " 沒有 ", "source": "《書》"}})
     assert done["changed"]["def"] == {"from": "没有", "to": "沒有"}
     assert han.posted[0][2]["id"] == "row-1"
     assert han.posted[0][2]["data"] == {"kind": "dialect", "key": "冇", "sets": ["dialect_guan", "dialect_yue"],
@@ -236,3 +240,14 @@ def test_a_dialect_edit_keeps_every_field_it_does_not_name(han):
 def test_a_wrong_dialect_edit_is_not_sent(han, args):
     assert "error" in han.run("edit_han_dialect", args)
     assert han.posted == []
+
+
+@pytest.mark.parametrize(("reply", "claimed"), [
+    ("已將這個字加到方言字啦", True),
+    ("已將這個字加進方言字頁啦", True),
+    ("這個字《漢語方言字典》已收錄", False),
+    ("這個方言字原書已經寫明讀音", False),
+])
+def test_a_claimed_dialect_edit_needs_one(han, reply, claimed):
+    act = fish_bot.Act((reply,), None, "", False)
+    assert any("Han Input" in fault for fault in fish_bot.reply_faults(act, han)) is claimed

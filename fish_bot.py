@@ -10514,7 +10514,8 @@ HAN_DIALECTS = {
 HAN_DIALECT_FIELDS = ("key", "varieties", "readings", "def", "note", "source")
 _HAN_DONE_RE = re.compile(
     rf"(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表]|方言字[頁页表])[^，。！？\n]{{0,16}}{_DONE}"
-    rf"|{_DONE}[^，。！？\n]{{0,16}}(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表]|方言字[頁页表])", re.IGNORECASE)
+    rf"|{_DONE}[^，。！？\n]{{0,16}}(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表]|方言字[頁页表])"
+    rf"|{_DONE}(?:到|[進进入])[^，。！？\n]{{0,8}}方言字(?!典)", re.IGNORECASE)
 
 
 class HanInput:
@@ -12456,15 +12457,16 @@ class Lookup:
         # The source is left out: the same use from another book belongs in the row that is there.
         labels = {label for label, value in HAN_DIALECTS.items() if value in record["sets"]}
         for row in rows.values():
-            same = (set(row["varieties"]) == labels and row["readings"] == record["readings"]
+            same = (set(row["varieties"]) == labels and sorted(row["readings"]) == sorted(record["readings"])
                     and all(row[name] == record[name] for name in ("key", "def")))
-            if same and (row is not before or all(row[name] == record[name] for name in ("note", "source"))):
+            if same and (row is not before or all(row[name] == record[name] for name in ("readings", "note", "source"))):
                 return {"unchanged": f"row {row['id']} says this already"}
         url = f"{site.endpoint}/dialects" + (f"?c={ord(record['key']):x}" if len(record["key"]) == 1 else "")
         answer = self._han_input_saved(site, "edit_han_dialect", "dialects", row_id or f"new-{uuid.uuid4()}",
                                        before["rev"] if before else 0, record, url)
         if answer.get("ok") and before is not None:
-            answer["changed"] = {name: {"from": before[name], "to": patch[name]} for name in patch}
+            after = {**record, "varieties": [label for label, value in HAN_DIALECTS.items() if value in record["sets"]]}
+            answer["changed"] = {name: {"from": before[name], "to": after[name]} for name in patch}
         return answer
 
     def _set_han_radical(self, parent: int, glyph: str, split: bool, requested_by: str) -> dict[str, Any]:
