@@ -55,7 +55,8 @@ def test_tools_are_offered_only_with_a_token_and_a_direct_request(han, tmp_path)
 
 
 def test_a_taboo_edit_keeps_every_field_it_does_not_name(han):
-    done = han.run("edit_han_taboo", {"id": "qing-xuan-old", "patch": {"kind": "substitution"}})
+    assert han.run("han_input_entries", {"kind": "taboo", "query": "玄"})["entries"][0]["rev"] == 0
+    done = han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {"kind": "substitution"}})
     assert done["ok"] is True
     assert done["changed"] == {"kind": {"from": "component-substitution", "to": "substitution"}}
     path, token, body = han.posted[0]
@@ -66,19 +67,41 @@ def test_a_taboo_edit_keeps_every_field_it_does_not_name(han):
     assert body["data"] == {"kind": "taboo", "rule": "substitution", "source": ENTRY["citation"], **kept}
     # The next edit starts from the published revision, and an equal one is not sent.
     assert han.run("han_input_entries", {"kind": "taboo", "query": "𬺤"})["entries"][0]["kind"] == "substitution"
-    assert "unchanged" in han.run("edit_han_taboo", {"id": "qing-xuan-old", "patch": {"kind": "substitution"}})
-    han.run("edit_han_taboo", {"id": "qing-xuan-old", "patch": {"omissionEn": "Replaced", "altForms": []}})
+    assert "unchanged" in han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 1, "patch": {"kind": "substitution"}})
+    han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 1, "patch": {"omissionEn": "Replaced", "altForms": []}})
     assert han.posted[1][2]["base"] == 1
     assert han.posted[1][2]["data"]["rule"] == "substitution"
     assert han.posted[1][2]["data"]["formIds"] == {"𢆯": "⿱幺丨"}
+    # A form that was taken out stays out of the next edit.
+    han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 2, "patch": {"omissionEn": "Again"}})
+    assert "altForms" not in han.posted[2][2]["data"]
+
+
+def test_fields_a_record_omits_are_read_as_the_site_shows_them(han):
+    data = {"kind": "taboo", "id": "qing-xuan-old", "char": "玄", "tabooForm": "𢆯", "rule": "substitution", "dynasty": "qing",
+            "ruler": "清聖祖", "rulerEn": "", "omissionZh": "改", "omissionEn": "", "related": [], "source": "書"}
+    han.rows["taboo"].append({"id": "taboo-qing-xuan-old", "rev": 3, "action": "publish", "data": data})
+    entry = han.han_input.taboo()["qing-xuan-old"]
+    assert (entry["evidence"], entry["formIds"]) == (ENTRY["evidence"], ENTRY["formIds"])
+    assert "altForms" not in entry
+    data["tabooForm"] = "元"
+    assert "formIds" not in han.han_input.taboo()["qing-xuan-old"]
+
+
+def test_an_edit_made_since_the_lookup_is_not_overwritten(han):
+    han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {"omissionZh": "他人改過"}})
+    for rev in (0, None, "1"):
+        refused = han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": rev, "patch": {"omissionZh": "舊文"}})
+        assert "look it up again" in refused["error"]
+    assert len(han.posted) == 1
 
 
 @pytest.mark.parametrize("args", [
     {"id": "missing", "patch": {"kind": "blank"}},
     {"id": "qing-xuan-old", "patch": {}},
-    {"id": "qing-xuan-old", "patch": {"witnessImg": "/x.webp"}},
-    {"id": "qing-xuan-old", "patch": {"kind": "改字"}},
-    {"id": "qing-xuan-old", "patch": {"citation": ""}},
+    {"id": "qing-xuan-old", "rev": 0, "patch": {"witnessImg": "/x.webp"}},
+    {"id": "qing-xuan-old", "rev": 0, "patch": {"kind": "改字"}},
+    {"id": "qing-xuan-old", "rev": 0, "patch": {"citation": ""}},
     {"id": "qing-xuan-old", "new": True, "patch": {"char": "玄"}},
     {"id": "new-one", "new": True, "patch": {"char": "玄"}},
     {"id": "../x", "patch": {"kind": "blank"}},
@@ -96,6 +119,10 @@ def test_radicals_are_split_and_put_back(han):
     assert body["data"]["split"] is True and "Misura" in body["data"]["source"]
     assert "set_han_radical" in han.han_input_writes_succeeded
     assert "unchanged" in han.run("set_han_radical", {"parent": 40, "glyph": "𪧇", "split": True, "requested_by": "Misura"})
+    # A note written on the page survives a change of the split.
+    han.rows["radicals"][0]["data"]["note"] = "說文部首"
+    han.run("set_han_radical", {"parent": 40, "glyph": "𪧇", "split": False, "requested_by": "Misura"})
+    assert han.posted[-1][2]["data"]["note"] == "說文部首"
     # A listed one goes back under its radical, and a removed record is written over at its revision.
     assert han.run("set_han_radical", {"parent": 102, "glyph": "男", "split": False, "requested_by": "Misura"})["ok"] is True
     assert han.run("han_input_entries", {"kind": "radical", "query": "男"})["split_radicals"] == []

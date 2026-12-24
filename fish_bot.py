@@ -10469,7 +10469,12 @@ class HanInput:
                 entries.pop(entry_id, None)
                 continue
             data = row["data"]
-            entry = {**entries.get(entry_id, {}), **data, "id": entry_id, "rev": int(row["rev"]),
+            # The site falls back to the shipped entry for these alone, and for a structure only while the form is the same.
+            old = entries.get(entry_id, {})
+            same = all(old.get(name) == data.get(name) for name in ("char", "tabooForm"))
+            kept = {"category", "evidence", "script", *(("ids", "formIds") if same else ())}
+            shipped = {name: value for name, value in old.items() if name in kept or name not in HAN_TABOO_FIELDS}
+            entry = {**shipped, **data, "id": entry_id, "rev": int(row["rev"]),
                      "kind": data.get("rule"), "citation": data.get("source")}
             entry.pop("rule", None)
             entry.pop("source", None)
@@ -10489,7 +10494,8 @@ class HanInput:
                 if key in found:
                     found[key]["rev"] = int(row["rev"])
                 continue
-            found[key] = {"parent": data["parent"], "glyph": data["glyph"], "split": data["split"], "rev": int(row["rev"])}
+            found[key] = {"parent": data["parent"], "glyph": data["glyph"], "split": data["split"], "rev": int(row["rev"]),
+                          **({"note": data["note"]} if data.get("note") else {})}
         return found
 
     def publish(self, page: str, record: str, base: int, data: dict[str, Any]) -> dict[str, Any]:
@@ -10852,6 +10858,7 @@ class Lookup:
                 "Only use it when someone asks for the change and names or shows the evidence. Give only the fields that change. "
                 "It cannot delete or merge entries or change the source list: open an issue for those.",
                 {"id": {"type": "string", "description": "entry id from han_input_entries; for a new entry, a short new id such as qing-ning-2"},
+                 "rev": {"type": "integer", "description": "the entry's rev from han_input_entries; leave it out for a new entry"},
                  "new": {"type": "boolean", "description": "true to add an entry"},
                  "patch": {"type": "object", "description": "fields to set: char, tabooForm, altForms, ids, formIds, category (naming or avoidance), "
                                                             "evidence (primary, secondary, inferred), script, dynasty, ruler, rulerEn, "
@@ -11743,7 +11750,7 @@ class Lookup:
             patch_raw = args.get("patch")
             if not isinstance(patch_raw, dict) or not patch_raw:
                 raise ValueError("patch must name at least one field")
-            return self._edit_han_taboo(text("id", limit=100), patch_raw, new=args.get("new") is True)
+            return self._edit_han_taboo(text("id", limit=100), patch_raw, new=args.get("new") is True, rev=args.get("rev"))
         if name == "set_han_radical":
             parent, split = args.get("parent"), args.get("split")
             if not isinstance(parent, int) or isinstance(parent, bool) or not 1 <= parent <= 214:
@@ -12197,7 +12204,7 @@ class Lookup:
                  or query in (entry.get("altForms") or [])]
         found = exact or [entry for entry in entries
                           if query.lower() in f"{entry.get('ruler', '')} {entry.get('rulerEn', '')} {entry['id']}".lower()]
-        shown = [{k: v for k, v in entry.items() if k not in ("rev", "witnessImg", "sourceId")} for entry in found[:12]]
+        shown = [{k: v for k, v in entry.items() if k not in ("witnessImg", "sourceId")} for entry in found[:12]]
         return {"entries": shown, "total": len(found), "page": f"{self.han_input.endpoint}/taboo"}
 
     def _han_input_turn(self) -> HanInput:
@@ -12221,7 +12228,7 @@ class Lookup:
             answer["url"] = url
         return answer
 
-    def _edit_han_taboo(self, entry_id: str, patch: dict[str, Any], *, new: bool) -> dict[str, Any]:
+    def _edit_han_taboo(self, entry_id: str, patch: dict[str, Any], *, new: bool, rev: Any = None) -> dict[str, Any]:
         """Change or add a taboo entry, keeping every field the patch does not name."""
         site = self._han_input_turn()
         if not re.fullmatch(r"[\w-]{1,100}", entry_id, re.ASCII):
@@ -12239,6 +12246,8 @@ class Lookup:
         base = 0
         if entry is not None:
             base = int(entry["rev"])
+            if rev != base:
+                raise ValueError("rev is not the entry's current one; look it up again with han_input_entries and redo the edit on what it says now")
         elif f"taboo-{entry_id}" in site.heads("taboo"):
             raise ValueError("an entry with this id was removed; choose another id")
         before = dict(entry or {"id": entry_id})
@@ -12272,8 +12281,10 @@ class Lookup:
             base = int(site.heads("radicals").get(record, {}).get("rev", 0))
         source = f"{self.store.canonical_name(requested_by)}, {local_day(now_ms())}"
         url = f"{site.endpoint}/radicals?q={parent}" + (f".{urllib.parse.quote(glyph)}" if split else "")
-        return self._han_input_saved(site, "set_han_radical", "radicals", record, base,
-                                     {"kind": "radical", "parent": parent, "glyph": glyph, "split": split, "source": source}, url)
+        data = {"kind": "radical", "parent": parent, "glyph": glyph, "split": split, "source": source}
+        if current and current.get("note"):
+            data["note"] = current["note"]
+        return self._han_input_saved(site, "set_han_radical", "radicals", record, base, data, url)
 
     def _delete_roadmap_submission(self, submission_id: str) -> dict[str, Any]:
         """Delete a duplicate/obsolete community Roadmap submission by UUID."""
