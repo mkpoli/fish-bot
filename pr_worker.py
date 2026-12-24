@@ -51,7 +51,8 @@ SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]
 ATTRIBUTION = re.compile(r"co-authored-by|\b(?:generated|written|created|authored|made|drafted) (?:with|by) (?:an? |the )?"
                          r"(?:ai|llm|codex|chatgpt|openai|gpt|claude|anthropic|copilot|agent|assistant|model)\b|🤖", re.IGNORECASE)
 COMMIT_TITLE = re.compile(r"^(?:feat|fix|docs|refactor|test|chore|perf)(?:\([a-z0-9-]+\))?: \S.{0,90}$")
-TARGET_REPO_RE = re.compile(r"(?m)^>\s*Target repository:\s*`([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`")
+TARGET_REPO_RE = re.compile(r"\A\s*>\s*Target repository:\s*`([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`")
+CLOSES_BARE_RE = re.compile(r"\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)\b", re.IGNORECASE)
 UPLOAD_INTAKE_TITLE_RE = re.compile(r"^\s*(?:ingest\s+uploaded|re-track\b)", re.IGNORECASE)
 UPLOAD_REF_ID_RE = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\bReference ID\b|file\.mkpo\.li", re.IGNORECASE)
 
@@ -792,21 +793,32 @@ class Worker:
                     taken += 1
         return taken
 
-    def take(self, repo: Repo, issue: dict[str, Any]) -> None:
+    def destination(self, home: Repo, issue: dict[str, Any]) -> Repo:
+        """The checkout an issue is resolved in: the configured repository its body names, or its own."""
+        match = TARGET_REPO_RE.search(str(issue.get("body") or ""))
+        target = match.group(1).lower() if match else ""
+        return next((repo for repo in self.config.repos if repo.name.lower() == target), home)
+
+    def take(self, home: Repo, issue: dict[str, Any]) -> None:
         number = int(issue["number"])
+        repo = self.destination(home, issue)
         label = self.config.label
         # The label moves first, so an issue that breaks this program is not taken again.
-        self.hub.relabel(repo.name, number, add=f"{label}-working", remove=label)
+        self.hub.relabel(home.name, number, add=f"{label}-working", remove=label)
         self._count()
         kinds = {str(item.get("name")) for item in issue.get("labels") or [] if isinstance(item, dict)}
-        branch = f"{'fix' if 'bug' in kinds else 'feat'}/issue-{number}"
-        worktree = self.config.worktrees / f"{repo.name.split('/')[1]}-issue-{number}"
+        away = "" if repo is home else f"{home.name.replace('/', '-')}-"
+        branch = f"{'fix' if 'bug' in kinds else 'feat'}/{away}issue-{number}"
+        worktree = self.config.worktrees / f"{repo.name.split('/')[1]}-{away}issue-{number}"
         made: list[str] = []
         self._last_notice = ""
         try:
-            url = self.attempt(repo, issue, branch, worktree, made)
-            self.hub.comment(repo.name, number, f"Draft pull request: {url}")
-            self.hub.relabel(repo.name, number, add=f"{label}-opened", remove=f"{label}-working")
+            unsafe = unsafe_settings(repo.path) if repo is not home else []
+            if unsafe:
+                raise Refused(f"the checkout of {repo.name} is not safe to use")
+            url = self.attempt(repo, issue, branch, worktree, made, home=home)
+            self.hub.comment(home.name, number, f"Draft pull request: {url}")
+            self.hub.relabel(home.name, number, add=f"{label}-opened", remove=f"{label}-working")
             log.info("%s#%s: %s", repo.name, number, url)
             notice = self._last_notice or format_chat_notice(
                 repo.name, number, url, issue_title=str(issue.get("title", "")),
@@ -820,11 +832,11 @@ class Worker:
             reason = tidy(str(refusal), MAX_COMMENT)
             if leaks(reason, kept_back(self.config)):
                 reason = "the reason given cannot be shown"
-            self.hub.comment(repo.name, number, f"No draft pull request came of this: {reason}")
-            self.hub.relabel(repo.name, number, add=f"{label}-{'declined' if declined else 'failed'}", remove=f"{label}-working")
+            self.hub.comment(home.name, number, f"No draft pull request came of this: {reason}")
+            self.hub.relabel(home.name, number, add=f"{label}-{'declined' if declined else 'failed'}", remove=f"{label}-working")
         except Exception:
             log.exception("%s#%s", repo.name, number)
-            self.hub.relabel(repo.name, number, add=f"{label}-failed", remove=f"{label}-working")
+            self.hub.relabel(home.name, number, add=f"{label}-failed", remove=f"{label}-working")
         finally:
             # Only what this attempt made is taken away. A spoiled worktree is deleted as plain files and
             # then forgotten by the checkout, so git never reads anything inside it.
@@ -836,8 +848,11 @@ class Worker:
                     run(["git", "worktree", "remove", "--force", str(worktree)], cwd=repo.path, check=False)
                 run(["git", "branch", "-D", branch], cwd=repo.path, check=False)
 
-    def attempt(self, repo: Repo, issue: dict[str, Any], branch: str, worktree: Path, made: list[str]) -> str:
+    def attempt(self, repo: Repo, issue: dict[str, Any], branch: str, worktree: Path, made: list[str],
+                *, home: Repo | None = None) -> str:
         number = int(issue["number"])
+        home = home or repo
+        reference = f"#{number}" if home.name == repo.name else f"{home.name}#{number}"
         unsuitable = unsuitable_issue_reason(repo.name, issue)
         if unsuitable:
             raise Declined(unsuitable)
@@ -851,7 +866,7 @@ class Worker:
         fetch_comments = getattr(self.hub, "comments", None)
         if callable(fetch_comments):
             try:
-                fetched = fetch_comments(repo.name, number)
+                fetched = fetch_comments(home.name, number)
                 if isinstance(fetched, list):
                     raw_comments = fetched
             except Exception as err:
@@ -920,9 +935,12 @@ class Worker:
         chat = "\n".join(line for line in notes.get("chat", "").splitlines() if not ATTRIBUTION.search(line)).strip()
         if any(leaks(text, secrets) for text in (commit, title, body, chat)):
             raise Refused("its description holds what looks like a secret")
+        if home.name != repo.name:
+            # A bare number would close an unrelated issue of the repository the draft is in.
+            body = CLOSES_BARE_RE.sub(rf"\1 {home.name}#\2", body)
         body_file = self.config.state / f"body-{number}.md"
-        if not re.search(rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) #{number}\b", body, re.IGNORECASE):
-            body = f"{body}\n\nCloses #{number}"
+        if not re.search(rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) {re.escape(reference)}\b", body, re.IGNORECASE):
+            body = f"{body}\n\nCloses {reference}"
         body_file.write_text(f"{body}\n", encoding="utf-8")
         try:
             run([*git, "commit", "-q", "--no-verify", "-m", commit], cwd=worktree)
