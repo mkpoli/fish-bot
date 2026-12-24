@@ -88,6 +88,13 @@ def test_fields_a_record_omits_are_read_as_the_site_shows_them(han):
     assert "formIds" not in han.han_input.taboo()["qing-xuan-old"]
 
 
+def test_a_new_form_does_not_keep_the_structure_of_the_old_one(han):
+    han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {"ids": "⿱幺丨"}})
+    han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 1, "patch": {"tabooForm": "元", "altForms": []}})
+    assert han.posted[0][2]["data"]["ids"] == "⿱幺丨"
+    assert not {"ids", "altForms"} & set(han.posted[1][2]["data"])
+
+
 def test_an_edit_made_since_the_lookup_is_not_overwritten(han):
     han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {"omissionZh": "他人改過"}})
     for rev in (0, None, "1"):
@@ -129,6 +136,14 @@ def test_radicals_are_split_and_put_back(han):
     han.rows["radicals"].append({**han.rows["radicals"][0], "rev": 9, "action": "remove"})
     han.run("set_han_radical", {"parent": 40, "glyph": "𪧇", "split": True, "requested_by": "Misura"})
     assert han.posted[-1][2]["base"] == 9
+
+
+def test_a_radical_is_written_over_the_revision_it_was_read_at(han, monkeypatch):
+    reads = []
+    heads = han.han_input.heads
+    monkeypatch.setattr(han.han_input, "heads", lambda page: (reads.append(page), heads(page))[1])
+    han.run("set_han_radical", {"parent": 44, "glyph": "尾", "split": True, "requested_by": "A"})
+    assert reads == ["radicals"]
 
 
 def test_edits_stop_at_the_hourly_limit_for_one_person(han):

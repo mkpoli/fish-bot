@@ -10491,8 +10491,9 @@ class HanInput:
                 continue
             key = f"{data['parent']}.{data['glyph']}"
             if row["action"] == "remove":
-                if key in found:
-                    found[key]["rev"] = int(row["rev"])
+                # The shipped list decides again, and the next edit builds on the removal.
+                unlisted = {"parent": data["parent"], "glyph": data["glyph"], "split": False}
+                found[key] = {**found.get(key, unlisted), "rev": int(row["rev"])}
                 continue
             found[key] = {"parent": data["parent"], "glyph": data["glyph"], "split": data["split"], "rev": int(row["rev"]),
                           **({"note": data["note"]} if data.get("note") else {})}
@@ -12252,6 +12253,9 @@ class Lookup:
             raise ValueError("an entry with this id was removed; choose another id")
         before = dict(entry or {"id": entry_id})
         after = {**before, **patch, "id": entry_id}
+        # A recorded structure describes the recorded form only.
+        if "ids" not in patch and any(after.get(name) != before.get(name) for name in ("char", "tabooForm")):
+            after.pop("ids", None)
         missing = [name for name in ("char", "dynasty", "ruler", "kind", "omissionZh", "citation") if not after.get(name)]
         if missing:
             raise ValueError(f"the entry still needs {', '.join(missing)}")
@@ -12277,8 +12281,6 @@ class Lookup:
             return {"unchanged": "it is listed independently already" if split else "it is not listed independently"}
         record = f"radical-{parent}-{ord(glyph):x}"
         base = int(current["rev"]) if current else 0
-        if current is None:
-            base = int(site.heads("radicals").get(record, {}).get("rev", 0))
         source = f"{self.store.canonical_name(requested_by)}, {local_day(now_ms())}"
         url = f"{site.endpoint}/radicals?q={parent}" + (f".{urllib.parse.quote(glyph)}" if split else "")
         data = {"kind": "radical", "parent": parent, "glyph": glyph, "split": split, "source": source}
