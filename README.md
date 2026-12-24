@@ -10,6 +10,10 @@ Community Matrix bot and companion worker suite (`fish_bot.py`, `pr_worker.py`, 
 uv run pytest -q
 ```
 
+## Issues
+
+People ask 大肥魚 for an issue in their own words. She opens it at once; when she is unsure, she asks one question and a plain answer (「好」, 「不用」) settles it. After half an hour the answer has to name her or reply to her; after a day the question lapses. `!fish` only calls her, like her name.
+
 ## Deployment
 
 - `fish-bot.service` runs `/opt/fish-bot/fish_bot.py` with `/etc/fish-bot/config.toml` and `/var/lib/fish-bot/`.
