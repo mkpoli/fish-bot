@@ -814,9 +814,14 @@ def test_an_issue_that_names_another_configured_repository_is_resolved_there(tmp
     monkeypatch.setattr(w, "notify_chat", lambda *_: None)
     monkeypatch.setattr(w, "unsafe_settings", lambda path: [])
     worker.take(home, named)
-    assert seen == [("mkpoli/han-input", "fix/glyph-atlas-issue-3350", "han-input-glyph-atlas-issue-3350", "mkpoli/glyph-atlas")]
+    assert seen == [("mkpoli/han-input", "fix/mkpoli-glyph-atlas-issue-3350", "han-input-mkpoli-glyph-atlas-issue-3350", "mkpoli/glyph-atlas")]
     assert hub.comments == [(3350, "Draft pull request: https://github.com/mkpoli/han-input/pull/1")]
 
+    # A marker quoted further down is part of the report.
+    quoted = {**named, "body": "The header reads:\n```\n> Target repository: `mkpoli/han-input`\n```"}
+    assert worker.destination(home, quoted) is home
+    assert w.CLOSES_BARE_RE.sub(r"\1 mkpoli/glyph-atlas#\2", "Closes #7, fixes: #8, see #9, closes a/b#7") == (
+        "Closes mkpoli/glyph-atlas#7, fixes mkpoli/glyph-atlas#8, see #9, closes a/b#7")
     # A repository that is not configured is still declined, and unsafe settings there stop the attempt.
     unknown = {**named, "body": "> Target repository: `mkpoli/elsewhere`"}
     assert worker.destination(home, unknown) is home

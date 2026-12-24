@@ -51,7 +51,8 @@ SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]
 ATTRIBUTION = re.compile(r"co-authored-by|\b(?:generated|written|created|authored|made|drafted) (?:with|by) (?:an? |the )?"
                          r"(?:ai|llm|codex|chatgpt|openai|gpt|claude|anthropic|copilot|agent|assistant|model)\b|🤖", re.IGNORECASE)
 COMMIT_TITLE = re.compile(r"^(?:feat|fix|docs|refactor|test|chore|perf)(?:\([a-z0-9-]+\))?: \S.{0,90}$")
-TARGET_REPO_RE = re.compile(r"(?m)^>\s*Target repository:\s*`([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`")
+TARGET_REPO_RE = re.compile(r"\A\s*>\s*Target repository:\s*`([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`")
+CLOSES_BARE_RE = re.compile(r"\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)\b", re.IGNORECASE)
 UPLOAD_INTAKE_TITLE_RE = re.compile(r"^\s*(?:ingest\s+uploaded|re-track\b)", re.IGNORECASE)
 UPLOAD_REF_ID_RE = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\bReference ID\b|file\.mkpo\.li", re.IGNORECASE)
 
@@ -806,7 +807,7 @@ class Worker:
         self.hub.relabel(home.name, number, add=f"{label}-working", remove=label)
         self._count()
         kinds = {str(item.get("name")) for item in issue.get("labels") or [] if isinstance(item, dict)}
-        away = "" if repo is home else f"{home.name.split('/')[1]}-"
+        away = "" if repo is home else f"{home.name.replace('/', '-')}-"
         branch = f"{'fix' if 'bug' in kinds else 'feat'}/{away}issue-{number}"
         worktree = self.config.worktrees / f"{repo.name.split('/')[1]}-{away}issue-{number}"
         made: list[str] = []
@@ -934,6 +935,9 @@ class Worker:
         chat = "\n".join(line for line in notes.get("chat", "").splitlines() if not ATTRIBUTION.search(line)).strip()
         if any(leaks(text, secrets) for text in (commit, title, body, chat)):
             raise Refused("its description holds what looks like a secret")
+        if home.name != repo.name:
+            # A bare number would close an unrelated issue of the repository the draft is in.
+            body = CLOSES_BARE_RE.sub(rf"\1 {home.name}#\2", body)
         body_file = self.config.state / f"body-{number}.md"
         if not re.search(rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) {re.escape(reference)}\b", body, re.IGNORECASE):
             body = f"{body}\n\nCloses {reference}"
