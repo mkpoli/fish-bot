@@ -28,6 +28,12 @@ writes_per_person_per_hour = 4
 # endpoint = "https://library.mkpo.li/mcp"
 # env_file = "/etc/fish-bot/library.env"
 
+# [han_input]
+# Live edits to the taboo table and split radicals of Han Input. The file holds the site's WIKI_BOT_TOKEN secret;
+# without it the bot has no Han Input tools.
+# endpoint = "https://han.mkpo.li"
+# token_file = "/etc/fish-bot/han-input-token"
+
 [github]
 # A fine-grained token with Issues read/write on this repository only, and Metadata read-only.
 token_file = "/etc/fish-bot/github-token"
