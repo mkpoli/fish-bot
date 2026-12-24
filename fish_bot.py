@@ -781,6 +781,10 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if may_write and not getattr(lookup, "roadmap_writes_succeeded", None) and _claims(_ROADMAP_DONE_RE, own):
         faults.append("You say the Roadmap was changed, but no Roadmap tool succeeded in this turn. Make the change now "
                       "with the Roadmap tools, or say that it is not done.")
+    if (may_write and getattr(lookup, "han_input", None) is not None and not getattr(lookup, "han_input_writes_succeeded", None)
+            and _claims(_HAN_DONE_RE, own)):
+        faults.append("You say Han Input was changed, but no Han Input tool succeeded in this turn. Make the change now with "
+                      "edit_han_taboo or set_han_radical, or say that it is not done.")
     if may_write and not getattr(lookup, "library_writes_succeeded", None) and _claims(_LIBRARY_DONE_RE, own):
         faults.append("You say 文献学書庫 was changed, but no lib_ write tool succeeded in this turn. Make the change now, "
                       "or say that it is not done.")
@@ -1023,7 +1027,7 @@ BROKE = {lang: lines[0] for lang, lines in BROKE_LINES.items()}
 SLOW_ACK_TOOLS = frozenset({
     "web_search", "read_page", "search_rare_catalog", "search_wikimedia", "chat_overview",
     "github_search", "github_read", "github_item",
-    "screenshot_page", "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "queue_bookget", "submit_writing_fail", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
+    "screenshot_page", "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "queue_bookget", "submit_writing_fail", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
 })
 WORKING_ACK_COOLDOWN = 120.0
 WORKING_ACK_DELAY = 8.0
@@ -1874,6 +1878,8 @@ class Config:
     library_client_secret_file: Path | None = None
     roadmap_endpoint: str = "https://glyphatlas.org"
     roadmap_token_file: Path | None = None
+    han_input_endpoint: str = "https://han.mkpo.li"
+    han_input_token_file: Path | None = None
     glyph_cutter_bin: str = ""
     glyph_cutter_models: str = ""
     glyph_cutter_device: str = "cpu"
@@ -1960,6 +1966,12 @@ class Config:
         roadmap_endpoint = str(roadmap.get("endpoint", cls.roadmap_endpoint)).strip()
         if roadmap_endpoint and not roadmap_endpoint.startswith("https://"):
             raise ValueError("roadmap.endpoint must be an https URL")
+        han_input = raw.get("han_input") or {}
+        if not isinstance(han_input, dict):
+            raise TypeError("han_input must be a table")
+        han_input_endpoint = str(han_input.get("endpoint", cls.han_input_endpoint)).strip()
+        if not han_input_endpoint.startswith("https://"):
+            raise ValueError("han_input.endpoint must be an https URL")
         glyph_cutter = raw.get("glyph_cutter") or {}
         if not isinstance(glyph_cutter, dict):
             raise TypeError("glyph_cutter must be a table")
@@ -2122,6 +2134,8 @@ class Config:
             library_client_secret_file=path_field(library, "client_secret_file", cls.library_client_secret_file),
             roadmap_endpoint=roadmap_endpoint,
             roadmap_token_file=path_field(roadmap, "token_file", cls.roadmap_token_file),
+            han_input_endpoint=han_input_endpoint,
+            han_input_token_file=path_field(han_input, "token_file", cls.han_input_token_file),
             glyph_cutter_bin=glyph_cutter_bin,
             glyph_cutter_models=glyph_cutter_models,
             glyph_cutter_device=glyph_cutter_device,
@@ -4518,7 +4532,7 @@ Open an issue only when all of these hold:
 - A maintainer or the participants state or clearly imply that someone should act on it. Prefer explicit requests ("we should...", "can you add...", "this is broken", "make a tracking issue").
 - The issue can be described from the log without inventing facts. When one person originally shared a link, book, or suggestion and a different person only @-mentioned the bot to pass it along, attribute credit to the original proposer (preserving their exact display name and capitalization), not the person who merely pinged the bot.
 - Whenever someone shares a `file.mkpo.li` upload (`Reference ID: <uuid>-<filename>`, or the bare `<uuid>-<filename>` name, which is the same Reference ID) for Glyph Atlas / Roadmap ingestion, open a tracking issue (or comment on the existing open issue for that book) preserving the exact Reference ID verbatim so maintainers can ingest it. Do NOT open an issue when the user only asked to inspect the upload (`list_received_files`) or when it is a `文獻學書庫` paper/book already handled directly via `lib_create_record` / `lib_update_record`.
-- Do NOT open an issue for changes that the bot already completed or can complete directly via its live write tools (`edit_roadmap_entry`, `update_roadmap_submission`, `rare_*`, `lib_*`, `learn_memory`, `user_identity`).
+- Do NOT open an issue for changes that the bot already completed or can complete directly via its live write tools (`edit_roadmap_entry`, `update_roadmap_submission`, `edit_han_taboo`, `set_han_radical`, `rare_*`, `lib_*`, `learn_memory`, `user_identity`).
 - Follow "reply_to" and "replied_thread" strictly: when the triggering message ("call"."trigger_index") replies to an earlier message or "replied_thread", base the issue's topic, edition/source, and links on that replied-to thread — NEVER conflate details (such as edition names, titles, or links) from an unrelated side conversation elsewhere in "messages". If "replied_thread" already cites an existing issue number (even if closed), reference that issue number in the body instead of inventing an unrelated edition.
 - Scope each issue strictly to ONE single topic: NEVER mention unrelated topics, other books/editions, side conversations, or "related but separate" issues from elsewhere in the chat slice in the title, body, background, notes, or comments. Keep every section focused solely on the requested item.
 - Follow these structured Markdown templates for `body` (pick the matching category; keep only verified facts from the log, NEVER extrapolate bibliographic qualifiers like 「刻本」 when unstated, NEVER add redundant negative disclaimers like 「不是xxx」「與某本不同版」, and NEVER put internal workflow phrases like 「PDF掃描已上傳，待入庫」 inside public Roadmap edition labels):
@@ -4570,6 +4584,7 @@ Community project aliases (understand these shorthands naturally without confusi
 - 譜 = 字譜 = 字譜網 = 大圖譜 = 字形大圖譜 = GlyphAtlas = Atlas = glyphatlas.org (our historical glyph scan atlas; do NOT confuse "譜" with 字書系譜 unless someone explicitly says 系譜/譜系).
 - rm / RM = Roadmap = 路線圖 / 路线图 = glyphatlas.org/roadmap (community shorthand for the Glyph Atlas Roadmap, e.g. "加到 rm" / "rm 上有沒有" / "改一下 rm"; only treat `rm` as file deletion when clearly talking about shell commands like `rm -rf`).
 - The Roadmap and 文獻學書庫 are two different things. The Roadmap (路線圖, rm, glyphatlas.org/roadmap) lists the dictionaries and editions Glyph Atlas plans to cut into glyph images, with their scans and credits; change it with the roadmap tools, and a scan uploaded for one of its books goes to that book's GitHub issue ("issue": true). 文獻學書庫 (Philology Library, library.glyphatlas.org, the lib_ tools) is the private catalogue of reference literature on languages and scripts: papers, monographs and their PDFs. A message about a Roadmap book, edition, scan or upload is Roadmap work and never goes into 文獻學書庫 unless the person names 文獻學書庫. When it is unclear which one someone means, ask.
+- When edit_han_taboo or set_han_radical is offered, you can change the taboo table (避諱字表) and split radicals (拆分部首, 「X部從Y部獨立」) on han.mkpo.li yourself, live at once. Do it when asked and give the link; open an issue only for what these tools cannot do. Never say you have no way to change them.
 - Roadmap categories follow the 部類 of 《中國古籍總目》 (史部: 史書, 地理, 地方志, 政書). When someone says a work sits in the wrong category, move it yourself with edit_roadmap_entry (target_type='work', patch={'stage': ...}) and say where it now sits; only when no listed category fits, say so and set "issue": true.
 - 珍 = 珍字 = 珍字集覽 = 集覽 = RCC = compendium = unencoded-db = rare.glyphatlas.org (our Rare Character Compendium).
 - 工坊 = IDS工坊 = IDS Workshop = ids.mkpo.li (our IDS editor and visualizer); 組字器 = han-compose = han.mkpo.li; 切圖器 = glyph-cutter; 西夏/契丹/女真輸入法 = tangut.mkpo.li / khitan.mkpo.li / jurchen.mkpo.li.
@@ -6138,7 +6153,7 @@ class Model:
 DEEPSEEK_FREE_TOOLS = frozenset({
     "characters", "unicode", "ids_lookup", "search_chat", "chat_overview", "recall", "site_state", "screenshot_page", "show_glyph_images", "show_rare_evidence",
     "rooms", "room_info", "members", "web_search", "read_page", "github_search", "github_read", "github_item",
-    "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "queue_bookget", "submit_writing_fail", "user_identity", "learn_memory", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
+    "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "queue_bookget", "submit_writing_fail", "user_identity", "learn_memory", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
     "search_rare_catalog", "search_wikimedia",
 })
 DEEPSEEK_THINKING_TASKS = frozenset({"called", "follow", "catchup"})
@@ -10477,6 +10492,119 @@ def _read_token_file(path: Path | None) -> str:
     return ""
 
 
+# Han Input (han.mkpo.li) keeps its taboo entries and split radicals as wiki records over the lists it ships.
+HAN_INPUT_REPO = "mkpoli/han-input"
+HAN_INPUT_EDITS_PER_HOUR = 20
+HAN_INPUT_EDITS_PER_PERSON_PER_HOUR = 8
+HAN_INPUT_WRITE_TOOLS = frozenset({"edit_han_taboo", "set_han_radical"})
+HAN_TABOO_KINDS = ("stroke-omission", "component-omission", "component-substitution", "substitution", "blank")
+# The fields of a taboo record, under the names the dataset gives them.
+HAN_TABOO_FIELDS = ("char", "tabooForm", "altForms", "ids", "formIds", "category", "evidence", "script", "dynasty",
+                    "ruler", "rulerEn", "kind", "omissionZh", "omissionEn", "related", "citation")
+_HAN_DONE_RE = re.compile(
+    rf"(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表])[^，。！？\n]{{0,16}}{_DONE}"
+    rf"|{_DONE}[^，。！？\n]{{0,16}}(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表])", re.IGNORECASE)
+
+
+class HanInput:
+    """The taboo table and split radicals of Han Input: what the site shows now, and edits to it."""
+
+    def __init__(self, endpoint: str, token: str):
+        self.endpoint = endpoint.rstrip("/")
+        self.token = token
+
+    def heads(self, page: str) -> dict[str, dict[str, Any]]:
+        """The current record of each id on a page. Suggestions and hidden records are left out."""
+        found: dict[str, dict[str, Any]] = {}
+        after = 0
+        while True:
+            rows = _site_json(f"{self.endpoint}/api/wiki?topic=page:/{page}&after={after}")
+            if not isinstance(rows, list) or not rows:
+                return found
+            for row in rows:
+                if row.get("action") not in ("suggest", "hidden") and isinstance(row.get("data"), dict):
+                    found[str(row["id"])] = row
+            last = max(int(row["rev"]) for row in rows)
+            if last <= after:
+                return found
+            after = last
+
+    def _shipped(self, path: str) -> str:
+        """A file of the version the site runs."""
+        commit = str(_site_json(f"{self.endpoint}/data/build.json").get("commit") or "")
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ModelError("Han Input does not say which version it runs")
+        status, _, raw = _site_get(f"https://raw.githubusercontent.com/{HAN_INPUT_REPO}/{commit}/{path}", timeout=LOOKUP_TIMEOUT)
+        if status >= 400:
+            raise ModelError(f"{path} answered {status}")
+        return raw.decode("utf-8")
+
+    def taboo(self) -> dict[str, dict[str, Any]]:
+        """Every taboo entry as the page shows it, by id, with the revision an edit must name."""
+        entries = {str(entry["id"]): {**entry, "rev": 0} for entry in json.loads(self._shipped("data/taboo.json"))["entries"]}
+        for key, row in self.heads("taboo").items():
+            if not key.startswith("taboo-"):
+                continue
+            entry_id = key.removeprefix("taboo-")
+            if row["action"] == "remove":
+                entries.pop(entry_id, None)
+                continue
+            data = row["data"]
+            # The site falls back to the shipped entry for these alone, and for a structure only while the form is the same.
+            old = entries.get(entry_id, {})
+            same = all(old.get(name) == data.get(name) for name in ("char", "tabooForm"))
+            kept = {"category", "evidence", "script", *(("ids", "formIds") if same else ())}
+            shipped = {name: value for name, value in old.items() if name in kept or name not in HAN_TABOO_FIELDS}
+            entry = {**shipped, **data, "id": entry_id, "rev": int(row["rev"]),
+                     "kind": data.get("rule"), "citation": data.get("source")}
+            entry.pop("rule", None)
+            entry.pop("source", None)
+            entries[entry_id] = entry
+        return entries
+
+    def radicals(self) -> dict[str, dict[str, Any]]:
+        """Every split radical as the page shows it, by \"<Kangxi number>.<character>\"."""
+        found = {f"{parent}.{glyph}": {"parent": int(parent), "glyph": glyph, "split": True, "rev": 0}
+                 for parent, glyph in re.findall(r"id: '(\d+)\.([^']+)'", self._shipped("src/radicals.js"))}
+        for row in self.heads("radicals").values():
+            data = row["data"]
+            if data.get("kind") != "radical":
+                continue
+            key = f"{data['parent']}.{data['glyph']}"
+            if row["action"] == "remove":
+                # The shipped list decides again, and the next edit builds on the removal.
+                unlisted = {"parent": data["parent"], "glyph": data["glyph"], "split": False}
+                found[key] = {**found.get(key, unlisted), "rev": int(row["rev"])}
+                continue
+            found[key] = {"parent": data["parent"], "glyph": data["glyph"], "split": data["split"], "rev": int(row["rev"]),
+                          **({"note": data["note"]} if data.get("note") else {})}
+        return found
+
+    def publish(self, page: str, record: str, base: int, data: dict[str, Any]) -> dict[str, Any]:
+        """Publish a record over the revision it was read at."""
+        status, answer = _roadmap_post(self.endpoint, f"/api/wiki?topic=page:/{page}", self.token,
+                                       {"id": record, "base": base, "action": "publish", "data": data})
+        if status == 200:
+            return {"ok": True, "revision": answer.get("rev")}
+        reason = {400: "the site refused the content; check each field",
+                  401: "the site does not accept the bot's token",
+                  403: "editing is closed for this page or record",
+                  409: "someone changed this record just now; look it up again and redo the edit",
+                  429: "too many edits in a minute; try again shortly"}.get(status, f"the site answered {status}")
+        return {"error": f"not saved: {reason}"}
+
+
+def _han_taboo_record(entry: dict[str, Any]) -> dict[str, Any]:
+    """An entry in the shape the wiki stores."""
+    record = {name: entry[name] for name in HAN_TABOO_FIELDS if entry.get(name) not in (None, "", [], {})}
+    record["rule"] = record.pop("kind", "")
+    record["source"] = record.pop("citation", "")
+    forms = {entry.get("tabooForm"), *(entry.get("altForms") or [])}
+    if "formIds" in record:
+        record["formIds"] = {form: ids for form, ids in record["formIds"].items() if form in forms}
+    return {"kind": "taboo", "id": entry["id"], "tabooForm": "", "related": [], "rulerEn": "", "omissionEn": "", **record}
+
+
 class Lookup:
     """The tools a called turn may use: the web through Gemini, the community's repositories
     through GitHub, and the bot's own memory, within an hourly budget."""
@@ -10485,7 +10613,7 @@ class Lookup:
                  rooms: Any = frozenset, per_hour: int | None = None, memory: bool = True,
                  community: Community | None = None, compendium: Compendium | None = None,
                  compendium_writes: tuple[int, int] = (0, 0), matrix: Matrix | None = None,
-                 roadmap_endpoint: str = "", roadmap_token: str = "",
+                 roadmap_endpoint: str = "", roadmap_token: str = "", han_input: HanInput | None = None,
                  agents_status_path: Path | None = None, library: PhilologyLibrary | None = None,
                  glyph_cutter_bin: str = "", glyph_cutter_models: str = "",
                  glyph_cutter_device: str = "cpu",
@@ -10504,6 +10632,9 @@ class Lookup:
         self.matrix = matrix
         self.roadmap_endpoint = roadmap_endpoint.strip()
         self.roadmap_token = roadmap_token.strip()
+        self.han_input = han_input
+        self.han_input_writes_succeeded: set[str] = set()
+        self._han_input_edits: list[tuple[float, str]] = []
         self.agents_status_path = agents_status_path
         self.glyph_cutter_bin = glyph_cutter_bin.strip()
         self.glyph_cutter_models = glyph_cutter_models.strip()
@@ -10792,6 +10923,40 @@ class Lookup:
                 "(from site_state kind='roadmap' community_matches).",
                 {"id": {"type": "string", "description": "community Roadmap submission UUID to delete"}},
                 ["id"],
+            ))
+        if self.han_input is not None:
+            tools.append(_tool(
+                "han_input_entries",
+                "Look up what han.mkpo.li shows now: entries of the taboo table (避諱字表) or the split radicals (拆分部首) "
+                "of the radicals page. Call it before edit_han_taboo or set_han_radical.",
+                {"kind": {"type": "string", "enum": ["taboo", "radical"]},
+                 "query": {"type": "string", "description": "for taboo, a character, a taboo form, an entry id, or a word of the ruler's name; for radical, a character or a Kangxi radical number"}},
+                ["kind", "query"],
+            ))
+        if self.han_input is not None and self.allow_roadmap_submit:
+            tools.append(_tool(
+                "edit_han_taboo",
+                "Change one entry of the taboo table on han.mkpo.li, or add one. It is live at once, under your name in the page history. "
+                "Only use it when someone asks for the change and names or shows the evidence. Give only the fields that change. "
+                "It cannot delete or merge entries or change the source list: open an issue for those.",
+                {"id": {"type": "string", "description": "entry id from han_input_entries; for a new entry, a short new id such as qing-ning-2"},
+                 "rev": {"type": "integer", "description": "the entry's rev from han_input_entries; leave it out for a new entry"},
+                 "new": {"type": "boolean", "description": "true to add an entry"},
+                 "patch": {"type": "object", "description": "fields to set: char, tabooForm, altForms, ids, formIds, category (naming or avoidance), "
+                                                            "evidence (primary, secondary, inferred), script, dynasty, ruler, rulerEn, "
+                                                            f"kind ({', '.join(HAN_TABOO_KINDS)} = 缺筆, 省旁, 改旁, 改字, 空字), "
+                                                            "omissionZh, omissionEn, related, citation (the published source, never the chat)"}},
+                ["id", "patch"],
+            ))
+            tools.append(_tool(
+                "set_han_radical",
+                "List a character as an independent radical on han.mkpo.li apart from its Kangxi radical (「X部從Y部獨立」), or put it back "
+                "under that radical. It is live at once, under your name in the page history. Only use it when someone asks for it.",
+                {"parent": {"type": "integer", "description": "number of the Kangxi radical it is filed under, 1 to 214"},
+                 "glyph": {"type": "string", "description": "the character, exactly as it was asked for"},
+                 "split": {"type": "boolean", "description": "true to list it independently, false to put it back"},
+                 "requested_by": {"type": "string", "description": "display name of the person who asked"}},
+                ["parent", "glyph", "split", "requested_by"],
             ))
         if self.allow_roadmap_submit and self.github is not None:
             tools.append(_tool(
@@ -11661,6 +11826,20 @@ class Lookup:
             )
         if name == "delete_roadmap_submission":
             return self._delete_roadmap_submission(text("id", limit=100))
+        if name == "han_input_entries":
+            return self._han_input_entries(text("kind", limit=16), text("query", limit=100))
+        if name == "edit_han_taboo":
+            patch_raw = args.get("patch")
+            if not isinstance(patch_raw, dict) or not patch_raw:
+                raise ValueError("patch must name at least one field")
+            return self._edit_han_taboo(text("id", limit=100), patch_raw, new=args.get("new") is True, rev=args.get("rev"))
+        if name == "set_han_radical":
+            parent, split = args.get("parent"), args.get("split")
+            if not isinstance(parent, int) or isinstance(parent, bool) or not 1 <= parent <= 214:
+                raise ValueError("parent must be a Kangxi radical number from 1 to 214")
+            if not isinstance(split, bool):
+                raise ValueError("split must be true or false")
+            return self._set_han_radical(parent, text("glyph", limit=4), split, text("requested_by", limit=100))
         if self.github is None:
             raise ValueError(f"no tool named {name}")
         if name == "github_search":
@@ -11817,6 +11996,7 @@ class Lookup:
         self.bookget_issues_created: list[int] = []
         self.library_writes_succeeded = set()
         self.roadmap_writes_succeeded = set()
+        self.han_input_writes_succeeded = set()
         self.compendium_writes_succeeded: set[str] = set()
         self.local_writes_succeeded = set()
         self.received_files_inspected = False
@@ -12090,6 +12270,104 @@ class Lookup:
             "error": str(data.get("detail") or data.get("message") or f"roadmap override returned HTTP {status}"),
             "roadmap_url": roadmap_url,
         }
+
+    def _han_input_entries(self, kind: str, query: str) -> dict[str, Any]:
+        """Taboo entries or split radicals as han.mkpo.li shows them now."""
+        if self.han_input is None:
+            raise ValueError("Han Input is not configured")
+        if kind == "radical":
+            found = [row for row in self.han_input.radicals().values()
+                     if row["split"] and (row["glyph"] in query or str(row["parent"]) == query)]
+            return {"split_radicals": [{k: v for k, v in row.items() if k != "rev"} for row in found]}
+        if kind != "taboo":
+            raise ValueError("kind must be taboo or radical")
+        entries = self.han_input.taboo().values()
+        exact = [entry for entry in entries if query in (entry["id"], entry.get("char"), entry.get("tabooForm"))
+                 or query in (entry.get("altForms") or [])]
+        found = exact or [entry for entry in entries
+                          if query.lower() in f"{entry.get('ruler', '')} {entry.get('rulerEn', '')} {entry['id']}".lower()]
+        shown = [{k: v for k, v in entry.items() if k not in ("witnessImg", "sourceId")} for entry in found[:12]]
+        return {"entries": shown, "total": len(found), "page": f"{self.han_input.endpoint}/taboo"}
+
+    def _han_input_turn(self) -> HanInput:
+        """The site, when this turn may edit it and the hour's edits are not used up."""
+        if self.han_input is None or not self.allow_roadmap_submit:
+            raise ValueError("you may edit Han Input only when someone asks you to")
+        now = time.monotonic()
+        self._han_input_edits = [(at, who) for at, who in self._han_input_edits if now - at < 3600]
+        if (len(self._han_input_edits) >= HAN_INPUT_EDITS_PER_HOUR
+                or sum(who == self.caller for _, who in self._han_input_edits) >= HAN_INPUT_EDITS_PER_PERSON_PER_HOUR):
+            raise ValueError("enough has been changed on Han Input this hour; say so and offer to do it later")
+        return self.han_input
+
+    def _han_input_saved(self, site: HanInput, name: str, page: str, record: str, base: int,
+                         data: dict[str, Any], url: str) -> dict[str, Any]:
+        self._han_input_edits.append((time.monotonic(), self.caller))
+        answer = site.publish(page, record, base, data)
+        log.info("Han Input %s %s for %s: %s", name, record, self.caller, "done" if answer.get("ok") else answer.get("error"))
+        if answer.get("ok"):
+            self.han_input_writes_succeeded.add(name)
+            answer["url"] = url
+        return answer
+
+    def _edit_han_taboo(self, entry_id: str, patch: dict[str, Any], *, new: bool, rev: Any = None) -> dict[str, Any]:
+        """Change or add a taboo entry, keeping every field the patch does not name."""
+        site = self._han_input_turn()
+        if not re.fullmatch(r"[\w-]{1,100}", entry_id, re.ASCII):
+            raise ValueError("id may hold only letters, digits, - and _")
+        unknown = sorted(set(patch) - set(HAN_TABOO_FIELDS))
+        if unknown:
+            raise ValueError(f"no taboo field named {', '.join(unknown)}")
+        if "kind" in patch and patch["kind"] not in HAN_TABOO_KINDS:
+            raise ValueError(f"kind must be one of {', '.join(HAN_TABOO_KINDS)}")
+        entry = site.taboo().get(entry_id)
+        if new and entry is not None:
+            raise ValueError("an entry with this id exists; edit it, or choose another id")
+        if not new and entry is None:
+            raise ValueError("no entry has this id; look it up with han_input_entries")
+        base = 0
+        if entry is not None:
+            base = int(entry["rev"])
+            if rev != base:
+                raise ValueError("rev is not the entry's current one; look it up again with han_input_entries and redo the edit on what it says now")
+        elif f"taboo-{entry_id}" in site.heads("taboo"):
+            raise ValueError("an entry with this id was removed; choose another id")
+        before = dict(entry or {"id": entry_id})
+        after = {**before, **patch, "id": entry_id}
+        # A recorded structure describes the recorded form only.
+        if "ids" not in patch and any(after.get(name) != before.get(name) for name in ("char", "tabooForm")):
+            after.pop("ids", None)
+        missing = [name for name in ("char", "dynasty", "ruler", "kind", "omissionZh", "citation") if not after.get(name)]
+        if missing:
+            raise ValueError(f"the entry still needs {', '.join(missing)}")
+        if patch.get("ids"):
+            error = validate_ids(str(patch["ids"]))
+            if error is not None:
+                raise ValueError(error)
+        if _han_taboo_record(after) == _han_taboo_record(before) and not new:
+            return {"unchanged": "the entry says this already"}
+        url = f"{site.endpoint}/taboo?q={urllib.parse.quote(str(after['char']))}"
+        answer = self._han_input_saved(site, "edit_han_taboo", "taboo", f"taboo-{entry_id}", base, _han_taboo_record(after), url)
+        if answer.get("ok"):
+            answer["changed"] = {name: {"from": before.get(name), "to": after.get(name)} for name in patch}
+        return answer
+
+    def _set_han_radical(self, parent: int, glyph: str, split: bool, requested_by: str) -> dict[str, Any]:
+        """List a character as a radical apart from its Kangxi radical, or put it back."""
+        site = self._han_input_turn()
+        if len(glyph) != 1:
+            raise ValueError("glyph must be one character")
+        current = site.radicals().get(f"{parent}.{glyph}")
+        if (current is not None and current["split"]) == split:
+            return {"unchanged": "it is listed independently already" if split else "it is not listed independently"}
+        record = f"radical-{parent}-{ord(glyph):x}"
+        base = int(current["rev"]) if current else 0
+        source = f"{self.store.canonical_name(requested_by)}, {local_day(now_ms())}"
+        url = f"{site.endpoint}/radicals?q={parent}" + (f".{urllib.parse.quote(glyph)}" if split else "")
+        data = {"kind": "radical", "parent": parent, "glyph": glyph, "split": split, "source": source}
+        if current and current.get("note"):
+            data["note"] = current["note"]
+        return self._han_input_saved(site, "set_han_radical", "radicals", record, base, data, url)
 
     def _delete_roadmap_submission(self, submission_id: str) -> dict[str, Any]:
         """Delete a duplicate/obsolete community Roadmap submission by UUID."""
@@ -14850,11 +15128,14 @@ class Bot:
         self.community = Community(matrix, {config.user_id, *config.ignored_senders},
                                    rooms=lambda: self.active_rooms)
         roadmap_token = _secret(config.roadmap_token_file) if config.roadmap_token_file else ""
+        han_input = (HanInput(config.han_input_endpoint, _secret(config.han_input_token_file))
+                     if config.han_input_token_file else None)
         self.lookup = (Lookup(gemini, github, store, owner=config.github_repo.split("/")[0],
                               rooms=lambda: self.active_rooms, per_hour=config.lookup_per_hour,
                               memory=config.memory_enabled, community=self.community, compendium=compendium,
                               compendium_writes=(config.compendium_writes_per_hour, config.compendium_writes_per_person_per_hour),
                               matrix=matrix, roadmap_endpoint=config.roadmap_endpoint, roadmap_token=roadmap_token,
+                              han_input=han_input,
                               agents_status_path=(store.path.parent / "agents.json" if getattr(store, "path", None) else None),
                               library=library,
                               deepseek=deepseek,
@@ -16268,6 +16549,7 @@ class Bot:
             and (
                 getattr(self.lookup, "library_writes_succeeded", None)
                 or getattr(self.lookup, "roadmap_writes_succeeded", None)
+                or getattr(self.lookup, "han_input_writes_succeeded", None)
                 or getattr(self.lookup, "compendium_writes_succeeded", None)
                 or getattr(self.lookup, "local_writes_succeeded", None)
             )
