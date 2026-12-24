@@ -10943,7 +10943,7 @@ class Lookup:
                 "word_origins",
                 "Look up words of Chinese origin in Sinolog (漢語源詞彙目錄, sinolog.mkpo.li): which languages borrowed a Chinese word, "
                 "or where a word of any language comes from. Each result has a history from the oldest word to this one, "
-                "how sure the record is, and its page. For a Chinese word, borrowed_by lists the words of each language that took it.",
+                "how sure the record is, and its page. For a Chinese word, borrowed_by lists the words of each language that took it, ending in … when there are more.",
                 {"query": {"type": "string", "description": "a word in its own script or romanization (豆腐, tofu, ketchup), or an English gloss"},
                  "language": {"type": "string", "description": "optional ISO 639-3 code that keeps one language, such as jpn, kor, vie, ain, zkt"}},
                 ["query"],
@@ -12312,8 +12312,8 @@ class Lookup:
                 # A chain is as sure as its weakest link; "reported" means a source says so and nobody has checked it.
                 "judgement": history.get("weakest_judgement"), "record": row.get("record"), "url": row.get("url"),
             })
-        # For a Chinese word: what each other language took from it.
-        borrowed_by = {str(b.get("language")): [w.get("word") for w in b.get("words") or []] for b in data.get("borrowed_by") or []}
+        # For a Chinese word: what each other language took from it; an ellipsis ends a list the API cut short.
+        borrowed_by = {str(b.get("language")): [w.get("word") for w in b.get("words") or []] + (["…"] if b.get("more") else []) for b in data.get("borrowed_by") or []}
         return {"words": words, "more": bool(data.get("more")), "page": data.get("page"),
                 "borrowed_by": borrowed_by, "more_borrowings": bool(data.get("more_borrowings")),
                 "note": "Say so when the judgement is reported, unresolved, disputed or rejected. Never add an etymology that is not here as if Sinolog gave it."}

@@ -7,7 +7,7 @@ import fish_bot
 
 ANSWER = {
     "page": "https://sinolog.example/search?q=tofu", "more": True, "more_borrowings": False,
-    "borrowed_by": [{"lang": "kor", "language": "Korean", "words": [{"id": "kor:wt/두부", "word": "두부", "gloss": "tofu"}], "more": False}],
+    "borrowed_by": [{"lang": "kor", "language": "Korean", "words": [{"id": "kor:wt/두부", "word": "두부", "gloss": "tofu"}], "more": True}],
     "results": [
         {"word": "tofu", "language": "English", "gloss": "bean curd", "connection": "Indirect loan", "record": "imported",
          "url": "https://sinolog.example/unit/eng:wt/tofu",
@@ -42,7 +42,7 @@ def test_history_and_judgement_reach_the_model(tmp_path, asked):
     first, second = out["words"]
     assert first["history"].endswith("English tofu") and first["judgement"] == "reported"
     assert second["history"] is None and second["gloss"] == ""
-    assert out["borrowed_by"] == {"Korean": ["두부"]}
+    assert out["borrowed_by"] == {"Korean": ["두부", "…"]}
     assert out["more"] is True and out["page"] == ANSWER["page"]
 
 
