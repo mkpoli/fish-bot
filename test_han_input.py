@@ -1,5 +1,6 @@
 """Han Input edits: what the bot reads, what it sends, and when it refuses."""
 import json
+import re
 
 import pytest
 
@@ -13,13 +14,17 @@ ENTRY = {
 SHIPPED = {
     "data/taboo.json": json.dumps({"entries": [ENTRY]}, ensure_ascii=False),
     "src/radicals.js": "  { id: '102.男', parent: 102, glyph: '男' },\n  { id: '30.㗊', parent: 30, glyph: '㗊' },\n",
+    "app/public/charsets/dialect_rows.json": json.dumps([
+        {"id": "row-1", "char": "冇", "ids": "⿵冂一", "sets": ["dialect_guan", "dialect_yue"], "def": "没有", "readings": [["武漢", "mau˧"]]},
+        {"id": "row-2", "char": "", "ids": "⿱十八", "sets": ["dialect_wu"], "def": "姓", "readings": [["金華", "tɛ˥"]], "note": "即戴"},
+    ], ensure_ascii=False),
 }
 
 
 @pytest.fixture
 def han(tmp_path, monkeypatch):
     site = fish_bot.HanInput("https://han.example", "tok")
-    rows = {"taboo": [], "radicals": []}
+    rows = {"taboo": [], "radicals": [], "dialects": []}
     posted = []
     monkeypatch.setattr(site, "_shipped", SHIPPED.__getitem__)
 
@@ -44,7 +49,7 @@ def han(tmp_path, monkeypatch):
 
 def test_tools_are_offered_only_with_a_token_and_a_direct_request(han, tmp_path):
     names = {tool["name"] for tool in han.specs()}
-    assert {"han_input_entries", "edit_han_taboo", "set_han_radical"} <= names
+    assert {"han_input_entries", *fish_bot.HAN_INPUT_WRITE_TOOLS} <= names
     han.allow_roadmap_submit = False
     names = {tool["name"] for tool in han.specs()}
     assert "han_input_entries" in names and not names & fish_bot.HAN_INPUT_WRITE_TOOLS
@@ -175,3 +180,59 @@ def test_a_refused_edit_is_reported_and_does_not_count_as_done(han, monkeypatch)
     assert any("Han Input" in fault for fault in fish_bot.reply_faults(act, han))
     han.han_input_writes_succeeded.add("set_han_radical")
     assert not any("Han Input" in fault for fault in fish_bot.reply_faults(act, han))
+
+
+ROW = {"key": "⿰扌冇", "varieties": ["官話"], "readings": [["石首", "mau"]], "def": "丟", "note": "西南官話", "source": "《石首方志》（1958）頁26"}
+
+
+def test_a_dialect_character_is_added_once(han):
+    done = han.run("edit_han_dialect", {"patch": ROW})
+    assert (done["ok"], done["url"]) == (True, "https://han.example/dialects")
+    path, _, body = han.posted[0]
+    assert path == "/api/wiki?topic=page:/dialects"
+    assert (body["base"], body["action"]) == (0, "publish")
+    assert re.fullmatch(r"new-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", body["id"])
+    assert body["data"] == {"kind": "dialect", "key": "⿰扌冇", "sets": ["dialect_guan"], "readings": [["石首", "mau"]],
+                            "def": "丟", "note": "西南官話", "source": "《石首方志》（1958）頁26"}
+    found = han.run("han_input_entries", {"kind": "dialect", "query": "⿰扌冇"})
+    assert found["rows"] == [{"id": body["id"], "rev": 1, **ROW}]
+    # The same use again, even with another source, points at the row that is there.
+    assert body["id"] in han.run("edit_han_dialect", {"patch": {**ROW, "source": "另一書"}})["unchanged"]
+    assert len(han.posted) == 1
+    assert han.run("edit_han_dialect", {"patch": {**ROW, "key": "冇"}})["url"] == "https://han.example/dialects?c=5187"
+
+
+def test_a_dialect_edit_keeps_every_field_it_does_not_name(han):
+    entry = han.run("han_input_entries", {"kind": "dialect", "query": "冇"})["rows"][0]
+    assert (entry["id"], entry["rev"], entry["varieties"]) == ("row-1", 0, ["官話", "粵語"])
+    done = han.run("edit_han_dialect", {"id": "row-1", "rev": 0, "patch": {"def": "沒有", "source": "《書》"}})
+    assert done["changed"]["def"] == {"from": "没有", "to": "沒有"}
+    assert han.posted[0][2]["id"] == "row-1"
+    assert han.posted[0][2]["data"] == {"kind": "dialect", "key": "冇", "sets": ["dialect_guan", "dialect_yue"],
+                                        "readings": [["武漢", "mau˧"]], "def": "沒有", "note": "", "source": "《書》"}
+    assert "look it up again" in han.run("edit_han_dialect", {"id": "row-1", "rev": 0, "patch": {"def": "無"}})["error"]
+    assert "unchanged" in han.run("edit_han_dialect", {"id": "row-1", "rev": 1, "patch": {"def": "沒有"}})
+    # A removed edit shows the shipped row again, and the next edit is written over the removal.
+    han.rows["dialects"].append({**han.rows["dialects"][0], "rev": 7, "action": "remove"})
+    entry = han.run("han_input_entries", {"kind": "dialect", "query": "row-1"})["rows"][0]
+    assert (entry["rev"], entry["def"]) == (7, "没有")
+
+
+@pytest.mark.parametrize("args", [
+    {"patch": {}},
+    {"patch": {**ROW, "source": " "}},
+    {"patch": {**ROW, "key": ""}},
+    {"patch": {**ROW, "key": "⿰扌"}},
+    {"patch": {**ROW, "varieties": ["西南官話"]}},
+    {"patch": {**ROW, "varieties": []}},
+    {"patch": {**ROW, "readings": ["mau"]}},
+    {"patch": {**ROW, "readings": [["石首", ""]]}},
+    {"patch": {**ROW, "readings": [], "def": ""}},
+    {"patch": {**ROW, "char": "冇"}},
+    {"id": "row-9", "rev": 0, "patch": {"def": "無"}},
+    {"id": "row-1", "patch": {"def": "無", "source": "書"}},
+    {"id": "row-1", "rev": 0, "patch": {"def": "無"}},
+])
+def test_a_wrong_dialect_edit_is_not_sent(han, args):
+    assert "error" in han.run("edit_han_dialect", args)
+    assert han.posted == []

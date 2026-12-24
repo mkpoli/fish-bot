@@ -58,6 +58,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
@@ -784,7 +785,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if (may_write and getattr(lookup, "han_input", None) is not None and not getattr(lookup, "han_input_writes_succeeded", None)
             and _claims(_HAN_DONE_RE, own)):
         faults.append("You say Han Input was changed, but no Han Input tool succeeded in this turn. Make the change now with "
-                      "edit_han_taboo or set_han_radical, or say that it is not done.")
+                      "edit_han_taboo, set_han_radical or edit_han_dialect, or say that it is not done.")
     if may_write and not getattr(lookup, "library_writes_succeeded", None) and _claims(_LIBRARY_DONE_RE, own):
         faults.append("You say 文献学書庫 was changed, but no lib_ write tool succeeded in this turn. Make the change now, "
                       "or say that it is not done.")
@@ -1027,7 +1028,7 @@ BROKE = {lang: lines[0] for lang, lines in BROKE_LINES.items()}
 SLOW_ACK_TOOLS = frozenset({
     "web_search", "read_page", "search_rare_catalog", "search_wikimedia", "chat_overview",
     "github_search", "github_read", "github_item",
-    "screenshot_page", "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "queue_bookget", "submit_writing_fail", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
+    "screenshot_page", "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
 })
 WORKING_ACK_COOLDOWN = 120.0
 WORKING_ACK_DELAY = 8.0
@@ -4532,7 +4533,7 @@ Open an issue only when all of these hold:
 - A maintainer or the participants state or clearly imply that someone should act on it. Prefer explicit requests ("we should...", "can you add...", "this is broken", "make a tracking issue").
 - The issue can be described from the log without inventing facts. When one person originally shared a link, book, or suggestion and a different person only @-mentioned the bot to pass it along, attribute credit to the original proposer (preserving their exact display name and capitalization), not the person who merely pinged the bot.
 - Whenever someone shares a `file.mkpo.li` upload (`Reference ID: <uuid>-<filename>`, or the bare `<uuid>-<filename>` name, which is the same Reference ID) for Glyph Atlas / Roadmap ingestion, open a tracking issue (or comment on the existing open issue for that book) preserving the exact Reference ID verbatim so maintainers can ingest it. Do NOT open an issue when the user only asked to inspect the upload (`list_received_files`) or when it is a `文獻學書庫` paper/book already handled directly via `lib_create_record` / `lib_update_record`.
-- Do NOT open an issue for changes that the bot already completed or can complete directly via its live write tools (`edit_roadmap_entry`, `update_roadmap_submission`, `edit_han_taboo`, `set_han_radical`, `rare_*`, `lib_*`, `learn_memory`, `user_identity`).
+- Do NOT open an issue for changes that the bot already completed or can complete directly via its live write tools (`edit_roadmap_entry`, `update_roadmap_submission`, `edit_han_taboo`, `set_han_radical`, `edit_han_dialect`, `rare_*`, `lib_*`, `learn_memory`, `user_identity`).
 - Follow "reply_to" and "replied_thread" strictly: when the triggering message ("call"."trigger_index") replies to an earlier message or "replied_thread", base the issue's topic, edition/source, and links on that replied-to thread — NEVER conflate details (such as edition names, titles, or links) from an unrelated side conversation elsewhere in "messages". If "replied_thread" already cites an existing issue number (even if closed), reference that issue number in the body instead of inventing an unrelated edition.
 - Scope each issue strictly to ONE single topic: NEVER mention unrelated topics, other books/editions, side conversations, or "related but separate" issues from elsewhere in the chat slice in the title, body, background, notes, or comments. Keep every section focused solely on the requested item.
 - Follow these structured Markdown templates for `body` (pick the matching category; keep only verified facts from the log, NEVER extrapolate bibliographic qualifiers like 「刻本」 when unstated, NEVER add redundant negative disclaimers like 「不是xxx」「與某本不同版」, and NEVER put internal workflow phrases like 「PDF掃描已上傳，待入庫」 inside public Roadmap edition labels):
@@ -4584,7 +4585,7 @@ Community project aliases (understand these shorthands naturally without confusi
 - 譜 = 字譜 = 字譜網 = 大圖譜 = 字形大圖譜 = GlyphAtlas = Atlas = glyphatlas.org (our historical glyph scan atlas; do NOT confuse "譜" with 字書系譜 unless someone explicitly says 系譜/譜系).
 - rm / RM = Roadmap = 路線圖 / 路线图 = glyphatlas.org/roadmap (community shorthand for the Glyph Atlas Roadmap, e.g. "加到 rm" / "rm 上有沒有" / "改一下 rm"; only treat `rm` as file deletion when clearly talking about shell commands like `rm -rf`).
 - The Roadmap and 文獻學書庫 are two different things. The Roadmap (路線圖, rm, glyphatlas.org/roadmap) lists the dictionaries and editions Glyph Atlas plans to cut into glyph images, with their scans and credits; change it with the roadmap tools, and a scan uploaded for one of its books goes to that book's GitHub issue ("issue": true). 文獻學書庫 (Philology Library, library.glyphatlas.org, the lib_ tools) is the private catalogue of reference literature on languages and scripts: papers, monographs and their PDFs. A message about a Roadmap book, edition, scan or upload is Roadmap work and never goes into 文獻學書庫 unless the person names 文獻學書庫. When it is unclear which one someone means, ask.
-- When edit_han_taboo or set_han_radical is offered, you can change the taboo table (避諱字表) and split radicals (拆分部首, 「X部從Y部獨立」) on han.mkpo.li yourself, live at once. Do it when asked and give the link; open an issue only for what these tools cannot do. Never say you have no way to change them.
+- When edit_han_taboo, set_han_radical or edit_han_dialect is offered, you can change the taboo table (避諱字表), split radicals (拆分部首, 「X部從Y部獨立」) and dialect characters (方言字) on han.mkpo.li yourself, live at once. Do it when asked and give the link; open an issue only for what these tools cannot do. Never say you have no way to change them. When a book photo leaves the character, its reading or its meaning unclear, ask the person to confirm what you read before you add it.
 - Roadmap categories follow the 部類 of 《中國古籍總目》 (史部: 史書, 地理, 地方志, 政書). When someone says a work sits in the wrong category, move it yourself with edit_roadmap_entry (target_type='work', patch={'stage': ...}) and say where it now sits; only when no listed category fits, say so and set "issue": true.
 - 珍 = 珍字 = 珍字集覽 = 集覽 = RCC = compendium = unencoded-db = rare.glyphatlas.org (our Rare Character Compendium).
 - 工坊 = IDS工坊 = IDS Workshop = ids.mkpo.li (our IDS editor and visualizer); 組字器 = han-compose = han.mkpo.li; 切圖器 = glyph-cutter; 西夏/契丹/女真輸入法 = tangut.mkpo.li / khitan.mkpo.li / jurchen.mkpo.li.
@@ -6153,7 +6154,7 @@ class Model:
 DEEPSEEK_FREE_TOOLS = frozenset({
     "characters", "unicode", "ids_lookup", "search_chat", "chat_overview", "recall", "site_state", "screenshot_page", "show_glyph_images", "show_rare_evidence",
     "rooms", "room_info", "members", "web_search", "read_page", "github_search", "github_read", "github_item",
-    "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "queue_bookget", "submit_writing_fail", "user_identity", "learn_memory", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
+    "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail", "user_identity", "learn_memory", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
     "search_rare_catalog", "search_wikimedia",
 })
 DEEPSEEK_THINKING_TASKS = frozenset({"called", "follow", "catchup"})
@@ -10492,24 +10493,32 @@ def _read_token_file(path: Path | None) -> str:
     return ""
 
 
-# Han Input (han.mkpo.li) keeps its taboo entries and split radicals as wiki records over the lists it ships.
+# Han Input (han.mkpo.li) keeps its taboo entries, split radicals and dialect characters as wiki records over the lists it ships.
 HAN_INPUT_REPO = "mkpoli/han-input"
 HAN_INPUT_EDITS_PER_HOUR = 20
 HAN_INPUT_EDITS_PER_PERSON_PER_HOUR = 8
-HAN_INPUT_WRITE_TOOLS = frozenset({"edit_han_taboo", "set_han_radical"})
+HAN_INPUT_WRITE_TOOLS = frozenset({"edit_han_taboo", "set_han_radical", "edit_han_dialect"})
 HAN_TABOO_KINDS = ("stroke-omission", "component-omission", "component-substitution", "substitution", "decomposition", "blank")
 # The fields of a taboo record, under the names the dataset gives them.
 HAN_TABOO_FIELDS = ("char", "tabooForm", "altForms", "ids", "formIds", "category", "evidence", "script", "wording", "dynasty",
                     "ruler", "rulerEn", "kind", "omissionZh", "omissionEn", "related", "citation")
 # Fields the site keeps by itself when a record is edited. Any other field would be lost, so its entry is left alone.
 HAN_TABOO_KEPT = frozenset({"id", "rev", "witnessImg", "sourceId"})
+# The varieties the dialect characters are filed under, by the label the page shows.
+HAN_DIALECTS = {
+    "官話": "dialect_guan", "晉語": "dialect_jin", "吳語": "dialect_wu", "徽語": "dialect_hui", "贛語": "dialect_gan",
+    "湘語": "dialect_xiang", "客家話": "dialect_hakka", "粵語": "dialect_yue", "閩語": "dialect_min",
+    "閩東語": "dialect_min_dong", "閩南語": "dialect_min_nan", "平話": "dialect_ping", "日本國字": "dialect_kokuji",
+    "朝鮮國字": "dialect_gukja",
+}
+HAN_DIALECT_FIELDS = ("key", "varieties", "readings", "def", "note", "source")
 _HAN_DONE_RE = re.compile(
-    rf"(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表])[^，。！？\n]{{0,16}}{_DONE}"
-    rf"|{_DONE}[^，。！？\n]{{0,16}}(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表])", re.IGNORECASE)
+    rf"(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表]|方言字[頁页表])[^，。！？\n]{{0,16}}{_DONE}"
+    rf"|{_DONE}[^，。！？\n]{{0,16}}(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表]|方言字[頁页表])", re.IGNORECASE)
 
 
 class HanInput:
-    """The taboo table and split radicals of Han Input: what the site shows now, and edits to it."""
+    """The taboo table, split radicals and dialect characters of Han Input: what the site shows now, and edits to it."""
 
     def __init__(self, endpoint: str, token: str):
         self.endpoint = endpoint.rstrip("/")
@@ -10582,6 +10591,29 @@ class HanInput:
                           **({"note": data["note"]} if data.get("note") else {})}
         return found
 
+    def dialects(self) -> dict[str, dict[str, Any]]:
+        """Every row of the dialect characters as the page shows it, by id, with the revision an edit must name."""
+        labels = {value: label for label, value in HAN_DIALECTS.items()}
+
+        def shown(row_id: str, key: str, rev: int, row: dict[str, Any]) -> dict[str, Any]:
+            return {"id": row_id, "rev": rev, "key": key, "varieties": [labels.get(value, value) for value in row["sets"]],
+                    "readings": row.get("readings") or [], **{name: row.get(name) or "" for name in ("def", "note", "source")}}
+
+        found = {row["id"]: shown(row["id"], row.get("char") or row.get("ids") or "", 0, row)
+                 for row in json.loads(self._shipped("app/public/charsets/dialect_rows.json"))}
+        for key, row in self.heads("dialects").items():
+            data = row["data"]
+            if data.get("kind") != "dialect":
+                continue
+            if row["action"] == "remove":
+                # A shipped row shows again as it was, and the next edit builds on the removal.
+                if key in found:
+                    found[key]["rev"] = int(row["rev"])
+                continue
+            if key in found or key.startswith("new-"):
+                found[key] = shown(key, data["key"], int(row["rev"]), data)
+        return found
+
     def publish(self, page: str, record: str, base: int, data: dict[str, Any]) -> dict[str, Any]:
         """Publish a record over the revision it was read at."""
         status, answer = _roadmap_post(self.endpoint, f"/api/wiki?topic=page:/{page}", self.token,
@@ -10605,6 +10637,23 @@ def _han_taboo_record(entry: dict[str, Any]) -> dict[str, Any]:
     if "formIds" in record:
         record["formIds"] = {form: ids for form, ids in record["formIds"].items() if form in forms}
     return {"kind": "taboo", "id": entry["id"], "tabooForm": "", "related": [], "rulerEn": "", "omissionEn": "", **record}
+
+
+def _han_dialect_record(row: dict[str, Any]) -> dict[str, Any]:
+    """A dialect row in the shape the wiki stores."""
+    for name in ("key", "def", "note", "source"):
+        if not isinstance(row.get(name), str):
+            raise ValueError(f"{name} must be text")
+    varieties, readings = row.get("varieties"), row.get("readings")
+    if not isinstance(varieties, list) or not varieties or any(label not in HAN_DIALECTS for label in varieties):
+        raise ValueError(f"varieties must list one or more of {', '.join(HAN_DIALECTS)}")
+    if not isinstance(readings, list) or any(
+            not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(part, str) for part in pair) or not pair[1].strip()
+            for pair in readings):
+        raise ValueError('readings must be a list of ["place", "reading"] pairs')
+    return {"kind": "dialect", "key": row["key"].strip(), "sets": list(dict.fromkeys(HAN_DIALECTS[label] for label in varieties)),
+            "readings": [[place.strip(), form.strip()] for place, form in readings],
+            **{name: row[name].strip() for name in ("def", "note", "source")}}
 
 
 class Lookup:
@@ -10929,10 +10978,10 @@ class Lookup:
         if self.han_input is not None:
             tools.append(_tool(
                 "han_input_entries",
-                "Look up what han.mkpo.li shows now: entries of the taboo table (避諱字表) or the split radicals (拆分部首) "
-                "of the radicals page. Call it before edit_han_taboo or set_han_radical.",
-                {"kind": {"type": "string", "enum": ["taboo", "radical"]},
-                 "query": {"type": "string", "description": "for taboo, a character, a taboo form, an entry id, or a word of the ruler's name; for radical, a character or a Kangxi radical number"}},
+                "Look up what han.mkpo.li shows now: entries of the taboo table (避諱字表), the split radicals (拆分部首) "
+                "of the radicals page, or the dialect characters (方言字). Call it before edit_han_taboo, set_han_radical or edit_han_dialect.",
+                {"kind": {"type": "string", "enum": ["taboo", "radical", "dialect"]},
+                 "query": {"type": "string", "description": "for taboo, a character, a taboo form, an entry id, or a word of the ruler's name; for radical, a character or a Kangxi radical number; for dialect, a character, an IDS, a row id, or a word of the meaning"}},
                 ["kind", "query"],
             ))
         if self.han_input is not None and self.allow_roadmap_submit:
@@ -10960,6 +11009,20 @@ class Lookup:
                  "split": {"type": "boolean", "description": "true to list it independently, false to put it back"},
                  "requested_by": {"type": "string", "description": "display name of the person who asked"}},
                 ["parent", "glyph", "split", "requested_by"],
+            ))
+            tools.append(_tool(
+                "edit_han_dialect",
+                "Add a dialect character (方言字) to han.mkpo.li/dialects, or change one of its rows. It is live at once, under your name in "
+                "the page history. Only use it when someone asks for it and the published source is known. Every value must come from that "
+                "source or the person: never guess a character, reading or meaning. It cannot delete rows: open an issue for that.",
+                {"id": {"type": "string", "description": "row id from han_input_entries; leave it out to add a row"},
+                 "rev": {"type": "integer", "description": "the row's rev from han_input_entries; leave it out to add a row"},
+                 "patch": {"type": "object", "description": "fields to set: key (the character, or its IDS when it has no code point), "
+                                                            f"varieties (list of {', '.join(HAN_DIALECTS)}; 西南官話 and other branches of Mandarin are 官話), "
+                                                            "readings (list of [place, reading] pairs as the source prints them, such as [\"石首\", \"…\"]), "
+                                                            "def (meaning), note (such as the branch, 西南官話), "
+                                                            "source (the published source with its page, never the chat)"}},
+                ["patch"],
             ))
         if self.allow_roadmap_submit and self.github is not None:
             tools.append(_tool(
@@ -11836,6 +11899,11 @@ class Lookup:
             if not isinstance(patch_raw, dict) or not patch_raw:
                 raise ValueError("patch must name at least one field")
             return self._edit_han_taboo(text("id", limit=100), patch_raw, new=args.get("new") is True, rev=args.get("rev"))
+        if name == "edit_han_dialect":
+            patch_raw = args.get("patch")
+            if not isinstance(patch_raw, dict) or not patch_raw:
+                raise ValueError("patch must name at least one field")
+            return self._edit_han_dialect(text("id", limit=100, required=False), patch_raw, rev=args.get("rev"))
         if name == "set_han_radical":
             parent, split = args.get("parent"), args.get("split")
             if not isinstance(parent, int) or isinstance(parent, bool) or not 1 <= parent <= 214:
@@ -12275,15 +12343,20 @@ class Lookup:
         }
 
     def _han_input_entries(self, kind: str, query: str) -> dict[str, Any]:
-        """Taboo entries or split radicals as han.mkpo.li shows them now."""
+        """Taboo entries, split radicals or dialect characters as han.mkpo.li shows them now."""
         if self.han_input is None:
             raise ValueError("Han Input is not configured")
         if kind == "radical":
             found = [row for row in self.han_input.radicals().values()
                      if row["split"] and (row["glyph"] in query or str(row["parent"]) == query)]
             return {"split_radicals": [{k: v for k, v in row.items() if k != "rev"} for row in found]}
+        if kind == "dialect":
+            rows = self.han_input.dialects().values()
+            found = [row for row in rows if query in (row["id"], row["key"])] or [
+                row for row in rows if query in row["key"] or query in row["def"]]
+            return {"rows": found[:12], "total": len(found), "page": f"{self.han_input.endpoint}/dialects"}
         if kind != "taboo":
-            raise ValueError("kind must be taboo or radical")
+            raise ValueError("kind must be taboo, radical or dialect")
         entries = self.han_input.taboo().values()
         exact = [entry for entry in entries if query in (entry["id"], entry.get("char"), entry.get("tabooForm"))
                  or query in (entry.get("altForms") or [])]
@@ -12356,6 +12429,42 @@ class Lookup:
         answer = self._han_input_saved(site, "edit_han_taboo", "taboo", f"taboo-{entry_id}", base, _han_taboo_record(after), url)
         if answer.get("ok"):
             answer["changed"] = {name: {"from": before.get(name), "to": after.get(name)} for name in patch}
+        return answer
+
+    def _edit_han_dialect(self, row_id: str, patch: dict[str, Any], *, rev: Any = None) -> dict[str, Any]:
+        """Add a dialect character, or change a row and keep every field the patch does not name."""
+        site = self._han_input_turn()
+        unknown = sorted(set(patch) - set(HAN_DIALECT_FIELDS))
+        if unknown:
+            raise ValueError(f"no dialect field named {', '.join(unknown)}")
+        rows = site.dialects()
+        before = rows.get(row_id)
+        if row_id and before is None:
+            raise ValueError("no row has this id; look it up with han_input_entries, or leave id out to add a row")
+        if before is not None and rev != before["rev"]:
+            raise ValueError("rev is not the row's current one; look it up again with han_input_entries and redo the edit on what it says now")
+        record = _han_dialect_record({**(before or {"key": "", "varieties": [], "readings": [], "def": "", "note": "", "source": ""}), **patch})
+        missing = [name for name in ("key", "source") if not record[name]]
+        if before is None and not record["def"] and not record["readings"]:
+            missing.append("def or readings")
+        if missing:
+            raise ValueError(f"the row still needs {', '.join(missing)}")
+        if len(record["key"]) > 1 and (before is None or record["key"] != before["key"]):
+            error = validate_ids(record["key"])
+            if error is not None:
+                raise ValueError(error)
+        # The source is left out: the same use from another book belongs in the row that is there.
+        labels = {label for label, value in HAN_DIALECTS.items() if value in record["sets"]}
+        for row in rows.values():
+            same = (set(row["varieties"]) == labels and row["readings"] == record["readings"]
+                    and all(row[name] == record[name] for name in ("key", "def")))
+            if same and (row is not before or all(row[name] == record[name] for name in ("note", "source"))):
+                return {"unchanged": f"row {row['id']} says this already"}
+        url = f"{site.endpoint}/dialects" + (f"?c={ord(record['key']):x}" if len(record["key"]) == 1 else "")
+        answer = self._han_input_saved(site, "edit_han_dialect", "dialects", row_id or f"new-{uuid.uuid4()}",
+                                       before["rev"] if before else 0, record, url)
+        if answer.get("ok") and before is not None:
+            answer["changed"] = {name: {"from": before[name], "to": patch[name]} for name in patch}
         return answer
 
     def _set_han_radical(self, parent: int, glyph: str, split: bool, requested_by: str) -> dict[str, Any]:
