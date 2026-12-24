@@ -10497,10 +10497,12 @@ HAN_INPUT_REPO = "mkpoli/han-input"
 HAN_INPUT_EDITS_PER_HOUR = 20
 HAN_INPUT_EDITS_PER_PERSON_PER_HOUR = 8
 HAN_INPUT_WRITE_TOOLS = frozenset({"edit_han_taboo", "set_han_radical"})
-HAN_TABOO_KINDS = ("stroke-omission", "component-omission", "component-substitution", "substitution", "blank")
+HAN_TABOO_KINDS = ("stroke-omission", "component-omission", "component-substitution", "substitution", "decomposition", "blank")
 # The fields of a taboo record, under the names the dataset gives them.
-HAN_TABOO_FIELDS = ("char", "tabooForm", "altForms", "ids", "formIds", "category", "evidence", "script", "dynasty",
+HAN_TABOO_FIELDS = ("char", "tabooForm", "altForms", "ids", "formIds", "category", "evidence", "script", "wording", "dynasty",
                     "ruler", "rulerEn", "kind", "omissionZh", "omissionEn", "related", "citation")
+# Fields the site keeps by itself when a record is edited. Any other field would be lost, so its entry is left alone.
+HAN_TABOO_KEPT = frozenset({"id", "rev", "witnessImg", "sourceId"})
 _HAN_DONE_RE = re.compile(
     rf"(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表])[^，。！？\n]{{0,16}}{_DONE}"
     rf"|{_DONE}[^，。！？\n]{{0,16}}(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表])", re.IGNORECASE)
@@ -10944,7 +10946,8 @@ class Lookup:
                  "new": {"type": "boolean", "description": "true to add an entry"},
                  "patch": {"type": "object", "description": "fields to set: char, tabooForm, altForms, ids, formIds, category (naming or avoidance), "
                                                             "evidence (primary, secondary, inferred), script, dynasty, ruler, rulerEn, "
-                                                            f"kind ({', '.join(HAN_TABOO_KINDS)} = 缺筆, 省旁, 改旁, 改字, 空字), "
+                                                            f"kind ({', '.join(HAN_TABOO_KINDS)} = 缺筆, 省旁, 改旁, 改字, 拆字, 空字), "
+                                                            "wording (for 拆字 only, the words used, such as 從木從勻), "
                                                             "omissionZh, omissionEn, related, citation (the published source, never the chat)"}},
                 ["id", "patch"],
             ))
@@ -12332,6 +12335,9 @@ class Lookup:
                 raise ValueError("rev is not the entry's current one; look it up again with han_input_entries and redo the edit on what it says now")
         elif f"taboo-{entry_id}" in site.heads("taboo"):
             raise ValueError("an entry with this id was removed; choose another id")
+        lost = sorted(set(entry or ()) - set(HAN_TABOO_FIELDS) - HAN_TABOO_KEPT)
+        if lost:
+            raise ValueError(f"an edit here would lose this entry's {', '.join(lost)}; open an issue for the change instead")
         before = dict(entry or {"id": entry_id})
         after = {**before, **patch, "id": entry_id}
         # A recorded structure describes the recorded form only.

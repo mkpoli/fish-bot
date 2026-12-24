@@ -95,6 +95,17 @@ def test_a_new_form_does_not_keep_the_structure_of_the_old_one(han):
     assert not {"ids", "altForms"} & set(han.posted[1][2]["data"])
 
 
+def test_an_edit_keeps_the_wording_and_leaves_an_entry_with_unknown_fields_alone(han, monkeypatch):
+    chai = {**ENTRY, "id": "chai", "kind": "decomposition", "wording": "從木從勻", "witnessImg": "/x.webp"}
+    ivd = {**ENTRY, "id": "ivd", "ivd": "玄󠄀"}
+    shipped = {**SHIPPED, "data/taboo.json": json.dumps({"entries": [chai, ivd]})}
+    monkeypatch.setattr(han.han_input, "_shipped", shipped.__getitem__)
+    assert han.run("edit_han_taboo", {"id": "chai", "rev": 0, "patch": {"omissionEn": "Spelled out"}})["ok"] is True
+    assert (han.posted[0][2]["data"]["rule"], han.posted[0][2]["data"]["wording"]) == ("decomposition", "從木從勻")
+    assert "ivd" in han.run("edit_han_taboo", {"id": "ivd", "rev": 0, "patch": {"omissionEn": "x"}})["error"]
+    assert len(han.posted) == 1
+
+
 def test_an_edit_made_since_the_lookup_is_not_overwritten(han):
     han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {"omissionZh": "他人改過"}})
     for rev in (0, None, "1"):
