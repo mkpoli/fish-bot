@@ -203,6 +203,9 @@ def test_a_dialect_character_is_added_once(han):
     assert han.run("edit_han_dialect", {"id": body["id"], "rev": 1, "patch": {"readings": two}})["ok"] is True
     assert body["id"] in han.run("edit_han_dialect", {"patch": {**ROW, "readings": two[::-1]}})["unchanged"]
     assert len(han.posted) == 2
+    # Another branch is a use of its own, and a note alone is enough for a row.
+    assert han.run("edit_han_dialect", {"patch": {**ROW, "readings": two, "note": "江淮官話"}})["ok"] is True
+    assert han.run("edit_han_dialect", {"patch": {**ROW, "key": "⿰扌毛", "readings": [], "def": ""}})["ok"] is True
     assert han.run("edit_han_dialect", {"patch": {**ROW, "key": "冇"}})["url"] == "https://han.example/dialects?c=5187"
 
 
@@ -231,7 +234,7 @@ def test_a_dialect_edit_keeps_every_field_it_does_not_name(han):
     {"patch": {**ROW, "varieties": []}},
     {"patch": {**ROW, "readings": ["mau"]}},
     {"patch": {**ROW, "readings": [["石首", ""]]}},
-    {"patch": {**ROW, "readings": [], "def": ""}},
+    {"patch": {**ROW, "readings": [], "def": "", "note": ""}},
     {"patch": {**ROW, "char": "冇"}},
     {"id": "row-9", "rev": 0, "patch": {"def": "無"}},
     {"id": "row-1", "patch": {"def": "無", "source": "書"}},

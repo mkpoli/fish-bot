@@ -12446,8 +12446,8 @@ class Lookup:
             raise ValueError("rev is not the row's current one; look it up again with han_input_entries and redo the edit on what it says now")
         record = _han_dialect_record({**(before or {"key": "", "varieties": [], "readings": [], "def": "", "note": "", "source": ""}), **patch})
         missing = [name for name in ("key", "source") if not record[name]]
-        if before is None and not record["def"] and not record["readings"]:
-            missing.append("def or readings")
+        if before is None and not (record["def"] or record["readings"] or record["note"]):
+            missing.append("def, readings or note")
         if missing:
             raise ValueError(f"the row still needs {', '.join(missing)}")
         if len(record["key"]) > 1 and (before is None or record["key"] != before["key"]):
@@ -12458,8 +12458,8 @@ class Lookup:
         labels = {label for label, value in HAN_DIALECTS.items() if value in record["sets"]}
         for row in rows.values():
             same = (set(row["varieties"]) == labels and sorted(row["readings"]) == sorted(record["readings"])
-                    and all(row[name] == record[name] for name in ("key", "def")))
-            if same and (row is not before or all(row[name] == record[name] for name in ("readings", "note", "source"))):
+                    and all(row[name] == record[name] for name in ("key", "def", "note")))
+            if same and (row is not before or all(row[name] == record[name] for name in ("readings", "source"))):
                 return {"unchanged": f"row {row['id']} says this already"}
         url = f"{site.endpoint}/dialects" + (f"?c={ord(record['key']):x}" if len(record["key"]) == 1 else "")
         answer = self._han_input_saved(site, "edit_han_dialect", "dialects", row_id or f"new-{uuid.uuid4()}",
