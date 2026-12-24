@@ -794,3 +794,33 @@ def test_unsuitable_issue_reason_skips_bookget_and_upload_intake():
         "labels": [{"name": "enhancement"}],
     }
     assert w.unsuitable_issue_reason("mkpoli/glyph-atlas", normal_issue) is None
+
+
+def test_an_issue_that_names_another_configured_repository_is_resolved_there(tmp_path, monkeypatch):
+    home, other = w.Repo("mkpoli/glyph-atlas", tmp_path / "atlas"), w.Repo("mkpoli/han-input", tmp_path / "han")
+    cfg = w.Config(repos=(home, other), worktrees=tmp_path / "wt", state=tmp_path / "state",
+                   codex=tmp_path / "codex", codex_home=tmp_path / "home")
+    cfg.state.mkdir()
+    named = {**issue(3350), "body": "> Target repository: `mkpoli/han-input` (token lacks write access there)\n\nSplit it."}
+    hub = FakeHub([named])
+    worker = w.Worker(cfg, hub=hub, agent=lambda *_: None)
+    seen = []
+
+    def attempt(repo, item, branch, worktree, made, *, home):
+        seen.append((repo.name, branch, worktree.name, home.name))
+        return "https://github.com/mkpoli/han-input/pull/1"
+
+    monkeypatch.setattr(worker, "attempt", attempt)
+    monkeypatch.setattr(w, "notify_chat", lambda *_: None)
+    monkeypatch.setattr(w, "unsafe_settings", lambda path: [])
+    worker.take(home, named)
+    assert seen == [("mkpoli/han-input", "fix/glyph-atlas-issue-3350", "han-input-glyph-atlas-issue-3350", "mkpoli/glyph-atlas")]
+    assert hub.comments == [(3350, "Draft pull request: https://github.com/mkpoli/han-input/pull/1")]
+
+    # A repository that is not configured is still declined, and unsafe settings there stop the attempt.
+    unknown = {**named, "body": "> Target repository: `mkpoli/elsewhere`"}
+    assert worker.destination(home, unknown) is home
+    monkeypatch.setattr(w, "unsafe_settings", lambda path: ["core.editor"])
+    worker.take(home, named)
+    assert len(seen) == 1
+    assert hub.moves[-1] == (3350, "fish-pr-working", "fish-pr-failed")
