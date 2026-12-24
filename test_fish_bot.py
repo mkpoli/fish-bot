@@ -13284,3 +13284,10 @@ def test_a_promise_is_denied_only_when_no_issue_can_exist(tmp_path, error, corre
     bot._answer = fails
     bot._notice(ROOM, "$x", "字圖太小了", direct=True)
     assert bool(matrix.sent) is corrected
+
+
+def test_an_uploads_name_does_not_choose_the_reply_language():
+    upload = "dd22c667-26aa-42a2-bf4d-765687d7f6a2-Nghiên cứu chữ húy Việt Nam (Ngô Đức Thọ) (z-library.sk, z-lib.sk).pdf"
+    assert fish_bot._reply_language(f"{upload}，鱼，越南的避讳，开issue加到避讳字表", room_name="中文") == "zh-Hans"
+    assert fish_bot._reply_language(upload, room_name="中文") == "zh-Hant"
+    assert fish_bot._reply_language(f"{upload} mở issue giúp mình nhé", room_name="中文") == "vi"

@@ -1585,12 +1585,16 @@ def language_of(text: str) -> str:
 
 
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+# An uploaded file's name says nothing about the language of the message around it.
+_UPLOAD_NAME_RE = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}-[^\n]*\."
+                             r"(?:pdf|zip|rar|7z|epub|djvu?|png|jpe?g|webp|gif|tiff?|txt|docx?|xlsx?|csv|json|[ot]tf|woff2?|mp4)\b",
+                             re.IGNORECASE)
 _HAS_LETTER_RE = re.compile(rf"[A-Za-z{HAN}\u3040-\u30ff\uac00-\ud7af]")
 
 
 def _reply_language(line: str, *, room_name: str = "", aliases: Iterable[str] = ()) -> str:
     """Detect reply language, ignoring bot aliases and bare URLs, falling back to room_name."""
-    cleaned = _URL_RE.sub("", line)
+    cleaned = _UPLOAD_NAME_RE.sub("", _URL_RE.sub("", line))
     for alias in sorted(aliases, key=len, reverse=True):
         cleaned = cleaned.replace(alias, "")
     if _HAS_LETTER_RE.search(cleaned) or VIETNAMESE.search(cleaned):
