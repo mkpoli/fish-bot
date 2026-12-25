@@ -13054,14 +13054,14 @@ def test_links_and_citations_must_come_from_the_turn(tmp_path):
 
 def test_everything_sent_is_in_use_only_after_the_uploads_were_listed(tmp_path):
     claims = ("您 12 月 22 日、23 日、24 日陆续发的修订包基本都用上了：金刊本的切框已经在站上", "之前的修订包其实已经都用上了",
-              "老師傳的檔案全部入庫了", "您给的字框都已经上线了")
+              "老師傳的檔案全部入庫了", "您给的字框都已经上线了", "申請的文件都已導入了")
     for line in claims:
         for ran in ((), ("search_chat", "github_search", "github_item", "site_state"), ("list_received_files", "search_chat")):
             assert any("list_received_files" in fault for fault in faults(checked_lookup(tmp_path, ran=ran), line)), (line, ran)
         assert not faults(checked_lookup(tmp_path, ran=("list_received_files", "github_item")), line), line
     lookup = checked_lookup(tmp_path, ran=("github_item",))
     for line in ("修订包都还没用上", "這些包會全部入庫", "修订包都用上了吗？", "丁亥本的修订包已经用上了", "数据都在这里，请看", "字框都对上了",
-                 "文件都導入失敗了", "請把文件全部導入"):
+                 "文件都導入失敗了", "請把文件全部導入", "麻煩把文件全部導入"):
         assert not faults(lookup, line), line
 
 
