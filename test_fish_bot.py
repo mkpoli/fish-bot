@@ -13658,3 +13658,19 @@ def test_a_malformed_write_in_the_last_round_gets_another():
     act()
     assert shelf.books == ["甲", "甲", "乙"]
     assert sent[3].get("tool_choice") is None and sent[4]["tool_choice"] == "none"
+
+
+def test_a_turn_past_its_deadline_repairs_nothing(monkeypatch):
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(fish_bot.time, "monotonic", lambda: clock["now"])
+    shelf = Shelf([])
+    sent, act = _shelve([_step(calls=['{"title": "乙" "x"']), _step('{"say": "没挂成"}')], shelf)
+    run = shelf.run
+
+    def slow(name, arguments):
+        clock["now"] += fish_bot.DEEPSEEK_TURN_DEADLINE
+        return run(name, arguments)
+
+    shelf.run = slow
+    act()
+    assert not shelf.books and len(sent) == 2 and sent[1]["tool_choice"] == "none"
