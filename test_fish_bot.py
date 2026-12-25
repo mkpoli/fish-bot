@@ -6123,7 +6123,7 @@ def test_deepseek_fallback_offers_all_free_tools_enables_thinking_and_skips_imag
             calls.append(body)
             return {"choices": [{"message": {
                 "role": "assistant",
-                "content": '{"say": "現在看不了圖喔～", "react": null, "sticker": null, "issue": false}',
+                "content": '{"say": "這張圖是一個字喔～", "react": null, "sticker": null, "issue": false}',
             }}]}
 
     store = fish_bot.Store(tmp_path / "ds.sqlite3")
@@ -6143,12 +6143,12 @@ def test_deepseek_fallback_offers_all_free_tools_enables_thinking_and_skips_imag
         "中文", "", img_rows, {}, task="called", trigger=0, bot_user_id=USER,
         images=[(0, "data:image/png;base64,AAAA")], lookup=lookup,
     )
-    assert result.say == ("現在看不了圖喔～",)
+    assert result.say == ("這張圖是一個字喔～",)
     req = calls[0]
     tool_names = {t["function"]["name"] for t in req["tools"]}
     assert {"github_search", "github_read", "github_item", "submit_roadmap_iiif", "read_page", "rare_search", "web_search"} <= tool_names
     assert req["thinking"] == {"type": "enabled"}
-    assert req["max_tokens"] == 4096
+    assert req["max_tokens"] == fish_bot.DEEPSEEK_STEP_TOKENS
     assert "temperature" not in req
     # User content includes the attached image_url block so DeepSeek Flash can see pictures directly.
     user_msg = req["messages"][1]["content"]
@@ -6160,7 +6160,7 @@ def test_deepseek_fallback_offers_all_free_tools_enables_thinking_and_skips_imag
     ds.act("中文", "", [message_row("隨便聊聊")], {}, task="visit", trigger=0, bot_user_id=USER, lookup=lookup)
     visit_req = calls[1]
     assert visit_req["thinking"] == {"type": "disabled"}
-    assert visit_req["max_tokens"] == 2000
+    assert visit_req["max_tokens"] == fish_bot.DEEPSEEK_STEP_TOKENS
     assert "temperature" in visit_req
 
 
@@ -13582,3 +13582,342 @@ def test_an_uploads_name_does_not_choose_the_reply_language():
     assert fish_bot._reply_language(f"{upload}，鱼，越南的避讳，开issue加到避讳字表", room_name="中文") == "zh-Hans"
     assert fish_bot._reply_language(upload, room_name="中文") == "zh-Hant"
     assert fish_bot._reply_language(f"{upload} mở issue giúp mình nhé", room_name="中文") == "vi"
+
+
+def quoting_room(tmp_path):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    post = event("[圖譜] 谢谢 allen 老师～《改併五音類聚四聲篇海》这份切框也是您提供的，370 页 55,914 字总算都上线了，\n金刊元修补本的全书字图接下来也会慢慢补齐 🐳",
+                 sender=USER, event_id="$post")
+    bot.ingest(ROOM, post, backfilled=False)
+    return bot, matrix, store
+
+
+@pytest.mark.parametrize(("body", "calls"), [
+    ("> [圖譜] 谢谢 allen 老师～《改併五音類聚四聲篇海》这份切框也是您提供的，370 页 55,914 字总算都上线了，金刊元修补本的全书字图接下来也会…\n\n后面发的几个修订包的用了吗之类", 1),
+    ("> 谁还记得那本书\n\n我记得", 0),
+    ("> [圖譜] 谢谢 allen 老师～《改併五音類聚四聲篇海》这份切框也是您提供的", 0),
+    ("> 谢谢\n\n不客气", 0),
+])
+def test_a_quote_of_her_own_post_is_a_reply_to_it(tmp_path, body, calls):
+    bot, _, store = quoting_room(tmp_path)
+    arrive(bot, event(body, event_id="$quote"))
+    assert len(bot.gemini.turns) == calls
+    row = store.db.execute("SELECT reply_to FROM events WHERE event_id='$quote'").fetchone()
+    assert row["reply_to"] == ("$post" if calls else "")
+
+
+def test_a_quote_of_an_agents_post_goes_to_the_agent(tmp_path):
+    bot, _, store = quoting_room(tmp_path)
+    store.add_relay_post("$post")
+    arrive(bot, event("> 金刊元修补本的全书字图接下来也会慢慢补齐 🐳\n\n后面发的几个修订包的用了吗之类", event_id="$quote"))
+    assert "$quote" in bot._relayed and not bot.gemini.turns
+
+
+@pytest.mark.parametrize(("body", "expected"), [
+    ("@宇宙微光 🐟魚兒開議敘刪下劃線", True), ("@宇宙微光 🐟", True), ("@宇宙微光 今天吃🐟嗎", False),
+])
+def test_a_fish_after_someone_elses_name_calls_her(body, expected):
+    assert fish_bot._mentions_me(body, {}, USER, "Big Fat Fish", ("大肥魚", "大肥鱼")) is expected
+
+
+@pytest.mark.parametrize(("body", "where"), [
+    ("> A的上下文是什么，释义是什么 [图片]\n\n鱼", "quote above it"), ("鱼", "just before it"), ("魚？", "just before it"),
+    ("鱼，C D F的现标反而都是对的", None), ("大肥魚 A是林", None),
+])
+def test_her_name_alone_is_a_call_and_no_answer(tmp_path, body, where):
+    bot, _, _ = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    arrive(bot, event(body, event_id="$call"))
+    assert len(bot.gemini.turns) == 1
+    told = bot.gemini.room_facts.get("name_only_call", "")
+    assert where in told if where else not told
+
+
+@pytest.mark.parametrize(("line", "only"), [
+    ("@大肥魚", True), ("鱼。", True), ("鱼～", True), ("鱼...", True), ("鱼鱼", True), ("鱼 🐟", True), ("大肥魚", True),
+    ("鱼，在吗", False), ("「林」", False), ("", False),
+])
+def test_only_the_name_is_a_bare_call(line, only):
+    assert fish_bot._only_calls(fish_bot._mention_scan_text(line), USER, "大肥魚", fish_bot.DEFAULT_ALIASES) is only
+
+
+def test_a_quote_of_somebody_elses_words_is_no_reply_to_her(tmp_path):
+    store = fish_bot.Store(tmp_path / "quotes.sqlite3")
+    now = fish_bot.now_ms()
+    said = "这个字在珍字集览里已经收录了"
+    store.add_event("$hers", ROOM, USER, now - 90_000, f"老师，{said} https://rare.glyphatlas.org/R+2099，您看看", "m.text", backfilled=False)
+    assert store.quoted_post(ROOM, USER, said, now) == "$hers"
+    assert store.quoted_post(ROOM, USER, "R+2099，您看看已经收录了", now) == ""
+    assert store.quoted_post(ROOM, USER, f"{said} https://rare.glyphatlas.org/R+2099，您看看", now) == "$hers"
+    store.add_event("$quoting", ROOM, "@b:example", now - 60_000, f"> {said}\n\n太好了", "m.text", backfilled=False)
+    assert store.quoted_post(ROOM, USER, said, now) == "$hers"
+    store.add_event("$other", ROOM, "@a:example", now - 50_000, said, "m.text", backfilled=False)
+    assert store.quoted_post(ROOM, USER, said, now) == ""
+
+
+def test_a_dried_fish_told_to_somebody_is_no_call():
+    assert not fish_bot._mentions_me("@宇宙微光 🐟干好吃", {}, USER, "大肥魚", fish_bot.DEFAULT_ALIASES)
+    assert fish_bot._mentions_me("@宇宙微光 🐟 看看這個", {}, USER, "大肥魚", fish_bot.DEFAULT_ALIASES)
+
+
+LOST_PICTURE = "allen老师，那张图传到本鲸这边只剩个空位，图像没显示出来，所以卷册、页、行本鲸一个都报不出"
+NO_CONVERTER = "Misura老師，轉換器是有的，不過那是布依文、新壯文、老壯文和國際音標互轉，岱儂音標目前還沒接上"
+VAGUE_COPY = "《周书》现存三条版本，静嘉堂文庫藏宋蜀大字本、北大某图书馆藏宋刻宋元明递修本（ZHSY000103）、天一阁博物院藏元明递修本"
+ZHOUSHU = '{"title": "周書", "editions": ["靜嘉堂文庫藏宋蜀大字本", "北京大學圖書館 ZHSY000103 宋刻宋元明遞修本", "天一閣博物院藏元明遞修本"]}'
+
+
+def test_a_picture_that_came_is_not_called_lost(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    lookup.pictures_shown = 1
+    assert any("picture did not arrive" in fault for fault in faults(lookup, LOST_PICTURE))
+    assert not faults(lookup, "這張圖看得清楚，字頭是「林」。")
+    lookup.pictures_shown = 0
+    assert not any("picture did not arrive" in fault for fault in faults(lookup, LOST_PICTURE))
+
+
+def test_our_own_site_is_looked_at_before_it_is_said_to_lack_something(tmp_path):
+    assert any("did not look" in fault for fault in faults(checked_lookup(tmp_path), NO_CONVERTER))
+    assert not faults(checked_lookup(tmp_path, ran=("github_search",)), NO_CONVERTER)
+    assert not faults(checked_lookup(tmp_path), "轉換器目前沒有岱儂的嗎？")
+
+
+def test_a_holder_goes_by_the_name_of_the_record(tmp_path):
+    lookup = checked_lookup(tmp_path, ran=("site_state",), evidence=(ZHOUSHU,))
+    assert any("某图书馆" in fault for fault in faults(lookup, VAGUE_COPY, shown=ZHOUSHU))
+    assert not faults(lookup, VAGUE_COPY.replace("北大某图书馆", "北京大学图书馆"), shown=ZHOUSHU)
+    wrong = faults(lookup, "《周书》宋刻本是上海图书馆藏的", shown=ZHOUSHU)
+    assert len(wrong) == 1 and "上海图书馆" in wrong[0]
+    assert not faults(lookup, "这本是上海图书馆藏的吗？", shown=ZHOUSHU)
+
+
+SORRY = "allen老师，是本鲸考虑不周，发图和问法都没给您带上书页，抱歉～这条本鲸先记下来：每格都要标上书名、卷、页、行"
+
+
+@pytest.mark.parametrize(("reply", "confidence", "filed", "asked"), [
+    (SORRY, 0.6, 1, False), (SORRY, 0.3, 0, False),
+    ("抱歉，让您自己去翻书了", 0.6, 0, False), ("这个可以做，本鲸记下来～", 0.4, 0, True),
+])
+def test_a_complaint_is_not_answered_with_an_offer_to_open_an_issue(tmp_path, reply, confidence, filed, asked):
+    bot, matrix, store, github = issue_room(tmp_path, desk=decision(confidence=confidence, title="Label review images"),
+                                            act_value=act(reply, feedback=True))
+    talk_to(bot, "大肥魚，你tm给这个东西你不报位置的？！", "$ask")
+    assert len(github.created) == filed
+    assert (store.question(ROOM, "@alice:example") is not None) is asked
+    assert any("issue 吗" in text or "issue 嗎" in text for text in sent_texts(matrix)) is asked
+
+
+@pytest.mark.parametrize("line", [
+    "这个网站至少有搜索功能", "han-input 不少人喜欢这个选项", "微信目前不支持这个功能", "本鲸目前还没做这件事",
+    "han-input 目前还没有这个功能，不过本鲸还没查",
+])
+def test_talk_that_denies_nothing_of_ours_needs_no_look(line):
+    assert not fish_bot._denies_own_feature(line)
+
+
+@pytest.mark.parametrize(("line", "source"), [
+    ("这本是北京师范大学藏的", "北京師範大學藏"), ("重庆图书馆藏有一部", "重慶圖書館"), ("庆应义塾大学藏本", "慶應義塾大學"),
+    ("龙谷大学藏本", "龍谷大學"), ("复旦大学藏本", "復旦大學"), ("其他图书馆藏有同版", ""), ("这个图书馆藏着不少", ""),
+    ("不是北京图书馆藏的", ""), ("西藏大学的藏文写本", ""),
+])
+def test_holders_are_compared_across_scripts_and_only_when_named(line, source):
+    assert fish_bot._unnamed_holders(line, source) == []
+
+
+def test_a_holder_nothing_names_is_still_found():
+    assert fish_bot._unnamed_holders("这本是上海图书馆藏的", "北京大學圖書館") != []
+
+
+@pytest.mark.parametrize("line", ["这张截图里的图片没显示出来", "网页上的图片打不开", "如果图片没传过来，您再发一次"])
+def test_a_picture_missing_on_a_page_is_not_one_lost_on_the_way(tmp_path, line):
+    lookup = checked_lookup(tmp_path)
+    lookup.pictures_shown = 1
+    assert not any("picture did not arrive" in fault for fault in faults(lookup, line))
+
+
+def test_after_a_refused_picture_she_may_say_she_sees_none(tmp_path, monkeypatch):
+    lookup = checked_lookup(tmp_path)
+    lookup.offer_compendium = False
+    model = paid_gemini("key")
+    asked = []
+
+    def post(body, **_):
+        asked.append(body)
+        if isinstance(body["input"], list):
+            raise fish_bot.ModelError("Gemini answered 400: invalid image", status=400)
+        return answer('{"say": "图片没传过来，本鲸看不到"}')
+
+    monkeypatch.setattr(model, "_post", post)
+    model.act("Room", "", [message_row("[image] x.png")], {}, task="called", trigger=0, bot_user_id=USER,
+              images=[(0, "data:image/png;base64,AA")], lookup=lookup)
+    assert len(asked) == 2 and lookup.pictures_shown == 0
+
+
+def outage_bot(tmp_path, monkeypatch):
+    clock = {"now": 1_796_688_000_000}
+    monkeypatch.setattr(fish_bot, "now_ms", lambda: clock["now"])
+    store = fish_bot.Store(tmp_path / "chat.sqlite3")
+    model = paid_gemini("key", "gemini", purse=OpenPurse())
+    bot = fish_bot.Bot(fish_bot.Config(user_id=USER), store, FakeMatrix(), model, None, fish_bot.State(tmp_path / "state.json"))
+
+    def call(status=None):
+        def send(body, timeout=None):
+            if status:
+                raise fish_bot.ModelError("Your prepayment credits are depleted, account 1234", status=status)
+            return {}
+        model._send = send
+        with contextlib.suppress(fish_bot.ModelError):
+            model._post({})
+    return bot, clock, call
+
+
+def _outages(caplog):
+    return [record.getMessage() for record in caplog.records if "model failing for over an hour" in record.getMessage()]
+
+
+def test_a_model_that_only_fails_for_an_hour_is_reported_once_a_day(tmp_path, monkeypatch, caplog):
+    bot, clock, call = outage_bot(tmp_path, monkeypatch)
+    for minutes in (0, 20, 41):
+        clock["now"] += minutes * 60_000
+        call(402)
+        bot.report_outages()
+    assert len(_outages(caplog)) == 1
+    assert "3 calls: HTTP 402" in _outages(caplog)[0] and "1234" not in _outages(caplog)[0]
+    clock["now"] += 3_600_000
+    bot.report_outages()
+    assert len(_outages(caplog)) == 1
+    clock["now"] += 86_400_000
+    bot.report_outages()
+    assert len(_outages(caplog)) == 2
+
+
+def test_an_outage_outlasts_a_restart_and_ends_with_an_answer(tmp_path, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    _, clock, call = outage_bot(tmp_path, monkeypatch)
+    for _ in range(3):
+        call(402)
+    since = clock["now"]
+    bot, clock, call = outage_bot(tmp_path, monkeypatch)
+    clock["now"] = since + 3_700_000
+    bot.report_outages()
+    assert len(_outages(caplog)) == 1
+    call()
+    assert "model answers again" in caplog.text
+    clock["now"] += 90_000_000
+    bot.report_outages()
+    assert len(_outages(caplog)) == 1
+
+
+@pytest.mark.parametrize("statuses", [(503,), (503, 503, None, 503)])
+def test_a_few_failures_are_no_outage(tmp_path, monkeypatch, caplog, statuses):
+    bot, clock, call = outage_bot(tmp_path, monkeypatch)
+    for status in statuses:
+        call(status)
+    clock["now"] += 7_200_000
+    bot.report_outages()
+    assert _outages(caplog) == []
+
+
+def test_a_burst_of_failures_before_a_quiet_night_is_no_outage(tmp_path, monkeypatch, caplog):
+    bot, clock, call = outage_bot(tmp_path, monkeypatch)
+    for status in (503, 503, 503):
+        call(status)
+    clock["now"] += 7_200_000
+    bot.report_outages()
+    assert _outages(caplog) == []
+    # Asked again after the hour, and failing still.
+    call(503)
+    bot.report_outages()
+    assert len(_outages(caplog)) == 1
+
+
+BOOKS_ASKED = "大肥魚，把這三本挂上路线图：抱經樓本甲、抱經樓本乙、抱經樓本丙"
+
+
+class Shelf:
+    """The parts of a lookup a turn with writes uses, saving to a list."""
+
+    model_label = ""
+
+    def __init__(self, books, broken=0):
+        self.books, self.broken, self.saved, self.ran = books, broken, [], []
+
+    def specs(self):
+        return [{"name": "submit_roadmap_iiif", "description": "Submit", "parameters": {"type": "object", "properties": {}}}]
+
+    def rounds(self):
+        return 4
+
+    def run(self, name, arguments):
+        try:
+            args = fish_bot._parse_tool_arguments(arguments)
+        except ValueError as error:
+            return {"error": str(error)}
+        self.books.append(args["title"])
+        self.saved.append(args["title"])
+        return {"ok": True}
+
+
+def _step(content="", calls=(), stop="stop"):
+    return {"choices": [{"finish_reason": stop, "message": {"role": "assistant", "content": content, "tool_calls": [
+        {"id": f"c{number}", "type": "function", "function": {"name": "submit_roadmap_iiif", "arguments": arguments}}
+        for number, arguments in enumerate(calls)]}}]}
+
+
+def _shelve(steps, shelf):
+    ds = fish_bot.DeepSeek("key")
+    ds.purse = OpenPurse()
+    sent = []
+
+    def post(payload, **_):
+        sent.append({**payload, "messages": list(payload["messages"])})
+        return steps[min(len(sent), len(steps)) - 1]
+
+    ds._post = post
+    return sent, lambda: ds.act("中文", "", [message_row(BOOKS_ASKED, ts=1)], {}, task="called", trigger=0,
+                                bot_user_id=USER, lookup=shelf)
+
+
+def test_a_write_cut_off_at_the_token_limit_is_asked_again_with_more_room(caplog):
+    shelf = Shelf([])
+    sent, act = _shelve([_step(calls=['{"title": "抱經樓本'], stop="length"),
+                         _step(calls=['{"title": "抱經樓本甲"}'], stop="tool_calls"),
+                         _step('{"say": "挂好了"}')], shelf)
+    assert act().say == ("挂好了",)
+    assert shelf.books == ["抱經樓本甲"]
+    assert sent[1]["max_tokens"] > sent[0]["max_tokens"] and sent[1]["thinking"] == {"type": "disabled"}
+    assert not any(message.get("tool_calls") for message in sent[1]["messages"][:2]) and len(sent[1]["messages"]) == len(sent[0]["messages"])
+    assert "stopped at its limit" in caplog.text
+
+
+def test_steps_that_can_save_have_the_most_room():
+    sent, act = _shelve([_step(calls=['{"title": "甲"}']), _step('{"say": "挂好了"}')], Shelf([]))
+    act()
+    assert sent[0]["max_tokens"] == fish_bot.DEEPSEEK_STEP_TOKENS
+    assert sent[1]["max_tokens"] == fish_bot.DEEPSEEK_SAVE_TOKENS > sent[0]["max_tokens"] > 4096
+
+
+def test_a_malformed_write_in_the_last_round_gets_another():
+    shelf = Shelf([])
+    good = _step(calls=['{"title": "甲"}'])
+    sent, act = _shelve([good, good, _step(calls=['{"title": "乙" "x"']), _step(calls=['{"title": "乙"}']),
+                         _step('{"say": "挂好了"}')], shelf)
+    act()
+    assert shelf.books == ["甲", "甲", "乙"]
+    assert sent[3].get("tool_choice") is None and sent[4]["tool_choice"] == "none"
+
+
+def test_a_turn_past_its_deadline_repairs_nothing(monkeypatch):
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(fish_bot.time, "monotonic", lambda: clock["now"])
+    shelf = Shelf([])
+    sent, act = _shelve([_step(calls=['{"title": "乙" "x"']), _step('{"say": "没挂成"}')], shelf)
+    run = shelf.run
+
+    def slow(name, arguments):
+        clock["now"] += fish_bot.DEEPSEEK_TURN_DEADLINE
+        return run(name, arguments)
+
+    shelf.run = slow
+    act()
+    assert not shelf.books and len(sent) == 2 and sent[1]["tool_choice"] == "none"
