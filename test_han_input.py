@@ -570,6 +570,16 @@ def test_a_source_is_named_by_title_number_or_link(known, opened, named):
     assert fish_bot._names_source(source, known, opened) == named
 
 
+def test_a_source_is_named_by_its_whole_label():
+    source = {"id": "x", "shortLabel": "敦煌 P.3808", "label": "法國國家圖書館藏敦煌琵琶譜（BnF Pelliot chinois 3808，晚唐五代）"}
+    assert fish_bot._names_source(source, f"出處改成 {source['label']}", [])
+    assert not fish_bot._names_source(source, "出處改成法國國家圖書館", [])
+
+
+def test_half_a_character_is_refused(music):
+    assert "is broken" in music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "ids": "⿰木\ud800"}})["error"]
+
+
 def test_a_sign_only_the_bot_wrote_is_not_saved(music):
     music.said, music.shown = ["請加進律呂，是南呂＋太簇，見《頖宮禮樂疏》卷四頁12"], ASKED
     edit = {"evidence": "請加進律呂，是南呂＋太簇", "patch": SIGN}

@@ -11162,6 +11162,8 @@ def _site_length(text: str) -> int:
 
 def _han_music_patch(patch: dict[str, Any]) -> dict[str, Any]:
     """The fields of a music edit, trimmed and held to what the site stores. An empty value clears its field."""
+    if re.search(r"[\ud800-\udfff]", "".join(str(item) for value in patch.values() for item in (value if isinstance(value, list) else [value]))):
+        raise ValueError("a character in the patch is broken; write it again")
     unknown = sorted(set(patch) - set(HAN_MUSIC_FIELDS))
     if unknown:
         raise ValueError(f"no music field named {', '.join(unknown)}")
@@ -11298,7 +11300,7 @@ def _names_source(source: dict[str, Any], known: str, opened: Iterable[str]) -> 
     if source.get("url") and bare(str(source["url"])) in {bare(link) for link in [*_CITED_LINK_RE.findall(known), *opened]}:
         return True
     # The label may go on to name the books and collections a source rests on, so only its first title counts.
-    names = [*re.findall(r"《([^》]+)》", label)[:1], *re.findall(r"L2/\d+-\d+|N\d{4}|P\.\d{4}", f"{label} {short}"),
+    names = [label, *re.findall(r"《([^》]+)》", label)[:1], *re.findall(r"L2/\d+-\d+|N\d{4}|P\.\d{4}", f"{label} {short}"),
              re.split(r"[(（・]", short)[0]]
     return any(len(plain(name)) > 1 and plain(name) in plain(known) for name in names)
 
