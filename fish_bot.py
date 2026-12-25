@@ -6357,7 +6357,7 @@ class DeepSeek(Model):
             memory: dict[str, Any] | None = None, room_facts: dict[str, Any] | None = None,
             images: Iterable[tuple[int, str]] = (), lookup: Lookup | None = None,
             replied_thread: Iterable[sqlite3.Row] = (),
-            gemini_depleted: bool = False) -> Act:
+            gemini_depleted: bool = False, quiet_ok: bool = False) -> Act:
         """Fallback chat turn using DeepSeek when Gemini is unavailable, with all free non-Gemini tools."""
         stickers = tuple(stickers)
         if lookup is not None:
@@ -6548,7 +6548,8 @@ class DeepSeek(Model):
                                 continue
                             if held is not None and not parsed.say and not parsed.recap:
                                 return held
-                            if parsed.say or parsed.recap or not has_tool_history or task != "called":
+                            if (parsed.say or parsed.recap or task != "called"
+                                    or (not has_tool_history and (parsed.react or parsed.sticker or quiet_ok or parsed.proposal == "file"))):
                                 return parsed
                             empty_direct_reply = True
                         except (TypeError, ValueError):
@@ -15458,6 +15459,9 @@ class Bot:
             talk.event_id = ""
         event_id = str(event["event_id"])
         self.store.mark_handled(event_id, "started")
+        if self.lookup is not None:
+            # What an earlier turn wrote is not this call's.
+            self.lookup.begin_roadmap_turn("")
         try:
             if call.mode == "intro":
                 self.introduce(room_id, event_id)
@@ -15469,6 +15473,13 @@ class Bot:
                 self.forget(room_id, event_id, sender, keep=call.mode == "remember")
             else:
                 self.chat(room_id, event_id, call, sender)
+        except SystemExit:
+            # Stopped before she answered or changed anything: held again, so the next start answers it.
+            outcome = self.store.outcome(event_id)
+            if (call.mode == "chat" and outcome is not None and outcome[0] == "started"
+                    and not self._outbox.get(room_id) and not self._direct_write_handled()):
+                self.store.mark_handled(event_id, "held")
+            raise
         except ModelError as error:
             line = human_message(event, self.user_id, self.config.ignored_senders) or ""
             outcome = self.store.outcome(event_id)
@@ -16794,6 +16805,19 @@ class Bot:
             typing_shown = True
             self.matrix.typing(room_id, self.user_id)
 
+        ack_lock = threading.Lock()
+        ack_timer: threading.Timer | None = None
+        ack_done = False
+        ack_sent = False
+
+        def cancel_working_ack() -> None:
+            nonlocal ack_done, ack_timer
+            with ack_lock:
+                ack_done = True
+                if ack_timer is not None:
+                    ack_timer.cancel()
+                    ack_timer = None
+
         if shown:
             show_typing()
         try:
@@ -16843,19 +16867,6 @@ class Bot:
                 facts = {**facts, "open_issue_question": {
                     "you_asked": question.text, "asked": self._names(room_id, [question.asked]).get(question.asked, ""),
                     "title": question.decision.title, "minutes_ago": question.minutes}}
-            ack_lock = threading.Lock()
-            ack_timer: threading.Timer | None = None
-            ack_done = False
-            ack_sent = False
-
-            def cancel_working_ack() -> None:
-                nonlocal ack_done, ack_timer
-                with ack_lock:
-                    ack_done = True
-                    if ack_timer is not None:
-                        ack_timer.cancel()
-                        ack_timer = None
-
             if self.lookup is not None:
                 self.lookup.here = room_id
                 direct = task in ("called", "follow", "catchup") and trigger is not None
@@ -17011,7 +17022,15 @@ class Bot:
             mood = self._random() < STICKER_MOOD
             mem = self.recall(room_id, events, names)
             thread_kw = {"replied_thread": replied_thread} if replied_thread else {}
-            ds_extra = {"gemini_depleted": True} if getattr(self.gemini, "_depleted", False) else {}
+            called_line = str(events[trigger]["body"]) if trigger is not None and trigger < len(events) else ""
+            # A line addressed to someone else that only mentions her needs no answer.
+            addressed_other_only = (
+                task == "called"
+                and bool(re.match(r"^\s*@\S+", _mention_scan_text(called_line)))
+                and not _mentions_me(called_line, {}, self.user_id, self.config.display_name, self.config.aliases)
+            )
+            quiet = {"quiet_ok": True} if addressed_other_only else {}
+            ds_extra = {**quiet, **({"gemini_depleted": True} if getattr(self.gemini, "_depleted", False) else {})}
             used_deepseek = False
             gemini_breaker = hasattr(self.gemini, "breaker_open") and self.gemini.breaker_open()
             deepseek_ready = self.deepseek is not None and not (
@@ -17053,7 +17072,7 @@ class Bot:
                     if self.deepseek is None:
                         raise
                     log.warning("Gemini could not answer, falling back to DeepSeek: %s", error)
-                    ds_extra = {"gemini_depleted": True} if getattr(self.gemini, "_depleted", False) else {}
+                    ds_extra = {**quiet, **({"gemini_depleted": True} if getattr(self.gemini, "_depleted", False) else {})}
                     act = self.deepseek.act(room_name, room_topic, events, names, task=task, trigger=trigger,
                                             bot_user_id=self.user_id, stickers=offered,
                                             sticker_mood=mood, rooms=rooms,
@@ -17084,20 +17103,16 @@ class Bot:
                     act = dataclasses.replace(act, say=(honest,))
             empty_reply = not act.say and not act.recap and act.proposal != "file" and not (self.lookup is not None and self.lookup.pending_images)
             if empty_reply and (ack_sent or (task == "called" and not act.react and not act.sticker)):
-                line = str(events[trigger]["body"]) if trigger is not None else ""
-                addressed_other_only = (
-                    not ack_sent
-                    and task == "called"
-                    and bool(re.match(r"^\s*@\S+", _mention_scan_text(line)))
-                    and not _mentions_me(line, {}, self.user_id, self.config.display_name, self.config.aliases)
-                )
-                if addressed_other_only:
+                if addressed_other_only and not ack_sent:
                     log.info(
                         "staying quiet on empty say for %s in %s (message @-addresses another user without naming bot)",
                         event_id, room_id,
                     )
+                elif task == "called" and not self._direct_write_handled():
+                    # Kept like any call the model failed, so the promised second try happens.
+                    raise ModelError("the answer was empty")
                 else:
-                    lang = _reply_language(line, room_name=room_name, aliases=self.config.aliases)
+                    lang = _reply_language(called_line, room_name=room_name, aliases=self.config.aliases)
                     log.warning(
                         "empty say for %s in %s (task=%s, ack_sent=%s); posting retry fallback",
                         event_id, room_id, task, ack_sent,
