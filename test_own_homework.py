@@ -141,6 +141,8 @@ def test_a_whole_ids_is_looked_up_as_a_form(tmp_path, monkeypatch):
     ("已经都在珍字集覽里了，没有这个问题。", False), ("珍字集覽没查完，殿下今天不在，等会儿再查。", False),
     ("珍字集覽的检索没有完成，结果还没查到。", False), ("要是这个字在珍字集覽里，还没收进去，本鲸就补上", False),
     ("是不是还没收录，要我再查吗？", False),
+    ("这个字的话，珍字集覽里还没收录。", True), ("不确定是否同一个字，珍字集覽里查无此字。", True),
+    ("珍字集覽里不收录这个字。", True), ("珍字集覽查过了，不在", True), ("珍字集覽查过了，殿下今天不在", False),
     ("珍字集覽里没有这个字，要本鲸现在补进去吗？", True), ("珍字集覽里没有这个字。另外它的读音本鲸还没确认。", True),
     ("珍字集覽里无法查到这个字。", False), ("珍字集覽里查不到。", True), ("珍字集覽裡還沒有", True), ("珍字集覽里无此字。", True),
     ("It's not in 珍字集覽.", True), ("If it is not recorded in 珍字集覽, I can add it.", False),
@@ -155,6 +157,9 @@ def test_a_lookup_of_the_form_settles_an_unfinished_search(tmp_path, monkeypatch
     lookup.run("rare_search_records", {"query": "文字改革論集"})
     lookup.run("rare_find_similar_records", {"ids": "⿰設十"})
     assert "珍字集覽" not in faults(lookup, "⿰設十 在珍字集覽里还没收录")
+    # Characters named in prose or by another IDS were not looked up.
+    assert "did not cover" in faults(lookup, MISSING)
+    assert "did not cover" in faults(lookup, "⿰設十 和 ⿰刀⿳ㄉㄨㄢ 在珍字集覽里都还没收录")
     assert "did not cover" in faults(lookup, "⿰設十 和 ⿲辛正去 在珍字集覽里都还没收录")
     lookup.run("rare_search_records", {"query": "⿲辛正去"})
     assert "珍字集覽" not in faults(lookup, "⿰設十 和 ⿲辛正去 在珍字集覽里都还没收录")
@@ -176,6 +181,11 @@ def test_another_characters_record_does_not_settle_a_refused_ids(tmp_path, monke
     assert lookup.own_ids_refused == ["⿱二山中"]
     lookup.run("rare_add_record", {"ids": ["⿳二山中"], "sightings": [{"place": "p"}]})
     assert not lookup.own_ids_refused
+    # A record without an IDS does not say which of two characters it was.
+    lookup.own_ids_refused = ["⿱二山中", "⿰刀ㄉㄨㄢ"]
+    lookup._settle_refused_ids("add_record", {})
+    assert len(lookup.own_ids_refused) == 2
+    lookup.own_ids_refused = []
     # The same correction again is answered from the day's writes and settles it as well.
     lookup.run("rare_add_record", {"ids": ["⿱二 山中"], "sightings": [{"place": "p"}]})
     assert lookup.own_ids_refused
@@ -271,7 +281,7 @@ def test_what_counts_as_settling_it(reply, settled):
 @pytest.mark.parametrize("reply", ["這條本鯨替您記下來給殿下補。", "這組本鯨也替您記進 issue 了", "本鯨轉給殿下了。",
                                    "之後要補的話可以照同樣的比對欄接進來，本鯨先把這條記下來給殿下 🐳",
                                    "真要做的话它算「语词忌避」类，本鲸这就把这条记给殿下",
-                                   "你的话本鲸听明白了，本鲸记给殿下。", "谁发现的本鲸已经记进 issue 了。", "谁要的本鲸已经记进 issue 了。",
+                                   "你的话本鲸听明白了，本鲸记给殿下。", "谁发现的本鲸已经记进 issue 了。", "谁要的本鲸已经记进 issue 了。", "要是真有这个问题的话，本鲸顺手开好了 issue",
                                    "刚才那张图如果是真的，本鲸替您记进 issue 了。"])
 def test_a_real_promise_is_still_a_promise(reply):
     assert fish_bot.promises_handover([reply])
