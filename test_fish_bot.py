@@ -5464,7 +5464,7 @@ def test_site_state_tool_queries_live_glyphatlas_and_companion_sites(tmp_path, m
     assert ids_site["ok"] is True and "ids.mkpo.li" in ids_site["render_url"]
 
     all_sites = lookup.run("site_state", {"site": "all"})
-    assert len(all_sites["sites"]) == 7 and all(s["ok"] for s in all_sites["sites"])
+    assert len(all_sites["sites"]) == 8 and all(s["ok"] for s in all_sites["sites"])
 
 
 def test_multi_repo_issue_filing_routes_to_allowed_repo_and_falls_back_to_default(tmp_path):
@@ -9941,7 +9941,7 @@ def test_site_state_full_project_stats_across_glyphatlas_rare_library_and_compan
 
     all_res = lookup.run("site_state", {"site": "all"})
     by_site = {s["site"]: s for s in all_res["sites"]}
-    assert set(by_site) == {"glyphatlas", "rare", "library", "ids", "han", "tangut", "khitan", "jurchen"}
+    assert set(by_site) == {"glyphatlas", "rare", "library", "ids", "han", "tangut", "khitan", "jurchen", "sinolog"}
     assert by_site["glyphatlas"]["books_total"] == 2665
     assert by_site["glyphatlas"]["total_crops"] == 3948067
     assert by_site["rare"]["stats"]["total_records"] == 6480

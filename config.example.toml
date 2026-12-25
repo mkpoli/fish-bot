@@ -34,6 +34,10 @@ writes_per_person_per_hour = 4
 # endpoint = "https://han.mkpo.li"
 # token_file = "/etc/fish-bot/han-input-token"
 
+# [sinolog]
+# Word origins from Sinolog's public API, which needs no key. An empty endpoint removes the tool.
+# endpoint = "https://sinolog.mkpo.li"
+
 [github]
 # A fine-grained token with Issues read/write on this repository only, and Metadata read-only.
 token_file = "/etc/fish-bot/github-token"
