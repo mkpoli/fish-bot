@@ -666,7 +666,7 @@ _QUOTED_RE = re.compile(r"「[^」]*」|『[^』]*』|“[^”]*”|《[^》]*�
 _CLAUSE_RE = re.compile(r"[^。！？!?；;\n，,～~]+[。！？!?；;\n，,～~]?")
 # A clause that offers, asks, denies or supposes is no statement that something was done.
 _NOT_A_CLAIM_RE = re.compile(
-    r"[？?]|可以|能不能|要不要|需要|如果|要是|若|的[话話]|[吗嗎]|[没沒]|未|别|別|不[会會能用必]|不[亂乱](?![说說])|[誰谁](?:叫|[讓让]|要|再|想)|之前|上次|昨天"
+    r"[？?]|可以|能不能|要不要|需要|如果|要是|若|的[话話]|[吗嗎]|[没沒]|未|别|別|不[会會能用必]|不[亂乱](?![说說])|[誰谁](?:叫|[讓让])|之前|上次|昨天"
     r"|请|請(?!求)|麻[烦煩]|[您你](?:可|把|自己|直接)|ください|\bplease\b"
     r"|\b(?:can|could|if|would|should|not|never|shall)\b|n't", re.IGNORECASE)
 _HANDOVER_RE = re.compile(
@@ -674,12 +674,12 @@ _HANDOVER_RE = re.compile(
     r"|(?:[记記]|[写寫]|[补補]|[录錄]|加|[开開]|建|提)(?:[进進]|[开開]|好|到|成|了|[个個]|一|[条條]|\s){0,4}\s*(?:issue|[遗遺][书書])"
     r"|\b(?:filed|opened|logged|reported)\b[^.!?\n]{0,30}\b(?:issue|maintainers?)\b",
     re.IGNORECASE)
-_SUPPOSED_RE = re.compile(r"如果|要是|倘若|(?<![你您])的[话話](?=[，,]|$)|[说說叫喊]一?[声聲]")
+_SUPPOSED_RE = re.compile(r"如果|要是|倘若|(?<![你您])的[话話](?=[，,；;～~]|$)|[说說叫喊]一?[声聲]")
 _NO_ISSUE_RE = re.compile(
-    r"(?<!不是)(?:不用|不必|不需要?|[无無][需须須]|用不[着著]|[没沒](?:有)?必要)[^。！!?？\n]{0,12}"
-    r"(?:issue|[遗遺][书書]|[记記](?![得住挂掛仇])|上[报報])"
+    r"(?:不用|不必|不需要?|[無无][需须須]|用不[着著]|[没沒](?:有)?必要)[^。！!?？\n]{0,12}"
+    r"(?:issue|[遗遺][书書]|[记記](?=[下进進成了啦吧～~。！!，,\s]|$)|上[报報])"
     r"|(?:issue|イシュー)[^。！!?？\n]{0,8}(?:いらない|不要|必要(?:は|も)?(?:ない|ありません))"
-    r"|\b(?:no need|(?:do|does)(?: not|n['’]t) need)\b[^.!?\n]{0,30}\b(?:issue|file (?:it|this|that)|track)", re.IGNORECASE)
+    r"|\b(?:no need|(?:do|does)(?: not|n['’]t) need)\b[^.!?\n]{0,30}\b(?:an? issue|(?:file|track) (?:it|this|that))\b", re.IGNORECASE)
 _NOTED_RE = re.compile(r"[记記]下(?:[来來]?了|啦|[来來])|\bnoted (?:it|this|that) down\b", re.IGNORECASE)
 _DONE = (r"(?:已[经經]?[^，。！？\n]{0,8}(?:改|更正|修正|加|添|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)"
          r"|(?:改|加|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)(?:好|上|[进進]去?|完)[^，。！？\n]{0,6}[了啦])")
@@ -697,11 +697,13 @@ _SEARCHED_RE = re.compile(
     r"(?:查|翻|搜|[检檢]索)(?:[过過了]|[遍完]了|不到)|找不到|[没沒](?:有)?(?:收[录錄入]|[查搜找]到)|[还還][没沒]有?(?:收|建|加|入)|尚未收"
     r"|\b(?:I (?:checked|searched|looked)|could not find|couldn't find)\b", re.IGNORECASE)
 _MISSING_RE = re.compile(
-    r"(?:[没沒]有?|未|不)(?:被|曾)?(?:收|[进進]|入|存|[录錄]|[补補]|建|[查搜找]到|[见見])|不在(?:[里裡其]|珍|$)|(?:[里裡]|都|也)[没沒]有(?:它|[，,。！!]|$)"
-    r"|[没沒]有(?:[这這那][个個條条]?字|[记記][录錄]|[条條]目)|[查無无][無无](?:此字|[记記][录錄])|[无無][记記][录錄]|找不到"
-    r"|(?:\b(?:is|are|was|were)(?: not|n['’]t)) (?:in|there|recorded|found)\b", re.IGNORECASE)
+    r"(?:[没沒]有?|未)(?:被|曾)?(?:收(?!到)|[进進]|入|存|[录錄]|[补補]|建|[查搜找]到|[见見])|[查搜找]不到|不在(?:[里裡其]|珍)|珍[^，,]*不在"
+    r"|[里裡中都也](?:[并並还還]|根本)?[没沒]有(?:它|[，,。！!]|$)|[没沒]有(?:[这這那][个個條条]?字|[记記][录錄]|[条條]目)"
+    r"|查[無无]|[無无](?:此[字條条]|[记記][录錄])|(?:\bnot|n['’]t) (?:in|there|recorded|found)\b|\b(?:could|can)(?: not|n['’]t) find\b", re.IGNORECASE)
 _UNCHECKED_RE = re.compile(
-    r"[没沒未](?:能|有)?(?:[查搜][完全遍]|確認|确认)|(?:[没沒]有?|未)(?:能)?(?:完成|[查搜]完)|[查搜]不[了完]|[无無]法(?:[查確确])|(?:could|can)(?: not|n['’]t) (?:check|finish)", re.IGNORECASE)
+    r"[没沒未](?:有|能)?(?:完成|[查搜][完全遍])|[查搜]不[了完]|[无無]法(?:確認|确认)|(?:could|can)(?: not|n['’]t) (?:check|finish)",
+    re.IGNORECASE)
+_IF_RE = re.compile(r"如果|要是|倘若|若|的[话話]|是不是|是否|\bif\b", re.IGNORECASE)
 _CODE_AFTER_CHAR_RE = re.compile(
     r"(?P<open>[「『])?(?P<char>[\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U0003347f])(?P<close>[」』])?"
     r"\s?(?P<paren>[（(])?\s?U\+(?P<code>[0-9A-Fa-f]{4,6})(?![0-9A-Fa-f])")
@@ -740,7 +742,7 @@ def promises_handover(say: Sequence[str]) -> bool:
         supposed = False
         for clause in _CLAUSE_RE.findall(sentence):
             # 「要是還缺，跟本鯨說一聲，本鯨記給殿下」 offers; nothing is passed on yet.
-            if _claims(_HANDOVER_RE, clause) and not (supposed and not re.search(r"已|先|[這这]就|了", clause)):
+            if _claims(_HANDOVER_RE, clause) and not (supposed and not re.search(r"已|先|[這这]就|(?<![好行為为除])了", clause)):
                 return True
             supposed = supposed or bool(_SUPPOSED_RE.search(clause))
     return False
@@ -748,8 +750,13 @@ def promises_handover(say: Sequence[str]) -> bool:
 
 def says_no_issue(reply: str) -> bool:
     """Whether a reply settles that no issue is needed."""
-    return any(_NO_ISSUE_RE.search(clause) and not re.search(r"[？?吗嗎]|如果|要是|若是", clause)
-               for clause in _CLAUSE_RE.findall(_QUOTED_RE.sub("", reply)))
+    for sentence in re.split(r"(?<=[。！？!?\n])", _QUOTED_RE.sub("", reply)):
+        if _IF_RE.search(sentence):
+            continue
+        for clause in _CLAUSE_RE.findall(sentence):
+            if _NO_ISSUE_RE.search(clause) and not re.search(r"[？?吗嗎]|[并並]非|不是|不代表|\bnot that\b", clause):
+                return True
+    return False
 
 
 def _miscoded(text: str) -> list[str]:
@@ -836,7 +843,9 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
                       "with list_received_files, look up the issue or pull request of each file with the GitHub tools or "
                       "site_state, and name which ones you found in use and which you could not confirm.")
     unfinished = list(dict.fromkeys(getattr(lookup, "searches_unfinished", [])))
-    if unfinished and "珍" in own and _says_missing(own):
+    looked_up = getattr(lookup, "forms_looked_up", set())
+    if (unfinished and "珍" in own and _says_missing(own)
+            and (not looked_up or any(ids not in looked_up for ids in _annotate_ids(text)[1]))):
         faults.append("You say something is not in 珍字集覽, but the search did not cover every record or failed for: "
                       f"{', '.join(unfinished[:REPLY_FAULTS_SHOWN])}. Check `room.your_recent_compendium_writes` and call "
                       "rare_find_similar_records with the IDS of each character you call missing. If that cannot be done, "
@@ -863,16 +872,17 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
 
 
 def _says_missing(text: str) -> bool:
-    """Whether a text says that something is not there, and does not say that this could not be checked."""
-    if _UNCHECKED_RE.search(text):
-        return False
+    """Whether a text says that something is not there. A question about it, a supposition with the clause that
+    follows it, and a sentence that says the search was not finished do not."""
     for sentence in re.split(r"(?<=[。！？!?\n])", text):
-        if re.search(r"[？?]|[吗嗎]", sentence):
+        if _UNCHECKED_RE.search(sentence):
             continue
-        clauses = _CLAUSE_RE.findall(sentence)
-        supposed = next((at for at, clause in enumerate(clauses) if re.search(r"如果|要是|倘若", clause)), len(clauses))
-        if any(_MISSING_RE.search(clause.rstrip("，,。！!；; ")) for clause in clauses[:supposed]):
-            return True
+        supposed = False
+        for clause in _CLAUSE_RE.findall(sentence):
+            open_ = bool(_IF_RE.search(clause))
+            if not (open_ or supposed or re.search(r"[？?吗嗎]", clause)) and _MISSING_RE.search(clause.rstrip("，,。！!；; ")):
+                return True
+            supposed = open_
     return False
 
 
@@ -1506,8 +1516,9 @@ def validate_compendium_ids(ids: Any) -> str | None:
 
 
 def _ids_parts(ids: Any) -> list[str]:
-    """The components of an IDS without its operators, for telling a corrected IDS from another character's."""
-    return sorted(char for char in str(ids) if char not in IDS_OPERATORS)
+    """The components of an IDS alone, for telling a corrected IDS from another character's."""
+    return sorted(char for char in re.sub(r"\[[^\]]*\]|\s", "", str(ids))
+                  if char not in IDS_OPERATORS and char not in IDS_EMPTY_SLOTS)
 
 
 def _nesting_hint(text: str) -> str:
@@ -10851,17 +10862,19 @@ class Lookup:
         self.bookget_issues_created: list[int] = []
         self.compendium_writes_succeeded: set[str] = set()
         self.compendium_seen_codes: set[str] = set()
-        # Searches of 珍字集覽 that did not reach the last record, and IDS of her own that it refused.
-        self.searches_unfinished: list[str] = []
-        self.own_ids_refused: list[str] = []
-        self._search_pages = 0
-        self._search_seconds = 0.0
         # What this turn has seen, for checking its reply: tool results as the model got them, and the tools that ran.
         self.evidence: list[str] = []
         self.ran: list[str] = []
         self.shown = ""
         self.model_label = ""
         self.reply_image_mxc: str = ""
+        # Searches of 珍字集覽 that did not reach the last record, the IDS looked up among every record, and
+        # IDS of her own that it refused.
+        self.searches_unfinished: list[str] = []
+        self.forms_looked_up: set[str] = set()
+        self.own_ids_refused: list[str] = []
+        self._search_pages = 0
+        self._search_seconds = 0.0
         self.on_slow: Callable[[str], None] | None = None
         self.pending_images: list[tuple[bytes, str, str, int, int]] = []
         self._screenshots: list[float] = []
@@ -11407,6 +11420,7 @@ class Lookup:
                     done_codes = {m.upper() for m in _RCC_CODE_RE.findall(done)}
                     self.compendium_writes_succeeded.update(done_codes)
                     self.compendium_seen_codes.update(done_codes)
+                    self._settle_refused_ids(name, args)
                     return {"already_added": "this exact addition was made already; its answer then:", "answer": done[:2000]}
             if ((self.compendium_writes[0] > 0 and self.store.compendium_writes(hour_ago) >= self.compendium_writes[0])
                     or (self.compendium_writes[1] > 0 and self.store.compendium_writes(hour_ago, self.caller) >= self.compendium_writes[1])):
@@ -11432,8 +11446,7 @@ class Lookup:
                 found_codes = {m.upper() for m in _RCC_CODE_RE.findall(json.dumps(answer, ensure_ascii=False))}
                 self.compendium_writes_succeeded.update(found_codes)
                 self.compendium_seen_codes.update(found_codes)
-                written_parts = [_ids_parts(ids) for ids in args.get("ids") or ()]
-                self.own_ids_refused = [ids for ids in self.own_ids_refused if _ids_parts(ids) not in written_parts]
+                self._settle_refused_ids(name, args)
                 parts = "".join(dict.fromkeys(
                     char for ids in args.get("ids") or () for char in str(ids) if _is_rare_component(char)))
                 if parts:
@@ -11441,8 +11454,7 @@ class Lookup:
         else:
             answer = self._search_compendium(args) if name == "search_records" else self.compendium.call(name, args)
             if name == "find_similar_records" and "error" not in answer:
-                # It covers every record, so what an earlier search left open is settled.
-                self.searches_unfinished = []
+                self.forms_looked_up.add(str(args.get("ids") or "").strip())
             if isinstance(answer, dict) and "error" not in answer:
                 self.compendium_seen_codes.update(
                     m.upper() for m in _RCC_CODE_RE.findall(json.dumps(answer, ensure_ascii=False))
@@ -11451,6 +11463,12 @@ class Lookup:
             self.told = True
             answer = {"instructions": self.compendium.instructions, **answer}
         return answer
+
+    def _settle_refused_ids(self, name: str, args: dict[str, Any]) -> None:
+        """Forget the refused IDS whose character is now written, with its IDS put right or left out."""
+        written = [_ids_parts(ids) for ids in args.get("ids") or ()]
+        self.own_ids_refused = [] if name == "add_record" and not written else [
+            ids for ids in self.own_ids_refused if _ids_parts(ids) not in written]
 
     def _search_compendium(self, args: dict[str, Any]) -> dict[str, Any]:
         """A search of 珍字集覽, read on past empty stretches until it finds something or reaches the last record.
@@ -11462,6 +11480,7 @@ class Lookup:
                 found = self.compendium.call("find_similar_records", {"ids": query})
                 form = found.get("result")
                 if isinstance(form, dict) and isinstance(form.get("same"), list):
+                    self.forms_looked_up.add(query)
                     return {"result": {"records": form["same"], "similar": form.get("similar") or [], "next": None}}
             answer = self.compendium.call("search_records", args)
         except CompendiumError:
@@ -12263,6 +12282,7 @@ class Lookup:
         self.local_writes_succeeded = set()
         self.received_files_inspected = False
         self.searches_unfinished = []
+        self.forms_looked_up = set()
         self.own_ids_refused = []
         self._search_pages = 0
         self._search_seconds = 0.0
@@ -17967,8 +17987,7 @@ class Bot:
             self.store.mark_handled(event_id, "duplicate")
             return
         if not decision.open:
-            if (owed or call.confirmed or _asks(decision.reply)) and (
-                    _asks(decision.reply) or not says_no_issue(decision.reply)):
+            if (owed or call.confirmed or _asks(decision.reply)) and not says_no_issue(decision.reply):
                 self._ask_back(room_id, event_id, decision, "detail")
                 self.store.mark_handled(event_id, "asked")
                 return

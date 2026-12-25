@@ -141,6 +141,10 @@ def test_a_whole_ids_is_looked_up_as_a_form(tmp_path, monkeypatch):
     ("已经都在珍字集覽里了，没有这个问题。", False), ("珍字集覽没查完，殿下今天不在，等会儿再查。", False),
     ("珍字集覽的检索没有完成，结果还没查到。", False), ("要是这个字在珍字集覽里，还没收进去，本鲸就补上", False),
     ("是不是还没收录，要我再查吗？", False),
+    ("珍字集覽里没有这个字，要本鲸现在补进去吗？", True), ("珍字集覽里没有这个字。另外它的读音本鲸还没确认。", True),
+    ("珍字集覽里无法查到这个字。", False), ("珍字集覽里查不到。", True), ("珍字集覽裡還沒有", True), ("珍字集覽里无此字。", True),
+    ("It's not in 珍字集覽.", True), ("If it is not recorded in 珍字集覽, I can add it.", False),
+    ("珍字集覽里若没有这个字，本鲸就补上", False), ("珍字集覽里已经有了，不过没有收到您的图片。", False),
 ])
 def test_what_counts_as_calling_a_character_missing(line, missing):
     assert fish_bot._says_missing(line) is missing
@@ -150,7 +154,10 @@ def test_a_lookup_of_the_form_settles_an_unfinished_search(tmp_path, monkeypatch
     lookup, _ = compendium(tmp_path, monkeypatch, pages=[None])
     lookup.run("rare_search_records", {"query": "文字改革論集"})
     lookup.run("rare_find_similar_records", {"ids": "⿰設十"})
-    assert "珍字集覽" not in faults(lookup, MISSING)
+    assert "珍字集覽" not in faults(lookup, "⿰設十 在珍字集覽里还没收录")
+    assert "did not cover" in faults(lookup, "⿰設十 和 ⿲辛正去 在珍字集覽里都还没收录")
+    lookup.run("rare_search_records", {"query": "⿲辛正去"})
+    assert "珍字集覽" not in faults(lookup, "⿰設十 和 ⿲辛正去 在珍字集覽里都还没收录")
 
 
 def test_a_search_the_site_refuses_proves_nothing(tmp_path, monkeypatch):
@@ -168,6 +175,11 @@ def test_another_characters_record_does_not_settle_a_refused_ids(tmp_path, monke
     lookup.run("rare_add_record", {"ids": ["⿰氵太"], "sightings": [{"place": "p"}]})
     assert lookup.own_ids_refused == ["⿱二山中"]
     lookup.run("rare_add_record", {"ids": ["⿳二山中"], "sightings": [{"place": "p"}]})
+    assert not lookup.own_ids_refused
+    # The same correction again is answered from the day's writes and settles it as well.
+    lookup.run("rare_add_record", {"ids": ["⿱二 山中"], "sightings": [{"place": "p"}]})
+    assert lookup.own_ids_refused
+    assert "already_added" in lookup.run("rare_add_record", {"ids": ["⿳二山中"], "sightings": [{"place": "p"}]})
     assert not lookup.own_ids_refused
 
 
@@ -249,7 +261,8 @@ def test_a_reply_that_settles_it_gets_no_question(tmp_path):
     ("這個不用開 issue 啦", True), ("これはissueにしなくても、issueは不要だよ", True), ("There's no need to open an issue for this.", True),
     ("這個不用記嗎？", False), ("收到，謝謝。", False), ("不用擔心，本鯨看看", False),
     ("不用开玩笑啦，能具体说一下是哪一页吗？", False), ("这个您不用记住，是哪一页？", False),
-    ("并不是不用开 issue，只是需要更多细节。", False), ("There's no need to record your screen.", False),
+    ("并不是不用开 issue，只是需要更多细节。", False), ("There's no need to record your screen.", False), ("You don't need to issue a warning.", False),
+    ("不用记录您的屏幕，是哪一页？", False), ("如果只是小问题，不用开 issue", False), ("并非不用开 issue，而是缺细节。", False),
 ])
 def test_what_counts_as_settling_it(reply, settled):
     assert fish_bot.says_no_issue(reply) is settled
@@ -258,7 +271,7 @@ def test_what_counts_as_settling_it(reply, settled):
 @pytest.mark.parametrize("reply", ["這條本鯨替您記下來給殿下補。", "這組本鯨也替您記進 issue 了", "本鯨轉給殿下了。",
                                    "之後要補的話可以照同樣的比對欄接進來，本鯨先把這條記下來給殿下 🐳",
                                    "真要做的话它算「语词忌避」类，本鲸这就把这条记给殿下",
-                                   "你的话本鲸听明白了，本鲸记给殿下。", "谁发现的本鲸已经记进 issue 了。",
+                                   "你的话本鲸听明白了，本鲸记给殿下。", "谁发现的本鲸已经记进 issue 了。", "谁要的本鲸已经记进 issue 了。",
                                    "刚才那张图如果是真的，本鲸替您记进 issue 了。"])
 def test_a_real_promise_is_still_a_promise(reply):
     assert fish_bot.promises_handover([reply])
