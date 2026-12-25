@@ -76,6 +76,16 @@ DEEPSEEK_SEARCH_URL = "https://api.deepseek.com/v1/tools/search"
 DEEPSEEK_MODEL = "deepseek-flash"
 DEEPSEEK_TURN_DEADLINE = 240.0
 DEEPSEEK_WRAP_UP_MARGIN = 45.0
+# Output tokens one step may use, thinking and answer together: the provider bills what is used. A step that may
+# save something has the most room, because the arguments of a write are lost when they are cut off.
+DEEPSEEK_STEP_TOKENS = 8192
+DEEPSEEK_SAVE_TOKENS = 12288
+# A step cut off at its limit is asked again with thinking off, so all of this goes to the answer.
+DEEPSEEK_RETRY_TOKENS = 16384
+DEEPSEEK_STEP_TIMEOUT = 150.0
+# Rounds past the budget for a write whose arguments did not parse.
+DEEPSEEK_REPAIR_ROUNDS = 2
+BAD_ARGUMENTS = "invalid tool arguments JSON"
 GITHUB_API = "https://api.github.com"
 JST = datetime.timezone(datetime.timedelta(hours=9), "JST")
 
@@ -1044,6 +1054,18 @@ def offers_issue(act: Act) -> bool:
 def _asks(text: str) -> bool:
     """Whether a reply puts a question to the room, and does not claim that the thing is done."""
     return bool(re.search(r"[?？]", _LINK_RE.sub(" ", text))) and not promises_handover((text,))
+
+
+_SAVE_TOOLS = frozenset({"submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission",
+                         "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail"})
+_SAVE_VERBS = ("add_", "edit_", "create_", "update_", "merge_", "link_", "remove_", "restore_", "unmerge_",
+               "set_", "redact_", "resolve_")
+
+
+def _saves(name: str) -> bool:
+    """Whether a tool changes something someone may have asked for."""
+    prefix, _, rest = name.partition("_")
+    return name in _SAVE_TOOLS or (prefix in ("rare", "lib") and rest.startswith(_SAVE_VERBS))
 
 
 def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None, room_name: str,
@@ -2090,7 +2112,7 @@ def _parse_tool_arguments(arguments: Any) -> dict[str, Any]:
                 if isinstance(value, dict):
                     return value
             raise ValueError(
-                f"invalid tool arguments JSON ({first_err}); retry with valid, compact JSON"
+                f"{BAD_ARGUMENTS} ({first_err}); retry with valid, compact JSON"
             ) from None
     if not isinstance(parsed, dict):
         raise TypeError("arguments must be a JSON object")
@@ -6412,6 +6434,13 @@ def _deepseek_allowed_tool(name: str) -> bool:
     return name in DEEPSEEK_FREE_TOOLS or name.startswith(("rare_", "lib_"))
 
 
+def _stop_reason(answer: Any) -> str:
+    """Why the model stopped: "stop", "tool_calls", or "length" when it was cut off."""
+    choices = answer.get("choices") if isinstance(answer, dict) else None
+    first = choices[0] if isinstance(choices, list) and choices else None
+    return str(first.get("finish_reason") or "") if isinstance(first, dict) else ""
+
+
 class DeepSeek(Model):
     """Calls DeepSeek Flash for gating, memory, and fallback chat/issue turns when Gemini is unavailable."""
 
@@ -6521,11 +6550,11 @@ class DeepSeek(Model):
                     "messages": messages,
                     "response_format": {"type": "json_object"},
                     "thinking": {"type": "enabled"} if use_thinking else {"type": "disabled"},
-                    "max_tokens": 4096 if use_thinking else 2000,
+                    "max_tokens": DEEPSEEK_SAVE_TOKENS if use_thinking else DEEPSEEK_RETRY_TOKENS,
                 }
                 if not use_thinking:
                     req["temperature"] = MEMORY_TEMPERATURE
-                answer = self._post(req, timeout=90.0 if use_thinking else 60.0, kind="issue")
+                answer = self._post(req, timeout=DEEPSEEK_STEP_TIMEOUT, kind="issue")
                 choices = answer.get("choices") if isinstance(answer, dict) else None
                 message = choices[0].get("message") if isinstance(choices, list) and choices and isinstance(choices[0], dict) else None
                 content = message.get("content") if isinstance(message, dict) else None
@@ -6681,13 +6710,19 @@ class DeepSeek(Model):
                     {"role": "user", "content": content},
                 ]
                 tool_log: list[str] = []
-                for round_idx in range(max_rounds):
+                # A write that did not parse gets rounds of its own past the budget.
+                repairs = 0
+                broken_write = False
+                for round_idx in range(max_rounds + DEEPSEEK_REPAIR_ROUNDS):
                     has_tool_history = any(
                         m.get("role") == "tool" or m.get("tool_calls")
                         for m in messages
                     )
                     past_deadline = time.monotonic() >= turn_deadline
                     final_round = round_idx >= max_rounds - 1 or past_deadline
+                    if final_round and not past_deadline and broken_write and repairs < DEEPSEEK_REPAIR_ROUNDS:
+                        repairs += 1
+                        final_round = False
                     low_budget = (
                         not final_round
                         and (round_idx == max_rounds - 2 or time.monotonic() >= turn_deadline - DEEPSEEK_WRAP_UP_MARGIN)
@@ -6722,23 +6757,40 @@ class DeepSeek(Model):
                                 ),
                             },
                         ]
+                    thinks = use_thinking and not past_deadline
+                    may_save = not final_round and has_tool_history and any(_saves(t["function"]["name"]) for t in tools)
                     req: dict[str, Any] = {
                         "model": self.model,
                         "messages": req_messages,
                         "response_format": {"type": "json_object"},
-                        "thinking": {"type": "enabled"} if (use_thinking and not past_deadline) else {"type": "disabled"},
-                        "max_tokens": 4096 if (use_thinking and not past_deadline) else 2000,
+                        "thinking": {"type": "enabled"} if thinks else {"type": "disabled"},
+                        "max_tokens": DEEPSEEK_SAVE_TOKENS if may_save else DEEPSEEK_STEP_TOKENS,
                     }
-                    if not (use_thinking and not past_deadline):
+                    if not thinks:
                         req["temperature"] = MEMORY_TEMPERATURE
                     if not final_round:
                         req["tools"] = tools
                     elif has_tool_history:
                         req["tools"] = tools
                         req["tool_choice"] = "none"
-                    req_timeout = 30.0 if past_deadline else (90.0 if use_thinking else 60.0)
+                    req_timeout = 60.0 if past_deadline else DEEPSEEK_STEP_TIMEOUT
                     answer = self._post(req, timeout=req_timeout, kind="chat")
                     choices = answer.get("choices") if isinstance(answer, dict) else None
+                    if _stop_reason(answer) == "length":
+                        # What was cut off is lost, a write above all: ask for the same step again with room for it.
+                        log.warning("DeepSeek %s step %d stopped at its limit of %d tokens; asking again with %d",
+                                    task, round_idx + 1, req["max_tokens"], DEEPSEEK_RETRY_TOKENS)
+                        answer = self._post({
+                            **req,
+                            "messages": [{k: v for k, v in m.items() if k != "reasoning_content"} for m in req_messages],
+                            "thinking": {"type": "disabled"}, "temperature": MEMORY_TEMPERATURE,
+                            "max_tokens": DEEPSEEK_RETRY_TOKENS,
+                        }, timeout=min(DEEPSEEK_STEP_TIMEOUT, max(60.0, turn_deadline - time.monotonic())), kind="chat")
+                        choices = answer.get("choices") if isinstance(answer, dict) else None
+                        if _stop_reason(answer) == "length":
+                            log.warning("DeepSeek %s step %d was cut off again at %d tokens", task, round_idx + 1, DEEPSEEK_RETRY_TOKENS)
+                    elif _stop_reason(answer) not in ("", "stop", "tool_calls"):
+                        log.warning("DeepSeek %s step %d stopped early: %s", task, round_idx + 1, _stop_reason(answer))
                     msg = choices[0].get("message") if isinstance(choices, list) and choices and isinstance(choices[0], dict) else None
                     if not isinstance(msg, dict):
                         raise TypeError("the answer has no message")
@@ -6764,12 +6816,15 @@ class DeepSeek(Model):
                                     pass
                         # The API rejects the next request unless every call kept here gets a tool message.
                         messages.append({**msg, "tool_calls": tcalls})
+                        broken_write = False
                         for number, tc in enumerate(tcalls):
                             fn = tc["function"]
                             fn_name = str(fn.get("name") or "")
                             fn_args = str(fn.get("arguments") or "{}")
                             if number < LOOKUP_CALLS:
                                 res = lookup.run(fn_name, fn_args)
+                                if _saves(fn_name) and isinstance(res, dict) and BAD_ARGUMENTS in str(res.get("error") or ""):
+                                    broken_write = True
                                 res_json = json.dumps(res, ensure_ascii=False)[:MAX_TOOL_RESULT]
                                 tool_log.append(f"- {fn_name}({fn_args[:200]}) => {res_json[:1500]}")
                             else:
@@ -6826,7 +6881,7 @@ class DeepSeek(Model):
                         "response_format": {"type": "json_object"},
                         "thinking": {"type": "disabled"},
                         "temperature": MEMORY_TEMPERATURE,
-                        "max_tokens": 2000,
+                        "max_tokens": DEEPSEEK_STEP_TOKENS,
                     }
                     if has_tool_history:
                         nudge_req["tools"] = tools
@@ -6867,7 +6922,7 @@ class DeepSeek(Model):
                             "response_format": {"type": "json_object"},
                             "thinking": {"type": "disabled"},
                             "temperature": MEMORY_TEMPERATURE,
-                            "max_tokens": 2000,
+                            "max_tokens": DEEPSEEK_STEP_TOKENS,
                         }, timeout=60.0, kind="chat")
                         fchoices = flat.get("choices") if isinstance(flat, dict) else None
                         fmsg = fchoices[0].get("message") if isinstance(fchoices, list) and fchoices and isinstance(fchoices[0], dict) else None
