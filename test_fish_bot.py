@@ -13773,7 +13773,7 @@ def _outages(caplog):
     return [record.getMessage() for record in caplog.records if "model failing for over an hour" in record.getMessage()]
 
 
-def test_a_model_that_only_fails_for_an_hour_is_reported_once_a_day(tmp_path, monkeypatch, caplog):
+def test_missing_credit_is_reported_once_until_the_model_answers(tmp_path, monkeypatch, caplog):
     bot, clock, call = outage_bot(tmp_path, monkeypatch)
     for minutes in (0, 20, 41):
         clock["now"] += minutes * 60_000
@@ -13785,8 +13785,21 @@ def test_a_model_that_only_fails_for_an_hour_is_reported_once_a_day(tmp_path, mo
     bot.report_outages()
     assert len(_outages(caplog)) == 1
     clock["now"] += 86_400_000
+    call(402)
     bot.report_outages()
-    assert len(_outages(caplog)) == 2
+    assert len(_outages(caplog)) == 1
+
+
+def test_a_model_that_keeps_failing_is_reported_once_a_day(tmp_path, monkeypatch, caplog):
+    bot, clock, call = outage_bot(tmp_path, monkeypatch)
+    monkeypatch.setattr(fish_bot, "BREAKER_COOLDOWN", 0.0)
+    for days in (1, 2):
+        for _ in range(3):
+            clock["now"] += 1_900_000
+            call(503)
+            bot.report_outages()
+        assert len(_outages(caplog)) == days
+        clock["now"] += 86_400_000
 
 
 def test_an_outage_outlasts_a_restart_and_ends_with_an_answer(tmp_path, monkeypatch, caplog):
@@ -14346,3 +14359,12 @@ def test_what_counts_as_unread(tmp_path, line, sent_back):
 ])
 def test_fish_bones_and_dishes_do_not_call(line, calls):
     assert fish_bot._mentions_me(line, {}, USER, "大肥魚", ()) is calls
+
+
+def test_little_sister_explains_herself_only_when_asked():
+    model = fish_bot.DeepSeek("key")
+    captured = []
+    model._ask = lambda system, *a, **k: captured.append(system) or '{"say": "好"}'
+    model.act("Room", "", [message_row("大肥魚，在嗎")], {}, task="called", trigger=0, bot_user_id=USER, gemini_depleted=True)
+    assert "only when someone asks" in captured[0] and "temporarily running" not in captured[0]
+    assert "defer to a human" not in captured[0] and "so that an agent looks" in captured[0]
