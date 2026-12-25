@@ -150,6 +150,7 @@ def test_the_remarks_are_cleared_together(han):
         assert "together" in han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {name: ""}})["error"]
     assert han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {"omissionZh": "", "omissionEn": ""}})["ok"] is True
     assert (han.posted[0][2]["data"]["omissionZh"], han.posted[0][2]["data"]["omissionEn"]) == ("", "")
+    assert han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 1, "patch": {"omissionZh": "新註", "omissionEn": ""}})["ok"] is True
 
 
 def test_a_new_form_or_kind_needs_the_method_said_again(xian):

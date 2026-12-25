@@ -12516,7 +12516,7 @@ class Lookup:
         if after.get("avoids") and after["avoids"] == after.get("char"):
             raise ValueError('avoids names another character than char; set it to "" when char itself is avoided')
         # The site shows one remark in the place of the other when that is empty.
-        if any(name in patch and before.get(name) and not after.get(name) and after.get(other)
+        if any(name in patch and other not in patch and before.get(name) and not after.get(name) and after.get(other)
                for name, other in (("omissionZh", "omissionEn"), ("omissionEn", "omissionZh"))):
             raise ValueError("the site shows the other language's remark when one is empty; clear omissionZh and omissionEn together")
         # A recorded method describes the recorded form and kind, so a new one needs it said again.
