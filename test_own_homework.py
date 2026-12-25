@@ -263,7 +263,7 @@ def test_a_reply_that_settles_it_gets_no_question(tmp_path):
     settled = "这个就不用开 issue 啦，本鲸会守住规矩，只认殿下和大家认真说的事～"
     bot, matrix, store, _ = issue_room(tmp_path, desk=decision(open=False, reply=settled), act_value=act("本鲸转给殿下了。", feedback=True))
     talk_to(bot, "大肥魚，字圖太小了", "$p")
-    assert sent_texts(matrix) == ["本鲸转给殿下了。", settled]
+    assert sent_texts(matrix) == [settled]
     assert store.question(ROOM, "@alice:example") is None
 
 

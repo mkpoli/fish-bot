@@ -13471,7 +13471,7 @@ def test_a_promise_the_desk_cannot_keep_ends_in_a_question(tmp_path):
     bot, matrix, store, _ = issue_room(tmp_path, desk=decision(open=False, reply="收到，謝謝。"),
                                        act_value=act("本鯨轉給殿下了。", feedback=True))
     talk_to(bot, "大肥魚，字圖太小了", "$p")
-    assert sent_texts(matrix) == ["本鯨轉給殿下了。", "收到，謝謝。\n\n" + fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hant"]]
+    assert sent_texts(matrix) == ["收到，謝謝。\n\n" + fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hant"]]
     assert store.question(ROOM, "@alice:example") is not None
 
 
@@ -13496,6 +13496,12 @@ def test_a_plain_yes_counts_while_she_talks_with_someone_else(tmp_path):
     assert [issue[0] for issue in github.created] == ["Alice's form"]
 
 
+def pay(bot):
+    """Let the next try of an issue that was promised come due."""
+    bot.store.set_setting("owed-issues", json.dumps([{**item, "due": 0} for item in bot._owed()]))
+    bot.pay_owed()
+
+
 def test_a_failed_desk_keeps_what_was_asked_for(tmp_path):
     bot, _, _, github = issue_room(tmp_path, desk=decision(confidence=0.4, title="Qing forms"), act_value=act("嗯嗯", issue=True))
     talk_to(bot, "大肥魚，這個加不加", "$a")
@@ -13508,11 +13514,10 @@ def test_a_failed_desk_keeps_what_was_asked_for(tmp_path):
     bot.gemini.act_value = act("好～", issue=True, proposal="file")
     talk_to(bot, "加，但只加清代的", "$yes")
     bot.gemini.decide = decide
-    bot.gemini.act_value = act("", proposal="file")
-    talk_to(bot, "再試", "$again")
+    pay(bot)
     call = bot.gemini.calls[-1][4]
     assert call.confirmed and "Qing forms" in call.prompt and "只加清代的" in call.prompt
-    assert len(github.created) == 1
+    assert len(github.created) == 1 and not bot._owed()
 
 
 def test_a_plain_yes_is_heard_after_a_while(tmp_path, monkeypatch):
@@ -13526,21 +13531,22 @@ def test_a_plain_yes_is_heard_after_a_while(tmp_path, monkeypatch):
 
 
 def test_a_retry_opens_the_issue_as_it_was(tmp_path):
-    bot, matrix, store, github = issue_room(tmp_path, desk=decision(title="Larger glyphs"), act_value=act("好，這就開～", issue=True))
+    bot, matrix, _, github = issue_room(tmp_path, desk=decision(title="Larger glyphs"), act_value=act("好，這就開成 issue～", issue=True))
     github.error = fish_bot.GitHubError("GitHub answered 502")
     talk_to(bot, "大肥魚，字圖太小，開個 issue", "$f")
-    bot.gemini.act_value = act("", proposal="file")
-    talk_to(bot, "好", "$again")
-    assert sent_texts(matrix)[-2:] == [fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"]] * 2
-    assert store.question(ROOM, "@alice:example").event_id == "$f"
+    pay(bot)
+    assert sent_texts(matrix) == [fish_bot.OWED_LINES["zh-Hant"]]
     github.error = None
-    talk_to(bot, "再試", "$third")
+    pay(bot)
     assert [issue[0] for issue in github.created] == ["Larger glyphs"] and len(bot.gemini.calls) == 1
+    link, sent = sent_texts(matrix)[-1], matrix.sent[-1][1]
+    assert fish_bot._ISSUE_LINK_RE.search(link) and sent["m.relates_to"]["m.in_reply_to"]["event_id"] == "$f"
+    assert not bot._owed()
 
 
 @pytest.mark.parametrize("fails", ["desk", "github"])
-def test_an_issue_that_did_not_go_through_is_offered_again(tmp_path, fails):
-    bot, matrix, _, github = issue_room(tmp_path, desk=decision(), act_value=act("好，這就開～", issue=True))
+def test_an_issue_that_never_goes_through_is_told_and_logged_once(tmp_path, caplog, fails):
+    bot, matrix, store, github = issue_room(tmp_path, desk=decision(), act_value=act("好，這就開～", issue=True))
     if fails == "github":
         github.error = fish_bot.GitHubError("GitHub answered 502")
     else:
@@ -13548,7 +13554,33 @@ def test_an_issue_that_did_not_go_through_is_offered_again(tmp_path, fails):
             raise fish_bot.ModelError("busy")
         bot.gemini.decide = busy
     talk_to(bot, "大肥魚，字圖太小，開個 issue", "$f")
-    assert sent_texts(matrix)[-1] == fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"]
+    for _ in range(5):
+        pay(bot)
+    assert sent_texts(matrix)[1:] == [fish_bot.OWED_LINES["zh-Hant"], fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"]]
+    assert caplog.text.count("issue given up after 3 tries: $f") == 1
+    assert store.question(ROOM, "@alice:example").event_id == "$f"
+
+
+@pytest.mark.parametrize("say", [
+    "收到，Roysama 老师～本鲸这就把注释挂到 #3342：书里提到的避讳字目前还没补全 🐳",
+    "这栏条目太多本鲸没法自己一次性重写。本鲸把这条已经补进 #3374 给殿下了 🐳",
+    "收到 Roysama 老师，U+662B 昫 已经编码（⿰日句），本鲸这就把这条码位记进 issue 交给殿下她们补上 🐳",
+])
+def test_a_reply_waits_for_the_link_of_the_issue_it_speaks_of(tmp_path, say):
+    bot, matrix, _, github = issue_room(tmp_path, desk=decision(), act_value=act(say, issue=True))
+    filed_first = []
+    create = github.create_issue
+    github.create_issue = lambda *a, **k: (filed_first.append(not matrix.sent), create(*a, **k))[1]
+    talk_to(bot, "大肥魚，這些避諱字補一下", "$f")
+    assert filed_first == [True]
+    assert len(matrix.sent) == 1 and sent_texts(matrix)[0].startswith(say) and "/issues/" in sent_texts(matrix)[0]
+
+
+def test_a_promise_nothing_comes_of_is_left_out(tmp_path):
+    bot, matrix, _, github = issue_room(tmp_path, desk=decision(open=False, reply=""), act_value=act(
+        "袁世凱這條是詞語避諱，沒法填進字形條目。本鯨這就把這條記給殿下。", feedback=False))
+    talk_to(bot, "大肥魚，袁世凱的呢", "$f")
+    assert sent_texts(matrix) == ["袁世凱這條是詞語避諱，沒法填進字形條目。"] and not github.created
 
 
 def test_a_question_after_a_long_reason_is_whole(tmp_path):
