@@ -11502,6 +11502,14 @@ def test_roadmap_editions_limited_to_one_part_keep_the_limit():
     assert [(e["edition"], e.get("part"), e.get("pages")) for e in out] == [
         ("明刻本", None, None), ("清刻本", None, None), ("抄本", "隸書跋", "40")]
 
+    # A part stands beside the whole book under one label, and each is edited by its own name.
+    out = fish_bot._apply_roadmap_overrides(curated, [
+        {**edition, "op": "add_edition", "patch": {"edition": "清刻本", "part": "隸書序"}},
+        {**edition, "op": "patch", "edition_match": "清刻本", "patch": {"brief": "全書"}},
+        {**edition, "op": "patch", "edition_match": "清刻本（隸書序）", "patch": {"brief": "序"}},
+    ])
+    assert [(e.get("part"), e.get("brief")) for e in out if e["edition"] == "清刻本"] == [(None, "全書"), ("隸書序", "序")]
+
 
 def test_search_rare_catalog_parses_rbook_and_ndl_and_prioritizes_edition(tmp_path, monkeypatch):
     landing_html = '<form><input name="__RequestVerificationToken" type="hidden" value="tok123" /></form>'

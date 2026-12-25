@@ -8976,6 +8976,7 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                 ]
                 if not any(
                     e.get("title") == work_title
+                    and (e.get("part") or e.get("pages") or "") == str(patch.get("part") or patch.get("pages") or "")
                     and ((ed_label and e.get("edition") == ed_label) or (href and e.get("href") == href))
                     for e in out
                 ):
@@ -9002,12 +9003,16 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                 if e.get("edition") == ed_match or ed_match in str(e.get("edition") or ""):
                     return True
                 return ed_match in str(e.get("href") or "") or ed_match in str(e.get("iiif") or "")
+            # As on the site: the whole book answers before a part of it, and 明刻本（隸書序） names the part.
+            hits = [e for e in out if _ed_matches(e)]
+            whole = [e for e in hits if not (e.get("part") or e.get("pages"))]
+            named = [e for e in out if e.get("title") == work_title and (e.get("part") or e.get("pages"))
+                     and f"{e.get('edition')}（{e.get('part') or e.get('pages')}）" == ed_match]
+            chosen = named or whole or hits
             if op == "delete":
-                out = [e for e in out if not _ed_matches(e)]
+                out = [e for e in out if not any(e is c for c in chosen)]
             elif op == "patch":
-                for e in out:
-                    if not _ed_matches(e):
-                        continue
+                for e in chosen:
                     for k in ("edition", "holder", "href", "iiif", "brief", "credit", "status"):
                         if k in patch:
                             e[k] = str(patch[k] or "")
@@ -11277,7 +11282,7 @@ class Lookup:
                  "work_title": {"type": "string", "description": "exact title of the work on the Roadmap (check via site_state kind='roadmap' first)"},
                  "edition_match": {"type": "string", "description": "required when target_type='edition' and op is 'patch' or 'delete'; omit for op='add_edition'"},
                  "op": {"type": "string", "enum": ["patch", "delete", "merge_work", "add_work", "add_edition"], "description": "operation (default: patch)"},
-                 "patch": {"type": "object", "description": "fields to add/update: for work (title, by, volumes, desc, stage, credit, lang, or merge_into for merge_work); for edition (edition, holder, href, iiif, brief, volumes, part, pages, credit, status). When only one part of a book is wanted, such as its 隸書 preface, use op='add_edition' even if the scan has an IIIF manifest: part names it (隸書序), pages gives its images in the linked scan, counted from 1 (3-8 or 3-8,12; leave it out until you know it). brief is the small text: one or two verified facts in at most 120 characters, no URLs, worded like the briefs of the work's other editions (read them with site_state kind='roadmap' first)"},
+                 "patch": {"type": "object", "description": "fields to add/update: for work (title, by, volumes, desc, stage, credit, lang, or merge_into for merge_work); for edition (edition, holder, href, iiif, brief, volumes, part, pages, credit, status). When only one part of a book is wanted, such as its 隸書 preface, use op='add_edition' even if the scan has an IIIF manifest: part names it (隸書序), pages gives its images in the linked scan, counted from 1 (3-8 or 3-8,12; leave it out until you know it). Where the whole book has the same label, edition_match names the part as 明刻本（隸書序）. brief is the small text: one or two verified facts in at most 120 characters, no URLs, worded like the briefs of the work's other editions (read them with site_state kind='roadmap' first)"},
                  "reason": {"type": "string", "description": "short audit note (e.g. 'Added planned work per Syzygy request')"}},
                 ["target_type", "work_title"],
             ))
