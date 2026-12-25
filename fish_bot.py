@@ -722,6 +722,7 @@ _NOT_A_CLAIM_RE = re.compile(
 _HANDOVER_RE = re.compile(
     r"(?:[记記][下录錄]?|[报報]|[转轉]|[反][馈饋]|[补補]|提交|交)(?:[来來]|[进進]|到|成)?[给給][^，。！？\n]{0,6}(?:殿下|[维維][护護])"
     r"|(?:[记記]|[写寫]|[补補]|[录錄]|加|[开開]|建|提)(?:[进進]|[开開]|好|到|成|了|[个個]|一|[条條]|\s){0,4}\s*(?:issue|[遗遺][书書])"
+    r"|(?:[挂掛补補记記写寫贴貼]|加)(?:[到进進上在入]|好|[给給])[^，。！？\n]{0,10}#\d{2,}"
     r"|\b(?:filed|opened|logged|reported)\b[^.!?\n]{0,30}\b(?:issue|maintainers?)\b",
     re.IGNORECASE)
 _SUPPOSED_RE = re.compile(r"如果|要是|倘若|(?<![你您])的[话話](?=[，,；;～~]|$)|[说說叫喊]一?[声聲]")
@@ -830,12 +831,19 @@ def promises_handover(say: Sequence[str]) -> bool:
     """Whether a reply tells the room that something was, or is being, passed to 殿下 or put in an issue."""
     for sentence in re.split(r"(?<=[。！？!?\n])", _QUOTED_RE.sub("", "\n".join(say))):
         supposed = False
-        for clause in _CLAUSE_RE.findall(sentence):
+        # What follows a colon says what is recorded: 「掛到 #3342：書裡的字還沒補全」.
+        for clause in (part for clause in _CLAUSE_RE.findall(sentence) for part in clause.split("：")):
             # 「要是還缺，跟本鯨說一聲，本鯨記給殿下」 offers; nothing is passed on yet.
             if _claims(_HANDOVER_RE, clause) and not (supposed and not re.search(r"已|先|[這这]就|(?<![好行為为除])了|好了\s*issue", clause)):
                 return True
             supposed = supposed or bool(_SUPPOSED_RE.search(clause))
     return False
+
+
+def without_promises(text: str) -> str:
+    """A reply without its sentences that say something was, or is being, put in an issue."""
+    kept = "".join(part for part in re.split(r"(?<=[。！？!?\n])", text) if not promises_handover((part,)))
+    return kept.strip() if re.search(r"\w", kept) else ""
 
 
 def says_no_issue(reply: str) -> bool:
@@ -1122,14 +1130,40 @@ ISSUE_QUESTIONS: dict[str, dict[str, str]] = {
 }
 
 
+# Tries the bot makes by itself for an issue it told the room about, and the wait before each.
+OWED_WAITS = (60, 300, 1800)
+OWED_LINES = {
+    "zh-Hans": "issue 暂时没开成，本鲸自己会再试，开好了把链接贴上来。",
+    "zh-Hant": "issue 暫時沒開成，本鯨自己會再試，開好了把連結貼上來。",
+    "ja": "issueはまだ作れていないけど、自分でもう一回やってみるね。できたらリンクを貼るよ。",
+    "ko": "이슈가 아직 안 올라갔어요. 제가 다시 해 보고 되면 링크를 올릴게요.",
+    "vi": "Issue chưa mở được, mình sẽ tự thử lại và gửi link khi xong.",
+    "en": "The issue isn't open yet. I'll try again myself and post the link once it is.",
+}
+_ISSUE_LINK_RE = re.compile(r"https://github\.com/\S+/(?:issues|pull)/\d+")
+
+
 _ISSUE_OFFER_RE = re.compile(
     r"(?:[开開建提]|起票|立て|\b(?:open|file|create)\b)[^。！!?？\n]{0,16}(?:issue|[遗遺][书書]|イシュー|이슈)[^。！!\n]{0,16}[?？]"
     r"|(?:issue|イシュー|이슈)[^。！!?？\n]{0,8}(?:する|しておく|立て|作|올)[^。！!\n]{0,12}[?？]", re.IGNORECASE)
 
 
+# 「要本鯨把這幾條補到 #3401 嗎？」 and 「要是您想先掛上，本鯨就在 issue 裡記一筆」 wait for an answer too.
+_NOTE_OFFER_RE = re.compile(
+    r"(?:(?<![不只想正需重主])要(?!是)|需要|想[让讓])(?:不要)?[^。！!?？\n]{0,4}(?:本[鲸鯨]|我)[^。！!?？\n]{0,40}(?:#\d+|issue|[遗遺][书書]|殿下|[维維][护護])[^。！!?？\n]{0,16}[?？]"
+    r"|(?:要是|如果|若)[您你]?(?:想|要|愿意|願意|需要|同意|[觉覺]得)[^。！!?？\n]{0,40}(?:本[鲸鯨]|我)[^。！!?？\n]{0,4}(?:就|再)[^。！!?？\n]{0,20}(?:#\d+|issue|[遗遺][书書]|殿下|[维維][护護])",
+    re.IGNORECASE)
+
+
 def offers_issue(act: Act) -> bool:
-    """Whether a reply leaves it to the room whether an issue is opened."""
-    if not act.say or act.issue or act.pr:
+    """Whether a reply leaves it to the room whether an issue is opened. What it says to the room counts
+    for more than the fields the turn set: nothing is opened while the question stands."""
+    if not act.say:
+        return False
+    said = _QUOTED_RE.sub("", act.say[-1])
+    if any(_NOTE_OFFER_RE.search(sentence) and not promises_handover((sentence,)) for sentence in re.findall(r"[^。！!\n]+[。！!\n]?", said)):
+        return True
+    if act.issue or act.pr:
         return False
     if act.proposal or act.feedback:
         return act.proposal == "ask"
@@ -1147,7 +1181,7 @@ def _asks(text: str) -> bool:
 _SAVE_TOOLS = frozenset({"submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission",
                          "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail", "lib_check_wanted"})
 _SAVE_VERBS = ("add_", "edit_", "create_", "update_", "merge_", "link_", "remove_", "restore_", "unmerge_",
-               "set_", "redact_", "resolve_")
+               "set_", "redact_", "resolve_", "import_")
 
 
 def _saves(name: str) -> bool:
@@ -1258,9 +1292,23 @@ def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None
     if lookup is not None:
         lookup.chat_codes = codes
         lookup.shown = shown
+        lookup.sent_back = False
         lookup.pictures_shown = pictures
     request = str(events[trigger]["body"]) if trigger is not None and 0 <= trigger < len(events) else ""
-    return lambda act: reply_correction(act, lookup, request=request, room_name=room_name, shown=shown)
+    def check(act: Act) -> str:
+        newer = getattr(lookup, "newer", None)
+        lines = newer() if newer is not None else []
+        note = reply_correction(act, lookup, request=request, room_name=room_name, shown=shown)
+        if not lines:
+            return note
+        told = "\n".join(f"- {line[:500]}" for line in lines)
+        lookup.shown += f"\n{told}"
+        return (f"Your reply was not posted yet: while you worked, the same person wrote:\n{told}\n"
+                "Answer everything together in one reply; where it changes what they asked for, the newest line counts. Do what it asks "
+                "with your tools first, and take what an entry says from the result of the write or from a fresh look, never from the chat. "
+                "Then return the whole json object again." + (f"\n\n{note}" if note else ""))
+
+    return check
 
 
 # The marks a quotation takes inside a quotation of the same kind.
@@ -1437,7 +1485,7 @@ SLOW_ACK_TOOLS = frozenset({
     "screenshot_page", "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
 })
 WORKING_ACK_COOLDOWN = 120.0
-WORKING_ACK_DELAY = 8.0
+WORKING_ACK_DELAY = 15.0
 WORKING_LINES: dict[str, str] = {
     "zh-Hant": "收到，大肥魚去查一下，馬上回來～ 🐳",
     "zh-Hans": "收到，大肥鱼去查一下，马上回来～ 🐳",
@@ -1492,6 +1540,8 @@ FAILED_LINES: dict[str, dict[str, str]] = {
 # room, one room at a time, and only while the money leaves CATCH_UP_FLOOR for who calls next. A model
 # that fails is asked again after a minute, then after twice as long each time.
 CATCH_UP_HOURS = 18
+# A call that broke off sooner than this is tried again at once; after a longer one the other rooms come first.
+SECOND_TRY_SECONDS = 60.0
 CATCH_UP_FLOOR = 0.15
 CATCH_UP_PAUSE = 90.0
 CATCH_UP_TRIES = 6
@@ -7032,6 +7082,10 @@ class DeepSeek(Model):
         for attempt in range(2):
             if attempt > 0 and time.monotonic() >= turn_deadline:
                 break
+            # A second attempt starts over, so it has read nothing of what the first was sent back with.
+            held = None
+            if lookup is not None:
+                lookup.sent_back = False
             try:
                 if not tools:
                     text = self._ask(fallback_prompt, user, pictures, kind="chat", timeout=60.0)
@@ -7180,6 +7234,7 @@ class DeepSeek(Model):
                             correction = "" if held is not None else checked(parsed)
                             if correction and round_idx + 2 < max_rounds and not past_deadline:
                                 held = parsed
+                                lookup.sent_back = True
                                 log.info("sending back a reply: %s", correction[:400].replace("\n", " "))
                                 answered = {"role": "assistant", "content": said[:4000]}
                                 if msg.get("reasoning_content"):
@@ -7188,6 +7243,7 @@ class DeepSeek(Model):
                                 messages.append({"role": "user", "content": correction})
                                 continue
                             if held is not None and not parsed.say and not parsed.recap:
+                                lookup.sent_back = False
                                 return held
                             if (parsed.say or parsed.recap or (parsed.job_state and "this_job" in (room_facts or {})) or parsed.jobs is not None or task != "called"
                                     or (not has_tool_history and (parsed.react or parsed.sticker or quiet_ok or parsed.proposal == "file"))):
@@ -7274,6 +7330,7 @@ class DeepSeek(Model):
                 if held is not None:
                     # The reply before the correction stands; the guard after the turn cleans its claim.
                     log.warning("the corrected answer failed (%s); keeping the first", error)
+                    lookup.sent_back = False
                     return held
                 if isinstance(error, ModelError) and (
                     error.status in (429, 502, 503, 504)
@@ -7483,12 +7540,14 @@ class Gemini(Model):
                     raise TypeError("the answer has no message content")
                 act = parse_act(text, len(events), stickers)
                 if held is not None and not act.say and not act.recap:
+                    lookup.sent_back = False
                     return held
                 correction = "" if held is not None else checked(act)
                 answered_id = answer.get("id")
                 if (correction and lookup is not None and isinstance(answered_id, str) and answered_id
                         and rounds < lookup.rounds() and time.monotonic() <= deadline):
                     held = act
+                    lookup.sent_back = True
                     log.info("sending back a reply: %s", correction[:400].replace("\n", " "))
                     body = {
                         "model": self.model,
@@ -7507,6 +7566,7 @@ class Gemini(Model):
             except (TypeError, ValueError, ModelError) as error:
                 if held is not None:
                     log.warning("the corrected answer failed (%s); keeping the first", error)
+                    lookup.sent_back = False
                     return held
                 if images and isinstance(error, ModelError) and error.status == 400 and getattr(lookup, "saved", None):
                     # The turn would start over without its pictures and save the same things again.
@@ -12870,6 +12930,9 @@ class Lookup:
         self._host_timeouts = {}
         self.saved = []
         self.existing = []
+        # What the caller wrote since the turn began, and whether the turn was given it.
+        self.newer: Callable[[], list[str]] | None = None
+        self.sent_back = False
 
     @staticmethod
     def _roadmap_source_url(url: str) -> str:
@@ -13129,13 +13192,25 @@ class Lookup:
         status, data = _roadmap_post(self.roadmap_endpoint, "/api/roadmap/overrides", self.roadmap_token, payload)
         if status in (200, 201):
             self._site_json_cache.clear()
-            return {"ok": True, "override": data.get("override"), "roadmap_url": roadmap_url}
+            title = str(clean_patch.get("merge_into") or clean_patch.get("title") or work_title)
+            return {"ok": True, "override": data.get("override"), "roadmap_url": roadmap_url, "live_now": self._live_editions(base, title)}
         return {
             "ok": False,
             "status": status,
             "error": str(data.get("detail") or data.get("message") or f"roadmap override returned HTTP {status}"),
             "roadmap_url": roadmap_url,
         }
+
+    def _live_editions(self, base: str, title: str) -> list[dict[str, str]] | str:
+        """The editions of a work as the Roadmap shows them after an edit, so a reply quotes that and not the chat."""
+        try:
+            data = _site_json(f"{base}/api/roadmap/submissions?limit=100", timeout=10.0)
+        except (ModelError, ValueError, OSError) as error:
+            log.info("reading the Roadmap after an edit: %s", error)
+            return "not read; look it up with site_state before you say what the entry shows"
+        overrides = [ov for ov in data.get("overrides") or [] if isinstance(ov, dict)] if isinstance(data, dict) else []
+        return [{key: entry[key] for key in ("edition", "holder", "href", "brief", "status") if entry.get(key)}
+                for entry in _apply_roadmap_overrides(self._roadmap_entries(), overrides) if entry.get("title") == title][:8]
 
     def _han_input_entries(self, kind: str, query: str) -> dict[str, Any]:
         """Taboo entries, split radicals or dialect characters as han.mkpo.li shows them now."""
@@ -16149,6 +16224,9 @@ class Bot:
         self._spoke_at: dict[str, float] = {}
         self._acked_at: dict[str, float] = {}
         self._last_say: dict[str, str] = {}
+        # Replies that say an issue is being opened, by room: they go out once its link is known.
+        self._awaiting: dict[str, str] = {}
+        self._retrying_owed = False
         self._visits: list[float] = []
         self._told_broke: dict[str, str] = {}
         self._broke_count: dict[str, int] = {}
@@ -16492,7 +16570,19 @@ class Bot:
             elif call.mode in ("forget", "remember"):
                 self.forget(room_id, event_id, sender, keep=call.mode == "remember")
             else:
-                self.chat(room_id, event_id, call, sender)
+                began = time.monotonic()
+                try:
+                    self.chat(room_id, event_id, call, sender)
+                except SpendError:
+                    raise
+                except Exception as error:
+                    if not self._nothing_done(event_id) or time.monotonic() - began > SECOND_TRY_SECONDS:
+                        raise
+                    # Most failures pass at once, so the room hears of one only when a second try fails too.
+                    log.warning("the answer in %s broke off, trying once more: %s", room_id, error)
+                    if self.lookup is not None:
+                        self.lookup.begin_roadmap_turn("")
+                    self.chat(room_id, event_id, call, sender)
         except SystemExit:
             # Stopped before she answered or changed anything: held again, so the next start answers it.
             outcome = self.store.outcome(event_id)
@@ -16519,9 +16609,19 @@ class Bot:
                 self._say_failed(room_id, event_id, line, kind="retry")
         except Exception as error:
             log.exception("chatting in %s", room_id)
-            self.store.mark_handled(event_id, f"failed: {type(error).__name__}")
             line = human_message(event, self.user_id, self.config.ignored_senders) or ""
+            if call.mode == "chat" and self._nothing_done(event_id):
+                self.store.defer(event_id, room_id, sender, 60_000)
+                self._say_failed(room_id, event_id, line, kind="retry")
+                return
+            self.store.mark_handled(event_id, f"failed: {type(error).__name__}")
             self._say_failed(room_id, event_id, line, kind="hard")
+
+    def _nothing_done(self, event_id: str) -> bool:
+        """Whether a call that broke off left no answer and changed nothing, so that it can be made again."""
+        outcome = self.store.outcome(event_id)
+        return bool(outcome is not None and outcome[0] == "started" and self._performed != event_id and not self._direct_write_handled()
+                    and not (self.lookup is not None and self.lookup.saved))
 
     def _hold(self, room_id: str, event: dict[str, Any], call: Call, sender: str) -> bool:
         """Keep a call until its caller has stopped writing; false when it is answered at once. A second
@@ -16665,10 +16765,37 @@ class Bot:
             self._outbox.pop(room_id, None)
             self.matrix.typing(room_id, self.user_id, timeout_ms=0)
 
+    def _newer_lines(self, room_id: str, events: list[sqlite3.Row], trigger: int, joined: list[str]) -> list[str]:
+        """What the caller wrote to her while the turn ran. Their event IDs go into `joined`."""
+        try:
+            self.refresh(room_id, limit=20)
+        except MatrixError as error:
+            log.info("looking for newer lines in %s: %s", room_id, error)
+            return []
+        read = {row["event_id"] for row in events}
+        caller, after = events[trigger]["sender"], int(events[-1]["ts"])
+        lines = []
+        for row in self.store.context(room_id, now_ms() + 60_000, 20):
+            reply_to = str(_column(row, "reply_to") or "")
+            if (row["event_id"] in read or row["sender"] != caller or int(row["ts"]) < after or self.store.handled(str(row["event_id"]))
+                    or (reply_to and self.store.sender_of(reply_to) not in (self.user_id, caller))
+                    or _dismissal(str(row["body"]), self.user_id, self.config.display_name, self.config.aliases)
+                    or _media(row) or self._own_mode(row)):
+                continue
+            joined.append(str(row["event_id"]))
+            lines.append(str(row["body"]))
+        return lines
+
+    def _own_mode(self, row: sqlite3.Row) -> bool:
+        """Whether a line asks for something done outside a chat turn, such as to be forgotten or introduced."""
+        line = {"type": "m.room.message", "sender": row["sender"], "content": {"msgtype": "m.text", "body": str(row["body"])}}
+        call = call_of(line, self.user_id, self.config.display_name, self.config.ignored_senders, self.config.aliases, replies_to_me=True)
+        return call is not None and call.mode != "chat"
+
     def notice(self, room_id: str, event: dict[str, Any]) -> None:
         """A person's message that does not call the bot: a quiet moment after it may be one to join in."""
         event_id = event.get("event_id")
-        if not isinstance(event_id, str) or self.store.setting(f"quiet:{room_id}"):
+        if not isinstance(event_id, str) or self.store.setting(f"quiet:{room_id}") or (self.store.outcome(event_id) or ("",))[0] == "joined":
             return
         body = human_message(event, self.user_id, self.config.ignored_senders)
         is_media = False
@@ -16980,6 +17107,8 @@ class Bot:
                     self.store.defer(event_id, room_id, sender, 60_000, passive=True)
             except Exception:
                 log.exception("following in %s", room_id)
+            finally:
+                self._settle_held(room_id)
 
     def _day_passed(self) -> float:
         """How much of the rooms' day is over: the share of their lines people write by this time. A
@@ -17107,6 +17236,10 @@ class Bot:
         except Exception:
             log.exception("doing a job")
             self._jobs_due = time.monotonic() + JOB_RETRY_SECONDS
+        try:
+            self.pay_owed()
+        except Exception:
+            log.exception("opening an issue that was promised")
         try:
             self.catch_up()
         except Exception:
@@ -17251,6 +17384,10 @@ class Bot:
             log.info("catching up in %s waits: %s", room_id, error)
             if self._keep_broken_off(room_id, event_id, sender):
                 self.store.finish_deferred([str(row["event_id"]) for row in rows if row["sender"] == newest["sender"]], "caught-up")
+            return
+        except Exception:
+            # These calls wait longer after each try and lapse in the end; other rooms go on.
+            log.exception("catching up in %s", room_id)
             return
         # Her answer goes out at once, so the calls are closed only when it is posted. One of which no
         # bubble got out is tried again; after the first, a second try would look like the same message.
@@ -17689,6 +17826,12 @@ class Bot:
 
     def chat(self, room_id: str, event_id: str, call: Call, sender: str = "") -> None:
         """Answer a call as 大肥魚, and hand the discussion to the issue desk when that was the ask."""
+        try:
+            self._chat(room_id, event_id, call, sender)
+        finally:
+            self._settle_held(room_id)
+
+    def _chat(self, room_id: str, event_id: str, call: Call, sender: str) -> None:
         act = self.turn(room_id, event_id, task="called", reply_to=event_id)
         self.store.mark_handled(event_id, "chatted")
         handled_direct = self._direct_write_handled(act)
@@ -17773,8 +17916,20 @@ class Bot:
         """Ask the room about an issue that could not simply be opened, and wait for the answer. The issue
         came from the line `source` when that is not the line this answers."""
         decision = decision or NO_DECISION
+        if kind == "retry" and self._retrying_owed:
+            if decision.open:
+                # What the desk decided is kept, so the next try only has to open it.
+                self.store.set_setting("owed-issues", json.dumps(
+                    [{**one, "decision": dataclasses.asdict(decision)} if one["event_id"] == event_id else one for one in self._owed()],
+                    ensure_ascii=False))
+            raise ModelError("the issue was not opened")
         row = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
         room_name, _ = self._room(room_id)
+        if kind == "retry":
+            lang = _reply_language(str(row["body"]) if row else "", room_name=room_name, aliases=self.config.aliases)
+            self._owe(room_id, event_id, decision, source or event_id)
+            self._tell(room_id, event_id, OWED_LINES.get(lang) or OWED_LINES["en"], tag="owed")
+            return
         reply = "" if kind == "retry" else decision.reply.strip()
         if not _asks(reply):
             lang = _reply_language(str(row["body"]) if row else "", room_name=room_name, aliases=self.config.aliases)
@@ -17785,6 +17940,66 @@ class Bot:
             reply = f"{lead}\n\n{question}".strip()
         self._tell(room_id, event_id, reply, tag="ask")
         self._keep_question(room_id, source or event_id, dataclasses.replace(decision, reply=reply))
+
+    def _owed(self) -> list[dict[str, Any]]:
+        """Issues the room was told about that are not open yet."""
+        try:
+            kept = json.loads(self.store.setting("owed-issues") or "[]")
+        except ValueError:
+            return []
+        return [item for item in kept if isinstance(item, dict)] if isinstance(kept, list) else []
+
+    def _owe(self, room_id: str, event_id: str, decision: Decision, source: str) -> None:
+        owed = [item for item in self._owed() if item["event_id"] != event_id]
+        owed.append({"room_id": room_id, "event_id": event_id, "source": source, "decision": dataclasses.asdict(decision),
+                     "tries": 0, "due": now_ms() + OWED_WAITS[0] * 1000})
+        self.store.set_setting("owed-issues", json.dumps(owed, ensure_ascii=False))
+
+    def pay_owed(self) -> None:
+        """Try once more to open an issue the room was told about, one at a time; after the last try say it failed."""
+        owed = self._owed()
+        item = next((one for one in owed if one["due"] <= now_ms() and one["room_id"] in self.active_rooms), None)
+        if item is None or self.github is None:
+            return
+        room_id, event_id = item["room_id"], item["event_id"]
+        row = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
+        rest = [one for one in owed if one is not item]
+        if row is None:
+            self.store.set_setting("owed-issues", json.dumps(rest, ensure_ascii=False))
+            return
+        item["tries"] += 1
+        last = item["tries"] >= len(OWED_WAITS)
+        if not last:
+            item["due"] = now_ms() + OWED_WAITS[item["tries"]] * 1000
+        # Counted before the try, so that one that brings the bot down is not made forever.
+        self.store.set_setting("owed-issues", json.dumps(rest if last else owed, ensure_ascii=False))
+        fields = dict(item["decision"])
+        decision = Decision(**{**fields, "labels": tuple(fields.get("labels") or ())})
+        self._retrying_owed, self._after_chat_event = True, event_id
+        try:
+            if decision.open:
+                self._file_pending(room_id, event_id, IssueQuestion(decision, item["source"], now_ms(), ""))
+            else:
+                prompt = f"{row['body']}\n{decision.title}\n{decision.body}".strip()[:MAX_PROMPT]
+                self._answer(room_id, event_id, Call(mode="auto", prompt=prompt, confirmed=True), owed=True)
+            self.store.set_setting("owed-issues", json.dumps(
+                [one for one in self._owed() if one["event_id"] != event_id], ensure_ascii=False))
+        except SpendError as error:
+            # Waiting for money is no try.
+            log.info("the issue owed in %s for %s waits for money: %s", room_id, event_id, error)
+            item["tries"] -= 1
+            item["due"] = now_ms() + JOB_MONEY_SECONDS * 1000
+            self.store.set_setting("owed-issues", json.dumps([*rest, item], ensure_ascii=False))
+        except (ModelError, GitHubError) as error:
+            self.github._issues = []
+            log.warning("the issue owed in %s for %s, try %d: %s", room_id, event_id, item["tries"], error)
+            if last:
+                log.error("issue given up after %d tries: %s in %s: %s", item["tries"], event_id, room_id, error)
+                lang = _reply_language(str(row["body"]), room_name=self._room(room_id)[0], aliases=self.config.aliases)
+                self._tell(room_id, event_id, ISSUE_QUESTIONS["retry"].get(lang) or ISSUE_QUESTIONS["retry"]["en"], tag="given-up")
+                self._keep_question(room_id, item["source"], decision)
+        finally:
+            self._retrying_owed, self._after_chat_event = False, ""
 
     def _settle_question(self, room_id: str, event_id: str, prompt: str, sender: str, act: Act) -> bool:
         """Carry out what a turn decided about an issue she was not sure of; false when it decided nothing."""
@@ -18038,6 +18253,9 @@ class Bot:
                     str(_column(request, "reply_body") or "") if request and _column(request, "reply_sender") != self.user_id else "",
                 )
                 self.lookup.pending_images.clear()
+                joined: list[str] = []
+                if task in ("called", "follow") and trigger is not None and job is None:
+                    self.lookup.newer = lambda: self._newer_lines(room_id, events, trigger, joined)
                 acked = False
 
                 def ack_working(_tool: str) -> None:
@@ -18289,6 +18507,11 @@ class Bot:
             if task == "follow" and any(row["sender"] != self.user_id for row in events[(trigger or 0) + 1:]):
                 # Others spoke after the line she answers, so the answer says which line it is for.
                 reply_to = event_id
+            if self.lookup is not None and self.lookup.sent_back and self.lookup.newer is not None:
+                for line in joined:
+                    self.store.mark_handled(line, "joined")
+            if job is None and task in ("called", "follow") and self._waits_for_link(act):
+                self._awaiting[room_id] = event_id
             self.perform(room_id, event_id, act, events, task=task, reply_to=reply_to, typed=time.monotonic() - started if shown else 0.0)
             sent_image = False
             if self.lookup is not None and self.lookup.pending_images:
@@ -18724,6 +18947,8 @@ class Bot:
             entry: dict[str, Any] = {"due": due, "content": content, "key": f"fish-s{number}-{key}", "type": "m.room.message", "task": task}
             if number == 0 and joined_say:
                 entry["say_summary"] = joined_say
+            if self._awaiting.get(room_id) == event_id:
+                entry["held"] = True
             box.append(entry)
         uploaded = self.store.stickers().get(act.sticker) if act.sticker else None
         if uploaded is not None:
@@ -18741,6 +18966,8 @@ class Bot:
 
     def deliver(self, room_id: str, *, everything: bool = False) -> None:
         """Send a room's bubbles whose time has come, and show typing until the next one."""
+        if room_id in self._awaiting:
+            return
         box = self._outbox.get(room_id, [])
         while box and (everything or box[0]["due"] <= time.monotonic()):
             item = box[0]
@@ -18768,6 +18995,43 @@ class Bot:
         if box[0]["type"] == "m.room.message":
             self.matrix.typing(room_id, self.user_id,
                                timeout_ms=int(max(1.0, box[0]["due"] - time.monotonic() + 1.0) * 1000))
+
+    def _waits_for_link(self, act: Act) -> bool:
+        """Whether a reply says that an issue is being opened, and the issue desk is about to see to it."""
+        return bool(self.github is not None and act.jobs is None and promises_handover(act.say) and not offers_issue(act)
+                    and not (self.lookup is not None and getattr(self.lookup, "bookget_issues_created", None))
+                    and (act.issue or act.pr or act.proposal == "file" or self.config.file_feedback))
+
+    def _settle_held(self, room_id: str, text: str = "", *, stopping: bool = False) -> None:
+        """Send the reply that waited for its issue: with the link, or without what it said about an issue
+        there is none of. When the bot stops, the issue may be open already, and nothing is said about it."""
+        event_id = self._awaiting.pop(room_id, None)
+        if event_id is None:
+            return
+        box = self._outbox.get(room_id, [])
+        held = [item for item in box if item.get("held")]
+        linked = bool(_ISSUE_LINK_RE.search(text))
+        if not linked:
+            for item in held:
+                item["content"]["body"] = without_promises(item["content"]["body"])
+            if not text and not stopping and not any(item["content"]["body"] for item in held):
+                row = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
+                lang = _reply_language(str(row["body"]) if row else "", room_name=self._room(room_id)[0], aliases=self.config.aliases)
+                text = ISSUE_QUESTIONS["detail"].get(lang) or ISSUE_QUESTIONS["detail"]["en"]
+            log.info("a reply in %s goes out without its promise of an issue", room_id)
+        empty = [item for item in held if not item["content"]["body"]]
+        box[:] = [item for item in box if not any(item is gone for gone in empty)]
+        held = [item for item in held if item["content"]["body"]]
+        if text and held and linked and len(split_message(f"{held[-1]['content']['body']}\n{text}")) == 1:
+            held[-1]["content"]["body"] += f"\n{text}"
+        elif text:
+            for number, part in enumerate(split_message(text[:MAX_REPLY])):
+                key = hashlib.sha256(f"held {event_id}".encode()).hexdigest()[:40]
+                box.append({"due": time.monotonic(), "content": {"msgtype": "m.text", "body": part},
+                            "key": f"fish-h{number}-{key}", "type": "m.room.message", "task": "held"})
+        if box:
+            self._outbox[room_id] = box
+        self.deliver(room_id, everything=True)
 
     def deliver_all(self, *, everything: bool = False) -> None:
         for room_id in list(self._outbox):
@@ -18935,6 +19199,8 @@ class Bot:
                 text = link if after_chat else f"{decision.reply.strip()[:MAX_REPLY - len(link) - 2]}\n\n{link}".strip()
                 self._tell(room_id, event_id, text)
                 return
+            if self._awaiting.get(room_id) == event_id:
+                self._tell(room_id, event_id, f"#{duplicate.number}: {duplicate.url}")
             return
         # What an apology says was noted is filed on its word: whoever complained is not asked to decide it.
         noted = bool(promised and _SORRY_RE.search(promised) and (promises_handover((promised,)) or PROMISED_NOTE_RE.search(promised)))
@@ -19276,6 +19542,11 @@ class Bot:
     def _tell(self, room_id: str, event_id: str, text: str, *, tag: str = "", reply: bool = False) -> None:
         if not text.strip():
             return
+        if self._awaiting.get(room_id) == event_id:
+            self._settle_held(room_id, text)
+            return
+        if self._retrying_owed:
+            reply = True
         seed = f"{tag}:{event_id}" if tag else event_id
         transaction = "fish-" + hashlib.sha256(seed.encode()).hexdigest()[:48]
         try:
@@ -19680,6 +19951,8 @@ def main(argv: list[str] | None = None) -> None:
         try:
             bot.run()
         finally:
+            for room_id in list(bot._awaiting):
+                bot._settle_held(room_id, stopping=True)
             bot.deliver_all(everything=True)
     finally:
         if translate_server is not None:

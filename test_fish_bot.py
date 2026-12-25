@@ -3121,8 +3121,6 @@ def test_the_first_message_of_a_thread_on_her_post_is_not_a_reply_to_her(tmp_pat
     assert bot.gemini.turns == [] and matrix.sent == []
 
 
-
-
 def test_reads_the_catch_up_command():
     for body in ("!fish recap", "大肥魚 前情提要", "大肥鱼，之前都聊了些什么？", "大肥魚，我錯過了什麼？",
                  "大肥魚さん、これまでの話", "@bigfatfish catch me up please", "大肥魚 지금까지 요약해 줘"):
@@ -4987,8 +4985,6 @@ def test_compendium_writes_stamp_bot_agent_and_hide_it_from_model(tmp_path, monk
     assert bot.lookup.compendium.agent == {"harness": "大肥魚", "model": "Gemini Helium"}
 
 
-
-
 def test_wecombot_is_ignored_by_default():
     assert "@wecombot:glyphatlas.org" in fish_bot.Config().ignored_senders
     example = fish_bot.Config.load(fish_bot.Path(__file__).with_name("config.example.toml"))
@@ -5064,8 +5060,6 @@ def test_deepseek_gates_quiet_visit_and_follow_turns_before_calling_gemini(tmp_p
     assert pic_gate.gate("Test", "", store.context(ROOM, start + 10, 5), {}, task="visit", trigger=0,
                          bot_user_id=USER, images=[(0, "data:image/png;base64,AA==")]) == (False, 1, False)
     assert pic_gate.calls == [("gate", 1), ("gate", 0)]
-
-
 
 
 def test_recap_prompt_includes_community_and_tools_orientation():
@@ -6288,8 +6282,8 @@ def test_failed_issue_desk_and_unexpected_errors_reply_instead_of_silence(tmp_pa
     bot2, matrix2, store2 = make_bot(tmp_path / "hard-fail")
     bot2.gemini.act = raises(RuntimeError("boom"))
     call_her(bot2, "$hf1", "bigfatfish, help me check this please")
-    assert store2.outcome("$hf1")[0] == "failed: RuntimeError"
-    assert [msg["body"] for _, msg, _ in matrix2.sent] == [fish_bot.FAILED_LINES["hard"]["en"]]
+    assert store2.outcome("$hf1")[0] == "deferred"
+    assert [msg["body"] for _, msg, _ in matrix2.sent] == [fish_bot.FAILED_LINES["retry"]["en"]]
 
 
 def test_catch_up_uses_deepseek_budget_and_nudges_empty_content(tmp_path, monkeypatch):
@@ -8835,7 +8829,6 @@ def test_codex_vision_runs_local_cli_and_blocks_cross_room(tmp_path, monkeypatch
     assert "error" in blocked and "not posted in this room" in blocked["error"]
 
 
-
 def test_config_translate_section(tmp_path):
     token_file = tmp_path / "translate-token"
     token_file.write_text("secret-token\n", encoding="utf-8")
@@ -8996,34 +8989,6 @@ def test_translate_http_server_end_to_end():
     finally:
         server.shutdown()
         server.server_close()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_image_dimensions_and_thumbnail_skips_oversized_pixel_box(monkeypatch):
@@ -10394,7 +10359,6 @@ def test_queue_bookget_tool_creates_labelled_issue_and_blocks_invalid_hosts(tmp_
         assert "error" in bad, bad_url
 
 
-
 def test_library_write_tools_allowlist_and_direct_call_guard(tmp_path):
     lib = fish_bot.PhilologyLibrary("https://library.example.test/mcp")
     calls = []
@@ -11439,6 +11403,7 @@ def test_edit_roadmap_entry_and_apply_overrides_in_site_state(tmp_path, monkeypa
         fish_bot, "_roadmap_post",
         lambda ep, path, tok, body, **kw: (posted.append((path, body)) or (201, {"override": {"id": "ov-1", **body}})),
     )
+    monkeypatch.setattr(lookup, "_live_editions", lambda base, title: [{"edition": title}])
     res = lookup.run("edit_roadmap_entry", {
         "target_type": "work",
         "work_title": "清代試帖・奏疏・檔案（手寫文獻）",
@@ -11446,7 +11411,7 @@ def test_edit_roadmap_entry_and_apply_overrides_in_site_state(tmp_path, monkeypa
         "patch": {"title": "明清試卷"},
         "reason": "Renamed per Syzygy",
     })
-    assert res["ok"] is True
+    assert res["ok"] is True and res["live_now"] == [{"edition": "明清試卷"}]
     assert posted == [("/api/roadmap/overrides", {
         "target_type": "work",
         "work_title": "清代試帖・奏疏・檔案（手寫文獻）",
@@ -12738,7 +12703,6 @@ def test_whale_pun_easter_egg_replaces_casual_jing_and_preserves_protected_spans
     assert "闭门养鲸" in fish_bot.PERSONA_CORE
 
 
-
 def test_parse_inbox_message_formats() -> None:
     fb = fish_bot.parse_inbox_message(
         "Feedback (ja) [unencoded-db]\nKind: data\nSubject: Record UDB-0012\n"
@@ -13471,7 +13435,7 @@ def test_a_promise_the_desk_cannot_keep_ends_in_a_question(tmp_path):
     bot, matrix, store, _ = issue_room(tmp_path, desk=decision(open=False, reply="收到，謝謝。"),
                                        act_value=act("本鯨轉給殿下了。", feedback=True))
     talk_to(bot, "大肥魚，字圖太小了", "$p")
-    assert sent_texts(matrix) == ["本鯨轉給殿下了。", "收到，謝謝。\n\n" + fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hant"]]
+    assert sent_texts(matrix) == ["收到，謝謝。\n\n" + fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hant"]]
     assert store.question(ROOM, "@alice:example") is not None
 
 
@@ -13496,6 +13460,12 @@ def test_a_plain_yes_counts_while_she_talks_with_someone_else(tmp_path):
     assert [issue[0] for issue in github.created] == ["Alice's form"]
 
 
+def pay(bot):
+    """Let the next try of an issue that was promised come due."""
+    bot.store.set_setting("owed-issues", json.dumps([{**item, "due": 0} for item in bot._owed()]))
+    bot.pay_owed()
+
+
 def test_a_failed_desk_keeps_what_was_asked_for(tmp_path):
     bot, _, _, github = issue_room(tmp_path, desk=decision(confidence=0.4, title="Qing forms"), act_value=act("嗯嗯", issue=True))
     talk_to(bot, "大肥魚，這個加不加", "$a")
@@ -13508,11 +13478,10 @@ def test_a_failed_desk_keeps_what_was_asked_for(tmp_path):
     bot.gemini.act_value = act("好～", issue=True, proposal="file")
     talk_to(bot, "加，但只加清代的", "$yes")
     bot.gemini.decide = decide
-    bot.gemini.act_value = act("", proposal="file")
-    talk_to(bot, "再試", "$again")
+    pay(bot)
     call = bot.gemini.calls[-1][4]
     assert call.confirmed and "Qing forms" in call.prompt and "只加清代的" in call.prompt
-    assert len(github.created) == 1
+    assert len(github.created) == 1 and not bot._owed()
 
 
 def test_a_plain_yes_is_heard_after_a_while(tmp_path, monkeypatch):
@@ -13526,21 +13495,22 @@ def test_a_plain_yes_is_heard_after_a_while(tmp_path, monkeypatch):
 
 
 def test_a_retry_opens_the_issue_as_it_was(tmp_path):
-    bot, matrix, store, github = issue_room(tmp_path, desk=decision(title="Larger glyphs"), act_value=act("好，這就開～", issue=True))
+    bot, matrix, _, github = issue_room(tmp_path, desk=decision(title="Larger glyphs"), act_value=act("好，這就開成 issue～", issue=True))
     github.error = fish_bot.GitHubError("GitHub answered 502")
     talk_to(bot, "大肥魚，字圖太小，開個 issue", "$f")
-    bot.gemini.act_value = act("", proposal="file")
-    talk_to(bot, "好", "$again")
-    assert sent_texts(matrix)[-2:] == [fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"]] * 2
-    assert store.question(ROOM, "@alice:example").event_id == "$f"
+    pay(bot)
+    assert sent_texts(matrix) == [fish_bot.OWED_LINES["zh-Hant"]]
     github.error = None
-    talk_to(bot, "再試", "$third")
+    pay(bot)
     assert [issue[0] for issue in github.created] == ["Larger glyphs"] and len(bot.gemini.calls) == 1
+    link, sent = sent_texts(matrix)[-1], matrix.sent[-1][1]
+    assert fish_bot._ISSUE_LINK_RE.search(link) and sent["m.relates_to"]["m.in_reply_to"]["event_id"] == "$f"
+    assert not bot._owed()
 
 
 @pytest.mark.parametrize("fails", ["desk", "github"])
-def test_an_issue_that_did_not_go_through_is_offered_again(tmp_path, fails):
-    bot, matrix, _, github = issue_room(tmp_path, desk=decision(), act_value=act("好，這就開～", issue=True))
+def test_an_issue_that_never_goes_through_is_told_and_logged_once(tmp_path, caplog, fails):
+    bot, matrix, store, github = issue_room(tmp_path, desk=decision(), act_value=act("好，這就開～", issue=True))
     if fails == "github":
         github.error = fish_bot.GitHubError("GitHub answered 502")
     else:
@@ -13548,7 +13518,33 @@ def test_an_issue_that_did_not_go_through_is_offered_again(tmp_path, fails):
             raise fish_bot.ModelError("busy")
         bot.gemini.decide = busy
     talk_to(bot, "大肥魚，字圖太小，開個 issue", "$f")
-    assert sent_texts(matrix)[-1] == fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"]
+    for _ in range(5):
+        pay(bot)
+    assert sent_texts(matrix)[1:] == [fish_bot.OWED_LINES["zh-Hant"], fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"]]
+    assert caplog.text.count("issue given up after 3 tries: $f") == 1
+    assert store.question(ROOM, "@alice:example").event_id == "$f"
+
+
+@pytest.mark.parametrize("say", [
+    "收到，Roysama 老师～本鲸这就把注释挂到 #3342：书里提到的避讳字目前还没补全 🐳",
+    "这栏条目太多本鲸没法自己一次性重写。本鲸把这条已经补进 #3374 给殿下了 🐳",
+    "收到 Roysama 老师，U+662B 昫 已经编码（⿰日句），本鲸这就把这条码位记进 issue 交给殿下她们补上 🐳",
+])
+def test_a_reply_waits_for_the_link_of_the_issue_it_speaks_of(tmp_path, say):
+    bot, matrix, _, github = issue_room(tmp_path, desk=decision(), act_value=act(say, issue=True))
+    filed_first = []
+    create = github.create_issue
+    github.create_issue = lambda *a, **k: (filed_first.append(not matrix.sent), create(*a, **k))[1]
+    talk_to(bot, "大肥魚，這些避諱字補一下", "$f")
+    assert filed_first == [True]
+    assert len(matrix.sent) == 1 and sent_texts(matrix)[0].startswith(say) and "/issues/" in sent_texts(matrix)[0]
+
+
+def test_a_promise_nothing_comes_of_is_left_out(tmp_path):
+    bot, matrix, _, github = issue_room(tmp_path, desk=decision(open=False, reply=""), act_value=act(
+        "袁世凱這條是詞語避諱，沒法填進字形條目。本鯨這就把這條記給殿下。", feedback=False))
+    talk_to(bot, "大肥魚，袁世凱的呢", "$f")
+    assert sent_texts(matrix) == ["袁世凱這條是詞語避諱，沒法填進字形條目。"] and not github.created
 
 
 def test_a_question_after_a_long_reason_is_whole(tmp_path):
@@ -13921,3 +13917,180 @@ def test_a_turn_past_its_deadline_repairs_nothing(monkeypatch):
     shelf.run = slow
     act()
     assert not shelf.books and len(sent) == 2 and sent[1]["tool_choice"] == "none"
+
+
+def speak(say, **fields):
+    return fish_bot.parse_act(json.dumps({"say": say, **fields}, ensure_ascii=False), 1)
+
+
+@pytest.mark.parametrize(("say", "waits"), [
+    ("都是只看得到書影、頁面上沒有 IIIF 清單，所以沒法直接掛上路線圖。要是您想先掛上這兩條、書影鏈接由殿下她們再補，本鯨就在 issue 裡記一筆 🐳", True),
+    ("還有本鯨上次單列的那七個鉤形也已排進 #3401。要本鯨把這幾條補到 #3401 一起給殿下嗎？", True),
+    ("需要我把这条补进 #3374 吗？", True),
+    ("本鲸这就把这件事开成 issue 交给殿下定 🐳", False),
+    ("如果还缺，本鲸已经记给殿下了 🐳", False),
+    ("這幾條已經補到 #3401 了 🐳", False),
+    ("您要的那本書在 #3401 裡，還缺哪一卷？", False),
+])
+def test_nothing_is_filed_while_she_asks_whether_to(say, waits):
+    for fields in ({"feedback": True}, {"issue": True}, {}):
+        assert fish_bot.offers_issue(speak(say, **fields)) is waits, fields
+
+
+def test_an_offer_with_feedback_set_waits_for_the_answer(tmp_path):
+    say = "還沒進頁面的有「勾」。要本鯨把這幾條補到 #3401 一起給殿下嗎？"
+    bot, _, store = make_bot(tmp_path, act=speak(say, feedback=True), decision_value=decision(confidence=0.99), github=FakeGitHub())
+    bot.active_rooms = {ROOM}
+    arrive(bot, event("大肥魚，對照一下這頁還缺哪些音字", event_id="$ask"))
+    assert not bot.github.created and not bot.github.commented
+    assert store.question(ROOM, "@reader:example") is not None
+
+
+def test_a_line_that_comes_while_she_works_is_answered_with_the_first(tmp_path):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    bot.lookup = fish_bot.Lookup(bot.gemini, None, store, owner="mkpoli")
+    now = fish_bot.now_ms()
+    later = event("還有 Y95h 是另一部", event_id="$later", ts=now + 1000)
+    other = event("我也想看", event_id="$other", sender="@bob:example", ts=now + 1000)
+    seen = {}
+
+    def act_(room_name, topic, events, names, *, task, trigger, bot_user_id, lookup=None, **_):
+        check = fish_bot._reply_check(lookup, events, trigger, room_name, "shown")
+        matrix._messages = {"chunk": [other, later]}
+        seen["note"] = check(speak("改好了"))
+        lookup.sent_back = True
+        return speak("兩部都改好了")
+
+    bot.gemini.act = act_
+    arrive(bot, event("大肥魚，類合的記號改成 Y95", event_id="$first", ts=now))
+    assert "Y95h 是另一部" in seen["note"] and "我也想看" not in seen["note"]
+    assert store.outcome("$later")[0] == "joined" and store.outcome("$other") is None
+    assert sent_texts(matrix) == ["兩部都改好了"]
+    arrive(bot, later)
+    assert not bot._talks[ROOM].event_id
+
+
+def test_a_roadmap_edit_returns_the_entry_as_it_now_stands(tmp_path, monkeypatch):
+    lookup = fish_bot.Lookup(FakeGemini(), None, fish_bot.Store(tmp_path / "chat.sqlite3"), owner="example")
+    lookup.allow_roadmap_submit, lookup.roadmap_endpoint, lookup.roadmap_token = True, "https://glyphatlas.org", "t"
+    patch = {"target_type": "edition", "work_title": "類合", "edition_match": "GI40425_00", "op": "patch", "patch": {"brief": "請求記號 一簑古418.3-Y95"}}
+    monkeypatch.setattr(fish_bot, "_roadmap_post", lambda *a, **k: (201, {"override": patch}))
+    monkeypatch.setattr(fish_bot, "_site_json", lambda *a, **k: {"items": [], "overrides": [patch]})
+    lookup._roadmap_entries = lambda: [{"title": "類合", "edition": "朝鮮木板本（1冊）", "href": "https://kyudb.snu.ac.kr/book/view.do?book_cd=GI40425_00",
+                                        "brief": "一簑古418.3-Y95ha、一簑古418.3-Y95h", "status": "planned"}]
+    done = lookup.run("edit_roadmap_entry", patch)
+    assert [row["brief"] for row in done["live_now"]] == ["請求記號 一簑古418.3-Y95"]
+
+
+@pytest.mark.parametrize(("failures", "error", "said"), [
+    (1, fish_bot.ModelError("busy"), ["好的"]), (1, KeyError("text"), ["好的"]),
+    (2, fish_bot.ModelError("busy"), [fish_bot.FAILED_LINES["retry"]["zh-Hant"]]), (2, KeyError("text"), [fish_bot.FAILED_LINES["retry"]["zh-Hant"]]),
+])
+def test_a_failed_answer_is_tried_again_before_the_room_hears_of_it(tmp_path, failures, error, said):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    tries = []
+
+    def act_(*_, **__):
+        tries.append(1)
+        if len(tries) <= failures:
+            raise error
+        return speak("好的")
+
+    bot.gemini.act = act_
+    arrive(bot, event("大肥魚，這本書還有嗎", event_id="$c"))
+    assert sent_texts(matrix) == said and len(tries) == 2
+    assert bool(store.db.execute("SELECT 1 FROM deferred").fetchone()) is (failures == 2)
+
+
+def test_a_slow_failure_does_not_hold_up_the_other_rooms(tmp_path, monkeypatch):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    monkeypatch.setattr(fish_bot, "SECOND_TRY_SECONDS", -1.0)
+    tries = []
+    monkeypatch.setattr(bot.gemini, "act", lambda *_, **__: tries.append(1) or raises(fish_bot.ModelError("timed out"))())
+    arrive(bot, event("大肥魚，這本書還有嗎", event_id="$c"))
+    assert len(tries) == 1 and store.db.execute("SELECT 1 FROM deferred").fetchone()
+
+
+def test_a_line_her_answer_never_read_is_left_for_the_next_turn(monkeypatch):
+    model = paid_gemini("key")
+    said = iter(['{"say": "改好了"}', '{"say": ""}'])
+    monkeypatch.setattr(model, "_post", lambda body, **_: answer(next(said)))
+    lookup = types.SimpleNamespace(specs=lambda: [], rounds=lambda: 6, offer_compendium=False, sent_back=False, saved=[], ran=[], evidence=[],
+                                   newer=lambda: ["還有 Y95h 是另一部"], run=lambda *_: {})
+    act_ = model.act("Room", "", [message_row("大肥魚，改一下")], {}, task="called", trigger=0, bot_user_id=USER, lookup=lookup)
+    assert act_.say == ("改好了",) and lookup.sent_back is False
+
+
+def test_pictures_and_other_wishes_sent_meanwhile_are_not_joined(tmp_path):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    now = fish_bot.now_ms()
+    bot.ingest(ROOM, event("大肥魚，改一下", event_id="$first", ts=now), backfilled=False)
+    events = store.context(ROOM, now + 1, 10)
+    for number, line in enumerate(("大肥魚，忘記我", "大肥魚，自我介紹一下", "還有一條")):
+        bot.ingest(ROOM, event(line, event_id=f"$l{number}", ts=now + 1000 + number), backfilled=False)
+    bot.ingest(ROOM, picture("$pic", ts=now + 2000), backfilled=False)
+    joined = []
+    assert bot._newer_lines(ROOM, events, 0, joined) == ["還有一條"] and joined == ["$l2"]
+
+
+def owing(tmp_path, *, desk=None):
+    """A room that was told of an issue GitHub did not take."""
+    bot, matrix, store, github = issue_room(tmp_path, desk=desk or decision(title="Qing forms"), act_value=act("好，記給殿下～", issue=True))
+    create = github.create_issue
+    github.create_issue = raises(fish_bot.GitHubError("down"))
+    talk_to(bot, "大肥魚，開個 issue", "$a")
+    assert len(bot._owed()) == 1
+    return bot, store, github, create
+
+
+def test_an_owed_issue_waits_for_its_room_and_for_money(tmp_path):
+    bot, store, github, create = owing(tmp_path)
+    bot.active_rooms = set()
+    pay(bot)
+    assert len(bot._owed()) == 1 and bot._owed()[0]["tries"] == 0
+    bot.active_rooms = {ROOM}
+    file_ = bot._file_pending
+    bot._file_pending = raises(fish_bot.SpendError("no money"))
+    for _ in range(5):
+        pay(bot)
+    assert bot._owed()[0]["tries"] == 0 and bot._owed()[0]["due"] > fish_bot.now_ms()
+    bot._file_pending, github.create_issue = file_, create
+    pay(bot)
+    assert len(github.created) == 1 and bot._owed() == []
+
+
+def test_a_decision_made_on_a_retry_is_kept_for_the_next(tmp_path):
+    bot, store, github, _ = owing(tmp_path)
+    owed = bot._owed()
+    store.set_setting("owed-issues", json.dumps([{**owed[0], "decision": fish_bot.dataclasses.asdict(fish_bot.NO_DECISION)}]))
+    pay(bot)
+    assert bot._owed()[0]["decision"]["title"] == "Qing forms"
+
+
+def test_a_fault_while_catching_up_leaves_the_other_rooms_alone(tmp_path):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    bot.ingest(ROOM, event("大肥魚，在嗎", event_id="$c"), backfilled=False)
+    store.defer("$c", ROOM, "@reader:example", 0)
+    bot.turn = raises(KeyError("text"))
+    bot.catch_up()
+    assert store.db.execute("SELECT tries FROM deferred").fetchone()["tries"] == 1
+
+
+def test_an_offer_after_something_done_still_waits():
+    say = "這條已經補到 #3401 了。要本鯨把另外兩條也補到 #3401 嗎？"
+    assert fish_bot.offers_issue(speak(say, feedback=True))
+
+
+def test_stopping_denies_no_issue(tmp_path):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    bot.ingest(ROOM, event("大肥魚，記一下", event_id="$c"), backfilled=False)
+    bot._awaiting[ROOM] = "$c"
+    bot._outbox[ROOM] = [{"due": 0.0, "content": {"msgtype": "m.text", "body": "本鯨這就記給殿下～"}, "key": "k", "type": "m.room.message", "held": True}]
+    bot._settle_held(ROOM, stopping=True)
+    assert not any("issue" in text for text in sent_texts(matrix))
