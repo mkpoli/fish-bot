@@ -1551,7 +1551,7 @@ def test_empty_say_on_other_user_at_mention_stays_silent_instead_of_stall_fallba
     # Direct call that actually names the bot still gets the retry fallback when say is empty.
     ev2 = event("大肥鱼，看看", sender="@mkpoli:example", event_id="$qqrep2")
     bot.ingest(ROOM, ev2, backfilled=False)
-    bot.chat(ROOM, "$qqrep2", fish_bot.Call("chat", "看看"), sender="@mkpoli:example")
+    bot._take(ROOM, ev2, fish_bot.Call("chat", "看看"), "@mkpoli:example")
     bot.deliver(ROOM, everything=True)
     assert len(matrix.sent) == 1 and "卡住" in matrix.sent[0][1]["body"]
 
@@ -3962,7 +3962,8 @@ def test_a_visit_reads_fewer_lines_and_only_new_pictures(tmp_path):
     _, trigger, read = bot.gemini.turns[-1]
     assert len(read) == fish_bot.VISIT_CONTEXT and read[trigger] == "$first"
     assert [read[index] for index, _ in bot.gemini.images] == ["$new"]
-    bot.turn(ROOM, "$first", task="called")
+    with pytest.raises(fish_bot.ModelError, match="empty"):
+        bot.turn(ROOM, "$first", task="called")
     read = bot.gemini.turns[-1][2]
     assert [read[index] for index, _ in bot.gemini.images] == ["$seen", "$new"]
 
@@ -4147,6 +4148,126 @@ def test_a_call_lost_to_a_failing_model_is_tried_again_ever_later_then_dropped(t
     gaps = [later - earlier for earlier, later in itertools.pairwise(failing)]
     assert gaps == sorted(gaps) and gaps[0] < gaps[-1]
     assert store.outcome("$one")[0] == "expired"
+
+
+class EmptyThenAnswers(fish_bot.DeepSeek):
+    """Answers with nothing to post first, then with a reply."""
+
+    first = '{"say": "", "react": null, "sticker": null, "issue": false}'
+
+    def _post(self, body, *, timeout=None, kind="chat"):
+        self.asked = [*getattr(self, "asked", []), body]
+        said = self.first if len(self.asked) == 1 else '{"say": "當時弄混了兩本書", "react": null, "sticker": null, "issue": false}'
+        return {"choices": [{"message": {"role": "assistant", "content": said}}]}
+
+
+def test_deepseek_asks_again_when_a_call_gets_an_empty_answer_without_tools(tmp_path):
+    def ask(model, **extra):
+        return model.act("中文", "", [message_row("所以说很抽象，鱼当时怎么会理解成这样")], {}, trigger=0, bot_user_id=USER,
+                         lookup=checked_lookup(tmp_path), **{"task": "called", **extra})
+
+    model = EmptyThenAnswers("key")
+    assert ask(model).say == ("當時弄混了兩本書",) and len(model.asked) == 2
+    assert "empty 'say'" in model.asked[1]["messages"][-1]["content"]
+    for extra in ({"task": "follow"}, {"quiet_ok": True}):
+        model = EmptyThenAnswers("key")
+        assert ask(model, **extra).say == () and len(model.asked) == 1
+    model = EmptyThenAnswers("key")
+    model.first = '{"say": "", "react": {"to": 0, "emoji": "👍"}, "sticker": null, "issue": false}'
+    assert ask(model).react and len(model.asked) == 1
+
+
+def test_an_empty_answer_to_a_call_is_tried_again(tmp_path, monkeypatch):
+    bot, matrix, store, wake = sleeper(tmp_path, monkeypatch)
+    bot.gemini.act = lambda *_, **__: fish_bot.Act(say=(), react_to=None, react="", issue=False)
+    call_her(bot, "$one")
+    assert store.outcome("$one")[0] == "deferred"
+    assert [msg["body"] for _, msg, _ in matrix.sent] == [fish_bot.FAILED_LINES["retry"]["zh-Hant"]]
+    wake()
+    bot.catch_up()
+    assert store.outcome("$one")[0] == "caught-up" and "十九畫" in matrix.sent[-1][1]["body"]
+
+
+@pytest.mark.parametrize("where", ["refresh", "model"])
+def test_a_call_cut_off_by_a_stop_is_answered_after_the_restart(tmp_path, where):
+    bot, matrix, store = make_bot(tmp_path, act=act("在！"))
+    bot.active_rooms = {ROOM}
+    bot.lookup = fish_bot.Lookup(FakeWeb(), None, store, owner="mkpoli")
+    bot.lookup.roadmap_writes_succeeded.add("edit_roadmap_entry")
+    answering, refresh = bot.gemini.act, bot.refresh
+    if where == "model":
+        bot.gemini.act = raises(SystemExit(0))
+    else:
+        bot.refresh = raises(SystemExit(0))
+    with pytest.raises(SystemExit):
+        call_her(bot, "$one")
+    assert store.outcome("$one")[0] == "held" and not matrix.sent
+    bot.gemini.act, bot.refresh = answering, refresh
+    bot.restore_held(bot.active_rooms)
+    bot.release()
+    assert [msg["body"] for _, msg, _ in matrix.sent] == ["在！"]
+    assert store.outcome("$one")[0] == "chatted"
+
+
+def test_a_stop_while_an_older_answer_goes_out_keeps_the_new_call(tmp_path):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    bot._outbox[ROOM] = [{"due": 0.0, "content": {"msgtype": "m.text", "body": "older"}, "key": "fish-s0-old",
+                          "type": "m.room.message", "task": "called"}]
+    matrix.send = raises(SystemExit(0))
+    with pytest.raises(SystemExit):
+        call_her(bot, "$one")
+    assert store.outcome("$one")[0] == "held"
+
+
+def test_a_stop_after_the_answer_went_out_does_not_answer_again(tmp_path):
+    bot, matrix, store = make_bot(tmp_path, act=act("在！"))
+    bot.active_rooms = {ROOM}
+    bot._listen = raises(SystemExit(0))
+    with pytest.raises(SystemExit):
+        call_her(bot, "$one")
+    assert [msg["body"] for _, msg, _ in matrix.sent] == ["在！"] and store.outcome("$one")[0] == "started"
+
+
+def test_a_reaction_after_the_working_line_is_still_posted(tmp_path, monkeypatch):
+    monkeypatch.setattr(fish_bot, "WORKING_ACK_DELAY", 0.0)
+    bot, matrix, store = make_bot(tmp_path)
+    bot.lookup = fish_bot.Lookup(FakeWeb(), None, store, owner="mkpoli")
+
+    def reacts(*_, lookup=None, **__):
+        lookup.on_slow("web_search")
+        fish_bot.time.sleep(0.05)
+        return fish_bot.Act(say=(), react_to=0, react="👍", issue=False)
+
+    bot.gemini.act = reacts
+    call_her(bot, "$one")
+    assert store.outcome("$one")[0] == "chatted"
+    assert [content["m.relates_to"]["key"] for _, _, content in matrix.events] == ["👍"]
+    assert [msg["body"] for _, msg, _ in matrix.sent] == [fish_bot.WORKING_LINES["zh-Hant"]]
+
+
+def test_a_blank_answer_that_asks_for_an_issue_still_reaches_the_desk(tmp_path):
+    bot, _, store = make_bot(tmp_path)
+    desk = []
+    bot._to_desk = lambda *args, **_: desk.append(args[1])
+    bot.gemini.act = lambda *_, **__: fish_bot.Act(say=(), react_to=None, react="", issue=True)
+    call_her(bot, "$one")
+    assert desk == ["$one"] and store.outcome("$one")[0] == "chatted"
+
+
+def test_a_stop_after_a_write_does_not_repeat_the_call(tmp_path):
+    bot, _, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    bot.lookup = fish_bot.Lookup(FakeWeb(), None, store, owner="mkpoli")
+
+    def writes_then_stops(*_, **__):
+        bot.lookup.compendium_writes_succeeded.add("R+2093")
+        raise SystemExit(0)
+
+    bot.gemini.act = writes_then_stops
+    with pytest.raises(SystemExit):
+        call_her(bot, "$one")
+    assert store.outcome("$one")[0] == "started"
 
 
 def test_a_failure_then_an_answer(tmp_path, monkeypatch):
@@ -10158,7 +10279,7 @@ def test_deepseek_nudges_empty_say_after_tool_calls_and_turn_recovers_after_work
     assert act.say == ("查到了，已正常录入～",)
     assert len(calls) == 3
 
-    # Also verify Bot.turn posts a retry fallback if a working ack was sent and act.say is still empty.
+    # The caller is also told, and the call kept, if a working ack was sent and act.say is still empty.
     bot, matrix, store = make_bot(tmp_path / "bot")
     store.add_event("$q_empty", ROOM, "@qq_user:example", fish_bot.now_ms(), "大肥鱼，检查一下", "m.text", backfilled=False)
     events = store.context(ROOM, fish_bot.now_ms() + 60_000, 10)
@@ -10183,11 +10304,12 @@ def test_deepseek_nudges_empty_say_after_tool_calls_and_turn_recovers_after_work
             return res
 
         bot.gemini.act = slow_fake
-        res = bot.turn(ROOM, "$q_empty", task="called")
+        bot._take(ROOM, event("大肥鱼，检查一下", event_id="$q_empty", sender="@qq_user:example"),
+                  fish_bot.Call("chat", "检查一下"), "@qq_user:example")
     finally:
         fish_bot.WORKING_ACK_DELAY = old_delay
 
-    assert res.say and any("卡住" in s or "稍" in s or "缓" in s for s in res.say)
+    assert store.outcome("$q_empty")[0] == "deferred"
     assert any("卡住" in m[1].get("body", "") or "缓" in m[1].get("body", "") for m in matrix.sent)
 
 
@@ -10230,8 +10352,9 @@ def test_deepseek_flat_recovers_when_nudge_also_returns_empty_say_and_called_nev
     bot.gemini.act = lambda *a, **kw: fish_bot.Act(
         say=(), react="", react_to=None, sticker="", issue=False, feedback=False, pr=False, recap=False, remember=False, interest=0
     )
-    res = bot.turn(ROOM, "$q_fast_empty", task="called")
-    assert res.say and any("卡住" in s or "缓" in s for s in res.say)
+    bot._take(ROOM, event("鱼，明代文人一般读啥书呢", event_id="$q_fast_empty", sender="@qq_user:example"),
+              fish_bot.Call("chat", "明代文人一般读啥书呢"), "@qq_user:example")
+    assert store.outcome("$q_fast_empty")[0] == "deferred"
     assert any("卡住" in m[1].get("body", "") or "缓" in m[1].get("body", "") for m in matrix.sent)
 
 
