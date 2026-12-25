@@ -525,6 +525,33 @@ def test_words_only_the_address_brought_up_are_no_evidence(music, monkeypatch, p
     assert not re.search("南|頖|12", music.pages[0])
 
 
+def test_words_of_a_latin_query_are_no_evidence_and_leave_other_words_whole(music, monkeypatch):
+    def read(query, content):
+        with monkeypatch.context() as patched:
+            patched.setattr(music, "_run", lambda name, args: {"content": content})
+            music.run("read_page", {"url": f"https://example.org/?q={urllib.parse.quote(query)}"})
+
+    music.said = [f"{ASKED}，2012年版"]
+    read("Smith 2019 p. 99", "No results for Smith 2019 p. 99")
+    add = {"evidence": QUOTE, "patch": {**SIGN, "citation": "Smith 2019, p. 99"}}
+    assert all(part in music.run("edit_han_music", add)["error"] for part in ("smith", "2019", "99"))
+    read("工尺譜 in a book", "The sign is 南呂 in Lin 2019, a parallel. Example 工 尺譜")
+    assert "is 南呂 in Lin 2019, a parallel. Example" in music.pages[-1] and "尺譜" not in music.pages[-1]
+    read("琴 譜字", "《琴書》 琴")
+    assert music.pages[-1].split() == ["《琴書》"]
+
+
+@pytest.mark.parametrize("address", [
+    "https://zh.wikisource.org/wiki/樂書（四庫全書本）/卷四", "https://en.wikipedia.org/wiki/Gongche_(notation)",
+    f"https://zh.wikisource.org/wiki/{urllib.parse.quote('樂書')}_({urllib.parse.quote('四庫')})"])
+def test_an_opened_address_with_brackets_can_be_cited(music, address):
+    music.said, music.opened = [ASKED], [address]
+    for link, pitch, fine in ((address, "南呂", True), (urllib.parse.unquote(address), "太簇", True), (f"{address}/99", "南呂＋太簇", False),
+                              ("https://a.org/x_(y)", "南呂＋太簇", False)):
+        done = music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "pitch": pitch, "citation": f"《頖宮禮樂疏》卷四頁12 {link}"}})
+        assert (done.get("ok") is True) == fine, done
+
+
 @pytest.mark.parametrize("message", [f"請加 ⿰南太 到律呂，是南呂＋太簇，見 https://a.org/b，《頖宮禮樂疏》卷四頁12", f"{ASKED}，https://a.org/b，謝謝",
                                      f"{ASKED} https://a.org/b？可以嗎",
                                      "⿰南太 是南呂＋太簇，https://a.org/b：《頖宮禮樂疏》卷四頁12", "⿰南太 是南呂＋太簇，https://a.org/b,《頖宮禮樂疏》卷四頁12"])

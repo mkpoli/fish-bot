@@ -11197,13 +11197,24 @@ def _without_request(page: str, address: str, shown: str) -> str:
     asked = [value for _, value in urllib.parse.parse_qsl(parts.query)]
     # A path names the page, as in /wiki/工尺譜. Only a sign or a citation in it is a request.
     asked += [part for part in urllib.parse.unquote(parts.path).split("/") if re.search(r"[⿰-⿿㇯《]", part)]
-    shown = re.sub(r"\s+", "", shown)
-    # A number alone, as in page=12, names a place in the source. Beside other words it is part of a request.
-    words = {word for value in asked if not value.isascii()
+    joined = re.sub(r"\s+", "", shown)
+    # One plain word or number, as in page=12, names a place in the source. Several are a request.
+    words = {word for value in asked if not value.isascii() or re.search(r"\s", value.strip())
              for word in re.split(r"[\s!-/:-@\[-`{-~、-〃《》〈-】〔-〟！-／：-＠［-｀｛-･“”‘’·…—]+", value)
-             if word and word not in _PLACE_MARKS and word not in shown}
+             if word and word not in _PLACE_MARKS and not re.fullmatch(r"[A-Za-z]{1,2}", word)}
     for word in sorted(words, key=len, reverse=True):
-        page = re.sub(rf"(?<!\d){word}(?!\d)" if word.isdecimal() else re.escape(word), " ", page)
+        if word.isascii():
+            pattern = rf"(?<![A-Za-z0-9]){word}(?![A-Za-z0-9])"
+            given = re.search(pattern, shown, re.IGNORECASE)
+        elif len(word) == 1:
+            # 樂 as a word of its own, and not the one in 樂書.
+            pattern = rf"(?<![㐀-鿿豈-﫿𠀀-𳿿]){re.escape(word)}(?![㐀-鿿豈-﫿𠀀-𳿿])"
+            given = word in joined
+        else:
+            pattern = r"\s*".join(map(re.escape, word))
+            given = word in joined
+        if not given:
+            page = re.sub(pattern, " ", page, flags=re.IGNORECASE)
     return page
 
 
@@ -11220,6 +11231,9 @@ _CITED_LINK_RE = re.compile(r"https?://[^\s<>「」『』（）()，。、！？
 
 def _unsupported_citation(citation: str, known: str, opened: Iterable[str] = ()) -> list[str]:
     """The names, numbers and links of a citation that neither a text nor the pages opened hold."""
+    # An opened address may hold brackets, where a link in running text would end.
+    for address in sorted({form for link in opened for form in (link, urllib.parse.unquote(link))}, key=len, reverse=True):
+        citation = citation.replace(address, " ")
     # Links are found first: a full-width comma ends one, and an ASCII comma does not.
     cited, plain = (unicodedata.normalize("NFKC", _CITED_LINK_RE.sub(" ", value)).casefold().replace("卷之", "卷") for value in (citation, known))
     names = re.sub(r"\s+", "", plain)
