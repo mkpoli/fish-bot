@@ -849,7 +849,11 @@ def without_promises(text: str) -> str:
 def says_no_issue(reply: str) -> bool:
     """Whether a reply settles that no issue is needed."""
     for sentence in re.split(r"(?<=[。！？!?\n])", _QUOTED_RE.sub("", reply)):
-        for clause in _CLAUSE_RE.findall(sentence):
+        clauses = _CLAUSE_RE.findall(sentence)
+        if len(clauses) > 1 and _SUPPOSING_RE.match(clauses[-1].strip()):
+            # 「不用開 issue，如果已經修好了」 holds only under its last clause.
+            continue
+        for clause in clauses:
             if _IF_RE.search(clause):
                 # What follows a supposition holds only under it.
                 break
@@ -898,12 +902,14 @@ def _unsupported_details(text: str, evidence: str) -> list[str]:
 _HAN_DIGITS = {char: number for number, char in enumerate("〇一二三四五六七八九")} | {"零": 0, "元": 1}
 _NUMBER = r"(?:\d+|[〇零元一二三四五六七八九十百千]+)"
 # What a catalogue gives and memory gets wrong: dates by reign, sizes, shelf marks and years, and how a copy was made.
-_SIZED_RE = re.compile(rf"({_NUMBER})\s*([册冊卷叶葉页頁张張])")
-_REIGN_RE = re.compile(rf"([\u3400-\u9fff]{{2}})({_NUMBER})年")
+_SIZED_RE = re.compile(r"(\d+|[〇零一二三四五六七八九十百千]+)\s*([册冊卷叶葉页頁张張])")
+_REIGN_RE = re.compile(
+    r"(?!前后|历时|相隔|时隔|每隔|大约|约有|不到|将近|最近|经过|过了|共计|[此以其之]后|仅有|至少|超过|长达|足足|距今|已经|已有|[近这那前后][几数])"
+    rf"([\u3400-\u9fff]{{2}})({_NUMBER})年")
 _SHELF_RE = re.compile(r"(?<![A-Za-z0-9])(?=[A-Za-z0-9./-]*\d)[A-Za-z0-9]+(?:[./-][A-Za-z0-9]+)+|\d{4,}")
 _MADE_RE = re.compile(r"活字|[删刪][节節]|石印|影印|[抄鈔钞写寫]本")
 # Codes of characters and records, issue numbers and the date of a chat line are checked elsewhere or need no check.
-_NO_FACT_RE = re.compile(r"[RU]\+[0-9A-F]{4,6}|#\d+|20\d\d-\d\d-\d\d")
+_NO_FACT_RE = re.compile(r"[RU]\+[0-9A-F]{4,6}|#\d+|20\d\d-\d\d-\d\d|(?<=\b1\d{3})-\d\d-\d\d", re.IGNORECASE)
 _DOUBTED_RE = re.compile(r"待[核考查]|未[核查][实實]?|存疑|[？?]|\bunverified\b", re.IGNORECASE)
 _MADE_SAME = str.maketrans("鈔钞写寫", "抄抄抄抄")
 
@@ -924,12 +930,14 @@ def _han_number(text: str) -> int:
     return total + digit
 
 
+# How her own lines are shown to her.
+OWN_LABEL = "大肥魚 (you)"
+
+
 def _facts(text: str) -> dict[str, tuple[str, ...]]:
     """The checkable details of a text: each as it is written, with what makes two of them the same."""
     text = _NO_FACT_RE.sub(lambda match: " " * len(match[0]), text)
-    folded = _fold_cjk(text)
-    if len(folded) != len(text):
-        folded = text
+    folded = text.translate(_CJK_FOLD)
     found: dict[str, tuple[str, ...]] = {}
     for match in _SIZED_RE.finditer(folded):
         if match[1] != "一" or match[2] in "册卷":
@@ -950,23 +958,36 @@ def unsourced_facts(fields: Iterable[str], evidence: str, *, pictures: bool = Fa
     a detail may have been read off one, so only long numbers and holders are held against the text."""
     known = set(_facts(evidence).values())
     marks = _fold_cjk(evidence).casefold()
+    dated = re.compile(rf"{_NUMBER}年[^\n]{{0,3}}[（(]\s*1\d{{3}}")
     missing = []
     for text in fields:
-        if _DOUBTED_RE.search(text):
-            continue
-        reigns = any(fact[0] == "reign" and fact in known for fact in _facts(text).values())
-        for written, fact in _facts(text).items():
-            if fact in known or (fact[0] == "mark" and (fact[1] in marks or (reigns and re.fullmatch(r"1\d{3}", fact[1])))):
+        # A doubt covers its own sentence.
+        for part in re.split(r"(?<=[。；;\n])", text):
+            if _DOUBTED_RE.search(part):
                 continue
-            if pictures and not (fact[0] == "mark" and len(fact[1]) >= 8):
-                continue
-            missing.append(written)
-        missing += _unnamed_holders(f"藏{text}", evidence)
+            facts = _facts(part)
+            for written, fact in facts.items():
+                if fact in known:
+                    continue
+                if fact[0] == "mark":
+                    edge = r"\d" if fact[1].isdigit() else "[0-9a-z]"
+                    if re.search(rf"(?<!{edge}){re.escape(fact[1])}(?!{edge})", marks):
+                        continue
+                    # The year a sourced reign date falls in, unless the source gives that year itself.
+                    if re.fullmatch(r"1\d{3}", fact[1]) and any(
+                            other[0] == "reign" and other in known and re.search(rf"{re.escape(date)}\s*[（(]\s*{fact[1]}", part)
+                            for date, other in facts.items()) and not dated.search(evidence):
+                        continue
+                if pictures and not (fact[0] == "mark" and len(fact[1]) >= 8):
+                    continue
+                missing.append(written)
+            for clause in _CLAUSE_RE.findall(part):
+                missing += [name.removeprefix("藏") for name in _unnamed_holders(f"藏{clause}", evidence)]
     return list(dict.fromkeys(missing))
 
 
 # Of a write, the fields that name something else than a detail of the book or the glyph.
-_NOT_FACTS = re.compile(r"url|link|ids$|id$|mxc|picture|mark|credit|agent|reason|stage|match|^op$|type|via|code|tag", re.IGNORECASE)
+_NOT_FACTS = re.compile(r"url|link|ids$|id$|mxc|picture|^marks?$|credit|agent|reason|stage|match|^op$|type|^via$|code|tag", re.IGNORECASE)
 
 
 def _written_facts(args: Any, key: str = "") -> list[str]:
@@ -1048,15 +1069,24 @@ def _loses_picture(text: str) -> bool:
 
 
 # Puns made on 鯨, the bot's own name for herself left out.
-_PUN_RE = re.compile(r"[虛虚]驚?[鯨鲸]|[吃受]了?一?[鯨鲸]|[鯨鲸](?:喜|[艷豔艳]|彩|[緻致]|益求|[業业]|[訝讶]|[嚇吓]|奇|人的)|[^本小大肥藍蓝虎抹座白][鯨鲸]了")
+_PUN_RE = re.compile(r"[虛虚]驚?[鯨鲸]|[吃受]了?一?[鯨鲸]|[鯨鲸](?:喜|[艷豔艳]|彩|[緻致]|益求|[業业]|[訝讶]|[嚇吓]|奇|人的)|[^本小大肥藍蓝虎抹座白成為为是叫作][鯨鲸]了"
+    r"|[負负][鯨鲸][請请]罪|一本正[鯨鲸]|不正[鯨鲸]|[龍龙][點点][鯨鲸]|亮[鯨鲸]{2}|披[鯨鲸][斬斩]|[門门][造養养][鯨鲸]|目不[轉转][鯨鲸]|天[鯨鲸]地|[戰战]{2}[鯨鲸]{2}"
+    r"|[鯨鲸](?:疲力|神抖|打[細细]算|雕[細细]|[誠诚]所至)")
+
+
+# Her names, which people write in one script whatever they write in themselves.
+_FISH_NAME_RE = re.compile(r"(?:大?肥|大笨?|本)?[魚鱼鯨鲸](?:姐姐|妹妹|基米)?")
+_WANTS_SCRIPT_RE = re.compile(r"[簡简繁正][體体]字?|[簡简]化|翻[譯译]|[譯译][成為为]|[日英韓韩法德越][語语文]|[粵粤][語语]")
 
 
 def _other_script(request: str, own: str) -> str:
     """The Chinese script the caller writes in when most of a reply's own words are in the other one."""
+    if _WANTS_SCRIPT_RE.search(request):
+        return ""
     hint = _reply_script_hint(_QUOTED_RE.sub("", "\n".join(line for line in request.splitlines() if not line.lstrip().startswith(">"))))
     if not hint:
         return ""
-    own = re.sub(r"[（(][^）)]*[）)]", "", _URL_RE.sub("", own))
+    own = _FISH_NAME_RE.sub("", _HOLDER_RE.sub("", re.sub(r"[（(][^）)]*[）)]", "", _URL_RE.sub("", own))))
     simplified, traditional = len(SIMPLIFIED.findall(own)), len(TRADITIONAL.findall(own))
     if hint.startswith("zh-Hans") and traditional >= 4 and traditional > 2 * simplified:
         return "Simplified Chinese"
@@ -1117,7 +1147,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
                       "with list_received_files, look up the issue or pull request of each file with the GitHub tools or "
                       "site_state, and name which ones you found in use and which you could not confirm.")
     unfinished = list(dict.fromkeys(getattr(lookup, "searches_unfinished", [])))
-    if unfinished and "珍" in own and _says_missing(_unchecked_part(own, getattr(lookup, "forms_looked_up", set()))):
+    if unfinished and "珍" in own and _says_missing(_QUOTED_RE.sub("", _unchecked_part(text, getattr(lookup, "forms_looked_up", set())))):
         faults.append("You say something is not in 珍字集覽, but the search did not cover every record or failed for: "
                       f"{', '.join(unfinished[:REPLY_FAULTS_SHOWN])}. Check `room.your_recent_compendium_writes` and call "
                       "rare_find_similar_records with the IDS of each character you call missing. If that cannot be done, "
@@ -1161,7 +1191,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     return faults
 
 
-_ANOTHER_RE = re.compile(r"另[外一]|其[他它餘余]|别的|別的|[兩两二三四五六七八九十幾几\d]+\s*[個个]|「[^」]{1,2}」")
+_ANOTHER_RE = re.compile(r"另(?:一|外[^，,])|(?:[书書页頁]|[里裡]|》)[^，。]{0,6}的[^，。]{0,4}字|其[他它餘余]|别的|別的|[兩两二三四五六七八九十幾几\d]+\s*[個个]|「[^」]{1,2}」")
 
 
 def _unchecked_part(text: str, forms: set[str]) -> str:
@@ -1172,12 +1202,10 @@ def _unchecked_part(text: str, forms: set[str]) -> str:
         rest = sentence
         for ids in sorted(filter(None, forms), key=len, reverse=True):
             rest = rest.replace(ids, "")
-        if any(char in IDS_OPERATORS for char in rest):
+        if any(char in IDS_OPERATORS for char in rest) or _ANOTHER_RE.search(rest):
             about_checked = False
         elif rest != sentence:
             about_checked = True
-        elif _ANOTHER_RE.search(sentence):
-            about_checked = False
         if not about_checked:
             kept.append(sentence)
     return "".join(kept)
@@ -1405,25 +1433,38 @@ def job_report(jobs: Sequence[sqlite3.Row], lang: str) -> str:
     return "\n".join([*lines, *dict.fromkeys(pages)])
 
 
-def _without_own_lines(shown: str, events: Sequence[sqlite3.Row], bot_user_id: str) -> str:
-    """What a turn was shown, less what the bot said itself: her own earlier words are no source."""
-    own = {part.strip() for row in events if bot_user_id and row["sender"] == bot_user_id
-           for part in re.split(r"[。！？!?；;\n]", str(row["body"]))}
-    for part in sorted((part for part in own if len(part) >= 6), key=len, reverse=True):
-        shown = shown.replace(json.dumps(part, ensure_ascii=False)[1:-1], " ")
-    return shown
+def _without_own_lines(value: Any) -> Any:
+    """What a turn was shown, less the lines the bot wrote itself: her own earlier words are no source."""
+    if isinstance(value, dict):
+        return {key: _without_own_lines(part) for key, part in value.items() if not _own_line(part)}
+    if isinstance(value, (list, tuple)):
+        return [_without_own_lines(part) for part in value if not _own_line(part)]
+    return value
+
+
+def _own_line(value: Any) -> bool:
+    return isinstance(value, dict) and value.get("sender") == OWN_LABEL
+
+
+def _sourced_part(shown: str) -> str:
+    """The text of a turn's message that a write may take its details from."""
+    try:
+        return json.dumps(_without_own_lines(json.loads(shown)), ensure_ascii=False)
+    except ValueError:
+        return shown
 
 
 def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None, room_name: str,
-                 shown: str, pictures: int = 0, bot_user_id: str = "") -> Callable[[Act], str]:
+                 shown: str, pictures: int = 0) -> Callable[[Act], str]:
     """The check for one turn's replies, holding what the turn was shown: its chat and its standing instructions."""
     codes = {code.upper() for code in _RCC_CODE_RE.findall(shown)}
+    sourced = _sourced_part(shown)
     shown = f"{shown}\n{PERSONA_PROMPT}"
     if lookup is not None:
         lookup.chat_codes = codes
         lookup.shown = shown
         lookup.sent_back = False
-        lookup.sourced = _without_own_lines(shown, events, bot_user_id)
+        lookup.sourced = sourced
         lookup.pictures_shown = pictures
     request = str(events[trigger]["body"]) if trigger is not None and 0 <= trigger < len(events) else ""
     def check(act: Act) -> str:
@@ -1683,7 +1724,7 @@ SIMPLIFIED = re.compile(
     "话条书页馆链录传压缩档错误补记进经现实应号码发认识联处编辑审阅赞谢帮点击显载"
     "网统计数据总结库视义韵谱广类体异简标准规则权额题复杂单确选择检验测报馈议优调"
     "删隐归闭导扫猫签夹贴顶换绕气脑别欢离双两动从无与专业丝丢举习乡买乱争亏产亲亿"
-    "仅仓仪价众伤伦伪佣侧侦备]"
+    "仅仓仪价众伤伦伪佣侧侦备证试]"
 )
 TRADITIONAL = re.compile(
     "[們這說嗎還沒對時來個為麼過開關車東見聽語讀寫漢詞譯圖覺飯魚鯨請問誰樣讓給"
@@ -1697,7 +1738,7 @@ TRADITIONAL = re.compile(
 def _reply_script_hint(text: str) -> str:
     """Explicit Chinese script instruction for the model when the trigger line clearly uses
     Simplified or Traditional Chinese (empty for neutral or non-Chinese lines)."""
-    cleaned = _URL_RE.sub("", text)
+    cleaned = _FISH_NAME_RE.sub("", _URL_RE.sub("", text))
     if re.search("[\u3040-\u30ff\uac00-\ud7af]", cleaned) or VIETNAMESE.search(cleaned):
         return ""
     if not re.search(f"[{HAN}]", cleaned):
@@ -5711,7 +5752,7 @@ def format_chat(room_name: str, room_topic: str, events: list[sqlite3.Row], name
     for index in range(len(events) - 1, -1, -1):
         row = events[index]
         sender = str(row["sender"])
-        label = "大肥魚 (you)" if sender == bot_user_id else names.get(sender, _localpart(sender))[:100]
+        label = OWN_LABEL if sender == bot_user_id else names.get(sender, _localpart(sender))[:100]
         total += min(len(str(row["body"])), MAX_MESSAGE_CHARS) + len(label) + 24
         if total > MAX_CONTEXT_CHARS // 2 and kept:
             break
@@ -5733,7 +5774,7 @@ def format_chat(room_name: str, room_topic: str, events: list[sqlite3.Row], name
         elif target and _column(row, "reply_body"):
             replied = str(row["reply_sender"])
             message["reply_to"] = {
-                "sender": "大肥魚 (you)" if replied == bot_user_id else names.get(replied, _localpart(replied))[:100],
+                "sender": OWN_LABEL if replied == bot_user_id else names.get(replied, _localpart(replied))[:100],
                 "body": _column(row, "reply_body")}
         media = _media(row)
         is_file = _column(row, "msgtype") == "m.file"
@@ -5754,7 +5795,7 @@ def format_chat(room_name: str, room_topic: str, events: list[sqlite3.Row], name
         if eid and eid in position:
             continue
         sender = str(row["sender"])
-        label = "大肥魚 (you)" if sender == bot_user_id else names.get(sender, _localpart(sender))[:100]
+        label = OWN_LABEL if sender == bot_user_id else names.get(sender, _localpart(sender))[:100]
         thread_msgs.append({
             "time": stamp(int(row["ts"])),
             "sender": label,
@@ -5767,7 +5808,7 @@ def format_chat(room_name: str, room_topic: str, events: list[sqlite3.Row], name
         trow = events[trigger]
         tsender = str(trow["sender"])
         tts = int(_column(trow, "ts") or 0)
-        tlabel = "大肥魚 (you)" if tsender == bot_user_id else names.get(tsender, _localpart(tsender))[:100]
+        tlabel = OWN_LABEL if tsender == bot_user_id else names.get(tsender, _localpart(tsender))[:100]
         tbody_ann, t_ids = _annotate_ids(trigger_body[:1_500])
         trigger_msg = {"i": trigger, "sender": tlabel, "body": tbody_ann, **({"ids": t_ids} if t_ids else {})}
 
@@ -7171,7 +7212,7 @@ class DeepSeek(Model):
                            memory=memory, room_facts=room_facts, seen=[index for index, _ in images],
                            replied_thread=replied_thread)
         pictures = [(_picture_caption(events, names, index, trigger), url) for index, url in images]
-        checked = _reply_check(lookup, events, trigger, room_name, user, len(images), bot_user_id)
+        checked = _reply_check(lookup, events, trigger, room_name, user, len(images))
         tools = [
             {"type": "function", "function": {
                 "name": spec["name"], "description": spec["description"], "parameters": spec["parameters"],
@@ -7608,7 +7649,7 @@ class Gemini(Model):
                            bot_user_id=bot_user_id, stickers=stickers, sticker_mood=sticker_mood, rooms=rooms,
                            memory=memory, room_facts=room_facts, seen=[index for index, _ in images],
                            replied_thread=replied_thread)
-        checked = _reply_check(lookup, events, trigger, room_name, user, len(images), bot_user_id)
+        checked = _reply_check(lookup, events, trigger, room_name, user, len(images))
         content: str | list[dict[str, Any]] = user
         if images:
             content = [{"type": "text", "text": user}]
@@ -11634,7 +11675,8 @@ class Lookup:
         self.forms_looked_up: set[str] = set()
         self.own_ids_refused: list[str] = []
         self.several_callers = False
-        self.chat_found = []
+        self.sources = []
+        self.bot_user_id = ""
         self._search_pages = 0
         self._search_seconds = 0.0
         self.on_slow: Callable[[str], None] | None = None
@@ -12158,8 +12200,8 @@ class Lookup:
                 self.saved.append(_saved_entry(name, args, result))
         if not (isinstance(result, dict) and "error" in result):
             self.evidence.append(json.dumps(result, ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
-            if name == "search_chat":
-                self.chat_found.append(re.sub(r"</?ids>", "", self.evidence[-1]))
+            if name not in ("chat_overview", "recall"):
+                self.sources.append(json.dumps(_without_own_lines(result), ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
         log.info("lookup %s", name)
         return result
 
@@ -12167,7 +12209,7 @@ class Lookup:
         """The details a write to the Roadmap or 珍字集覽 would put on record without a source."""
         if not self.sourced or name not in FACT_WRITE_TOOLS:
             return []
-        return unsourced_facts(_written_facts(args), "\n".join([self.sourced, *self.evidence]),
+        return unsourced_facts(_written_facts(args), "\n".join([self.sourced, *self.sources]),
                                pictures=bool(self.pictures_shown))
 
     def rounds(self) -> int:
@@ -12189,8 +12231,7 @@ class Lookup:
             if name in ("add_record", "edit_record") and "ids" in args and not clears_ids:
                 ids_error = validate_compendium_ids(args.get("ids"))
                 if ids_error is not None:
-                    given = re.sub(r"</?ids>", "", self.shown.replace(PERSONA_PROMPT, ""))
-                    given += "\n".join(self.chat_found)
+                    given = re.sub(r"</?ids>", "", "\n".join([self.sourced, *self.sources]))
                     self.own_ids_refused += [ids for ids in args["ids"] or () if isinstance(ids, str) and ids not in given
                                              and ids not in self.own_ids_refused and validate_ids(ids)] if isinstance(args.get("ids"), list) else []
                     return {"error": ids_error}
@@ -12310,8 +12351,10 @@ class Lookup:
         elif "error" not in answer:
             page = answer.get("result")
             unread = bool(query and isinstance(page, dict) and page.get("next"))
+            # A search narrowed by a filter says nothing about the rest.
+            whole = not set(args) - {"query", "after", "limit"}
             # Records were found, and more were not read: what is among those is not known.
-            self.searches_unfinished = [one for one in self.searches_unfinished if one != query] + [query] * unread
+            self.searches_unfinished = [one for one in self.searches_unfinished if one != query or not whole] + [query] * unread
         return answer
 
     def _library(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -12530,7 +12573,8 @@ class Lookup:
                     {
                         **({"room": self.store.room(str(r["room_id"]))[0] or str(r["room_id"])} if cross_room else {}),
                         "time": stamp(int(r["ts"])),
-                        "sender": self.store.display_name(str(r["room_id"]), str(r["sender"]))
+                        "sender": OWN_LABEL if self.bot_user_id and r["sender"] == self.bot_user_id
+                        else self.store.display_name(str(r["room_id"]), str(r["sender"]))
                         or self.store.any_display_name(str(r["sender"]))
                         or _localpart(str(r["sender"])),
                         "body": str(r["body"])[:2_000 if len(rows) > 5 else 4_000],
@@ -13084,7 +13128,9 @@ class Lookup:
         self.searches_unfinished = []
         self.forms_looked_up = set()
         self.own_ids_refused = []
-        self.chat_found: list[str] = []
+        # What its tools returned, without her own lines.
+        self.sources: list[str] = []
+        self.pictures_shown = 0
         self._search_pages = 0
         self._search_seconds = 0.0
         self.compendium_seen_codes: set[str] = set()
@@ -16365,6 +16411,8 @@ class Bot:
                               file_receiver_url=config.file_receiver_url,
                               file_receiver_token=_read_token_file(config.file_receiver_token_file))
                        if config.lookup_enabled else None)
+        if self.lookup is not None:
+            self.lookup.bot_user_id = config.user_id
         self._drafts_due = 0.0
         self._chats: list[float] = []
         self._user_chats: dict[str, list[float]] = {}

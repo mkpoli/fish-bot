@@ -13962,13 +13962,6 @@ def test_details_of_a_write_need_a_source(note, missing):
     assert sorted(fish_bot.unsourced_facts([note] if note else [], KYUJANGGAK)) == sorted(missing)
 
 
-def test_her_own_earlier_words_are_no_source():
-    rows = [message_row("奎1013《韵会玉篇》（孝宗十年 1659 刊，二卷1册）已挂上。", sender=USER, ts=1), message_row("可以", ts=2)]
-    shown = json.dumps([row["body"] for row in rows], ensure_ascii=False)
-    kept = fish_bot._without_own_lines(shown, rows, USER)
-    assert "孝宗" not in kept and "可以" in kept
-
-
 def test_a_write_with_a_made_up_detail_is_refused(tmp_path, monkeypatch):
     lookup = fish_bot.Lookup(FakeGemini(), None, fish_bot.Store(tmp_path / "chat.sqlite3"), owner="example")
     monkeypatch.setattr(lookup, "_run", lambda name, args: {"ok": True, "status": "created"})
@@ -13994,7 +13987,7 @@ def test_a_line_that_comes_while_she_works_is_answered_with_the_first(tmp_path):
     seen = {}
 
     def act_(room_name, topic, events, names, *, task, trigger, bot_user_id, lookup=None, **_):
-        check = fish_bot._reply_check(lookup, events, trigger, room_name, "shown", bot_user_id=bot_user_id)
+        check = fish_bot._reply_check(lookup, events, trigger, room_name, "shown")
         matrix._messages = {"chunk": [other, later]}
         seen["note"] = check(speak("改好了"))
         lookup.sent_back = True
@@ -14155,3 +14148,77 @@ def test_an_apology_has_no_puns():
     assert any("without puns" in fault for fault in fish_bot.reply_faults(speak(joked), None))
     assert not fish_bot.reply_faults(speak("老師抱歉，是本鯨看錯了，這條已改回 1659。"), None)
     assert fish_bot._apply_whale_puns("抱歉，讓您受驚了") == "抱歉，讓您受驚了"
+
+
+def test_her_own_earlier_words_are_no_source(tmp_path):
+    store = fish_bot.Store(tmp_path / "chat.sqlite3")
+    lookup = fish_bot.Lookup(FakeGemini(), None, store, owner="example")
+    lookup.here, lookup.bot_user_id = ROOM, USER
+    rows = [message_row("奎1013《韵会玉篇》（孝宗十年 1659 刊，二卷1册）已挂上。", sender=USER, ts=1), message_row("可以，二卷1册", ts=2)]
+    shown = fish_bot.format_chat("Room", "", rows, {}, task="called", trigger=1, bot_user_id=USER)
+    fish_bot._reply_check(lookup, rows, 1, "Room", shown)
+    assert "孝宗" in lookup.shown and "孝宗" not in lookup.sourced and "二卷1册" in lookup.sourced
+    assert "東洋文化" not in lookup.sourced
+    now = fish_bot.now_ms()
+    for number, sender in enumerate((USER, "@alice:example")):
+        store.db.execute("INSERT INTO events (event_id, room_id, sender, ts, body) VALUES (?,?,?,?,?)",
+                         (f"$s{number}", ROOM, sender, now - 1000, f"純祖十年 第{number}條"))
+    assert len(lookup.run("search_chat", {"query": "純祖"})["messages"]) == 2
+    assert "第1條" in lookup.sources[-1] and "第0條" not in lookup.sources[-1] and "第0條" in lookup.evidence[-1]
+
+
+@pytest.mark.parametrize(("note", "source", "missing"), [
+    ("純祖十年刊，一册，刪節本", "ﬁ 純祖10年 1册 删节", []),
+    ("純祖十年刊，書號1234", KYUJANGGAK, ["1234"]),
+    ("純祖十年（1659）刊", KYUJANGGAK, ["1659"]),
+    ("純祖十年（1810）刊", "純祖10年 1冊", []),
+    ("1300年刊本", "平台書號1300130202500720012", ["1300"]),
+    ("孝宗十年刊，二卷；作者待核", KYUJANGGAK, ["孝宗十年", "二卷"]),
+    ("清康熙刻本，虛構大學圖書館", "清康熙刻本", ["虛構大學圖書館"]),
+    ("內閣文庫、復旦大學圖書館", "内阁文库 复旦大学图书馆", []),
+    ("見單元頁，前後10年，歷時3年", "x", []),
+    ("U+20307 即 u+20307", "x", []),
+])
+def test_which_details_a_source_bears_out(note, source, missing):
+    assert sorted(fish_bot.unsourced_facts([note], source)) == sorted(missing)
+
+
+def test_what_a_sighting_came_through_is_checked_too():
+    args = {"sightings": [{"vias": [{"via": "x", "remark": "孝宗十年"}], "marks": ["1659"], "pictures": ["1660"]}]}
+    assert fish_bot._written_facts(args) == ["孝宗十年"]
+
+
+@pytest.mark.parametrize(("say", "pun"), [
+    ("抱歉，以後不會再把「驚」寫成鯨了。", False), ("對不起，本鯨打算明天再查。", False), ("抱歉，本鯨疏忽了。", False),
+    ("抱歉，負鯨請罪！", True), ("對不起，嚇鯨了吧。", True), ("抱歉，本鯨一本正鯨地檢討。", True),
+])
+def test_an_apology_has_no_whale_puns(say, pun):
+    own = fish_bot._QUOTED_RE.sub("", say)
+    assert bool(fish_bot._SORRY_RE.search(own) and fish_bot._PUN_RE.search(own)) is pun
+
+
+@pytest.mark.parametrize(("request_", "own", "wrong"), [
+    ("请帮我把这句话转成繁体字：我今天去图书馆看书", "我今天去圖書館看書，還會說話", ""),
+    ("怎么用日语说确认？", "確認・編輯・調整・選擇", ""),
+    ("大肥魚，再查一下", "这个还没有查到，谢谢提醒", ""),
+    ("这个在哪里", "查到了，中國國家圖書館有。", ""),
+    ("这个在哪里", "這個還沒有查到，謝謝提醒", "Simplified Chinese"),
+    ("證明測試一下", "这个还没有查到，谢谢提醒", "Traditional Chinese"),
+])
+def test_the_script_of_a_reply_follows_the_caller(request_, own, wrong):
+    assert fish_bot._other_script(request_, own) == wrong
+
+
+@pytest.mark.parametrize(("text", "missing"), [
+    ("⿰設十 查過了。「惍」在珍字集覽沒有收錄。", True), ("「⿰設十」在珍字集覽沒有收錄。", False),
+    ("⿰設十 和另一個字在珍字集覽都還沒收錄。", True), ("⿰設十 已經找到。易熙吾書裡的字在珍字集覽沒有收錄。", True),
+    ("⿰設十 在珍字集覽沒有收錄。", False),
+])
+def test_only_the_form_looked_up_is_excused(text, missing):
+    rest = fish_bot._QUOTED_RE.sub("", fish_bot._unchecked_part(text, {"⿰設十"}))
+    assert fish_bot._says_missing(rest) is missing
+
+
+def test_a_condition_after_it_leaves_the_issue_open():
+    assert not fish_bot.says_no_issue("不用开 issue，如果已经修好了。")
+    assert fish_bot.says_no_issue("不用开 issue，如果又坏了，再叫本鲸。")

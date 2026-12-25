@@ -88,7 +88,7 @@ def test_asking_the_room_how_to_nest_her_own_ids_is_sent_back(tmp_path, monkeypa
 
 def test_a_submitters_own_ids_is_still_theirs_to_correct(tmp_path, monkeypatch):
     lookup, _ = compendium(tmp_path, monkeypatch)
-    lookup.shown = "鱼，入珍 ⿰刀ㄉㄨㄢ"
+    lookup.shown = lookup.sourced = "鱼，入珍 ⿰刀ㄉㄨㄢ"
     assert "ask them to confirm" in lookup.run("rare_add_record", {"ids": ["⿰刀ㄉㄨㄢ"], "sightings": [{}]})["error"]
     assert "worked out yourself" not in faults(lookup, "老师，⿰刀ㄉㄨㄢ 这条 IDS 部件多了，您确认一下？")
 
@@ -320,6 +320,16 @@ def test_one_ids_refused_twice_is_one_and_a_callers_earlier_ids_is_theirs(tmp_pa
     assert lookup.own_ids_refused == ["⿰刀ㄉㄨㄢ"]
     lookup.begin_roadmap_turn("")
     lookup.shown = "鱼，入珍"
-    lookup.chat_found = ['{"body": "入珍 ⿰刀ㄉㄨㄢ"}']
+    lookup.sources = ['{"body": "入珍 ⿰刀ㄉㄨㄢ"}']
     lookup.run("rare_add_record", {"ids": ["⿰刀ㄉㄨㄢ"], "sightings": [{"place": "p"}]})
     assert not lookup.own_ids_refused
+
+
+def test_a_filtered_search_does_not_settle_the_whole_one(tmp_path, monkeypatch):
+    lookup, _ = compendium(tmp_path, monkeypatch)
+    lookup.searches_unfinished = ["易熙吾"]
+    monkeypatch.setattr(lookup.compendium, "call", lambda *_: {"result": {"records": [], "next": None}})
+    lookup.run("rare_search_records", {"query": "易熙吾", "tag": "x"})
+    assert lookup.searches_unfinished == ["易熙吾"]
+    lookup.run("rare_search_records", {"query": "易熙吾"})
+    assert not lookup.searches_unfinished
