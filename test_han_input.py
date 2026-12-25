@@ -395,7 +395,9 @@ def test_a_music_edit_keeps_every_field_it_does_not_name(music):
     assert (found["total"], found["entries"][0]["id"], found["sources"]) == (1, "ll-jia", {"l2-22-206": "陳永聰（2022）UTC L2/22-206"})
     assert found["groups"]["lulu"]["subsystems"]["yuljabo"] == "律字譜八度"
     edit = {"id": "ll-jia", "rev": 0, "evidence": "⿰彳夾不要用㣣顯示", "patch": {"char": "", "ids": "⿰彳夾"}}
-    done = music.run("edit_han_music", edit)
+    # UCV 147 unifies 夾 and 㚒 in 㣣, so the person's wish to keep them apart has to be named.
+    assert [form["char"] for form in music.run("edit_han_music", edit)["may_be"]] == ["㣣"]
+    done = music.run("edit_han_music", {**edit, "distinct_from": ["㣣"]})
     assert done["changed"]["char"] == {"from": "㣣", "to": ""}
     assert music.posted[0][2]["data"] == {
         "kind": "music", "system": "lulu", "subsystem": "yuljabo", "ids": "⿰彳夾", "variants": ["夾"], "reading": "hyeop",
@@ -460,7 +462,7 @@ def test_ucv_forms_are_found_in_a_part_and_inside_a_component(music):
     assert [form["char"] for form in fish_bot.unified_forms(["⿰黒犬"])] == ["默"]
     assert [form["char"] for form in fish_bot.unified_forms(["⿰亻兌"])] == ["侻"]
     # 手 and 王 are one part only beside 辶, and 亻 and 彳 only in the frame of 修.
-    assert fish_bot.unified_forms(["⿱奴王"]) == fish_bot.unified_forms(["⿰彳夾"]) == fish_bot.unified_forms(["⿰南太"]) == []
+    assert fish_bot.unified_forms(["⿱奴王"]) == fish_bot.unified_forms(["⿰南太"]) == []
     music.said.append("還有 ⿰黒犬")
     add = {"evidence": "還有 ⿰黒犬", "patch": {**SIGN, "ids": "⿰黒犬"}}
     assert [form["char"] for form in music.run("edit_han_music", add)["may_be"]] == ["默"]
@@ -470,7 +472,7 @@ def test_ucv_forms_are_found_in_a_part_and_inside_a_component(music):
 
 @pytest.mark.parametrize("ids, char", [("⿲氵氵林", "㵉"), ("⿰氵⿰氵林", "㵉"), ("⿰⿱十早乞", "乾"), ("⿰木⿱宀子", "𣑑"), ("⿳亠口⿵冂口", "高")])
 def test_an_encoded_character_is_known_in_every_spelling(music, ids, char):
-    music.said.append(f"加 {ids} 這個字，也就是 {char}")
+    music.said.append(f"加 {ids} 這個字")
     add = {"evidence": f"加 {ids} 這個字", "patch": {**SIGN, "ids": ids}}
     assert f"is encoded as {char}" in music.run("edit_han_music", add)["error"]
     assert music.run("edit_han_music", {**add, "patch": {**SIGN, "ids": ids, "char": char}})["ok"] is True
@@ -523,6 +525,30 @@ def test_words_only_the_address_brought_up_are_no_evidence(music, monkeypatch, p
         assert "error" in music.run("edit_han_music", {"evidence": quoted, "patch": SIGN})
     assert music.posted == []
     assert not re.search("南|頖|12", music.pages[0])
+
+
+def test_one_of_a_character_and_its_ids_has_to_be_shown(music):
+    music.said = [f"{ASKED} 還有 㵉 和 U+0100"]
+    for patch in ({"char": "㵉", "ids": "⿲氵氵林"}, {"char": "Ā", "ids": ""}):
+        assert music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, **patch}})["ok"] is True
+    assert "nothing in this turn showed 乾" in music.run(
+        "edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "char": "乾", "ids": "⿰⿱十早乞"}})["error"]
+
+
+def test_each_copy_of_a_part_is_spelt_apart(music):
+    assert {"⿰林⿰木木", "⿰⿰木木林", "⿰林林"} <= fish_bot.ids_data().equivalents("⿰⿰木木⿰木木")
+
+
+@pytest.mark.parametrize("citation, fine", [("卷五頁四", True), ("五卷四頁", True), ("第五卷，第四頁", True), ("卷四頁五", False), ("第四卷", False)])
+def test_a_volume_is_no_page(citation, fine):
+    assert (not fish_bot._unsupported_citation(citation, "《頖宮禮樂疏》卷五頁四")) == fine
+
+
+@pytest.mark.parametrize("query, page, left", [
+    ("琴 譜字", "您輸入的是：琴，無結果。", "您輸入的是： ，無結果。"), ("南 譜字", "𠀁南𠀂", "𠀁南𠀂"), ("Smith 2019", "for Ｓｍｉｔｈ ２０１９.", "for .")])
+def test_a_repeated_word_is_dropped_in_any_width(query, page, left):
+    without = fish_bot._without_request(page, f"https://example.org/?q={urllib.parse.quote(query)}", "")
+    assert "".join(without.split()) == "".join(left.split())
 
 
 def test_words_of_a_latin_query_are_no_evidence_and_leave_other_words_whole(music, monkeypatch):

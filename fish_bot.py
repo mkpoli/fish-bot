@@ -7676,9 +7676,9 @@ class IDSData:
                 fresh = {spelling for text in fresh for spelling in _ids_regrouped(text)} - found
                 found |= fresh
                 frontier |= fresh
-            parts = {(text, part) for text in frontier for at in range(1, len(text)) if len(part := _ids_part_at(text, at)) > 1}
-            chars = self.spelled({part for _, part in parts})
-            frontier = {text[0] + text[1:].replace(part, char) for text, part in parts for char in chars.get(part, ())} - found
+            parts = {(text, at, part) for text in frontier for at in range(1, len(text)) if len(part := _ids_part_at(text, at)) > 1}
+            chars = self.spelled({part for *_, part in parts})
+            frontier = {text[:at] + char + text[at + len(part):] for text, at, part in parts for char in chars.get(part, ())} - found
             if not frontier or len(found) >= IDS_SPELLINGS:
                 break
             found |= frontier
@@ -7853,25 +7853,29 @@ def unified_forms(spellings: Iterable[str]) -> list[dict[str, str]]:
     in every spelling it has."""
     spellings, listed, corpus = set(spellings), _ucv_parts()[1], ids_data()
 
-    def encoded(swaps: dict[str, str]) -> list[tuple[str, str, str]]:
-        return [(char, spelling, swaps[spelling]) for spelling, chars in corpus.spelled(swaps).items() for char in chars
-                if swaps[spelling] not in listed or char in listed[swaps[spelling]]]
+    def applies(entry: str, char: str) -> bool:
+        return entry not in listed or char in listed[entry]
 
-    # The pair may stand inside a component: 黒 and 黑 differ in one part.
-    inner: dict[str, tuple[str, str]] = {}
+    swaps = {(swapped, entry): False for ids in spellings for swapped, entry in _ucv_swaps(ids).items()}
+    # The pair may stand inside a component: 黒 and 黑 differ in one part. An entry may list the component or the whole character.
+    inner: dict[str, set[tuple[str, str]]] = {}
     for part, own in corpus.decompositions({char for ids in spellings for char in ids[1:] if char not in IDS_OPERATORS}).items():
         for spelling in own:
             for swapped, entry in _ucv_swaps(IDS_TAGS.sub("", spelling).lstrip("〾")).items():
-                inner[swapped] = (part, entry)
-    swaps = {swapped: entry for ids in spellings for swapped, entry in _ucv_swaps(ids).items()}
-    for char, spelling, entry in encoded({spelling: entry for spelling, (_, entry) in inner.items()}):
-        part = inner[spelling][0]
-        for ids in spellings:
-            for at in range(1, len(ids)):
-                if ids[at] == part and char != part:
-                    swaps.setdefault(ids[:at] + char + ids[at + 1:], entry)
-    found = {unicodedata.normalize("NFC", char): {"char": char, "code_point": f"U+{ord(char):04X}", "ids": spelling, "ucv": entry}
-             for char, spelling, entry in reversed(encoded(swaps))}
+                inner.setdefault(swapped, set()).add((part, entry))
+    for spelling, chars in corpus.spelled(inner).items():
+        for part, entry in sorted(inner[spelling]):
+            for char in chars:
+                for ids in spellings if char != part else ():
+                    for at in range(1, len(ids)):
+                        if ids[at] == part:
+                            key = (ids[:at] + char + ids[at + 1:], entry)
+                            swaps[key] = swaps.get(key, False) or applies(entry, char)
+    forms = corpus.spelled({spelling for spelling, _ in swaps})
+    # A compatibility character stands for its unified one.
+    found = {char: {"char": char, "code_point": f"U+{ord(char):04X}", "ids": spelling, "ucv": entry}
+             for (spelling, entry), known in reversed(swaps.items()) for form in forms.get(spelling, ()) if known or applies(entry, form)
+             for char in [unicodedata.normalize("NFC", form)]}
     return list(found.values())
 
 
@@ -11187,6 +11191,9 @@ def _page_text(result: Any) -> str:
                                    else _page_text(value) for name, value in result.items())))
 
 
+_HAN_RANGES = r"\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af"
+
+
 def _without_request(page: str, address: str, shown: str) -> str:
     """The text of a page without its address and without the words that only the address brought up.
 
@@ -11204,11 +11211,12 @@ def _without_request(page: str, address: str, shown: str) -> str:
              if word and word not in _PLACE_MARKS and not re.fullmatch(r"[A-Za-z]{1,2}", word)}
     for word in sorted(words, key=len, reverse=True):
         if word.isascii():
-            pattern = rf"(?<![A-Za-z0-9]){word}(?![A-Za-z0-9])"
+            wide = word.translate({code: code + 0xFEE0 for code in range(0x21, 0x7F)})
+            pattern = rf"(?<![A-Za-z0-9])(?:{word}|{wide})(?![A-Za-z0-9])"
             given = re.search(pattern, shown, re.IGNORECASE)
         elif len(word) == 1:
             # 樂 as a word of its own, and not the one in 樂書.
-            pattern = rf"(?<![㐀-鿿豈-﫿𠀀-𳿿]){re.escape(word)}(?![㐀-鿿豈-﫿𠀀-𳿿])"
+            pattern = rf"(?<![{_HAN_RANGES}]){re.escape(word)}(?![{_HAN_RANGES}])"
             given = word in joined
         else:
             pattern = r"\s*".join(map(re.escape, word))
@@ -11246,10 +11254,13 @@ def _unsupported_citation(citation: str, known: str, opened: Iterable[str] = ())
     absent += [link for link in _CITED_LINK_RE.findall(citation) if bare(link) not in links]
     absent += [number for number in re.findall(r"\d+", cited) if not re.search(rf"(?<!\d){number}(?!\d)", plain)]
     # 九 alone is found anywhere, so a numeral that counts pages or volumes has to do so in the text as well.
-    for place in re.findall(rf"[{_PLACE_MARKS}][{_NUMERALS}]+|[{_NUMERALS}]+[{_PLACE_MARKS}]", cited):
+    # 卷四 and 頁四 are different places.
+    for place in re.findall(rf"第?[{_NUMERALS}]+[{_PLACE_MARKS}]|[{_PLACE_MARKS}]?第?[{_NUMERALS}]+", cited):
         number = place.strip(_PLACE_MARKS)
-        if not re.search(rf"(?<![\d{_NUMERALS}])[{_PLACE_MARKS}]\s*{number}(?![{_NUMERALS}])|[{_PLACE_MARKS}]{number}(?![{_NUMERALS}])|"
-                         rf"(?<![{_NUMERALS}]){number}[{_PLACE_MARKS}]", plain):
+        marks = next((kind for kind in ("頁页葉叶", "卷冊册") if set(kind) & set(place)), _PLACE_MARKS)
+        if number != place and not re.search(
+                rf"(?<![\d{_NUMERALS}])[{marks}]第?\s*{number}(?![{_NUMERALS}])|[{marks}]第?{number}(?![{_NUMERALS}])|"
+                rf"第{number}(?![{_NUMERALS}{_PLACE_MARKS}])|(?<![{_NUMERALS}]){number}[{marks}]", plain):
             absent.append(place)
     return list(dict.fromkeys(absent))
 
@@ -13310,20 +13321,20 @@ class Lookup:
         new = [sign for sign, was in ((char, old.get("char")), (ids, old.get("ids"))) if sign and sign != was]
 
         def unseen(sign: str) -> bool:
-            return sign not in seen and not (len(sign) == 1 and re.search(rf"U\+{ord(sign):X}(?![0-9A-F])", seen.upper()))
+            return sign not in seen and not (len(sign) == 1 and re.search(rf"U\+0*{ord(sign):X}(?![0-9A-F])", seen.upper()))
 
         hint = "write the sign as the person or the page gives it, or ask them to confirm it"
-        if char in new and unseen(char):
-            raise ValueError(f"nothing in this turn showed {char}; {hint}")
-        if not ids:
-            return None
-        error = validate_ids(ids)
+        error = validate_ids(ids) if ids else None
         if error is not None:
             raise ValueError(error)
         corpus = ids_data()
-        spellings = corpus.equivalents(ids)
+        spellings = corpus.equivalents(ids) if ids else set()
         encoded = list(dict.fromkeys(form for forms in corpus.spelled(spellings).values() for form in forms))
-        # The corpus vouches for the IDS of an encoded character. Any other IDS has to have been shown.
+        # The corpus ties an encoded character to its IDS, so either one shown is enough. Any other sign has to have been shown.
+        if char in new and unseen(char) and (char not in encoded or (ids in new and unseen(ids))):
+            raise ValueError(f"nothing in this turn showed {char}; {hint}")
+        if not ids:
+            return None
         if char and char in encoded:
             return None
         if char and (known := corpus.decompositions({char}).get(char)):
