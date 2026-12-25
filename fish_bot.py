@@ -8923,7 +8923,8 @@ def _roadmap_delete(endpoint: str, path: str, token: str, *,
 
 def _set_other_titles(entry: dict[str, str], aliases: Any) -> None:
     """Record a work's other titles on one of its entries; an empty list removes them."""
-    titles = "、".join(str(alias) for alias in aliases) if isinstance(aliases, list) else ""
+    others = dict.fromkeys(str(alias) for alias in aliases) if isinstance(aliases, list) else {}
+    titles = "、".join(alias for alias in others if alias != entry.get("title"))
     if titles:
         entry["other_titles"] = titles
     else:
@@ -8964,9 +8965,13 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
             elif op == "merge_work":
                 dest = str(patch.get("merge_into") or "").strip()
                 if dest and dest != work_title:
-                    for e in out:
-                        if e.get("title") == work_title:
+                    merged = [e for e in out if e.get("title") == work_title]
+                    kept = [e for e in out if e.get("title") == dest]
+                    if kept:
+                        titles = [e["other_titles"] for e in (kept[0], *merged[:1]) if e.get("other_titles")]
+                        for e in (*kept, *merged):
                             e["title"] = dest
+                            _set_other_titles(e, "、".join(titles).split("、") if titles else [])
             elif op == "patch":
                 for e in out:
                     if e.get("title") != work_title:
@@ -8979,6 +8984,8 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                         e["credit"] = str(patch["credit"] or "")
                     if "aliases" in patch:
                         _set_other_titles(e, patch["aliases"])
+                    elif e.get("other_titles"):
+                        _set_other_titles(e, e["other_titles"].split("、"))
         elif target_type == "edition":
             if op == "add_edition":
                 existing = [e for e in out if e.get("title") == work_title]
@@ -14843,13 +14850,20 @@ class Lookup:
                             e.get("brief", ""), e.get("credit", ""),
                         )
                     ]
+                    # A work known only from a submission has its other titles in the overrides alone.
+                    submitted_titles = {
+                        ov.get("work_title"): "、".join(map(str, ov["patch"]["aliases"]))
+                        for ov in overrides
+                        if ov.get("target_type") == "work" and ov.get("op") == "patch"
+                        and isinstance(ov.get("patch"), dict) and isinstance(ov["patch"].get("aliases"), list)
+                    }
                     p_hits = [
-                        {"id": p.get("id"), "title": p.get("title"), "edition": p.get("edition"),
+                        {"id": p.get("id"), "title": p.get("title"), "other_titles": submitted_titles.get(p.get("title")), "edition": p.get("edition"),
                          "holder": p.get("holder"), "source_url": p.get("source_url"), "status": p.get("status"),
                          "credit": (p.get("credit") or {}).get("name") if isinstance(p.get("credit"), dict) else None}
                         for p in proposals
                         if _matches_roadmap_fields(
-                            str(p.get("title") or ""), str(p.get("edition") or ""),
+                            str(p.get("title") or ""), submitted_titles.get(p.get("title")) or "", str(p.get("edition") or ""),
                             str(p.get("holder") or ""), str(p.get("source_url") or ""),
                             str(p.get("note") or ""),
                             str((p.get("credit") or {}).get("name") or "") if isinstance(p.get("credit"), dict) else "",

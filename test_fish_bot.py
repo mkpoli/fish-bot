@@ -11503,6 +11503,12 @@ def test_roadmap_works_are_found_by_their_other_titles(tmp_path, monkeypatch):
         {**work, "work_title": "丁書", "op": "add_work", "patch": {"stage": "dictionaries", "aliases": ["丁書提要"]}},
         {"target_type": "edition", "op": "add_edition", "work_title": "丁書", "patch": {"edition": "抄本"}},
     ]
+    merged = fish_bot._apply_roadmap_overrides(curated, [
+        {**work, "work_title": "丙書", "op": "merge_work", "patch": {"merge_into": "甲書"}}])
+    assert [(e["title"], e.get("other_titles")) for e in merged] == [
+        ("甲書", "甲書舊題、甲書別題、丙書舊題"), ("乙書", None), ("甲書", "甲書舊題、甲書別題、丙書舊題")]
+    renamed = fish_bot._apply_roadmap_overrides(curated, [{**work, "work_title": "丙書", "patch": {"title": "丙書舊題"}}])
+    assert renamed[2]["title"] == "丙書舊題" and "other_titles" not in renamed[2]
     store = fish_bot.Store(tmp_path / "other_titles.db")
     lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", memory=False,
                              roadmap_endpoint="https://glyphatlas.org", roadmap_token="tok-secret")
