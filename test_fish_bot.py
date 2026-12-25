@@ -14132,3 +14132,26 @@ def test_stopping_denies_no_issue(tmp_path):
     bot._outbox[ROOM] = [{"due": 0.0, "content": {"msgtype": "m.text", "body": "本鯨這就記給殿下～"}, "key": "k", "type": "m.room.message", "held": True}]
     bot._settle_held(ROOM, stopping=True)
     assert not any("issue" in text for text in sent_texts(matrix))
+
+
+def test_no_character_counts_for_both_scripts():
+    assert set(fish_bot.SIMPLIFIED.pattern) & set(fish_bot.TRADITIONAL.pattern) == set("[]")
+    assert fish_bot._reply_language("這個字怎麼讀") == "zh-Hant" and fish_bot._reply_language("这个字怎么读") == "zh-Hans"
+
+
+@pytest.mark.parametrize(("request_", "say", "sent_back"), [
+    ("能把这些资料也加上吗", "老師，這些資料本鯨都補進路線圖了，還有兩條沒對上。", True),
+    ("能把这些资料也加上吗", "老师，这些资料本鲸都补进路线图了，还有「還沒對上」的两条。", False),
+    ("能把這些資料也加上嗎", "老师，这些资料本鲸都补进路线图了。", True),
+    ("再查一下", "老師，這些資料本鯨都補進路線圖了。", False),
+])
+def test_a_reply_keeps_to_the_callers_script(request_, say, sent_back):
+    faults = fish_bot.reply_faults(speak(say, feedback=True), None, request=request_, room_name="中文")
+    assert any("The caller writes" in fault for fault in faults) is sent_back
+
+
+def test_an_apology_has_no_puns():
+    joked = "老師抱歉，是本鯨看錯了，虛鯨一場～"
+    assert any("without puns" in fault for fault in fish_bot.reply_faults(speak(joked), None))
+    assert not fish_bot.reply_faults(speak("老師抱歉，是本鯨看錯了，這條已改回 1659。"), None)
+    assert fish_bot._apply_whale_puns("抱歉，讓您受驚了") == "抱歉，讓您受驚了"

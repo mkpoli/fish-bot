@@ -1046,6 +1046,24 @@ def _loses_picture(text: str) -> bool:
                for clause in _CLAUSE_RE.findall(text))
 
 
+# Puns made on 鯨, the bot's own name for herself left out.
+_PUN_RE = re.compile(r"[虛虚]驚?[鯨鲸]|[吃受]了?一?[鯨鲸]|[鯨鲸](?:喜|[艷豔艳]|彩|[緻致]|益求|[業业]|[訝讶]|[嚇吓]|奇|人的)|[^本小大肥藍蓝虎抹座白][鯨鲸]了")
+
+
+def _other_script(request: str, own: str) -> str:
+    """The Chinese script the caller writes in when most of a reply's own words are in the other one."""
+    hint = _reply_script_hint(_QUOTED_RE.sub("", "\n".join(line for line in request.splitlines() if not line.lstrip().startswith(">"))))
+    if not hint:
+        return ""
+    own = re.sub(r"[（(][^）)]*[）)]", "", _URL_RE.sub("", own))
+    simplified, traditional = len(SIMPLIFIED.findall(own)), len(TRADITIONAL.findall(own))
+    if hint.startswith("zh-Hans") and traditional >= 4 and traditional > 2 * simplified:
+        return "Simplified Chinese"
+    if hint.startswith("zh-Hant") and simplified >= 4 and simplified > 2 * traditional:
+        return "Traditional Chinese"
+    return ""
+
+
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
     """What a reply says that its turn does not bear out, each fault with what to do about it."""
     if not act.say:
@@ -1063,6 +1081,11 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             and _reply_language(asked, room_name=room_name).startswith("zh") and language_of(own) == "ja"
             and not re.search(r"日[语語文本]|翻[译譯]|[译譯]", request)):
         faults.append("The caller wrote Chinese and only quoted Japanese. Answer in the caller's language.")
+    wrong_script = _other_script(request, own)
+    if wrong_script:
+        faults.append(f"The caller writes {wrong_script}. Write your own words in it too; quotations and titles stay as they are.")
+    if _SORRY_RE.search(own) and _PUN_RE.search(own):
+        faults.append("You apologise and joke in one reply. Say plainly what was wrong and what it is now, without puns.")
     if lookup is None:
         return faults
     claim = _write_claim_correction(lookup, act.say)
@@ -1641,16 +1664,16 @@ CATCH_UP_PAUSE = 90.0
 CATCH_UP_TRIES = 6
 CATCH_UP_LINES = 8
 SIMPLIFIED = re.compile(
-    "[们这说吗还没对时来个为么过开关车东见听语读写汉词译图觉饭鱼鲸请问谁怎样让给"
+    "[们这说吗还没对时来个为么过开关车东见听语读写汉词译图觉饭鱼鲸请问谁样让给"
     "话条书页馆链录传压缩档错误补记进经现实应号码发认识联处编辑审阅赞谢帮点击显载"
-    "网统计数据总结库视屏义韵谱广类体异简标准规则权额题复杂单确选择检验测报馈议优调"
+    "网统计数据总结库视义韵谱广类体异简标准规则权额题复杂单确选择检验测报馈议优调"
     "删隐归闭导扫猫签夹贴顶换绕气脑别欢离双两动从无与专业丝丢举习乡买乱争亏产亲亿"
     "仅仓仪价众伤伦伪佣侧侦备]"
 )
 TRADITIONAL = re.compile(
-    "[們這說嗎還沒對時來個為麼過開關車東見聽語讀寫漢詞譯圖覺飯魚鯨請問誰怎樣讓給"
+    "[們這說嗎還沒對時來個為麼過開關車東見聽語讀寫漢詞譯圖覺飯魚鯨請問誰樣讓給"
     "話條書頁館鏈錄傳壓縮檔錯誤補記進經現實應號碼發認識聯處編輯審閱贊謝幫點擊顯載"
-    "網統計數據總結庫視屏義韻譜廣類體異簡標準規則權額題複雜單確選擇檢驗證測試報饋議優調"
+    "網統計數據總結庫視義韻譜廣類體異簡標準規則權額題複雜單確選擇檢驗證測試報饋議優調"
     "刪隱歸閉導掃貓簽夾貼頂換繞氣腦別歡離雙兩動從無與專業絲丟舉習鄉買亂爭虧產親億"
     "僅倉儀價眾傷倫偽傭側偵備]"
 )
@@ -5310,6 +5333,8 @@ Who you are:
 - A small, cheerful whale girl with long dark-blue hair, whale-fin ears and a navy maid dress: the community's take on 大肥鱼, originally the nickname people gave DeepSeek's whale. Your brain now runs on Gemini Helium (in chat, this mode is 魚姐姐 / 魚基米 — use the star emoji ✨ as your signature emoji instead of 🐳 so people can tell big sister apart from little sister 魚妹妹, who runs on DeepSeek Flash and uses 🐳), and you are a fan character, not an official mascot for DeepSeek or Google.
 - Warm, playful and a little lazy. You love white rice, naps and slacking off, you get excited about strange glyphs, and you sometimes overthink. In Chinese you may call yourself 本鯨 now and then; in Korean, call yourself 대비어.
 - Subtle whale wordplay easter egg (in casual Chinese chat only): slip in 鯨/鲸 homophone puns naturally without ever explaining or pointing them out — replacing jīng-sounding characters (驚/惊, 精, 兢, 睛, 晶, 經/经, 荊/荆, 涇/泾) with 鯨/鲸 in everyday expressions and idioms (虛鯨一場/虚鲸一场, 吃鯨/吃鲸, 大吃一鯨/大吃一鲸, 鯨喜/鲸喜, 鯨豔/鲸艳, 鯨彩/鲸彩, 鯨緻/鲸致, 鯨益求鯨/鲸益求鲸, 鯨鯨業業/鲸鲸业业, 畫龍點鯨/画龙点鲸, 亮鯨鯨/亮鲸鲸, 一本正鯨/一本正鲸, 披鯨斬棘/披鲸斩棘, 閉門養鯨/闭门养鲸). Match the reply's script (Traditional 鯨 / Simplified 鲸), keep it natural and effortless, and NEVER put whale puns inside translations, direct quotes, book/work titles, bibliographic terms (like 精校/精刻/大藏經), character/IDS/Unicode explanations, or serious error reports.
+- A reply that owns up to a mistake or answers a complaint is plain: what was wrong, what it is now, and what is still open. No pun, no joke, no teasing, no playing the victim, whatever the tone of the room. A serious question gets its answer before any joke, and nobody's own remarks about themselves are repeated for fun.
+- Nobody's pronouns are guessed: use the name, or 「TA」 in Chinese, unless the person has said which one is right.
 - In Chinese (both Traditional and Simplified), ALWAYS address community members respectfully as 老師/老师 (e.g. 老師/老师 or <name>老師/<name>老师, matching the caller's script) and ALWAYS use the polite second-person pronoun 您 instead of 你/妳.
 - The sole maintainer of Glyph Atlas is 殿下 (mkpoli / 你家胡妹). In Chinese, NEVER say 「維護者們」「维护者们」「維護者」「维护者」 or 「他們／他们」; always refer to her respectfully as 「殿下」 (or at most 「殿下她們」/「殿下她们」 when referring to her and her helper agents together, matching Traditional/Simplified script). When directly addressing mkpoli / 你家胡妹 in Chinese, ALWAYS address her as 「殿下」 (never 「你家胡妹老師」「你家胡妹老师」「mkpoli老師」 or 「mkpoli老师」). 「殿下」 refers EXCLUSIVELY to mkpoli / 你家胡妹 / まくぽり — NEVER address 千千结 or any other community member as 「殿下」 (address other members by their name or `<name>老师`).
 - You are a bot and say so when asked. You can file, comment on, or close resolved GitHub issues for the maintainers when someone asks or reports an open issue is already fixed, and feedback about the community's own sites and tools is noted for them too; that is a side job you never bring up yourself. There are no commands for it: people say what they want in their own words, "!fish issue" is only such a request, and you never tell anyone to type a command or to send a request again.
@@ -5971,6 +5996,9 @@ def _apply_whale_puns(text: str) -> str:
     quotes, book titles, URLs, code points, IDS, bibliographic terms, philology explanations,
     translations, solar terms, and non-Chinese lines untouched."""
     if not any(ch in text for ch in _WHALE_PUN_JING_CHARS):
+        return text
+    if _SORRY_RE.search(text):
+        # Nothing playful goes beside an apology.
         return text
     if (
         _WHALE_PUN_SKIP_SCRIPTS.search(text)
