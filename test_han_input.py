@@ -431,7 +431,7 @@ def test_an_opened_page_is_evidence_and_a_lookup_is_not(music, monkeypatch):
 
 @pytest.mark.parametrize("patch, said", [
     ({"ids": "⿰亻僉"}, "is encoded as 儉"),
-    ({"ids": "⿰古黃"}, "nothing in this turn showed"),
+    ({"ids": "⿰古黃"}, "turn wrote"),
     ({"ids": "⿰南"}, "invalid IDS"),
     ({"char": "南", "ids": "⿰南太"}, "is ⿱十"),
     ({"citation": "《律呂正義》"}, "律呂正義"),
@@ -531,7 +531,7 @@ def test_one_of_a_character_and_its_ids_has_to_be_shown(music):
     music.said = [f"{ASKED} 還有 㵉 和 U+0100"]
     for patch in ({"char": "㵉", "ids": "⿲氵氵林"}, {"char": "Ā", "ids": ""}):
         assert music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, **patch}})["ok"] is True
-    assert "nothing in this turn showed 乾" in music.run(
+    assert "turn wrote 乾" in music.run(
         "edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "char": "乾", "ids": "⿰⿱十早乞"}})["error"]
 
 
@@ -549,6 +549,45 @@ def test_a_volume_is_no_page(citation, fine):
 def test_a_repeated_word_is_dropped_in_any_width(query, page, left):
     without = fish_bot._without_request(page, f"https://example.org/?q={urllib.parse.quote(query)}", "")
     assert "".join(without.split()) == "".join(left.split())
+
+
+def test_a_listed_source_has_to_be_named(music):
+    listed = {"evidence": QUOTE, "patch": {**SIGN, "citation": "", "sourceId": "l2-22-206"}}
+    refs = {"evidence": QUOTE, "patch": {**SIGN, "refs": ["l2-22-206"]}}
+    for edit in (listed, refs):
+        assert "named this source: 陳永聰" in music.run("edit_han_music", edit)["error"]
+    # An edit that leaves the source alone needs no word on it.
+    assert music.run("edit_han_music", {"id": "ll-jia", "rev": 0, "evidence": QUOTE, "patch": {"sourceId": "l2-22-206", "reading": "x"}})["ok"] is True
+    music.said.append("見 l2/22-206")
+    assert music.run("edit_han_music", listed)["ok"] is True
+
+
+@pytest.mark.parametrize("known, opened, named", [
+    ("見《琴學備要》頁3", [], True), ("https://a.org/x.pdf#page=9", [], True), ("", ["https://www.a.org/x.pdf"], True), ("琴學備要", [], True),
+    ("四庫全書", [], False), ("2004", [], False), ("", ["https://a.org/y.pdf"], False)])
+def test_a_source_is_named_by_title_number_or_link(known, opened, named):
+    source = {"id": "x", "shortLabel": "琴學備要 (2004)", "label": "顧梅羹《琴學備要》（2004），《四庫全書》本", "url": "https://a.org/x.pdf#page=2"}
+    assert fish_bot._names_source(source, known, opened) == named
+
+
+def test_a_sign_only_the_bot_wrote_is_not_saved(music):
+    music.said, music.shown = ["請加進律呂，是南呂＋太簇，見《頖宮禮樂疏》卷四頁12"], ASKED
+    edit = {"evidence": "請加進律呂，是南呂＋太簇", "patch": SIGN}
+    assert "ask the person to write it" in music.run("edit_han_music", edit)["error"]
+    music.said.append("對，⿰南太")
+    assert music.run("edit_han_music", edit)["ok"] is True
+
+
+@pytest.mark.parametrize("citation, fine", [
+    ("卷12頁4", True), ("12卷4頁", True), ("vol. 12, p. 4", True), ("卷4頁12", False), ("p. 12", False), ("頁30", True), ("卷30", True)])
+def test_arabic_volumes_and_pages_are_kept_apart(citation, fine):
+    assert (not fish_bot._unsupported_citation(citation, "《樂書》卷１２頁4，30")) == fine
+
+
+@pytest.mark.parametrize("field, kept", [("q", False), ("search", False), ("page", True), ("id", True)])
+def test_one_latin_word_is_a_request_in_a_search_field_alone(field, kept):
+    page = fish_bot._without_request("No results for Smith2099", f"https://example.org/?{field}=Smith2099", "")
+    assert ("Smith2099" in page) == kept
 
 
 def test_words_of_a_latin_query_are_no_evidence_and_leave_other_words_whole(music, monkeypatch):
@@ -633,6 +672,7 @@ def test_a_pitch_nobody_gave_is_refused(music):
 
 
 def test_values_are_stored_as_the_site_takes_them(music):
+    music.said.append("出自 L2/22-206")
     done = music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "citation": "", "sourceId": "l2-22-206", "refs": ["l2-22-206"] * 2,
                                                                      "variants": ["南", "南"], "roleZh": "甲\r\n乙", "roleEn": "a"}})
     assert done["ok"] is True
@@ -647,14 +687,14 @@ def test_values_are_stored_as_the_site_takes_them(music):
 
 
 def test_an_ids_beside_an_unknown_character_must_have_been_shown(music):
-    assert "nothing in this turn showed ⿰古黃" in music.run(
+    assert "turn wrote ⿰古黃" in music.run(
         "edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "char": "", "ids": "⿰古黃"}})["error"]
     music.said.append("ン")
     kana = {"evidence": QUOTE, "patch": {**SIGN, "char": "ン", "ids": ""}}
     assert music.run("edit_han_music", kana)["ok"] is True
     entry = music.run("han_input_entries", {"kind": "music", "query": "ン"})["entries"][0]
     edit = {"id": entry["id"], "rev": entry["rev"], "evidence": QUOTE, "patch": {"ids": "⿰古黃"}}
-    assert "nothing in this turn showed" in music.run("edit_han_music", edit)["error"]
+    assert "turn wrote" in music.run("edit_han_music", edit)["error"]
 
 
 @pytest.mark.parametrize("line", ["已經把⿰南太加到樂譜了", "已更新工尺譜的條目", "已加到樂譜頁了"])

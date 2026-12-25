@@ -11074,6 +11074,10 @@ class HanInput:
                                **({} if listed else {"citation": data.get("source", "")})}
         return found, {source["id"]: source["label"] for source in shipped["sources"]}
 
+    def music_sources(self) -> dict[str, dict[str, Any]]:
+        """The sources the music page lists, by id."""
+        return {source["id"]: source for source in json.loads(self._shipped("data/music.json"))["sources"]}
+
     def music_groups(self) -> dict[str, dict[str, Any]]:
         """The notation systems of the music page and their groups, each with the name the page shows."""
         block = re.search(r"export const MUSIC_SUBSYSTEMS = \{(.*?)\n\}", self._shipped("src/music.js"), re.DOTALL)
@@ -11194,6 +11198,10 @@ def _page_text(result: Any) -> str:
 _HAN_RANGES = r"\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af"
 
 
+# The fields of an address that hold what a search looks for.
+_SEARCH_FIELD_RE = re.compile(r"q|qs|query|search\w*|key|keys|keywords?|kw|wd|word|terms?|text|find", re.IGNORECASE)
+
+
 def _without_request(page: str, address: str, shown: str) -> str:
     """The text of a page without its address and without the words that only the address brought up.
 
@@ -11201,12 +11209,14 @@ def _without_request(page: str, address: str, shown: str) -> str:
     for link in (address, urllib.parse.unquote(address)):
         page = page.replace(link, " ")
     parts = urllib.parse.urlsplit(address)
-    asked = [value for _, value in urllib.parse.parse_qsl(parts.query)]
+    query = urllib.parse.parse_qsl(parts.query)
+    asked = [value for _, value in query]
+    searched = {value for name, value in query if _SEARCH_FIELD_RE.fullmatch(name)}
     # A path names the page, as in /wiki/工尺譜. Only a sign or a citation in it is a request.
     asked += [part for part in urllib.parse.unquote(parts.path).split("/") if re.search(r"[⿰-⿿㇯《]", part)]
     joined = re.sub(r"\s+", "", shown)
-    # One plain word or number, as in page=12, names a place in the source. Several are a request.
-    words = {word for value in asked if not value.isascii() or re.search(r"\s", value.strip())
+    # One plain word or number, as in page=12, names a place in the source. Several, or a search field, are a request.
+    words = {word for value in asked if value in searched or not value.isascii() or re.search(r"\s", value.strip())
              for word in re.split(r"[\s!-/:-@\[-`{-~、-〃《》〈-】〔-〟！-／：-＠［-｀｛-･“”‘’·…—]+", value)
              if word and word not in _PLACE_MARKS and not re.fullmatch(r"[A-Za-z]{1,2}", word)}
     for word in sorted(words, key=len, reverse=True):
@@ -11244,6 +11254,8 @@ def _unsupported_citation(citation: str, known: str, opened: Iterable[str] = ())
         citation = re.sub(re.escape(address) + r"(?=$|[\s<>「」『』（）()，。、！？；：《》〈〉【】\"'`\]]|[.,;:](?:\s|$))", " ", citation)
     # Links are found first: a full-width comma ends one, and an ASCII comma does not.
     cited, plain = (unicodedata.normalize("NFKC", _CITED_LINK_RE.sub(" ", value)).casefold().replace("卷之", "卷") for value in (citation, known))
+    cited, plain = (re.sub(r"(?<![a-z])(?:pp?|pages?)\.?\s*(?=\d)", "頁", re.sub(r"(?<![a-z])vol(?:ume|\.)?\s*(?=\d)", "卷", text))
+                    for text in (cited, plain))
     names = re.sub(r"\s+", "", plain)
 
     def bare(link: str) -> str:
@@ -11253,6 +11265,15 @@ def _unsupported_citation(citation: str, known: str, opened: Iterable[str] = ())
     absent = [name for name in _CITATION_WORDS.split(cited) if name and name not in names]
     absent += [link for link in _CITED_LINK_RE.findall(citation) if bare(link) not in links]
     absent += [number for number in re.findall(r"\d+", cited) if not re.search(rf"(?<!\d){number}(?!\d)", plain)]
+    # 頁12 may rest on a bare 12, but not on 卷12.
+    marked = r"[頁页葉叶卷冊册]第?\s*\d+|\d+\s*[頁页葉叶卷冊册]"
+
+    def place_of(text: str) -> tuple[bool, str]:
+        return bool(set("卷冊册") & set(text)), re.sub(r"\D", "", text)
+
+    places, bare_text = {place_of(text) for text in re.findall(marked, plain)}, re.sub(marked, " ", plain)
+    absent += [place for place in re.findall(marked, cited) if place_of(place) not in places
+               and not re.search(rf"(?<!\d){place_of(place)[1]}(?!\d)", bare_text)]
     # 九 alone is found anywhere, so a numeral that counts pages or volumes has to do so in the text as well.
     # 卷四 and 頁四 are different places.
     for place in re.findall(rf"第?[{_NUMERALS}]+[{_PLACE_MARKS}]|[{_PLACE_MARKS}]?第?[{_NUMERALS}]+", cited):
@@ -11263,6 +11284,23 @@ def _unsupported_citation(citation: str, known: str, opened: Iterable[str] = ())
                 rf"第{number}(?![{_NUMERALS}{_PLACE_MARKS}])|(?<![{_NUMERALS}]){number}[{marks}]", plain):
             absent.append(place)
     return list(dict.fromkeys(absent))
+
+
+def _names_source(source: dict[str, Any], known: str, opened: Iterable[str]) -> bool:
+    """Whether a text or an opened page is, or names, a source the music page lists: by its link, title, number or short name."""
+    def bare(link: str) -> str:
+        return re.sub(r"^https?://(?:www\.)?", "", urllib.parse.unquote(link).split("#")[0].casefold()).rstrip(".,:;/")
+
+    def plain(text: str) -> str:
+        return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)).casefold()
+
+    label, short = str(source.get("label") or ""), str(source.get("shortLabel") or "")
+    if source.get("url") and bare(str(source["url"])) in {bare(link) for link in [*_CITED_LINK_RE.findall(known), *opened]}:
+        return True
+    # The label may go on to name the books and collections a source rests on, so only its first title counts.
+    names = [*re.findall(r"《([^》]+)》", label)[:1], *re.findall(r"L2/\d+-\d+|N\d{4}|P\.\d{4}", f"{label} {short}"),
+             re.split(r"[(（・]", short)[0]]
+    return any(len(plain(name)) > 1 and plain(name) in plain(known) for name in names)
 
 
 def _han_music_record(entry: dict[str, Any], sources: dict[str, str]) -> dict[str, Any]:
@@ -13292,6 +13330,11 @@ class Lookup:
         absent = _unsupported_citation(patch.get("citation", ""), known, self.opened)
         if absent:
             raise ValueError(f"nobody and no page opened in this turn gave this part of the citation: {', '.join(absent)}")
+        chosen = {name for name in [patch.get("sourceId"), *patch.get("refs", [])] if name} - {old.get("sourceId"), *(old.get("refs") or [])}
+        listed = site.music_sources() if chosen else {}
+        unnamed = [listed[name]["label"] for name in sorted(chosen) if not _names_source(listed[name], source, self.opened)]
+        if unnamed:
+            raise ValueError(f"nobody and no page opened in this turn named this source: {'; '.join(unnamed)}")
         if patch.get("pitch"):
             pitch = _unsupported_citation(patch["pitch"], f"{source}\n{old.get('pitch') or ''}")
             if pitch:
@@ -13317,13 +13360,13 @@ class Lookup:
     def _han_music_sign(self, after: dict[str, Any], old: dict[str, Any], apart: Sequence[str]) -> dict[str, Any] | None:
         """Hold a sign to what the turn showed and to the encoded characters. An answer means it is not saved."""
         char, ids = after.get("char") or "", after.get("ids") or ""
-        seen = "\n".join([self.shown.replace(PERSONA_PROMPT, ""), *self.said, *self.pages])
+        seen = "\n".join([*self.said, *self.pages])
         new = [sign for sign, was in ((char, old.get("char")), (ids, old.get("ids"))) if sign and sign != was]
 
         def unseen(sign: str) -> bool:
             return sign not in seen and not (len(sign) == 1 and re.search(rf"U\+0*{ord(sign):X}(?![0-9A-F])", seen.upper()))
 
-        hint = "write the sign as the person or the page gives it, or ask them to confirm it"
+        hint = "write the sign as the person or the page gives it. When only you have written it, ask the person to write it in the chat"
         error = validate_ids(ids) if ids else None
         if error is not None:
             raise ValueError(error)
@@ -13332,7 +13375,7 @@ class Lookup:
         encoded = list(dict.fromkeys(form for forms in corpus.spelled(spellings).values() for form in forms))
         # The corpus ties an encoded character to its IDS, so either one shown is enough. Any other sign has to have been shown.
         if char in new and unseen(char) and (char not in encoded or (ids in new and unseen(ids))):
-            raise ValueError(f"nothing in this turn showed {char}; {hint}")
+            raise ValueError(f"nobody and no page opened in this turn wrote {char}; {hint}")
         if not ids:
             return None
         if char and char in encoded:
@@ -13341,7 +13384,7 @@ class Lookup:
             raise ValueError(f"{char} U+{ord(char):04X} is {' or '.join(known[:3])}, not {ids}. When the sign is {ids}, set char to "
                              f"{encoded[0] if encoded else repr('')}; when it is {char}, give its own IDS")
         if ids in new and unseen(ids):
-            raise ValueError(f"nothing in this turn showed {ids}; {hint}")
+            raise ValueError(f"nobody and no page opened in this turn wrote {ids}; {hint}")
         if char:
             return None
         same = [form for form in encoded if form not in apart]
