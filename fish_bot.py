@@ -1058,7 +1058,8 @@ def _asks(text: str) -> bool:
 
 _SAVE_TOOLS = frozenset({"submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission",
                          "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail"})
-_SAVE_VERBS = ("add_", "edit_", "create_", "update_", "merge_", "link_", "remove_", "restore_", "unmerge_")
+_SAVE_VERBS = ("add_", "edit_", "create_", "update_", "merge_", "link_", "remove_", "restore_", "unmerge_",
+               "set_", "redact_", "resolve_")
 
 
 def _saves(name: str) -> bool:
@@ -6719,9 +6720,9 @@ class DeepSeek(Model):
                     )
                     past_deadline = time.monotonic() >= turn_deadline
                     final_round = round_idx >= max_rounds - 1 or past_deadline
-                    if final_round and broken_write and repairs < DEEPSEEK_REPAIR_ROUNDS:
+                    if final_round and not past_deadline and broken_write and repairs < DEEPSEEK_REPAIR_ROUNDS:
                         repairs += 1
-                        final_round = past_deadline = False
+                        final_round = False
                     low_budget = (
                         not final_round
                         and (round_idx == max_rounds - 2 or time.monotonic() >= turn_deadline - DEEPSEEK_WRAP_UP_MARGIN)
@@ -6784,7 +6785,7 @@ class DeepSeek(Model):
                             "messages": [{k: v for k, v in m.items() if k != "reasoning_content"} for m in req_messages],
                             "thinking": {"type": "disabled"}, "temperature": MEMORY_TEMPERATURE,
                             "max_tokens": DEEPSEEK_RETRY_TOKENS,
-                        }, timeout=DEEPSEEK_STEP_TIMEOUT, kind="chat")
+                        }, timeout=min(DEEPSEEK_STEP_TIMEOUT, max(60.0, turn_deadline - time.monotonic())), kind="chat")
                         choices = answer.get("choices") if isinstance(answer, dict) else None
                         if _stop_reason(answer) == "length":
                             log.warning("DeepSeek %s step %d was cut off again at %d tokens", task, round_idx + 1, DEEPSEEK_RETRY_TOKENS)
