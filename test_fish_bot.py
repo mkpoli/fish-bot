@@ -14222,3 +14222,73 @@ def test_only_the_form_looked_up_is_excused(text, missing):
 def test_a_condition_after_it_leaves_the_issue_open():
     assert not fish_bot.says_no_issue("不用开 issue，如果已经修好了。")
     assert fish_bot.says_no_issue("不用开 issue，如果又坏了，再叫本鲸。")
+
+
+NOT_CONNECTED = "Misura老師，轉換器是有的，不過那是布依文、新壯文、老壯文和國際音標互轉，岱儂音標目前還沒接上"
+
+
+def test_what_is_missing_is_said_with_the_place_searched(tmp_path):
+    lookup = checked_lookup(tmp_path, ran=("github_search",))
+    assert any("where you looked" in fault for fault in faults(lookup, NOT_CONNECTED))
+    for line in ("Misura老師，本鯨在 han-input 的 converters 程式裡沒找到岱儂音標", "Misura老師，珍字集覽裡還沒收這個字",
+                 "老師，這張圖看得清楚，字頭是「林」。"):
+        assert not any("where you looked" in fault for fault in faults(lookup, line)), line
+
+
+def test_a_corrected_fact_is_looked_up_before_she_agrees(tmp_path):
+    corrected = "好，记住了：96 号那一页上的字是 ⿰占攵，也就是「敁」U+6541，本鲸前面写「战」是看岔了，谢谢 allen 老师指正～"
+    shown = "⿰占攵 敁 U+6541 战 96"
+    assert any("accept a correction" in fault for fault in faults(checked_lookup(tmp_path, ran=()), corrected, shown=shown))
+    assert not faults(checked_lookup(tmp_path, ran=("characters",)), corrected, shown=shown)
+    # How she talks needs no source.
+    assert not faults(checked_lookup(tmp_path, ran=()), "您说得对，本鲸刚才话太多了，以后短一点")
+
+
+def test_her_mistake_is_not_put_on_a_member(tmp_path):
+    blamed = "这个「⿰亻电」是 allen老师 22:21 交代的，本鲸刚才照搬了"
+    assert any("your own mistake" in fault for fault in faults(checked_lookup(tmp_path), blamed, shown="⿰亻电 22:21"))
+    assert not any("your own mistake" in fault for fault in faults(checked_lookup(tmp_path), "這條是 allen老師給的，已經入珍了", shown="chat"))
+
+
+SCAN = "http://www.qznanyin.cn/nymqx/nymqxw3.pdf　看下這篇還有哪些南管字沒收入樂譜"
+
+
+@pytest.mark.parametrize("line", [
+    "老師，這份 nymqxw3.pdf 本鯨開得出來，可整份是掃描圖、沒有文字層，本鯨的細字視力又有限，頁面上的譜字形不敢自己猜著認。",
+    "老師，多謝授權，不過本鯨的細字視力真的有限，純掃描圖（沒有文字層）裡面的譜字形，只會猜出一堆錯字",
+    "老師，這篇本鯨開不了——fjnanyin.com 一直回 406 不給抓，只看得到搜尋摘要",
+])
+def test_a_scan_she_cannot_read_is_passed_on(tmp_path, line):
+    lookup = checked_lookup(tmp_path, ran=("read_page",), evidence=(line,))
+    passed_on = lambda **flags: any("reads scans" in fault for fault in faults(lookup, line, shown=line, **flags))
+    assert passed_on(request=SCAN)
+    assert not passed_on(request=SCAN, issue=True)
+    assert not passed_on(request="魚，這個字怎麼讀")
+    assert not any("reads scans" in fault for fault in faults(
+        lookup, "這份掃描本鯨讀不了，之前已經交給 #3454 了", shown="#3454", request=SCAN))
+
+
+def test_agents_posts_are_not_her_own_lines(tmp_path):
+    store = fish_bot.Store(tmp_path / "agents.sqlite3")
+    now = fish_bot.now_ms()
+    store.add_event("$ask", ROOM, USER, now - 60_000, "紅框裡那個字，左偏旁認得嗎 ✴️", "m.text", backfilled=False)
+    store.add_relay_post("$ask")
+    store.add_event("$own", ROOM, USER, now - 50_000, "本鯨先去吃飯～", "m.text", backfilled=False)
+    store.add_event("$smart", ROOM, "@m:example", now - 40_000, "这么智能？", "m.text", backfilled=False, reply_to="$ask")
+    rows = store.context(ROOM, now, 10)
+    payload = json.loads(fish_bot.format_chat("中文", "", rows, {}, task="called", trigger=2, bot_user_id=USER))
+    assert [message["sender"] for message in payload["messages"]][:2] == [fish_bot.AGENT_LABEL, "大肥魚 (you)"]
+    cut = json.loads(fish_bot.format_chat("中文", "", rows[2:], {}, task="called", trigger=0, bot_user_id=USER))
+    assert cut["messages"][0]["reply_to"]["sender"] == fish_bot.AGENT_LABEL
+    thread = store.reply_thread(ROOM, "$ask")
+    assert [fish_bot._own_label(row) for row in thread] == [fish_bot.AGENT_LABEL, "大肥魚 (you)"]
+    assert [row["event_id"] for row in store.agent_posts(now - 3_600_000)] == ["$ask"]
+    assert store.agent_posts(now) == []
+
+
+def test_teasing_names_call_the_bot():
+    for line in ("鯨刺し，介紹一下鯨魚怎麼吃😋", "怎麼不理我呢你個鯨刺し（", "你這個笨魚你就不能靠原字的讀音來自己填嗎？！",
+                 "大笨魚，幫我查一下", "鯨，查一下「斷」", "小鯨魚 這個字怎麼讀"):
+        assert fish_bot.call_of(event(line), USER, "大肥魚", (), fish_bot.DEFAULT_ALIASES) is not None, line
+    for prose in ("鯨刺し好吃嗎", "昨天吃了鯨刺し，很鮮", "今天吃了鯨魚", "我養的魚死了", "你這條魚哪裡買的"):
+        assert fish_bot.call_of(event(prose), USER, "大肥魚", (), fish_bot.DEFAULT_ALIASES) is None, prose
