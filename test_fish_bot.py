@@ -14378,3 +14378,181 @@ def test_missing_credit_after_another_failure_is_still_said(tmp_path, monkeypatc
         call(status)
         bot.report_outages()
     assert [line.rsplit(" ", 1)[1] for line in _outages(caplog)] == ["503", "402"]
+
+
+# --- 2026-12-26 03:55 in #中文: an issue promised in ids-input, opened in glyph-atlas, and a plan nobody found
+
+NO_PLAN = ("allen老师，本鲸翻了一圈 ids-input、han-compose 和 glyph-atlas 的 issue，都没找到关于 ㇯ 的改进条目；han-compose 的 README 里也是把 ㇯ "
+           "直接归在「只有近似规则」的那一组运算符里，所以目前没有排定的计划。")
+PROMISED_THERE = ("allen老师，本鲸刚又看了一眼代码，㇯ 那个整块反向 mask 就在 ids-input 的 src/document/svg.js 里，工坊和渲染都是它，所以本鲸是打算开在 "
+                  "mkpoli/ids-input，把「㇯ 改成按笔形相减」记成改进条。")
+OFFERED_THERE = "要不要本鲸就以 ids-input 为主仓开这条 issue？🐳"
+OWN_CHOICE = "allen老师，抱歉，本鲸刚才明明说好开在 mkpoli/ids-input，结果却开到了 glyph-atlas #3473，开错仓库了。"
+
+
+class RightsGitHub(FakeGitHub):
+    """GitHub for a token that may open issues in glyph-atlas only."""
+    asked = 0
+
+    def may_file(self, repo):
+        self.asked += 1
+        return repo == self.repo
+
+    def create_issue(self, title, body, labels, *, repo=None):
+        assert repo in (None, self.repo), "asked for an issue where there is no right to open one"
+        return super().create_issue(title, body, labels)
+
+
+def rights_bot(tmp_path, **kw):
+    bot, matrix, store = make_bot(tmp_path, github=RightsGitHub(), **kw)
+    bot.config = fish_bot.dataclasses.replace(bot.config, issue_repos=("mkpoli/glyph-atlas", "mkpoli/ids-input", "mkpoli/han-compose"))
+    bot.active_rooms = {ROOM}
+    store.set_room(ROOM, "中文", "")
+    bot.refresh_filing()
+    return bot, matrix, store
+
+
+@pytest.mark.parametrize(("answered", "may"), [
+    ("GitHub answered 422: title wasn't supplied", True), ("GitHub answered 403: Resource not accessible by personal access token", False),
+    ("GitHub answered 410: Issues are disabled", False), ("GitHub answered 403: API rate limit exceeded", None),
+    ("GitHub answered 403: You have triggered an abuse detection mechanism", None), ("GitHub answered 502: x", None),
+])
+def test_the_right_to_open_issues_is_asked_without_opening_one(monkeypatch, answered, may):
+    github = fish_bot.GitHub("token", "mkpoli/glyph-atlas")
+    sent = []
+
+    def call(method, path, body=None, **_):
+        sent.append((method, path, body))
+        raise fish_bot.GitHubError(answered)
+
+    monkeypatch.setattr(github, "_call", call)
+    assert github.may_file("mkpoli/ids-input") is may
+    assert sent == [("POST", "/repos/mkpoli/ids-input/issues", {})]
+
+
+def test_a_turn_knows_where_issues_can_be_opened(tmp_path):
+    bot, _, store = rights_bot(tmp_path)
+    bot.lookup = fish_bot.Lookup(bot.gemini, bot.github, store, owner="mkpoli")
+    facts = {}
+    act_ = bot.gemini.act
+    bot.gemini.act = lambda *a, **k: facts.update(k.get("room_facts") or {}) or act_(*a, **k)
+    arrive(bot, event("鱼，你开issue的话是要在哪个仓库开", event_id="$w"))
+    assert facts["issue_filing"]["you_can_file_in"] == ["mkpoli/glyph-atlas"]
+    assert facts["issue_filing"]["no_right_in"] == ["mkpoli/ids-input", "mkpoli/han-compose"] == list(bot.lookup.no_filing)
+
+
+@pytest.mark.parametrize(("line", "sent_back"), [
+    (PROMISED_THERE, True), (OFFERED_THERE, True), ("I'll open an issue in mkpoli/ids-input for that.", True),
+    ("本鲸只能开在 glyph-atlas，由负责的伙伴搬到 ids-input，要开吗？", False), ("要開在 glyph-atlas 嗎？", False),
+    ("ids-input 那邊已經開著一條了", False), ("這個在 ids-input 的程式碼裡", False),
+    ("因为不能复现，我先在 mkpoli/ids-input 开条 issue。", True), ("这跟 #123 有关，打算开在 mkpoli/ids-input。", True),
+    ("版权问题先开在 ids-input 吧。", True), ("I'll open an issue for svg.js in mkpoli/ids-input.", True),
+    ("mkpoli/ids-input にissueを立てます", True), ("刚才提到 mkpoli/ids-input 了", False), ("建议在 mkpoli/ids-input 改一下", False),
+    ("代码公开在 mkpoli/ids-input，也开源在 mkpoli/ids-input", False), ("在 ids-input 提出一个简单的问题", False),
+    ("The open PR in mkpoli/ids-input already covers it.", False), ("Look at open bugs in mkpoli/ids-input.", False),
+    ("ids-input のほうは権限がないので、glyph-atlas に立てるね", False),
+])
+def test_no_issue_is_offered_where_she_has_no_right(tmp_path, line, sent_back):
+    lookup = checked_lookup(tmp_path, ran=("github_read",))
+    lookup.no_filing = ("mkpoli/ids-input", "mkpoli/han-compose")
+    assert any("where you may not open any" in fault for fault in faults(lookup, line)) is sent_back
+
+
+def test_an_issue_opened_elsewhere_says_so_and_why(tmp_path):
+    bot, matrix, store = rights_bot(tmp_path)
+    store.add_event("$e1", ROOM, "@alice:example", fish_bot.now_ms(), "你能开的话那你要不开个？", "m.text", backfilled=False)
+    meant = fish_bot.dataclasses.replace(decision(title="Subtract strokes for ㇯"), repo="mkpoli/ids-input")
+    bot._file(ROOM, "$e1", meant, store.context(ROOM, fish_bot.now_ms() + 1000, 10), {}, after_chat=True)
+    said = sent_texts(matrix)[-1]
+    assert "glyph-atlas/issues/42" in said and "mkpoli/ids-input" in said and "没有开 issue 的权限" in said
+    assert bot.github.created[0][0] == "[ids-input] Subtract strokes for ㇯"
+    assert bot._filing_facts(ROOM)["issue_filing"]["opened_here_for_lack_of_right"] == [
+        {"issue": "mkpoli/glyph-atlas#42", "meant_for": "mkpoli/ids-input"}]
+    assert "opened_here_for_lack_of_right" not in bot._filing_facts("!other:example")["issue_filing"]
+
+
+def test_the_missing_right_is_given_as_the_reason(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    assert not any("wrong choice" in fault for fault in faults(lookup, OWN_CHOICE))
+    lookup.moved_issues = [{"issue": "mkpoli/glyph-atlas#3473", "meant_for": "mkpoli/ids-input"}]
+    assert any("wrong choice" in fault for fault in faults(lookup, OWN_CHOICE))
+    assert not any("wrong choice" in fault for fault in faults(lookup, "抱歉，刚才放错了图片。"))
+    assert not any("wrong choice" in fault for fault in faults(lookup, "It is in the wrong repo because I have no permission to open issues there."))
+    assert not any("wrong choice" in fault for fault in faults(
+        lookup, "allen老师，抱歉，这不是开错仓库：本鲸在 ids-input 没有权限，只能开在 glyph-atlas，该早说的。"))
+
+
+def test_no_plan_is_said_only_after_the_open_work_was_searched(tmp_path):
+    lookup = fish_bot.Lookup(FakeWeb(), SearchingGitHub(), fish_bot.Store(tmp_path / "chat.sqlite3"), owner="mkpoli")
+    lookup.run("github_search", {"kind": "code", "query": "㇯"})
+    assert any("nothing is planned" in fault for fault in faults(lookup, NO_PLAN))
+    lookup.run("github_search", {"kind": "issues", "query": "㇯"})
+    assert not any("nothing is planned" in fault for fault in faults(lookup, NO_PLAN))
+    lookup.begin_roadmap_turn("")
+    assert not lookup.plans_searched
+    assert any("nothing is planned" in fault for fault in faults(lookup, "この機能の改善は、今のところ予定はありません。"))
+    assert not any("nothing is planned" in fault for fault in faults(lookup, "本鯨今天下午沒什麼安排～"))
+    assert not any("nothing is planned" in fault for fault in faults(lookup, "珍字集覽裡沒有相關條目。"))
+
+
+def test_an_issue_search_finds_the_open_pull_request_for_a_sign(monkeypatch):
+    github = fish_bot.GitHub("token", "mkpoli/glyph-atlas")
+
+    def item(repo, number, title, *, pull, body=""):
+        return {"repository_url": f"https://api.github.com/repos/mkpoli/{repo}", "number": number, "title": title, "state": "open", "body": body,
+                "html_url": f"https://github.com/mkpoli/{repo}/{number}", **({"pull_request": {}} if pull else {})}
+
+    asked = []
+
+    def call(method, path, body=None, accept="", timeout=None):
+        query = fish_bot.urllib.parse.parse_qs(path.split("?", 1)[1])["q"][0]
+        asked.append(query)
+        if "is:issue" not in query and "is:pr" not in query:
+            raise fish_bot.GitHubError("GitHub answered 422: Query must include 'is:issue' or 'is:pull-request'")
+        # GitHub knows no ㇯, so only the list of open work holds it.
+        return {"items": [] if "㇯" in query else [item("han-compose", 992, "fix(compose): real stroke subtraction for ㇯ at every level", pull=True)]
+                if "is:pr" in query else [item("glyph-atlas", 1, "Other", pull=False)]}
+
+    monkeypatch.setattr(github, "_call", call)
+    found = github.search("issues", "㇯", "user:mkpoli")
+    assert [(one["repo"], one["number"], one["type"]) for one in found] == [("mkpoli/han-compose", 992, "pull request")]
+    for query in ("㇯ 相減", "㇯相減", "「㇯」"):
+        assert [one["number"] for one in github.search("issues", query, "user:mkpoli")] == [992]
+    assert [one["number"] for one in github.search("pulls", "㇯", "user:mkpoli")] == [992]
+    assert asked.count("user:mkpoli is:open is:pr") == 1
+    assert "subtraction user:mkpoli is:pr is:open" in (github.search("issues", "subtraction", "user:mkpoli") and asked)
+
+
+def test_a_long_answer_keeps_the_link_and_the_reason(tmp_path):
+    bot, matrix, store = rights_bot(tmp_path)
+    store.set_setting("moved-issues", "not json")
+    store.add_event("$e1", ROOM, "@alice:example", fish_bot.now_ms(), "這個減筆畫得不對", "m.text", backfilled=False)
+    meant = fish_bot.dataclasses.replace(decision(title="Subtract strokes", reply="記" * 5000, confidence=0.99), repo="mkpoli/ids-input")
+    bot._file(ROOM, "$e1", meant, store.context(ROOM, fish_bot.now_ms() + 1000, 10), {})
+    said = sent_texts(matrix)[-1]
+    assert "https://github.com/mkpoli/glyph-atlas/issues/42" in said and "沒有開 issue 的權限" in said
+    assert len(said) <= fish_bot.MAX_REPLY
+    assert len(bot._moved()) == 1
+
+
+def test_asking_too_often_is_no_missing_right(tmp_path):
+    bot, _, _ = rights_bot(tmp_path)
+    bot._filing.clear()
+
+    def busy(*_a, **_k):
+        raise fish_bot.GitHubError("GitHub answered 403: API rate limit exceeded")
+
+    bot.github.create_issue = busy
+    with pytest.raises(fish_bot.GitHubError):
+        bot._create_issue_with_fallback(decision(title="x"), "body", "mkpoli/ids-input")
+    assert not bot._filing
+    bot.github.may_file = lambda repo: None
+    bot.refresh_filing()
+    assert bot._filing_due - fish_bot.time.monotonic() <= 600
+
+
+def test_a_sign_newer_than_python_is_still_a_sign(monkeypatch):
+    assert fish_bot._is_sign("㇯") and fish_bot._is_sign("⿰") and not fish_bot._is_sign("字") and not fish_bot._is_sign("「")
+    known = fish_bot.unicodedata.category
+    monkeypatch.setattr(fish_bot.unicodedata, "category", lambda char: "Cn" if char == "㇯" else known(char))
+    assert fish_bot._is_sign("㇯")
