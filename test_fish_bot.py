@@ -6282,8 +6282,8 @@ def test_failed_issue_desk_and_unexpected_errors_reply_instead_of_silence(tmp_pa
     bot2, matrix2, store2 = make_bot(tmp_path / "hard-fail")
     bot2.gemini.act = raises(RuntimeError("boom"))
     call_her(bot2, "$hf1", "bigfatfish, help me check this please")
-    assert store2.outcome("$hf1")[0] == "failed: RuntimeError"
-    assert [msg["body"] for _, msg, _ in matrix2.sent] == [fish_bot.FAILED_LINES["hard"]["en"]]
+    assert store2.outcome("$hf1")[0] == "deferred"
+    assert [msg["body"] for _, msg, _ in matrix2.sent] == [fish_bot.FAILED_LINES["retry"]["en"]]
 
 
 def test_catch_up_uses_deepseek_budget_and_nudges_empty_content(tmp_path, monkeypatch):
@@ -13981,3 +13981,34 @@ def test_a_roadmap_edit_returns_the_entry_as_it_now_stands(tmp_path, monkeypatch
                                         "brief": "一簑古418.3-Y95ha、一簑古418.3-Y95h", "status": "planned"}]
     done = lookup.run("edit_roadmap_entry", patch)
     assert [row["brief"] for row in done["live_now"]] == ["請求記號 一簑古418.3-Y95"]
+
+
+@pytest.mark.parametrize(("failures", "error", "said"), [
+    (1, fish_bot.ModelError("busy"), ["好的"]), (1, KeyError("text"), ["好的"]),
+    (2, fish_bot.ModelError("busy"), [fish_bot.FAILED_LINES["retry"]["zh-Hant"]]), (2, KeyError("text"), [fish_bot.FAILED_LINES["retry"]["zh-Hant"]]),
+])
+def test_a_failed_answer_is_tried_again_before_the_room_hears_of_it(tmp_path, failures, error, said):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    tries = []
+
+    def act_(*_, **__):
+        tries.append(1)
+        if len(tries) <= failures:
+            raise error
+        return speak("好的")
+
+    bot.gemini.act = act_
+    arrive(bot, event("大肥魚，這本書還有嗎", event_id="$c"))
+    assert sent_texts(matrix) == said and len(tries) == 2
+    assert bool(store.db.execute("SELECT 1 FROM deferred").fetchone()) is (failures == 2)
+
+
+def test_a_slow_failure_does_not_hold_up_the_other_rooms(tmp_path, monkeypatch):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    monkeypatch.setattr(fish_bot, "SECOND_TRY_SECONDS", -1.0)
+    tries = []
+    monkeypatch.setattr(bot.gemini, "act", lambda *_, **__: tries.append(1) or raises(fish_bot.ModelError("timed out"))())
+    arrive(bot, event("大肥魚，這本書還有嗎", event_id="$c"))
+    assert len(tries) == 1 and store.db.execute("SELECT 1 FROM deferred").fetchone()

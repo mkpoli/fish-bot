@@ -1539,6 +1539,8 @@ FAILED_LINES: dict[str, dict[str, str]] = {
 # room, one room at a time, and only while the money leaves CATCH_UP_FLOOR for who calls next. A model
 # that fails is asked again after a minute, then after twice as long each time.
 CATCH_UP_HOURS = 18
+# A call that broke off sooner than this is tried again at once; after a longer one the other rooms come first.
+SECOND_TRY_SECONDS = 60.0
 CATCH_UP_FLOOR = 0.15
 CATCH_UP_PAUSE = 90.0
 CATCH_UP_TRIES = 6
@@ -16559,7 +16561,19 @@ class Bot:
             elif call.mode in ("forget", "remember"):
                 self.forget(room_id, event_id, sender, keep=call.mode == "remember")
             else:
-                self.chat(room_id, event_id, call, sender)
+                began = time.monotonic()
+                try:
+                    self.chat(room_id, event_id, call, sender)
+                except SpendError:
+                    raise
+                except Exception as error:
+                    if not self._nothing_done(event_id) or time.monotonic() - began > SECOND_TRY_SECONDS:
+                        raise
+                    # Most failures pass at once, so the room hears of one only when a second try fails too.
+                    log.warning("the answer in %s broke off, trying once more: %s", room_id, error)
+                    if self.lookup is not None:
+                        self.lookup.begin_roadmap_turn("")
+                    self.chat(room_id, event_id, call, sender)
         except SystemExit:
             # Stopped before she answered or changed anything: held again, so the next start answers it.
             outcome = self.store.outcome(event_id)
@@ -16586,9 +16600,19 @@ class Bot:
                 self._say_failed(room_id, event_id, line, kind="retry")
         except Exception as error:
             log.exception("chatting in %s", room_id)
-            self.store.mark_handled(event_id, f"failed: {type(error).__name__}")
             line = human_message(event, self.user_id, self.config.ignored_senders) or ""
+            if call.mode == "chat" and self._nothing_done(event_id):
+                self.store.defer(event_id, room_id, sender, 60_000)
+                self._say_failed(room_id, event_id, line, kind="retry")
+                return
+            self.store.mark_handled(event_id, f"failed: {type(error).__name__}")
             self._say_failed(room_id, event_id, line, kind="hard")
+
+    def _nothing_done(self, event_id: str) -> bool:
+        """Whether a call that broke off left no answer and changed nothing, so that it can be made again."""
+        outcome = self.store.outcome(event_id)
+        return bool(outcome is not None and outcome[0] == "started" and self._performed != event_id and not self._direct_write_handled()
+                    and not (self.lookup is not None and self.lookup.saved))
 
     def _hold(self, room_id: str, event: dict[str, Any], call: Call, sender: str) -> bool:
         """Keep a call until its caller has stopped writing; false when it is answered at once. A second
