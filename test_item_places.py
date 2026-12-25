@@ -3,7 +3,7 @@
 import pytest
 
 import fish_bot
-from test_fish_bot import ROOM, USER, make_bot
+from test_fish_bot import ROOM, USER, arrive, make_bot
 
 ITEMS = [{"n": "A", "now": "免", "to": "兔", "found": "a dot", "places": [
     {"page": "pianhai-npm-chenghua:222", "box": [1, 2, 3, 4], "line": 15, "nth": 2, "id": "aq4g0000", "reading": "他故切", "gloss": "毛可為筆"}]}]
@@ -40,7 +40,7 @@ def test_the_picture_replied_to_decides(lookup):
     bot, found = lookup
     bot.ingest(ROOM, picture("$one", ITEMS, 1_000), backfilled=False)
     bot.ingest(ROOM, picture("$two", [{"n": "A", "places": [{"page": "x:1"}]}], 2_000, url="mxc://glyphatlas.org/two"), backfilled=False)
-    found.reply_image_mxc = "mxc://glyphatlas.org/one"
+    found.reply_picture = "mxc://glyphatlas.org/one"
     assert found.run("item_place", {"item": "A"})["places"][0]["link"] == LINK
 
 
@@ -59,6 +59,53 @@ def test_a_crop_leads_to_its_page_and_says_what_is_not_recorded(lookup, monkeypa
     assert place["page"] == 222 and place["link"] == LINK and place["not_recorded"] == ["line", "釋文"]
 
 
-@pytest.mark.parametrize("value", [None, "x", [None], [{"n": 1}], [{"n": 1, "places": ["x", {}]}], [{"places": [{"page": "x:1"}]}]])
+@pytest.mark.parametrize("value", [None, "x", [None], [{"n": 1}], [{"n": 1, "places": ["x", {}]}], [{"places": [{"page": "x:1"}]}],
+                                   [{"n": True, "places": [{"page": "x:1"}]}], [{"n": 1, "places": [{"page": True}]}]])
 def test_a_malformed_list_is_left_out(value):
     assert fish_bot._place_items(value) == []
+
+
+def test_a_picture_without_sources_does_not_borrow_anothers(lookup):
+    bot, found = lookup
+    bot.ingest(ROOM, picture("$one", ITEMS, 1_000), backfilled=False)
+    found.reply_picture = "mxc://glyphatlas.org/unknown"
+    assert "replied to" in found.run("item_place", {"item": "A"})["error"]
+
+
+def test_a_redacted_picture_or_one_without_an_address_keeps_no_places(lookup):
+    bot, found = lookup
+    bot.ingest(ROOM, picture("$one", ITEMS, 1_000), backfilled=False)
+    bot.redact({"redacts": "$one"})
+    bot.ingest(ROOM, picture("$two", ITEMS, 1_000, url="https://example.org/x.png"), backfilled=False)
+    assert "error" in found.run("item_place", {"item": "A"})
+
+
+def test_a_page_record_of_another_kind_leaves_the_link(lookup, monkeypatch):
+    bot, found = lookup
+    monkeypatch.setattr(fish_bot, "_site_json", lambda url, **_: None)
+    bot.ingest(ROOM, picture("$one", ITEMS, 1_000), backfilled=False)
+    place = found.run("item_place", {"item": "A"})["places"][0]
+    assert place["link"] == LINK and "book_error" in place
+
+
+def test_the_replied_picture_of_a_turn_is_hers_too_and_ends_with_it(tmp_path):
+    bot, _, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    bot.lookup = fish_bot.Lookup(bot.gemini, None, store, owner="mkpoli", memory=False)
+    seen = []
+    act_ = bot.gemini.act
+    bot.gemini.act = lambda *a, **k: seen.append((bot.lookup.reply_picture, bot.lookup.reply_image_mxc)) or act_(*a, **k)
+    now = fish_bot.now_ms()
+    bot.ingest(ROOM, picture("$one", ITEMS, now - 5_000), backfilled=False)
+    ask = {"type": "m.room.message", "event_id": "$ask", "sender": "@reader:example", "origin_server_ts": now,
+           "content": {"msgtype": "m.text", "body": "大肥魚，A 在哪一頁", "m.relates_to": {"m.in_reply_to": {"event_id": "$one"}}}}
+    arrive(bot, ask)
+    arrive(bot, {**ask, "event_id": "$next", "origin_server_ts": now + 1, "content": {"msgtype": "m.text", "body": "大肥魚，謝謝"}})
+    assert seen == [("mxc://glyphatlas.org/one", ""), ("", "")]
+
+
+def test_a_members_picture_replied_to_is_known_to_the_write(tmp_path):
+    bot, _, store = make_bot(tmp_path)
+    now = fish_bot.now_ms()
+    bot.ingest(ROOM, picture("$one", None, now, sender="@reader:example"), backfilled=False)
+    assert [(row["msgtype"], row["media"]) for row in store.reply_thread(ROOM, "$one")] == [("m.image", "mxc://glyphatlas.org/one")]

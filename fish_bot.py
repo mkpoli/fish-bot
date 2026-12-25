@@ -2126,9 +2126,7 @@ def _parse_ids_at(text: str, pos: int) -> int | None:
         return glyph.end()
     if _is_ids_operand(ch):
         cur = pos + 1
-        while cur < n and _is_variation_selector(text[cur]):
-            cur += 1
-        return cur
+        return cur + (cur < n and _is_variation_selector(text[cur]))
     return None
 
 
@@ -4078,6 +4076,7 @@ class Store:
             "SELECT episode_id FROM episode_events WHERE event_id=?", (event_id,))]
         self._delete_episodes(episodes)
         self.db.execute("DELETE FROM events WHERE event_id=?", (event_id,))
+        self.db.execute("DELETE FROM picture_places WHERE event_id=?", (event_id,))
         self.db.execute("UPDATE handled SET outcome='redacted' WHERE event_id=? AND outcome='held'", (event_id,))
         self.db.execute("DELETE FROM deferred WHERE event_id=?", (event_id,))
         self.db.execute("DELETE FROM jobs WHERE event_id=? OR (source=? AND state='waiting')", (event_id, event_id))
@@ -4187,7 +4186,7 @@ class Store:
                 break
             seen.add(current)
             row = self.db.execute(
-                "SELECT event_id, sender, ts, body, media, reply_to FROM events "
+                "SELECT event_id, sender, ts, body, msgtype, media, reply_to FROM events "
                 "WHERE room_id=? AND event_id=? AND body<>''",
                 (room_id, current),
             ).fetchone()
@@ -4200,7 +4199,7 @@ class Store:
         chain.reverse()
         target = chain[-1]
         followups = self.db.execute(
-            "SELECT event_id, sender, ts, body, media, reply_to FROM events "
+            "SELECT event_id, sender, ts, body, msgtype, media, reply_to FROM events "
             "WHERE room_id=? AND sender=? AND ts>=? AND ts<=? AND event_id<>? AND body<>'' "
             "AND (reply_to='' OR reply_to=?) "
             "ORDER BY ts ASC LIMIT 2",
@@ -8389,16 +8388,27 @@ class IDSData:
 
 _GRASS_FORMS = str.maketrans("⺾⺿⻀", "艹艹艹")
 _SELECTOR_RE = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
-_GLYPH_REF_RE = re.compile(r"&GW-(?:u([0-9a-f]{4,5}))?[^;]*;")
+_GLYPH_REF_RE = re.compile(r"&GW-(?:u([0-9a-f]{4,5})(?=[-;]))?[A-Za-z0-9+_-]{0,60};")
 _VARIANT_TOKEN_RE = re.compile(r"\{UCV(\d+[a-z]*)\.(\d+)\}", re.IGNORECASE)
-_SHAPED_RE = re.compile(f"(?:.{_SELECTOR_RE.pattern}|&GW-[^;]*;|[⺾⺿⻀])")
+_SHAPED_RE = re.compile(f"(?:.{_SELECTOR_RE.pattern}|&GW-[A-Za-z0-9+_-]*;|[⺾⺿⻀])")
 _SHAPE_WORDS = str.maketrans("笔划点横竖断开并连钩两个", "筆畫點橫豎斷開並連鈎兩個")
+
+
+def _glyph_char(ref: re.Match[str]) -> str:
+    """The character a glyph's name starts from. One composed of several, which starts from an operator, has none."""
+    char = unicodedata.normalize("NFC", chr(int(ref[1], 16))) if ref[1] else ""
+    return ref[0] if not char or char in IDS_OPERATORS else char
 
 
 def plain_ids(ids: str) -> str:
     """An IDS with every component in its plain form, by which two shapes of one character are the same."""
-    ids = _GLYPH_REF_RE.sub(lambda ref: chr(int(ref[1], 16)) if ref[1] else ref[0], ids)
+    ids = _GLYPH_REF_RE.sub(_glyph_char, ids)
     return _SELECTOR_RE.sub("", ids).translate(_GRASS_FORMS)
+
+
+def _says_shape(shape: str, word: str) -> bool:
+    """Whether a description of a shape says this word, and does not deny it."""
+    return re.search(rf"(?<!不)(?<!沒)(?<!沒有){re.escape(word)}", re.sub("[「」『』]", "", shape)) is not None
 
 
 class VariantsData:
@@ -8421,7 +8431,7 @@ class VariantsData:
             whole = any(named == form["plain"] for form in entry["forms"])
             if named and not whole and named not in entry["parts"]:
                 continue
-            fits = [form["n"] for form in forms if words and all(word in re.sub("[「」『』]", "", form["shape"]) for word in words)]
+            fits = [form["n"] for form in forms if words and all(_says_shape(form["shape"], word) for word in words)]
             if not named and not fits:
                 continue
             found.append((not fits, not whole, not forms, len(entry["parts"]), entry, fits))
@@ -10879,10 +10889,10 @@ def _place_items(value: Any) -> list[dict[str, Any]]:
         if not isinstance(item, dict) or not isinstance(item.get("places"), list):
             continue
         places = [{key: place[key] if isinstance(place[key], int) else str(place[key])[:300]
-                   for key in ("page", "line", "nth", "id", "reading", "gloss") if isinstance(place.get(key), (str, int)) and place[key] != ""}
+                   for key in ("page", "line", "nth", "id", "reading", "gloss") if isinstance(place.get(key), (str, int)) and not isinstance(place[key], bool) and place[key] != ""}
                   for place in item["places"][:8] if isinstance(place, dict)]
         places = [place for place in places if place.get("page") or place.get("id")]
-        if places and item.get("n") is not None:
+        if places and isinstance(item.get("n"), (str, int)) and not isinstance(item["n"], bool):
             items.append({"n": str(item["n"])[:20], "places": places})
     return items
 
@@ -11786,6 +11796,8 @@ class Lookup:
         self.pictures_shown = 0
         self.model_label = ""
         self.reply_image_mxc: str = ""
+        # The picture replied to, whoever posted it.
+        self.reply_picture = ""
         # Searches of 珍字集覽 that did not reach the last record, the IDS looked up among every record, and
         # IDS of her own that it refused.
         self.searches_unfinished: list[str] = []
@@ -11797,8 +11809,8 @@ class Lookup:
         self._search_pages = 0
         self._search_seconds = 0.0
         self.on_slow: Callable[[str], None] | None = None
-        self.pending_images: list[tuple[bytes, str, str, int, int]] = []
-        self.picture_places: dict[str, list[dict[str, Any]]] = {}
+        # Bytes, type, name, width and height, and for a picture of characters where each of them stands.
+        self.pending_images: list[tuple[Any, ...]] = []
         self._screenshots: list[float] = []
         self._host_timeouts: dict[str, int] = {}
         self._roadmap_cache: tuple[float, list[dict[str, str]]] = (0.0, [])
@@ -12357,8 +12369,9 @@ class Lookup:
             if not self.may_write:
                 return {"error": "you may add to or change 珍字集覽 only when someone asks you to"}
             clears_ids = name == "edit_record" and args.get("ids") == []
-            if isinstance(args.get("ids"), list):
-                args = {**args, "ids": self._shaped_ids(args["ids"])}
+            given_ids = args.get("ids")
+            if name in ("add_record", "edit_record") and isinstance(given_ids, list):
+                args = {**args, "ids": self._shaped_ids(given_ids)}
             if name in ("add_record", "edit_record") and "ids" in args and not clears_ids:
                 ids_error = validate_compendium_ids(args.get("ids"))
                 if ids_error is not None:
@@ -12366,7 +12379,7 @@ class Lookup:
                     self.own_ids_refused += [ids for ids in args["ids"] or () if isinstance(ids, str) and ids not in given
                                              and ids not in self.own_ids_refused and validate_ids(ids)] if isinstance(args.get("ids"), list) else []
                     return {"error": ids_error}
-                shape_error = self._unlisted_shape(args["ids"] or ())
+                shape_error = self._unlisted_shape(given_ids or ())
                 if shape_error:
                     return {"error": shape_error}
                 unseen = _unseen_components(args["ids"] or (), "\n".join([self.shown, *self.evidence])) if self.shown else []
@@ -12440,11 +12453,14 @@ class Lookup:
         """The IDS of a write with the tokens of component shapes put as characters. A shape that has only a glyph's
         name is not found under its component, so the plain IDS is written beside it."""
         written: list[Any] = []
+        room = IDS_MAX_COUNT - len(ids)
         for one in ids:
             shaped = variants_data().expand(one) if isinstance(one, str) else one
             written.append(shaped)
-            if isinstance(one, str) and shaped != one and "&GW-" in shaped:
-                written.append(plain_ids(shaped))
+            plain = _GLYPH_REF_RE.sub(_glyph_char, shaped) if isinstance(one, str) and shaped != one else shaped
+            if plain != shaped and room > 0:
+                written.append(plain)
+                room -= 1
         return [one for at, one in enumerate(written) if one not in written[:at]]
 
     def _unlisted_shape(self, expressions: Iterable[str]) -> str:
@@ -12455,7 +12471,7 @@ class Lookup:
                 if shape not in variants_data().writes and shape not in seen and _SELECTOR_RE.search(shape):
                     return (f"not written: {shape[0]} with U+{ord(shape[-1]):04X} is no shape that anything in this turn showed. "
                             "Take the shape from component_variants, or write the plain component")
-            if "⿱⿰十十" in ids and ids not in re.sub(r"</?ids>", "", seen):
+            if "⿱⿰十十" in ids and "⿰十十" not in seen:
                 return ("not written: 十十 above another part is the grass radical 艹 split in two, UCV 152. Write {UCV152.3} in "
                         "place of ⿰十十, or the plain 艹 when the picture does not show the gap")
         return ""
@@ -12485,13 +12501,13 @@ class Lookup:
         label = item.strip(" 「」#＃.．號号").upper()
         if not label:
             raise ValueError("give the item's label or a crop id")
-        pictures = (self.store.places(self.here, self.reply_image_mxc) if self.reply_image_mxc else []) or self.store.places(self.here)
+        pictures = self.store.places(self.here, self.reply_picture)
         found = [(ts, one) for ts, items in pictures for one in items if one["n"].upper() == label]
         if not found:
-            return {"error": (f"no picture posted here has its sources kept for item {label}. Say that the place was not kept with this "
+            return {"error": (f"{'the picture replied to has no source' if self.reply_picture else 'no picture posted here has its sources'} kept for item {label}. Say that the place was not kept with this "
                               "picture; never guess a book, page or line from the look of the character")}
         answer: dict[str, Any] = {"item": label, "posted_at": (found[0][0]), "places": [self._place(place) for place in found[0][1]["places"]]}
-        if len(found) > 1 and not self.reply_image_mxc:
+        if len(found) > 1 and not self.reply_picture:
             answer["note"] = f"{len(found)} pictures here have an item {label}; this is the newest. Name its posting time if there is any doubt."
         return answer
 
@@ -12507,6 +12523,8 @@ class Lookup:
                     return {"crop": crop, "error": "the site does not say which page this crop is from"}
                 page = urllib.parse.unquote(link[1].decode())
             record = _site_json(f"{base}/atlas/pages/{urllib.parse.quote(page, safe='')}")
+            if not isinstance(record, dict):
+                raise ValueError("the page record is no object")
             shown = {"book": record.get("document_title"), "holder": record.get("holder"),
                      **({"page": record["seq"] + 1} if isinstance(record.get("seq"), int) else {})}
         except (ModelError, OSError, ValueError) as error:
@@ -13371,6 +13389,7 @@ class Lookup:
         # The same without her own earlier lines: what a write may take its details from.
         self.sourced = ""
         self.reply_image_mxc = ""
+        self.reply_picture = ""
         self._host_timeouts = {}
         self.saved = []
         self.existing = []
@@ -15379,13 +15398,12 @@ class Lookup:
             if sheet is not None:
                 sheet_bytes, sheet_w, sheet_h = sheet
                 sheet_name = f"glyph-{code_point.replace('+', '').replace(' ', '_')}-sheet.png"
-                self.pending_images.append((sheet_bytes, "image/png", sheet_name, sheet_w, sheet_h))
-                self.picture_places[sheet_name] = [{"n": str(n), "places": [{"id": one["id"]}]} for n, one in enumerate(posted, 1)]
+                self.pending_images.append((sheet_bytes, "image/png", sheet_name, sheet_w, sheet_h,
+                                            [{"n": str(n), "places": [{"id": one["id"]}]} for n, one in enumerate(posted, 1)]))
                 combined = True
         if not combined:
             for (raw, ctype, _, filename, w, h, _), one in list(zip(downloaded, posted))[:4]:
-                self.pending_images.append((raw, ctype, filename, w, h))
-                self.picture_places[filename] = [{"n": "1", "places": [{"id": one["id"]}]}]
+                self.pending_images.append((raw, ctype, filename, w, h, [{"n": "1", "places": [{"id": one["id"]}]}]))
 
         return {
             "ok": bool(posted),
@@ -16892,11 +16910,11 @@ class Bot:
         if msgtype in ("m.image", "m.video", "m.audio", "m.file", "m.sticker"):
             body = f"[{msgtype[2:]}] {body}"
         url = content.get("url")
-        items = _place_items(content.get(PLACES_KEY)) if sender == self.user_id else []
+        media = url if msgtype in ("m.image", "m.sticker", "m.file") and isinstance(url, str) and url.startswith("mxc://") else ""
+        items = _place_items(content.get(PLACES_KEY)) if sender == self.user_id and msgtype == "m.image" and media else []
         if items:
             posted = event.get("origin_server_ts")
-            self.store.keep_places(event_id, room_id, posted if isinstance(posted, int) else now_ms(), str(url or ""), items)
-        media = url if msgtype in ("m.image", "m.sticker", "m.file") and isinstance(url, str) and url.startswith("mxc://") else ""
+            self.store.keep_places(event_id, room_id, posted if isinstance(posted, int) else now_ms(), media, items)
         body = _clean_body(body)
         if not body:
             return
@@ -18801,6 +18819,8 @@ class Bot:
                             rmedia = str(_column(rrow, "media") or "")
                             rsender = str(_column(rrow, "sender") or "")
                             rname = str(names.get(rsender) or "").casefold()
+                            if str(_column(rrow, "msgtype") or "") == "m.image" and rmedia.startswith("mxc://"):
+                                self.lookup.reply_picture = rmedia
                             if (
                                 str(_column(rrow, "msgtype") or "") == "m.image"
                                 and rmedia.startswith("mxc://")
@@ -18969,7 +18989,7 @@ class Bot:
             if self.lookup is not None and self.lookup.pending_images:
                 queued = list(self.lookup.pending_images)
                 self.lookup.pending_images.clear()
-                for idx, (img_bytes, content_type, filename, width, height) in enumerate(queued):
+                for idx, (img_bytes, content_type, filename, width, height, *places) in enumerate(queued):
                     try:
                         mxc = self.matrix.upload(img_bytes, content_type, filename)
                         self.matrix.send(
@@ -18979,7 +18999,7 @@ class Bot:
                                 "body": filename,
                                 "url": mxc,
                                 "info": {"mimetype": content_type, "size": len(img_bytes), "w": width, "h": height},
-                                **({PLACES_KEY: places} if (places := self.lookup.picture_places.pop(filename, None)) else {}),
+                                **({PLACES_KEY: places[0]} if places else {}),
                             },
                             f"fish-shot-{hashlib.sha256(f'{event_id}:{idx}'.encode()).hexdigest()[:16]}",
                         )

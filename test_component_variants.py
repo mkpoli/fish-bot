@@ -19,7 +19,8 @@ def test_every_shape_of_a_described_entry_has_a_description():
 
 @pytest.mark.parametrize(("component", "shape", "written"), [
     ("艹", "兩個十", SPLIT), ("艹", "两个十", SPLIT), ("⺿", "四筆 兩個十", SPLIT), ("艹", "三畫", "艹\U000e0100"),
-    ("辶", "兩點", "辶\U000e0100"), ("辶", "两点", "辶\U000e0100"), ("糸", "三點", "糹"), ("", "草字頭", "艹\U000e0100"),
+    ("辶", "兩點", "辶\U000e0100"), ("辶", "两点", "辶\U000e0100"), ("糸", "三點", "糹"), ("", "草字頭 三畫", "艹\U000e0100"),
+    ("羊", "出頭", "羊"),
 ])
 def test_a_shape_is_found_by_component_and_words(component, shape, written):
     data = fish_bot.variants_data()
@@ -96,3 +97,31 @@ def test_a_search_by_the_plain_component_finds_the_shaped_record(tmp_path, monke
 def test_the_catalogues_ids_annotation_keeps_the_shape():
     text = f"入珍 ⿰⿱{SPLIT}十⿳ㄏㄨㄚ 謝謝"
     assert fish_bot._annotate_ids(text) == (f"入珍 <ids>⿰⿱{SPLIT}十⿳ㄏㄨㄚ</ids> 謝謝", [f"⿰⿱{SPLIT}十⿳ㄏㄨㄚ"])
+
+
+@pytest.mark.parametrize(("ids", "plain"), [
+    ("⿰&GW-u8fb6-t;木", "⿰辶木"), ("⿰&GW-u2ff1-u516b-u5902-04;木", "⿰&GW-u2ff1-u516b-u5902-04;木"),
+    ("⿰&GW-u8fb6x;木", "⿰&GW-u8fb6x;木"), ("⿰&GW-u534a 不是字;木", "⿰&GW-u534a 不是字;木"),
+])
+def test_only_a_name_that_starts_from_a_character_has_a_plain_form(ids, plain):
+    assert fish_bot.plain_ids(ids) == plain
+
+
+def test_prose_and_a_second_selector_end_an_ids():
+    assert fish_bot._annotate_ids("⿰&GW-u534a 不是字;木")[1] == []
+    assert fish_bot._annotate_ids("⿰艹\U000e0100\U000e0102木")[1] == []
+
+
+def test_the_plain_form_beside_a_shape_changes_nothing_else():
+    shaped = fish_bot.Lookup._shaped_ids
+    assert shaped(["⿰{UCV245.3}⺿"]) == ["⿰&GW-u8fb6-t;⺿", "⿰辶⺿"]
+    assert len(shaped(["⿰{UCV245.3}木", *(f"⿰木{chr(0x4E00 + n)}" for n in range(19))])) == 20
+    assert all("⿱木" not in one for one in shaped(["⿰{UCV429.1}木"]))
+
+
+def test_a_shape_the_member_wrote_with_parts_is_kept(tmp_path, monkeypatch):
+    lookup, server = compendium(tmp_path, monkeypatch)
+    monkeypatch.setattr(fish_bot, "_download", lambda url, limit: b"")
+    lookup.shown = "上面是⿰十十，下面是木"
+    assert "error" not in lookup.run("rare_add_record", {"ids": ["⿱⿰十十木"], "sightings": [{"place": "p"}]})
+    assert written_ids(server) == [["⿱⿰十十木"]]
