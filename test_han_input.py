@@ -496,6 +496,25 @@ def test_a_page_that_repeats_its_query_is_no_evidence(music, monkeypatch, addres
     assert "evidence is not in" in music.run("edit_han_music", {"evidence": QUOTE, "patch": SIGN})["error"]
 
 
+@pytest.mark.parametrize("address", [
+    "https://lib.example.org/view?id=77&page=12", "https://zh.example.org/w/index.php?title=頖宮禮樂疏",
+    "https://ctext.example.org/s?searchu=南呂", "https://lib.example.org/search?q=⿰南太"])
+def test_a_page_opened_through_a_query_keeps_its_own_words(music, monkeypatch, address):
+    with monkeypatch.context() as patched:
+        patched.setattr(music, "_run", lambda name, args: {"title": "頖宮禮樂疏", "content": "搜尋結果：⿰南太\n⿰南太 是南呂＋太簇，《頖宮禮樂疏》卷四頁12"})
+        music.said = ["把這頁的字加進去"]
+        music.run("read_page", {"url": address})
+    assert music.run("edit_han_music", {"evidence": "⿰南太 是南呂＋太簇", "patch": SIGN}).get("ok") is True
+
+
+@pytest.mark.parametrize("message", [f"請加 ⿰南太 到律呂，是南呂＋太簇，見 https://a.org/b，《頖宮禮樂疏》卷四頁12", f"{ASKED}，https://a.org/b，謝謝",
+                                     f"{ASKED} https://a.org/b？可以嗎"])
+def test_a_link_ends_at_a_full_width_mark(music, message):
+    music.said = [message]
+    patch = {**SIGN, "citation": "《頖宮禮樂疏》卷四頁12，https://a.org/b"}
+    assert music.run("edit_han_music", {"evidence": "南呂＋太簇", "patch": patch}).get("ok") is True
+
+
 def test_a_page_is_quoted_as_it_stands(music, monkeypatch):
     page = 'the sign "⿰南太" is\n南呂＋太簇 (《頖宮禮\n樂疏》卷四頁12)'
     with monkeypatch.context() as patched:
@@ -510,7 +529,7 @@ def test_a_page_is_quoted_as_it_stands(music, monkeypatch):
     ("《頖宮禮樂疏》卷四頁12", True), ("頖宮禮樂疏，卷四，第12頁", True), ("《頖宮禮樂疏》卷四頁１２", True), ("《頖宮禮樂疏》（1993），12頁", True),
     ("朱載堉律呂精義內篇", False), ("《頖宮禮樂疏》卷四頁九十九", False), ("《頖宮禮樂疏》卷四十頁12", False), ("《頖宮禮樂疏》頁99", False),
     ("《頖宮禮樂疏》頁2", False), ("《頖宮禮樂疏》卷四p12", True), ("《頖宮禮樂疏》卷四p.12", True), ("《頖宮禮樂疏》卷四 十二頁", True),
-    ("《頖宮禮樂疏》頁九", False), ("《頖宮禮樂疏》卷四頁12 https://lib.example.org/工尺譜", True), ("《頖宮禮樂疏》卷四頁12 https://lib.example.org/9", False)])
+    ("《頖宮禮樂疏》頁九", False), ("《頖宮禮樂疏》卷之四，頁12", True), ("《頖宮禮樂疏》卷四頁12 https://lib.example.org/工尺譜", True), ("《頖宮禮樂疏》卷四頁12 https://lib.example.org/9", False)])
 def test_a_citation_holds_only_what_was_given(music, citation, fine):
     music.said = [f"{ASKED} 1993 12頁 https://a.org/99 九宮調用，又卷四 十二頁"]
     music.opened = ["https://lib.example.org/%E5%B7%A5%E5%B0%BA%E8%AD%9C"]

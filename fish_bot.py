@@ -10940,7 +10940,7 @@ _HAN_DONE_RE = re.compile(
 # The notations have books and glyph pictures too, so this says something of Han Input only when nothing else is named.
 _HAN_MUSIC_DONE_RE = re.compile(
     rf"{_DONE}[^，。！？\n]{{0,16}}(?:[樂乐]|工尺|工乂|[減减]字|俗字|[宮宫]商字)[譜谱]"
-    r"(?![^，。！？\n]*(?:roadmap|路[线線][图圖]|[书書][库庫]|珍字|切[图圖]|字[图圖]|[扫掃]描|PDF|issue|[记記][录錄]))", re.IGNORECASE)
+    r"(?![^，。！？\n]*(?:roadmap|路[线線][图圖]|[书書][库庫]|珍字|[組组]字|切[图圖]|字[图圖]|[扫掃]描|PDF|issue|[记記][录錄]))", re.IGNORECASE)
 
 
 class HanInput:
@@ -11187,14 +11187,29 @@ def _page_text(result: Any) -> str:
                                    else _page_text(value) for name, value in result.items())))
 
 
-def _address_words(address: str) -> list[str]:
-    """An address and the words it asks for, longest first, as a page may repeat them."""
+# How a page introduces the words it was asked for.
+_REPEATS_QUERY_RE = re.compile(
+    r"\b(?:results?|search(?:ed|ing)?|query|quer(?:y|ies)|found|match(?:es)?|not found)\b|搜[尋寻索]|[檢检][索]|[查][詢询]|検索|結果|结果|검색|找不到|[沒没]有找到",
+    re.IGNORECASE)
+
+
+def _without_request(page: str, address: str) -> str:
+    """The text of a page without its address and without the sentences that only repeat what the address asks for."""
+    for link in (address, urllib.parse.unquote(address)):
+        page = page.replace(link, " ")
     parts = urllib.parse.urlsplit(address)
-    asked = [value for _, value in urllib.parse.parse_qsl(parts.query)]
+    asked = [value.strip() for _, value in urllib.parse.parse_qsl(parts.query)]
     # A path names the page, as in /wiki/工尺譜. Only a sign or a citation in it is a request.
     asked += [part for part in urllib.parse.unquote(parts.path).split("/") if re.search(r"[⿰-⿿㇯《]", part)]
-    asked += [word for value in asked for word in value.split()]
-    return sorted({address, urllib.parse.unquote(address), *(value for value in asked if len(value) > 1)}, key=len, reverse=True)
+    asked = [value for value in asked if len(value) > 1 and not value.isascii()]
+
+    def repeats(sentence: str) -> bool:
+        said = [value for value in asked if value in sentence]
+        for value in said:
+            sentence = sentence.replace(value, " ")
+        return bool(said) and (_REPEATS_QUERY_RE.search(sentence) is not None or not re.search(r"\w", sentence))
+
+    return "".join(sentence for sentence in re.split(r"(?<=[\n。！？])|(?<=[.!?]\s)", page) if not repeats(sentence))
 
 
 # What a citation says around the names and numbers in it.
@@ -11206,21 +11221,22 @@ _NUMERALS = "一二三四五六七八九十百〇"
 
 def _unsupported_citation(citation: str, known: str, opened: Iterable[str] = ()) -> list[str]:
     """The names, numbers and links of a citation that neither a text nor the pages opened hold."""
-    text, known = (unicodedata.normalize("NFKC", value).casefold() for value in (citation, known))
-    names = re.sub(r"\s+", "", known)
-    plain, cited = _LINK_RE.sub(" ", known), _LINK_RE.sub(" ", text)
+    # Links are found first: a full-width comma ends one, and an ASCII comma does not.
+    cited, plain = (unicodedata.normalize("NFKC", _LINK_RE.sub(" ", value)).casefold().replace("卷之", "卷") for value in (citation, known))
+    names = re.sub(r"\s+", "", plain)
 
     def bare(link: str) -> str:
         return re.sub(r"^https?://(?:www\.)?", "", urllib.parse.unquote(link).casefold()).rstrip(".,:;/")
 
     links = {bare(link) for link in [*_LINK_RE.findall(known), *opened]}
     absent = [name for name in _CITATION_WORDS.split(cited) if name and name not in names]
-    absent += [link for link in _LINK_RE.findall(text) if bare(link) not in links]
+    absent += [link for link in _LINK_RE.findall(citation) if bare(link) not in links]
     absent += [number for number in re.findall(r"\d+", cited) if not re.search(rf"(?<!\d){number}(?!\d)", plain)]
     # 九 alone is found anywhere, so a numeral that counts pages or volumes has to do so in the text as well.
     for place in re.findall(rf"[{_PLACE_MARKS}][{_NUMERALS}]+|[{_NUMERALS}]+[{_PLACE_MARKS}]", cited):
         number = place.strip(_PLACE_MARKS)
-        if not re.search(rf"[{_PLACE_MARKS}]{number}(?![{_NUMERALS}])|(?<![{_NUMERALS}]){number}[{_PLACE_MARKS}]", plain):
+        if not re.search(rf"(?<![\d{_NUMERALS}])[{_PLACE_MARKS}]\s*{number}(?![{_NUMERALS}])|[{_PLACE_MARKS}]{number}(?![{_NUMERALS}])|"
+                         rf"(?<![{_NUMERALS}]){number}[{_PLACE_MARKS}]", plain):
             absent.append(place)
     return list(dict.fromkeys(absent))
 
@@ -11845,8 +11861,7 @@ class Lookup:
                 for address in (args.get("url"), args.get("source")) if isinstance(args, dict) else ():
                     if isinstance(address, str) and address:
                         self.opened.append(address)
-                        for words in _address_words(address):
-                            page = page.replace(words, " ")
+                        page = _without_request(page, address)
                 self.pages.append(page)
         log.info("lookup %s", name)
         return result
