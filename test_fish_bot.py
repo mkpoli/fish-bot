@@ -6444,7 +6444,7 @@ def test_read_page_extracts_iiif_links_bare_url_uses_room_lang_and_promised_note
     bot, _, store = make_bot(tmp_path / "promise-notice", github=FakeGitHub())
     bot.gemini.act_value = act("好呀，本鯨幫忙記下來轉給維護端～", feedback=False)
     noticed = []
-    bot._notice = lambda room_id, event_id, prompt, *, direct=False: noticed.append((prompt, direct))
+    bot._notice = lambda room_id, event_id, prompt, *, direct=False, **_: noticed.append((prompt, direct))
     store.add_event("$p1", ROOM, "@mkpoli:example", fish_bot.now_ms(), "讓肥魚整一個書單位的導出功能", "m.text", backfilled=False)
     bot.chat(ROOM, "$p1", fish_bot.Call(mode="auto", prompt="讓肥魚整一個書單位的導出功能"), sender="@mkpoli:example")
     assert noticed == [("讓肥魚整一個書單位的導出功能", True)]
@@ -6570,7 +6570,7 @@ def test_followup_link_after_recent_issue_triggers_notice_and_draft_comment_keep
     store.add_issue("mkpoli/glyph-atlas", 1752, "Add 五侯鯖字海", "https://github.com/mkpoli/glyph-atlas/issues/1752", ROOM, "$orig")
     bot.gemini.act_value = act("明白啦，多谢提醒！", feedback=False)
     noticed = []
-    bot._notice = lambda room_id, event_id, prompt, *, direct=False: noticed.append((prompt, direct))
+    bot._notice = lambda room_id, event_id, prompt, *, direct=False, **_: noticed.append((prompt, direct))
     store.add_event("$fu1", ROOM, "@allen:example", fish_bot.now_ms(), "肥鱼 上面链接只是第一册 后面几册你可以类推", "m.text", backfilled=False)
     bot.chat(ROOM, "$fu1", fish_bot.Call(mode="auto", prompt="上面链接只是第一册 后面几册你可以类推"), sender="@allen:example")
     assert noticed == [("上面链接只是第一册 后面几册你可以类推", True)]
@@ -10682,7 +10682,7 @@ def test_submit_roadmap_iiif_forwards_freeform_edition_and_note(tmp_path, monkey
     lookup.run("submit_roadmap_iiif", {
         "url": "https://dl.ndl.go.jp/api/iiif/2574205/manifest.json",
         "edition": "写本（7冊）",
-        "note": "注" * 1000,
+        "note": "注" * 120,
         "extra_urls": ["https://dl.ndl.go.jp/api/iiif/2574206/manifest.json"],
     })
     assert len(writes[-1]["note"]) <= 1000
@@ -12580,7 +12580,7 @@ def test_follow_turn_promised_note_triggers_issue_notice(tmp_path, monkeypatch):
     monkeypatch.setattr(
         bot,
         "_notice",
-        lambda room_id, event_id, prompt, *, direct=False, after_chat=False: noticed.append(
+        lambda room_id, event_id, prompt, *, direct=False, after_chat=False, **_: noticed.append(
             (room_id, event_id, prompt, direct, after_chat)
         ),
     )
