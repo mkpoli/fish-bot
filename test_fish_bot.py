@@ -13584,6 +13584,84 @@ def test_an_uploads_name_does_not_choose_the_reply_language():
     assert fish_bot._reply_language(f"{upload} mở issue giúp mình nhé", room_name="中文") == "vi"
 
 
+def outage_bot(tmp_path, monkeypatch):
+    clock = {"now": 1_796_688_000_000}
+    monkeypatch.setattr(fish_bot, "now_ms", lambda: clock["now"])
+    store = fish_bot.Store(tmp_path / "chat.sqlite3")
+    model = paid_gemini("key", "gemini", purse=OpenPurse())
+    bot = fish_bot.Bot(fish_bot.Config(user_id=USER), store, FakeMatrix(), model, None, fish_bot.State(tmp_path / "state.json"))
+
+    def call(status=None):
+        def send(body, timeout=None):
+            if status:
+                raise fish_bot.ModelError("Your prepayment credits are depleted, account 1234", status=status)
+            return {}
+        model._send = send
+        with contextlib.suppress(fish_bot.ModelError):
+            model._post({})
+    return bot, clock, call
+
+
+def _outages(caplog):
+    return [record.getMessage() for record in caplog.records if "model failing for over an hour" in record.getMessage()]
+
+
+def test_a_model_that_only_fails_for_an_hour_is_reported_once_a_day(tmp_path, monkeypatch, caplog):
+    bot, clock, call = outage_bot(tmp_path, monkeypatch)
+    for minutes in (0, 20, 41):
+        clock["now"] += minutes * 60_000
+        call(402)
+        bot.report_outages()
+    assert len(_outages(caplog)) == 1
+    assert "3 calls: HTTP 402" in _outages(caplog)[0] and "1234" not in _outages(caplog)[0]
+    clock["now"] += 3_600_000
+    bot.report_outages()
+    assert len(_outages(caplog)) == 1
+    clock["now"] += 86_400_000
+    bot.report_outages()
+    assert len(_outages(caplog)) == 2
+
+
+def test_an_outage_outlasts_a_restart_and_ends_with_an_answer(tmp_path, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    _, clock, call = outage_bot(tmp_path, monkeypatch)
+    for _ in range(3):
+        call(402)
+    since = clock["now"]
+    bot, clock, call = outage_bot(tmp_path, monkeypatch)
+    clock["now"] = since + 3_700_000
+    bot.report_outages()
+    assert len(_outages(caplog)) == 1
+    call()
+    assert "model answers again" in caplog.text
+    clock["now"] += 90_000_000
+    bot.report_outages()
+    assert len(_outages(caplog)) == 1
+
+
+@pytest.mark.parametrize("statuses", [(503,), (503, 503, None, 503)])
+def test_a_few_failures_are_no_outage(tmp_path, monkeypatch, caplog, statuses):
+    bot, clock, call = outage_bot(tmp_path, monkeypatch)
+    for status in statuses:
+        call(status)
+    clock["now"] += 7_200_000
+    bot.report_outages()
+    assert _outages(caplog) == []
+
+
+def test_a_burst_of_failures_before_a_quiet_night_is_no_outage(tmp_path, monkeypatch, caplog):
+    bot, clock, call = outage_bot(tmp_path, monkeypatch)
+    for status in (503, 503, 503):
+        call(status)
+    clock["now"] += 7_200_000
+    bot.report_outages()
+    assert _outages(caplog) == []
+    # Asked again after the hour, and failing still.
+    call(503)
+    bot.report_outages()
+    assert len(_outages(caplog)) == 1
+
+
 BOOKS_ASKED = "大肥魚，把這三本挂上路线图：抱經樓本甲、抱經樓本乙、抱經樓本丙"
 
 

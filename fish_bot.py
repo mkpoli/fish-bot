@@ -76,6 +76,11 @@ DEEPSEEK_SEARCH_URL = "https://api.deepseek.com/v1/tools/search"
 DEEPSEEK_MODEL = "deepseek-flash"
 DEEPSEEK_TURN_DEADLINE = 240.0
 DEEPSEEK_WRAP_UP_MARGIN = 45.0
+# A model whose calls have all failed for this long, over at least so many calls, is reported in the log, and
+# again every day it lasts.
+OUTAGE_SECONDS = 3600
+OUTAGE_CALLS = 3
+OUTAGE_REPEAT_SECONDS = 86_400
 # Output tokens one step may use, thinking and answer together: the provider bills what is used. A step that may
 # save something has the most room, because the arguments of a write are lost when they are cut off.
 DEEPSEEK_STEP_TOKENS = 8192
@@ -6379,6 +6384,16 @@ class Model:
         self._depleted = False
         self._on_breaker_change: Callable[[float, int, bool], None] | None = None
         self._sleep: Callable[[float], None] = time.sleep
+        # Told of every call: the error that ended it, or None when it was answered.
+        self.on_call: Callable[[ModelError | None], None] | None = None
+
+    def _report_call(self, error: ModelError | None) -> None:
+        if self.on_call is None:
+            return
+        try:
+            self.on_call(error)
+        except Exception:
+            log.exception("keeping the health of %s", self.name)
 
     def restore_breaker(self, *, until_epoch: float, streak: int, depleted: bool) -> None:
         """Restore persisted 402 circuit-breaker state after a restart."""
@@ -6442,7 +6457,9 @@ class Model:
         except ModelError as error:
             # An answer that never came may still be billed, so its reserve stays spent.
             self._settle(kind, day, failed=True, cost=0.0 if error.status is not None else CALL_RESERVE)
+            self._report_call(error)
             raise
+        self._report_call(None)
         tokens_in, tokens_out, cost = self._bill(answer)
         tokens_cached, tokens_thought = self._bill_extra(answer)
         # An answer without its token counts is charged as reserved.
@@ -15925,6 +15942,7 @@ class Bot:
                     n, until=until, streak=streak, depleted=depleted
                 )
             )
+            model.on_call = lambda error, n=model.name: self._note_call(n, error)
         self.user_id = config.user_id
         compendium = (Compendium(config.compendium_endpoint, store,
                                  _secret(config.compendium_token_file) if config.compendium_token_file else "",
@@ -16883,6 +16901,43 @@ class Bot:
         soonest = min(dues)
         return int(max(0.0, min(SYNC_TIMEOUT_MS / 1000, soonest - time.monotonic())) * 1000)
 
+    def _note_call(self, name: str, error: ModelError | None) -> None:
+        """Keep since when a model has only failed. It is stored, so a restart does not start the count again."""
+        saved = self.store.setting(f"outage:{name}")
+        if error is None:
+            if saved:
+                outage = json.loads(saved)
+                if outage["told"]:
+                    log.info("model answers again: %s, after %.0f hours", name, (now_ms() - outage["since"]) / 3_600_000)
+                self.store.set_setting(f"outage:{name}", "")
+            return
+        outage = json.loads(saved) if saved else {"since": now_ms(), "calls": 0, "told": 0}
+        outage["calls"] += 1
+        outage["last"] = now_ms()
+        # The provider's words may name the account, so only the kind of failure is kept.
+        outage["error"] = f"HTTP {error.status}" if error.status is not None else "no usable answer"
+        self.store.set_setting(f"outage:{name}", json.dumps(outage))
+
+    def report_outages(self) -> None:
+        """Log each model that has failed for too long: the fault watch passes that line on."""
+        for model in (self.gemini, self.deepseek):
+            name = str(getattr(model, "name", ""))
+            saved = self.store.setting(f"outage:{name}") if name else ""
+            if not saved:
+                continue
+            outage = json.loads(saved)
+            now = now_ms()
+            if (now - outage["since"] < OUTAGE_SECONDS * 1000 or outage["calls"] < OUTAGE_CALLS
+                    or now - outage["told"] < OUTAGE_REPEAT_SECONDS * 1000):
+                continue
+            if outage["error"] != "HTTP 402" and outage["last"] - max(outage["since"], outage["told"]) < OUTAGE_SECONDS * 1000:
+                # A short burst after which nobody asked the model again. Without credits it is not asked, and stays down.
+                continue
+            log.error("model failing for over an hour: %s, since %s, %d calls: %s",
+                      name, stamp(outage["since"]), outage["calls"], outage["error"])
+            outage["told"] = now
+            self.store.set_setting(f"outage:{name}", json.dumps(outage))
+
     def tick(self) -> None:
         """Post the day's digest when it is due, then look at each room that has gone quiet."""
         self.deliver_all()
@@ -16899,6 +16954,10 @@ class Bot:
                 log.info("calls: %s", answer_report({day: counts for day, counts in self.store.outcomes(2).items()
                                                     if day == self._reported_day}) or "none")
             self._reported_day = day
+        try:
+            self.report_outages()
+        except Exception:
+            log.exception("looking at the models")
         self.release()
         self._release_relayed()
         self.follow()
