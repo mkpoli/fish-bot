@@ -3405,6 +3405,7 @@ class Store:
                 saved TEXT NOT NULL DEFAULT '[]',
                 reason TEXT NOT NULL DEFAULT '',
                 updated_at INTEGER NOT NULL,
+                asked_until INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (event_id, number)
             );
             CREATE TABLE IF NOT EXISTS deferred (
@@ -3508,6 +3509,8 @@ class Store:
         for column in ("tokens_cached", "tokens_thought"):
             if column not in usage_columns:
                 self.db.execute(f"ALTER TABLE usage ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+        if "asked_until" not in {row["name"] for row in self.db.execute("PRAGMA table_info(jobs)")}:
+            self.db.execute("ALTER TABLE jobs ADD COLUMN asked_until INTEGER NOT NULL DEFAULT 0")
         id_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(identities)")}
         if "account_id" not in id_columns:
             self.db.execute("ALTER TABLE identities ADD COLUMN account_id TEXT NOT NULL DEFAULT ''")
@@ -4380,16 +4383,21 @@ class Store:
 
     def add_job(self, event_id: str, name: str, task: str, *, state: str = "waiting", saved: Iterable[dict[str, str]] = (),
                 due: int = 0, source: str = "") -> int:
-        """Add a job to a list. Its source is the message that asked for it, the one that opened the list unless given."""
+        """Add a job to a list. Its source is the message that asked for it, the one that opened the list unless given.
+        What the person wrote from there until now belongs to the request."""
         number = int(self.db.execute("SELECT COALESCE(MAX(number), 0) + 1 FROM jobs WHERE event_id=?", (event_id,)).fetchone()[0])
-        self.db.execute("INSERT INTO jobs(event_id, number, name, task, source, state, due, saved, updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                        (event_id, number, name, task, source or event_id, state, due, json.dumps(list(saved), ensure_ascii=False), now_ms()))
+        self.db.execute("INSERT INTO jobs(event_id, number, name, task, source, state, due, saved, updated_at, asked_until) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (event_id, number, name, task, source or event_id, state, due, json.dumps(list(saved), ensure_ascii=False),
+                         now_ms(), now_ms()))
         self.db.commit()
         return number
 
     def set_job(self, event_id: str, number: int, **fields: Any) -> None:
         """Change a job; the names of the fields are this module's own."""
         fields["updated_at"] = now_ms()
+        if "source" in fields:
+            fields["asked_until"] = fields["updated_at"]
         self.db.execute(f"UPDATE jobs SET {', '.join(f'{name}=?' for name in fields)} WHERE event_id=? AND number=?",
                         (*fields.values(), event_id, number))
         self.db.commit()
@@ -18476,13 +18484,11 @@ class Bot:
                 trigger = next((index for index, row in enumerate(events) if row["event_id"] == event_id), None)
                 if trigger is None:
                     raise ModelError("the request is no longer in the log")
-                # A request may go on in the person's next lines, which the turn that made the list read as well.
-                made = self.store.db.execute("SELECT created_at FROM job_lists WHERE event_id=?", (job["event_id"],)).fetchone()
-                if made is not None:
-                    read = {row["event_id"] for row in events}
-                    events = [*events, *(row for row in self.store.context(room_id, int(made["created_at"]), lines)
-                                         if row["event_id"] not in read and row["ts"] > asked_at["ts"]
-                                         and row["sender"] == events[trigger]["sender"])]
+                # A request may go on in the person's next lines, which the turn that made the job read as well.
+                read = {row["event_id"] for row in events}
+                events = [*events, *(row for row in self.store.context(room_id, int(job["asked_until"]), lines)
+                                     if row["event_id"] not in read and row["ts"] > asked_at["ts"]
+                                     and row["sender"] == events[trigger]["sender"])]
             if trigger is None and task not in ("visit", "welcome"):
                 # The line she answers is read even when many have followed it.
                 events = self.store.context(room_id, now_ms() + 60_000, CALL_CONTEXT)
