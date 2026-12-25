@@ -15639,7 +15639,7 @@ class Bot:
             return
         if self.store.setting(f"quiet:{room_id}"):
             self.store.set_setting(f"quiet:{room_id}", "")
-        if call.mode == "chat" and self.store.is_relay_post(reply_target(event)):
+        if call.mode not in ("forget", "remember") and self.store.is_relay_post(reply_target(event)):
             self.store.mark_handled(event_id, "held")
             now = time.monotonic()
             self._relayed[event_id] = (room_id, Held(event, call, sender, now, now + RELAY_WAIT))
