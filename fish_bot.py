@@ -894,6 +894,89 @@ def _unsupported_details(text: str, evidence: str) -> list[str]:
     return list(dict.fromkeys(missing))
 
 
+_HAN_DIGITS = {char: number for number, char in enumerate("〇一二三四五六七八九")} | {"零": 0, "元": 1}
+_NUMBER = r"(?:\d+|[〇零元一二三四五六七八九十百千]+)"
+# What a catalogue gives and memory gets wrong: dates by reign, sizes, shelf marks and years, and how a copy was made.
+_SIZED_RE = re.compile(rf"({_NUMBER})\s*([册冊卷叶葉页頁张張])")
+_REIGN_RE = re.compile(rf"([\u3400-\u9fff]{{2}})({_NUMBER})年")
+_SHELF_RE = re.compile(r"(?<![A-Za-z0-9])(?=[A-Za-z0-9./-]*\d)[A-Za-z0-9]+(?:[./-][A-Za-z0-9]+)+|\d{4,}")
+_MADE_RE = re.compile(r"活字|[删刪][节節]|石印|影印|[抄鈔钞写寫]本")
+# Codes of characters and records, issue numbers and the date of a chat line are checked elsewhere or need no check.
+_NO_FACT_RE = re.compile(r"[RU]\+[0-9A-F]{4,6}|#\d+|20\d\d-\d\d-\d\d")
+_DOUBTED_RE = re.compile(r"待[核考查]|未[核查][实實]?|存疑|[？?]|\bunverified\b", re.IGNORECASE)
+_MADE_SAME = str.maketrans("鈔钞写寫", "抄抄抄抄")
+
+
+def _han_number(text: str) -> int:
+    """A number written in digits or in Chinese, 十四 and 一四 alike."""
+    if text.isdigit():
+        return int(text)
+    if not re.search("[十百千]", text):
+        return int("".join(str(_HAN_DIGITS[char]) for char in text))
+    total, digit = 0, 0
+    for char in text:
+        if char in "十百千":
+            total += (digit or 1) * {"十": 10, "百": 100, "千": 1000}[char]
+            digit = 0
+        else:
+            digit = _HAN_DIGITS[char]
+    return total + digit
+
+
+def _facts(text: str) -> dict[str, tuple[str, ...]]:
+    """The checkable details of a text: each as it is written, with what makes two of them the same."""
+    text = _NO_FACT_RE.sub(lambda match: " " * len(match[0]), text)
+    folded = _fold_cjk(text)
+    if len(folded) != len(text):
+        folded = text
+    found: dict[str, tuple[str, ...]] = {}
+    for match in _SIZED_RE.finditer(folded):
+        if match[1] != "一" or match[2] in "册卷":
+            found[text[match.start():match.end()]] = ("size", str(_han_number(match[1])), match[2])
+    for match in _REIGN_RE.finditer(folded):
+        if _han_number(match[2]) <= 100:
+            found[text[match.start():match.end()]] = ("reign", match[1], str(_han_number(match[2])))
+    for match in _SHELF_RE.finditer(folded):
+        found[text[match.start():match.end()]] = ("mark", match[0].casefold())
+    for match in _MADE_RE.finditer(folded):
+        found[text[match.start():match.end()]] = ("made", match[0].translate(_MADE_SAME))
+    return found
+
+
+def unsourced_facts(fields: Iterable[str], evidence: str, *, pictures: bool = False) -> list[str]:
+    """The details in the fields of a write that nothing the turn read contains. A field that marks itself as
+    unverified may hold them, and a year may stand beside the reign date it converts. With pictures in the turn
+    a detail may have been read off one, so only long numbers and holders are held against the text."""
+    known = set(_facts(evidence).values())
+    marks = _fold_cjk(evidence).casefold()
+    missing = []
+    for text in fields:
+        if _DOUBTED_RE.search(text):
+            continue
+        reigns = any(fact[0] == "reign" and fact in known for fact in _facts(text).values())
+        for written, fact in _facts(text).items():
+            if fact in known or (fact[0] == "mark" and (fact[1] in marks or (reigns and re.fullmatch(r"1\d{3}", fact[1])))):
+                continue
+            if pictures and not (fact[0] == "mark" and len(fact[1]) >= 8):
+                continue
+            missing.append(written)
+        missing += _unnamed_holders(f"藏{text}", evidence)
+    return list(dict.fromkeys(missing))
+
+
+# Of a write, the fields that name something else than a detail of the book or the glyph.
+_NOT_FACTS = re.compile(r"url|link|ids$|id$|mxc|picture|mark|credit|agent|reason|stage|match|^op$|type|via|code|tag", re.IGNORECASE)
+
+
+def _written_facts(args: Any, key: str = "") -> list[str]:
+    """The texts of a write that state something about a book or a glyph."""
+    if isinstance(args, dict):
+        return [text for name, value in args.items() if not _NOT_FACTS.search(str(name)) for text in _written_facts(value, str(name))]
+    if isinstance(args, (list, tuple)):
+        return [text for value in args for text in _written_facts(value, key)]
+    return [args] if isinstance(args, str) and args.strip() and not args.startswith(("https://", "http://", "mxc://")) else []
+
+
 def _forms_named(text: str) -> list[str]:
     """The IDS and the quoted single characters of a text."""
     return list(dict.fromkeys([*_annotate_ids(text)[1], *re.findall(rf"[「『“]([{HAN}])[」』”]", text)]))
@@ -1284,8 +1367,17 @@ def job_report(jobs: Sequence[sqlite3.Row], lang: str) -> str:
     return "\n".join([*lines, *dict.fromkeys(pages)])
 
 
+def _without_own_lines(shown: str, events: Sequence[sqlite3.Row], bot_user_id: str) -> str:
+    """What a turn was shown, less what the bot said itself: her own earlier words are no source."""
+    own = {part.strip() for row in events if bot_user_id and row["sender"] == bot_user_id
+           for part in re.split(r"[。！？!?；;\n]", str(row["body"]))}
+    for part in sorted((part for part in own if len(part) >= 6), key=len, reverse=True):
+        shown = shown.replace(json.dumps(part, ensure_ascii=False)[1:-1], " ")
+    return shown
+
+
 def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None, room_name: str,
-                 shown: str, pictures: int = 0) -> Callable[[Act], str]:
+                 shown: str, pictures: int = 0, bot_user_id: str = "") -> Callable[[Act], str]:
     """The check for one turn's replies, holding what the turn was shown: its chat and its standing instructions."""
     codes = {code.upper() for code in _RCC_CODE_RE.findall(shown)}
     shown = f"{shown}\n{PERSONA_PROMPT}"
@@ -1293,6 +1385,7 @@ def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None
         lookup.chat_codes = codes
         lookup.shown = shown
         lookup.sent_back = False
+        lookup.sourced = _without_own_lines(shown, events, bot_user_id)
         lookup.pictures_shown = pictures
     request = str(events[trigger]["body"]) if trigger is not None and 0 <= trigger < len(events) else ""
     def check(act: Act) -> str:
@@ -1303,6 +1396,7 @@ def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None
             return note
         told = "\n".join(f"- {line[:500]}" for line in lines)
         lookup.shown += f"\n{told}"
+        lookup.sourced += f"\n{told}"
         return (f"Your reply was not posted yet: while you worked, the same person wrote:\n{told}\n"
                 "Answer everything together in one reply; where it changes what they asked for, the newest line counts. Do what it asks "
                 "with your tools first, and take what an entry says from the result of the write or from a fresh look, never from the chat. "
@@ -7034,7 +7128,7 @@ class DeepSeek(Model):
                            memory=memory, room_facts=room_facts, seen=[index for index, _ in images],
                            replied_thread=replied_thread)
         pictures = [(_picture_caption(events, names, index, trigger), url) for index, url in images]
-        checked = _reply_check(lookup, events, trigger, room_name, user, len(images))
+        checked = _reply_check(lookup, events, trigger, room_name, user, len(images), bot_user_id)
         tools = [
             {"type": "function", "function": {
                 "name": spec["name"], "description": spec["description"], "parameters": spec["parameters"],
@@ -7471,7 +7565,7 @@ class Gemini(Model):
                            bot_user_id=bot_user_id, stickers=stickers, sticker_mood=sticker_mood, rooms=rooms,
                            memory=memory, room_facts=room_facts, seen=[index for index, _ in images],
                            replied_thread=replied_thread)
-        checked = _reply_check(lookup, events, trigger, room_name, user, len(images))
+        checked = _reply_check(lookup, events, trigger, room_name, user, len(images), bot_user_id)
         content: str | list[dict[str, Any]] = user
         if images:
             content = [{"type": "text", "text": user}]
@@ -9036,6 +9130,9 @@ ROADMAP_STAGES = ("dictionaries", "calligraphy", "collections", "miscellanies", 
                   "mathematics", "engineering", "technical", "classics", "histories", "annals", "otherHistories",
                   "geography", "gazetteers", "institutions")
 ROADMAP_WRITE_TOOLS = frozenset({"submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission"})
+# The writes whose fields state facts about a book or a glyph.
+FACT_WRITE_TOOLS = frozenset({"submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry",
+                              "rare_add_record", "rare_edit_record", "rare_add_sighting", "rare_edit_sighting"})
 # The heading the Roadmap page shows for each stage, so a reply names the one a reader will look for.
 ROADMAP_STAGE_LABELS = {
     "dictionaries": "小學類（字書・韻書・訓詁書）", "calligraphy": "法書與碑帖", "collections": "文集", "miscellanies": "雜著",
@@ -11483,6 +11580,9 @@ class Lookup:
         self.existing: list[dict[str, str]] = []
         self.ran: list[str] = []
         self.shown = ""
+        # The same without her own earlier lines: what a write may take its details from.
+        self.sourced = ""
+        self.pictures_shown = 0
         self.model_label = ""
         self.reply_image_mxc: str = ""
         # Searches of 珍字集覽 that did not reach the last record, the IDS looked up among every record, and
@@ -11983,6 +12083,12 @@ class Lookup:
                 self._used.append(now)
             if self.on_slow is not None and (name in SLOW_ACK_TOOLS or name.startswith(("rare_", "lib_"))):
                 self.on_slow(name)
+            unsourced = self._unsourced(name, args)
+            if unsourced:
+                return {"error": (
+                    f"not written: nothing you read in this turn says {', '.join(unsourced[:REPLY_FAULTS_SHOWN])}; what you said yourself earlier "
+                    "is no source. Open the catalogue page or the message that gives it and copy it from there, leave it out, or write "
+                    "待核 beside it when a person told you so without a source")}
             if name.startswith("rare_"):
                 result = self._compendium(name.removeprefix("rare_"), args)
             elif name.startswith("lib_"):
@@ -12010,6 +12116,13 @@ class Lookup:
             self.evidence.append(json.dumps(result, ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
         log.info("lookup %s", name)
         return result
+
+    def _unsourced(self, name: str, args: dict[str, Any]) -> list[str]:
+        """The details a write to the Roadmap or 珍字集覽 would put on record without a source."""
+        if not self.sourced or name not in FACT_WRITE_TOOLS:
+            return []
+        return unsourced_facts(_written_facts(args), "\n".join([self.sourced, *self.evidence]),
+                               pictures=bool(self.pictures_shown))
 
     def rounds(self) -> int:
         return LOOKUP_ROUNDS + (COMPENDIUM_ROUNDS if self.offer_compendium and self.may_write else 0)
@@ -12926,6 +13039,8 @@ class Lookup:
         self.evidence = []
         self.ran = []
         self.shown = ""
+        # The same without her own earlier lines: what a write may take its details from.
+        self.sourced = ""
         self.reply_image_mxc = ""
         self._host_timeouts = {}
         self.saved = []

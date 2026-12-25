@@ -13946,6 +13946,44 @@ def test_an_offer_with_feedback_set_waits_for_the_answer(tmp_path):
     assert store.question(ROOM, "@reader:example") is not None
 
 
+KYUJANGGAK = "《韻會玉篇》 奎1013 木版本 純祖10年(1810) 1冊(108張) 서울大學校奎章閣 https://kyudb.snu.ac.kr/book/view.do?book_cd=GK01013_00"
+
+
+@pytest.mark.parametrize(("note", "missing"), [
+    ("奎章閣藏，奎1013，純祖十年（1810）刊，一册108張", []),
+    ("孝宗十年（1659）刊，二卷1册", ["孝宗十年", "1659", "二卷"]),
+    ("中華古籍資源庫平台書號1300130202500720012", ["1300130202500720012"]),
+    ("木活字本", ["活字"]),
+    ("二卷，待核", []),
+    ("按 Misura 2026-12-24 要求把這一頁掛到 R+2097，與 U+20307 同", []),
+    ("", []),
+])
+def test_details_of_a_write_need_a_source(note, missing):
+    assert sorted(fish_bot.unsourced_facts([note] if note else [], KYUJANGGAK)) == sorted(missing)
+
+
+def test_her_own_earlier_words_are_no_source():
+    rows = [message_row("奎1013《韵会玉篇》（孝宗十年 1659 刊，二卷1册）已挂上。", sender=USER, ts=1), message_row("可以", ts=2)]
+    shown = json.dumps([row["body"] for row in rows], ensure_ascii=False)
+    kept = fish_bot._without_own_lines(shown, rows, USER)
+    assert "孝宗" not in kept and "可以" in kept
+
+
+def test_a_write_with_a_made_up_detail_is_refused(tmp_path, monkeypatch):
+    lookup = fish_bot.Lookup(FakeGemini(), None, fish_bot.Store(tmp_path / "chat.sqlite3"), owner="example")
+    monkeypatch.setattr(lookup, "_run", lambda name, args: {"ok": True, "status": "created"})
+    lookup.sourced = KYUJANGGAK
+    write = {"url": "https://kyudb.snu.ac.kr/x", "title": "韻會玉篇", "credit_name": "allen", "note": "孝宗十年刊，1册"}
+    assert "孝宗十年" in lookup.run("submit_roadmap_iiif", write)["error"] and not lookup.saved
+    assert lookup.run("submit_roadmap_iiif", {**write, "note": "純祖十年刊，1册"})["ok"] and len(lookup.saved) == 1
+
+
+def test_details_read_off_a_picture_may_be_written():
+    page = "見於 1983 年 11 月《雲南省各族族稱、人口、舞蹈分佈表》第3頁"
+    assert fish_bot.unsourced_facts([page], "大肥魚，入珍") and not fish_bot.unsourced_facts([page], "大肥魚，入珍", pictures=True)
+    assert fish_bot.unsourced_facts(["平台書號1300130202500720012"], "大肥魚，入珍", pictures=True) == ["1300130202500720012"]
+
+
 def test_a_line_that_comes_while_she_works_is_answered_with_the_first(tmp_path):
     bot, matrix, store = make_bot(tmp_path)
     bot.active_rooms = {ROOM}
@@ -13956,7 +13994,7 @@ def test_a_line_that_comes_while_she_works_is_answered_with_the_first(tmp_path):
     seen = {}
 
     def act_(room_name, topic, events, names, *, task, trigger, bot_user_id, lookup=None, **_):
-        check = fish_bot._reply_check(lookup, events, trigger, room_name, "shown")
+        check = fish_bot._reply_check(lookup, events, trigger, room_name, "shown", bot_user_id=bot_user_id)
         matrix._messages = {"chunk": [other, later]}
         seen["note"] = check(speak("改好了"))
         lookup.sent_back = True
