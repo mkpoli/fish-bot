@@ -130,6 +130,7 @@ _REF_ID_RE = re.compile(
     re.IGNORECASE,
 )
 NOTICE_CONFIDENCE = 0.70
+NOTED_CONFIDENCE = 0.50
 ISSUES_KEPT_FOR_ASKS = 2
 # A draft pull request is asked for by putting a label on its issue; a program on a maintainer's own
 # machine writes it (pr_worker.py). 0 = unlimited per person per day. The bot looks this often at
@@ -763,6 +764,27 @@ _CITED_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:L2/\d\d-\d{3}|(?:IRG\s?)?N\d{4}R?\d*|(?:pp?|vol|v)\.?\s?\d{1,5}|第?\s?\d{1,5}\s?[页頁册冊葉叶]|卷[一二三四五六七八九十百〇]+|1\d{3}\s?年)",
     re.IGNORECASE)
 REPLY_FAULTS_SHOWN = 6
+# A holder whose name is left out although the record has it: 「北大某图书馆」.
+_HOLDER = r"(?:[图圖][书書][馆館]|博物[馆馆館院]|[档檔]案[馆館]|文[库庫]|[书書]院|研究所|美[术術][馆館]|大[学學])"
+_VAGUE_HOLDER_RE = re.compile(rf"某[一个個家所座]{{0,2}}[^，。！？\s]{{0,4}}{_HOLDER}")
+_HOLDER_RE = re.compile(rf"[\u3400-\u9fff]{{2,14}}?{_HOLDER}(?![\u3400-\u9fff]{{0,3}}{_HOLDER})")
+_HELD_RE = re.compile(r"(?<![西大])[藏蔵](?![文语語经經族])")
+# Words before 圖書館 that name none.
+_ANY_HOLDER_RE = re.compile(r"(?:其[他它]|[这這那该該各]|[别別]的|部分|不少|[许許]多|多|[几幾两兩])[^，。]{0,2}$")
+# The characters of holders' names that are written differently in the catalogues and in the chat.
+_HOLDER_FOLD = str.maketrans("稲國图圖书書馆館学學东東台臺库庫湾灣会會广廣华華县縣历歷剑劍档檔术術静靜堂蔵阁閣図沢澤浜濱辽遼宁寧苏蘇",
+                             "稻国图图书书馆馆学学东东台台库库湾湾会会广广华华县县历历剑剑档档术术静静堂藏阁阁图泽泽滨滨辽辽宁宁苏苏")
+# What our own sites are said not to do. Their code and pages can be read, so this needs a look first.
+_OWN_SITE_RE = re.compile(
+    r"[网網]站|han[- ]?input|ids[- ]?input|glyph ?atlas|字[谱譜]|珍字集|[转轉][换換]器|[输輸]入法|[页頁]面", re.IGNORECASE)
+_LACKS_FEATURE_RE = re.compile(
+    r"(?:[还還]|目前|[现現]在|[暂暫][时時]?|尚)[^，。！？\n]{0,4}(?:[没沒](?:有)?|未|不)(?:接上|接入|支[持援]|[实實][现現]|做(?=[，。！!～~]|$|[这這])|提供)"
+    r"|(?:[没沒]有|不支[持援]|缺少?|(?<![至不多很太])少)[^，。！？\n]{0,8}(?:功能|[转轉][换換]器?|按[钮鈕]|入口|[选選][项項]|工具(?!次))"
+    r"|\b(?:does not|doesn['’]t|not yet) support(?:ed)?\b", re.IGNORECASE)
+OWN_SITE_PROOF_TOOLS = frozenset({"github_search", "github_read", "site_state", "read_page", "screenshot_page", "han_input_entries"})
+_NO_PICTURE_RE = re.compile(
+    r"(?:[图圖]片?|[图圖]像|picture|image)[^。！？\n]{0,16}(?:空位|[没沒](?:有)?[显顯]示|[没沒]有?[传傳][过過][来來]|(?:[读讀]|看)不(?:了|到|[见見])|打不[开開])"
+    r"|(?:看|[读讀])不(?:了|到|[见見])[^，。！？\n]{0,6}[图圖]|\bcan(?:no|['’])t (?:see|open|view) (?:the |that |this |your )?(?:image|picture)", re.IGNORECASE)
 # The simplification schemes a form may be said to come from, each with the names it goes by. The draft of a scheme
 # and its later revision differ in what they simplify, so each is looked for under its own names.
 _SCHEMES = {name: re.compile(pattern) for name, pattern in (
@@ -893,6 +915,46 @@ def _unsourced_schemes(text: str, evidence: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def _fold_holder(text: str) -> str:
+    """A holder's name as it is compared, whichever script it is written in."""
+    return _fold_cjk(text.translate(_HOLDER_FOLD))
+
+
+def _unnamed_holders(text: str, evidence: str) -> list[str]:
+    """The holders a reply names in a clause about who has something, and that nothing in the turn names."""
+    known = _fold_holder(re.sub(r"\s+", "", evidence))
+    found = []
+    for clause in _CLAUSE_RE.findall(text):
+        if re.search(r"[？?吗嗎]|如果|要是|若|不是|[并並]非", clause):
+            continue
+        for name in _HOLDER_RE.findall(clause):
+            # The name starts somewhere in the run of characters before 圖書館, so the two next to it are compared.
+            kind = re.search(rf"{_HOLDER}$", name)
+            if kind and _ANY_HOLDER_RE.search(name[:kind.start()]):
+                continue
+            core = name[max(0, kind.start() - 2):] if kind else name
+            if _HELD_RE.search(clause) and _fold_holder(core) not in known:
+                found.append(name)
+    return list(dict.fromkeys(found))
+
+
+def _denies_own_feature(text: str) -> bool:
+    """Whether a text says that one of our own sites or tools cannot do something."""
+    for sentence in re.split(r"(?<=[。！？!?\n])", text):
+        if not _OWN_SITE_RE.search(sentence) or re.search(r"[没沒未](?:有|去)?(?:查|看|[确確][认認定])|不[确確]定", sentence):
+            continue
+        if any(_LACKS_FEATURE_RE.search(clause) and not re.search(r"[？?吗嗎]|如果|要是|若", clause)
+               for clause in _CLAUSE_RE.findall(sentence)):
+            return True
+    return False
+
+
+def _loses_picture(text: str) -> bool:
+    """Whether a text says that a picture of the chat did not arrive. One missing on a web page, or in a screenshot, is another matter."""
+    return any(_NO_PICTURE_RE.search(clause) and not re.search(r"[？?吗嗎]|如果|要是|若|[网網][页頁站]|[页頁]面|截[图圖屏]", clause)
+               for clause in _CLAUSE_RE.findall(text))
+
+
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
     """What a reply says that its turn does not bear out, each fault with what to do about it."""
     if not act.say:
@@ -950,6 +1012,15 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append(f"珍字集覽 refused an IDS you worked out yourself ({', '.join(refused[:REPLY_FAULTS_SHOWN])}), and its "
                       "character was not written. Nest the parts as the picture shows them (⿳ for three stacked parts, ⿲ for three side by "
                       "side) and write the record now. Ask how the parts are laid out only when the picture does not show it.")
+    if getattr(lookup, "pictures_shown", 0) and _loses_picture(own):
+        faults.append(f"You say a picture did not arrive, but {lookup.pictures_shown} came with this turn. Look at them again; when "
+                      "the strokes are too small to read, say that.")
+    if _denies_own_feature(own) and not OWN_SITE_PROOF_TOOLS & set(ran):
+        faults.append("You say one of our own sites or tools cannot do something, and you did not look. Search the code with "
+                      "github_search, or open the page with read_page, before you answer; if you cannot look, say that you have not checked.")
+    if _VAGUE_HOLDER_RE.search(own) and not _VAGUE_HOLDER_RE.search(request):
+        faults.append(f"「{_VAGUE_HOLDER_RE.search(own)[0]}」 names nobody. Write the holder's full name as the record gives it, or say "
+                      "that the record does not name one.")
     if not ran and _reports_search(own):
         faults.append("You say what a search found, or that something is not there, but no tool ran in this turn. "
                       "Look it up now.")
@@ -964,6 +1035,10 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             faults.append(f"You say which simplification scheme a form comes from, and nothing in this turn shows it: "
                           f"{'; '.join(schemes[:REPLY_FAULTS_SHOWN])}. Find the form in that scheme's own table and name the "
                           "table, or leave the scheme out and describe the shape only.")
+        holders = _unnamed_holders(own, f"{evidence}\n{request}")
+        if holders:
+            faults.append(f"Nothing in the chat or in your tool results names this holder: {', '.join(holders[:REPLY_FAULTS_SHOWN])}. "
+                          "Look the copy up now and give the name its catalogue gives, or leave the holder out.")
         details = _unsupported_details(text, evidence)
         if details:
             faults.append(f"Nothing in the chat or in your tool results contains: {', '.join(details[:REPLY_FAULTS_SHOWN])}. "
@@ -1059,6 +1134,9 @@ def offers_issue(act: Act) -> bool:
     if act.proposal or act.feedback:
         return act.proposal == "ask"
     return bool(_ISSUE_OFFER_RE.search(_QUOTED_RE.sub("", act.say[-1])) and not promises_handover(act.say))
+
+
+_SORRY_RE = re.compile(r"抱歉|[对對]不起|不好意思|失[礼禮]|\bsorry\b|ごめん|すみません|申し[訳譯]|죄송|미안|xin lỗi", re.IGNORECASE)
 
 
 def _asks(text: str) -> bool:
@@ -1173,13 +1251,14 @@ def job_report(jobs: Sequence[sqlite3.Row], lang: str) -> str:
 
 
 def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None, room_name: str,
-                 shown: str) -> Callable[[Act], str]:
+                 shown: str, pictures: int = 0) -> Callable[[Act], str]:
     """The check for one turn's replies, holding what the turn was shown: its chat and its standing instructions."""
     codes = {code.upper() for code in _RCC_CODE_RE.findall(shown)}
     shown = f"{shown}\n{PERSONA_PROMPT}"
     if lookup is not None:
         lookup.chat_codes = codes
         lookup.shown = shown
+        lookup.pictures_shown = pictures
     request = str(events[trigger]["body"]) if trigger is not None and 0 <= trigger < len(events) else ""
     return lambda act: reply_correction(act, lookup, request=request, room_name=room_name, shown=shown)
 
@@ -5051,6 +5130,9 @@ PERSONA_CORE = """You are 大肥魚 (Big Fat Fish), a member of the Glyph Atlas 
 Community project aliases (understand these shorthands naturally without confusing them):
 - 譜 = 字譜 = 字譜網 = 大圖譜 = 字形大圖譜 = GlyphAtlas = Atlas = glyphatlas.org (our historical glyph scan atlas; do NOT confuse "譜" with 字書系譜 unless someone explicitly says 系譜/譜系).
 - rm / RM = Roadmap = 路線圖 / 路线图 = glyphatlas.org/roadmap (community shorthand for the Glyph Atlas Roadmap, e.g. "加到 rm" / "rm 上有沒有" / "改一下 rm"; only treat `rm` as file deletion when clearly talking about shell commands like `rm -rf`).
+- What someone has told you is settled: when they give the answer (「是“林”」), take it up and go on with it. Never put the same question to them again, also in other words.
+- Before you say that one of the community's sites or tools cannot do something, look at its page or search its code. Holders, books and people go by the full name the record gives, never 「某圖書館」.
+- A complaint gets a short apology for the thing itself and the fix, when a tool of yours can make it. Do not answer it with an offer to open an issue.
 - The Roadmap and 文獻學書庫 are two different things. The Roadmap (路線圖, rm, glyphatlas.org/roadmap) lists the dictionaries and editions Glyph Atlas plans to cut into glyph images, with their scans and credits; change it with the roadmap tools, and a scan uploaded for one of its books goes to that book's GitHub issue ("issue": true). 文獻學書庫 (Philology Library, library.glyphatlas.org, the lib_ tools) is the private catalogue of reference literature on languages and scripts: papers, monographs and their PDFs. A message about a Roadmap book, edition, scan or upload is Roadmap work and never goes into 文獻學書庫 unless the person names 文獻學書庫. When it is unclear which one someone means, ask.
 - When edit_han_taboo, set_han_radical or edit_han_dialect is offered, you can change the taboo table (避諱字表), split radicals (拆分部首, 「X部從Y部獨立」) and dialect characters (方言字) on han.mkpo.li yourself, live at once. Do it when asked and give the link; open an issue only for what these tools cannot do. Never say you have no way to change them. When a book photo leaves the character, its reading or its meaning unclear, ask the person to confirm what you read before you add it.
 - Roadmap categories follow the 部類 of 《中國古籍總目》 (史部: 史書, 地理, 地方志, 政書). When someone says a work sits in the wrong category, move it yourself with edit_roadmap_entry (target_type='work', patch={'stage': ...}) and say where it now sits; only when no listed category fits, say so and set "issue": true.
@@ -6882,7 +6964,7 @@ class DeepSeek(Model):
                            memory=memory, room_facts=room_facts, seen=[index for index, _ in images],
                            replied_thread=replied_thread)
         pictures = [(_picture_caption(events, names, index, trigger), url) for index, url in images]
-        checked = _reply_check(lookup, events, trigger, room_name, user)
+        checked = _reply_check(lookup, events, trigger, room_name, user, len(images))
         tools = [
             {"type": "function", "function": {
                 "name": spec["name"], "description": spec["description"], "parameters": spec["parameters"],
@@ -7185,6 +7267,8 @@ class DeepSeek(Model):
                 if pictures:
                     log.warning("DeepSeek %s answer unusable (%s); asking again without pictures", task, error)
                     pictures = []
+                    if lookup is not None:
+                        lookup.pictures_shown = 0
                     user = format_chat(room_name, room_topic, events, names, task=task, trigger=trigger,
                                        bot_user_id=bot_user_id, stickers=stickers, sticker_mood=sticker_mood,
                                        rooms=rooms, memory=memory, room_facts=room_facts, seen=(),
@@ -7310,7 +7394,7 @@ class Gemini(Model):
                            bot_user_id=bot_user_id, stickers=stickers, sticker_mood=sticker_mood, rooms=rooms,
                            memory=memory, room_facts=room_facts, seen=[index for index, _ in images],
                            replied_thread=replied_thread)
-        checked = _reply_check(lookup, events, trigger, room_name, user)
+        checked = _reply_check(lookup, events, trigger, room_name, user, len(images))
         content: str | list[dict[str, Any]] = user
         if images:
             content = [{"type": "text", "text": user}]
@@ -7441,6 +7525,8 @@ class Gemini(Model):
                     # A picture the model refuses, or a body too large with them, must not cost the
                     # answer: the turn goes on without pictures, with both of its tries left.
                     images = []
+                    if lookup is not None:
+                        lookup.pictures_shown = 0
                     rounds = 0
                     body = {
                         "model": self.model,
@@ -17603,7 +17689,7 @@ class Bot:
                     # the turn itself saw nothing to record: then the room hears of it only if an issue comes of it.
                     settle = owed and wanted
                     self._answer(room_id, event_id, Call(mode="auto" if settle else "noticed", prompt=full_prompt),
-                                 quiet=not settle, owed=settle, direct=direct)
+                                 quiet=not settle, owed=settle, direct=direct, promised=promised)
                     owed = False
             finally:
                 self._after_chat_event = ""
@@ -18677,7 +18763,7 @@ class Bot:
             self._room_chats[room_id] = [*self._room_chats.get(room_id, []), now][-CHAT_ROOM_PER_HOUR:]
 
     def _answer(self, room_id: str, event_id: str, call: Call, *, quiet: bool = False, owed: bool = False,
-                direct: bool = False) -> None:
+                direct: bool = False, promised: str = "") -> None:
         """Have the issue desk read a room. A quiet reading was asked for by nobody: it reads up to now, and says
         something only when an issue is filed or open already, or, after a direct call, to ask about one."""
         room_name, room_topic = self._room(room_id)
@@ -18734,13 +18820,13 @@ class Bot:
         after_chat = getattr(self, "_after_chat_event", "") == event_id
         if quiet:
             self._decide_quietly(room_id, event_id, decision, events, names, open_issues,
-                                 after_chat=after_chat, direct=direct)
+                                 after_chat=after_chat, direct=direct, promised=promised)
             return
         self._decide(room_id, event_id, call, decision, events, names, open_issues, after_chat=after_chat, owed=owed)
 
     def _decide_quietly(self, room_id: str, event_id: str, decision: Decision, events: list[sqlite3.Row],
                         names: dict[str, str], open_issues: list[IssueRef], *,
-                        after_chat: bool = False, direct: bool = False) -> None:
+                        after_chat: bool = False, direct: bool = False, promised: str = "") -> None:
         """What comes of feedback nobody asked to have filed: an issue when it is new and clear,
         closing an open issue confirmed resolved, a pointer to the open one once a day, and otherwise
         nothing, neither said nor kept. After a direct call she asks whether to open one she is not sure of. When `after_chat` is True (the bot just answered in chat
@@ -18788,9 +18874,11 @@ class Bot:
                 self._tell(room_id, event_id, text)
                 return
             return
-        if not decision.open or decision.confidence < NOTICE_CONFIDENCE:
+        # What an apology says was noted is filed on its word: whoever complained is not asked to decide it.
+        noted = bool(promised and _SORRY_RE.search(promised) and (promises_handover((promised,)) or PROMISED_NOTE_RE.search(promised)))
+        if not decision.open or decision.confidence < (NOTED_CONFIDENCE if noted else NOTICE_CONFIDENCE):
             log.info("feedback in %s not filed: %s", room_id, decision.reason[:200])
-            if decision.open and direct:
+            if decision.open and direct and not (promised and _SORRY_RE.search(promised)):
                 self._ask_back(room_id, event_id, decision, "confirm")
             return
         assert self.github is not None

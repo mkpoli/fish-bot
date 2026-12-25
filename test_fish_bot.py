@@ -6123,7 +6123,7 @@ def test_deepseek_fallback_offers_all_free_tools_enables_thinking_and_skips_imag
             calls.append(body)
             return {"choices": [{"message": {
                 "role": "assistant",
-                "content": '{"say": "現在看不了圖喔～", "react": null, "sticker": null, "issue": false}',
+                "content": '{"say": "這張圖是一個字喔～", "react": null, "sticker": null, "issue": false}',
             }}]}
 
     store = fish_bot.Store(tmp_path / "ds.sqlite3")
@@ -6143,7 +6143,7 @@ def test_deepseek_fallback_offers_all_free_tools_enables_thinking_and_skips_imag
         "中文", "", img_rows, {}, task="called", trigger=0, bot_user_id=USER,
         images=[(0, "data:image/png;base64,AAAA")], lookup=lookup,
     )
-    assert result.say == ("現在看不了圖喔～",)
+    assert result.say == ("這張圖是一個字喔～",)
     req = calls[0]
     tool_names = {t["function"]["name"] for t in req["tools"]}
     assert {"github_search", "github_read", "github_item", "submit_roadmap_iiif", "read_page", "rare_search", "web_search"} <= tool_names
@@ -13582,6 +13582,98 @@ def test_an_uploads_name_does_not_choose_the_reply_language():
     assert fish_bot._reply_language(f"{upload}，鱼，越南的避讳，开issue加到避讳字表", room_name="中文") == "zh-Hans"
     assert fish_bot._reply_language(upload, room_name="中文") == "zh-Hant"
     assert fish_bot._reply_language(f"{upload} mở issue giúp mình nhé", room_name="中文") == "vi"
+
+
+LOST_PICTURE = "allen老师，那张图传到本鲸这边只剩个空位，图像没显示出来，所以卷册、页、行本鲸一个都报不出"
+NO_CONVERTER = "Misura老師，轉換器是有的，不過那是布依文、新壯文、老壯文和國際音標互轉，岱儂音標目前還沒接上"
+VAGUE_COPY = "《周书》现存三条版本，静嘉堂文庫藏宋蜀大字本、北大某图书馆藏宋刻宋元明递修本（ZHSY000103）、天一阁博物院藏元明递修本"
+ZHOUSHU = '{"title": "周書", "editions": ["靜嘉堂文庫藏宋蜀大字本", "北京大學圖書館 ZHSY000103 宋刻宋元明遞修本", "天一閣博物院藏元明遞修本"]}'
+
+
+def test_a_picture_that_came_is_not_called_lost(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    lookup.pictures_shown = 1
+    assert any("picture did not arrive" in fault for fault in faults(lookup, LOST_PICTURE))
+    assert not faults(lookup, "這張圖看得清楚，字頭是「林」。")
+    lookup.pictures_shown = 0
+    assert not any("picture did not arrive" in fault for fault in faults(lookup, LOST_PICTURE))
+
+
+def test_our_own_site_is_looked_at_before_it_is_said_to_lack_something(tmp_path):
+    assert any("did not look" in fault for fault in faults(checked_lookup(tmp_path), NO_CONVERTER))
+    assert not faults(checked_lookup(tmp_path, ran=("github_search",)), NO_CONVERTER)
+    assert not faults(checked_lookup(tmp_path), "轉換器目前沒有岱儂的嗎？")
+
+
+def test_a_holder_goes_by_the_name_of_the_record(tmp_path):
+    lookup = checked_lookup(tmp_path, ran=("site_state",), evidence=(ZHOUSHU,))
+    assert any("某图书馆" in fault for fault in faults(lookup, VAGUE_COPY, shown=ZHOUSHU))
+    assert not faults(lookup, VAGUE_COPY.replace("北大某图书馆", "北京大学图书馆"), shown=ZHOUSHU)
+    wrong = faults(lookup, "《周书》宋刻本是上海图书馆藏的", shown=ZHOUSHU)
+    assert len(wrong) == 1 and "上海图书馆" in wrong[0]
+    assert not faults(lookup, "这本是上海图书馆藏的吗？", shown=ZHOUSHU)
+
+
+SORRY = "allen老师，是本鲸考虑不周，发图和问法都没给您带上书页，抱歉～这条本鲸先记下来：每格都要标上书名、卷、页、行"
+
+
+@pytest.mark.parametrize(("reply", "confidence", "filed", "asked"), [
+    (SORRY, 0.6, 1, False), (SORRY, 0.3, 0, False),
+    ("抱歉，让您自己去翻书了", 0.6, 0, False), ("这个可以做，本鲸记下来～", 0.4, 0, True),
+])
+def test_a_complaint_is_not_answered_with_an_offer_to_open_an_issue(tmp_path, reply, confidence, filed, asked):
+    bot, matrix, store, github = issue_room(tmp_path, desk=decision(confidence=confidence, title="Label review images"),
+                                            act_value=act(reply, feedback=True))
+    talk_to(bot, "大肥魚，你tm给这个东西你不报位置的？！", "$ask")
+    assert len(github.created) == filed
+    assert (store.question(ROOM, "@alice:example") is not None) is asked
+    assert any("issue 吗" in text or "issue 嗎" in text for text in sent_texts(matrix)) is asked
+
+
+@pytest.mark.parametrize("line", [
+    "这个网站至少有搜索功能", "han-input 不少人喜欢这个选项", "微信目前不支持这个功能", "本鲸目前还没做这件事",
+    "han-input 目前还没有这个功能，不过本鲸还没查",
+])
+def test_talk_that_denies_nothing_of_ours_needs_no_look(line):
+    assert not fish_bot._denies_own_feature(line)
+
+
+@pytest.mark.parametrize(("line", "source"), [
+    ("这本是北京师范大学藏的", "北京師範大學藏"), ("重庆图书馆藏有一部", "重慶圖書館"), ("庆应义塾大学藏本", "慶應義塾大學"),
+    ("龙谷大学藏本", "龍谷大學"), ("复旦大学藏本", "復旦大學"), ("其他图书馆藏有同版", ""), ("这个图书馆藏着不少", ""),
+    ("不是北京图书馆藏的", ""), ("西藏大学的藏文写本", ""),
+])
+def test_holders_are_compared_across_scripts_and_only_when_named(line, source):
+    assert fish_bot._unnamed_holders(line, source) == []
+
+
+def test_a_holder_nothing_names_is_still_found():
+    assert fish_bot._unnamed_holders("这本是上海图书馆藏的", "北京大學圖書館") != []
+
+
+@pytest.mark.parametrize("line", ["这张截图里的图片没显示出来", "网页上的图片打不开", "如果图片没传过来，您再发一次"])
+def test_a_picture_missing_on_a_page_is_not_one_lost_on_the_way(tmp_path, line):
+    lookup = checked_lookup(tmp_path)
+    lookup.pictures_shown = 1
+    assert not any("picture did not arrive" in fault for fault in faults(lookup, line))
+
+
+def test_after_a_refused_picture_she_may_say_she_sees_none(tmp_path, monkeypatch):
+    lookup = checked_lookup(tmp_path)
+    lookup.offer_compendium = False
+    model = paid_gemini("key")
+    asked = []
+
+    def post(body, **_):
+        asked.append(body)
+        if isinstance(body["input"], list):
+            raise fish_bot.ModelError("Gemini answered 400: invalid image", status=400)
+        return answer('{"say": "图片没传过来，本鲸看不到"}')
+
+    monkeypatch.setattr(model, "_post", post)
+    model.act("Room", "", [message_row("[image] x.png")], {}, task="called", trigger=0, bot_user_id=USER,
+              images=[(0, "data:image/png;base64,AA")], lookup=lookup)
+    assert len(asked) == 2 and lookup.pictures_shown == 0
 
 
 def outage_bot(tmp_path, monkeypatch):
