@@ -8997,18 +8997,20 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
             ed_match = str(ov.get("edition_match") or "").strip()
             if not ed_match:
                 continue
-            def _ed_matches(e: dict[str, str]) -> bool:
-                if e.get("title") != work_title:
-                    return False
-                if e.get("edition") == ed_match or ed_match in str(e.get("edition") or ""):
-                    return True
-                return ed_match in str(e.get("href") or "") or ed_match in str(e.get("iiif") or "")
-            # As on the site: the whole book answers before a part of it, and 明刻本（隸書序） names the part.
-            hits = [e for e in out if _ed_matches(e)]
-            whole = [e for e in hits if not (e.get("part") or e.get("pages"))]
-            named = [e for e in out if e.get("title") == work_title and (e.get("part") or e.get("pages"))
-                     and f"{e.get('edition')}（{e.get('part') or e.get('pages')}）" == ed_match]
-            chosen = named or whole or hits
+            # The site's order: exact label, label with part, link, then a piece of either; the whole book before a part.
+            own = [e for e in out if e.get("title") == work_title]
+
+            def _extent(e: dict[str, str]) -> str:
+                return str(e.get("part") or e.get("pages") or "")
+
+            steps = (
+                [e for e in own if e.get("edition") == ed_match],
+                [e for e in own if _extent(e) and f"{e.get('edition')}（{_extent(e)}）" == ed_match],
+                [e for e in own if ed_match in (e.get("href"), e.get("iiif"))],
+                [e for e in own if any(ed_match in str(e.get(k) or "") for k in ("edition", "href", "iiif"))],
+            )
+            hits = next((step for step in steps if step), [])
+            chosen = [e for e in hits if not _extent(e)][:1] or hits[:1]
             if op == "delete":
                 out = [e for e in out if not any(e is c for c in chosen)]
             elif op == "patch":
@@ -14791,6 +14793,7 @@ class Lookup:
                 curated_urls = {
                     urllib.parse.unquote(u).rstrip("/").casefold()
                     for e in curated
+                    if not (e.get("part") or e.get("pages"))  # a proposal is a whole book, which a part does not stand for
                     for u in (e.get("href", ""), e.get("iiif", ""), e.get("source", ""))
                     if u and u.startswith("http")
                 }
