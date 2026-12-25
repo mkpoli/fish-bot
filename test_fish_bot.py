@@ -13628,3 +13628,49 @@ def test_a_complaint_is_not_answered_with_an_offer_to_open_an_issue(tmp_path, re
     assert len(github.created) == filed
     assert (store.question(ROOM, "@alice:example") is not None) is asked
     assert any("issue 吗" in text or "issue 嗎" in text for text in sent_texts(matrix)) is asked
+
+
+@pytest.mark.parametrize("line", [
+    "这个网站至少有搜索功能", "han-input 不少人喜欢这个选项", "微信目前不支持这个功能", "本鲸目前还没做这件事",
+    "han-input 目前还没有这个功能，不过本鲸还没查",
+])
+def test_talk_that_denies_nothing_of_ours_needs_no_look(line):
+    assert not fish_bot._denies_own_feature(line)
+
+
+@pytest.mark.parametrize(("line", "source"), [
+    ("这本是北京师范大学藏的", "北京師範大學藏"), ("重庆图书馆藏有一部", "重慶圖書館"), ("庆应义塾大学藏本", "慶應義塾大學"),
+    ("龙谷大学藏本", "龍谷大學"), ("复旦大学藏本", "復旦大學"), ("其他图书馆藏有同版", ""), ("这个图书馆藏着不少", ""),
+    ("不是北京图书馆藏的", ""), ("西藏大学的藏文写本", ""),
+])
+def test_holders_are_compared_across_scripts_and_only_when_named(line, source):
+    assert fish_bot._unnamed_holders(line, source) == []
+
+
+def test_a_holder_nothing_names_is_still_found():
+    assert fish_bot._unnamed_holders("这本是上海图书馆藏的", "北京大學圖書館") != []
+
+
+@pytest.mark.parametrize("line", ["这张截图里的图片没显示出来", "网页上的图片打不开", "如果图片没传过来，您再发一次"])
+def test_a_picture_missing_on_a_page_is_not_one_lost_on_the_way(tmp_path, line):
+    lookup = checked_lookup(tmp_path)
+    lookup.pictures_shown = 1
+    assert not any("picture did not arrive" in fault for fault in faults(lookup, line))
+
+
+def test_after_a_refused_picture_she_may_say_she_sees_none(tmp_path, monkeypatch):
+    lookup = checked_lookup(tmp_path)
+    lookup.offer_compendium = False
+    model = paid_gemini("key")
+    asked = []
+
+    def post(body, **_):
+        asked.append(body)
+        if isinstance(body["input"], list):
+            raise fish_bot.ModelError("Gemini answered 400: invalid image", status=400)
+        return answer('{"say": "图片没传过来，本鲸看不到"}')
+
+    monkeypatch.setattr(model, "_post", post)
+    model.act("Room", "", [message_row("[image] x.png")], {}, task="called", trigger=0, bot_user_id=USER,
+              images=[(0, "data:image/png;base64,AA")], lookup=lookup)
+    assert len(asked) == 2 and lookup.pictures_shown == 0

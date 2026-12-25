@@ -748,16 +748,18 @@ REPLY_FAULTS_SHOWN = 6
 _HOLDER = r"(?:[图圖][书書][馆館]|博物[馆馆館院]|[档檔]案[馆館]|文[库庫]|[书書]院|研究所|美[术術][馆館]|大[学學])"
 _VAGUE_HOLDER_RE = re.compile(rf"某[一个個家所座]{{0,2}}[^，。！？\s]{{0,4}}{_HOLDER}")
 _HOLDER_RE = re.compile(rf"[\u3400-\u9fff]{{2,14}}?{_HOLDER}(?![\u3400-\u9fff]{{0,3}}{_HOLDER})")
-_HELD_RE = re.compile(r"[藏蔵]")
+_HELD_RE = re.compile(r"(?<![西大])[藏蔵](?![文语語经經族])")
+# Words before 圖書館 that name none.
+_ANY_HOLDER_RE = re.compile(r"(?:其[他它]|[这這那该該各]|[别別]的|部分|不少|[许許]多|多|[几幾两兩])[^，。]{0,2}$")
 # The characters of holders' names that are written differently in the catalogues and in the chat.
 _HOLDER_FOLD = str.maketrans("稲國图圖书書馆館学學东東台臺库庫湾灣会會广廣华華县縣历歷剑劍档檔术術静靜堂蔵阁閣図沢澤浜濱辽遼宁寧苏蘇",
                              "稻国图图书书馆馆学学东东台台库库湾湾会会广广华华县县历历剑剑档档术术静静堂藏阁阁图泽泽滨滨辽辽宁宁苏苏")
 # What our own sites are said not to do. Their code and pages can be read, so this needs a look first.
 _OWN_SITE_RE = re.compile(
-    r"[网網]站|han[- ]?input|ids[- ]?input|glyph ?atlas|字[谱譜]|珍字集|[转轉][换換]器|[输輸]入法|[页頁]面|[这這][边邊]|本[鯨鲸]|目前|[现現]在", re.IGNORECASE)
+    r"[网網]站|han[- ]?input|ids[- ]?input|glyph ?atlas|字[谱譜]|珍字集|[转轉][换換]器|[输輸]入法|[页頁]面", re.IGNORECASE)
 _LACKS_FEATURE_RE = re.compile(
     r"(?:[还還]|目前|[现現]在|[暂暫][时時]?|尚)[^，。！？\n]{0,4}(?:[没沒](?:有)?|未|不)(?:接上|接入|支[持援]|[实實][现現]|做(?=[，。！!～~]|$|[这這])|提供)"
-    r"|(?:[没沒]有|不支[持援]|[缺少]少?)[^，。！？\n]{0,8}(?:功能|[转轉][换換]器?|按[钮鈕]|入口|[选選][项項]|工具(?!次))"
+    r"|(?:[没沒]有|不支[持援]|缺少?|(?<![至不多很太])少)[^，。！？\n]{0,8}(?:功能|[转轉][换換]器?|按[钮鈕]|入口|[选選][项項]|工具(?!次))"
     r"|\b(?:does not|doesn['’]t|not yet) support(?:ed)?\b", re.IGNORECASE)
 OWN_SITE_PROOF_TOOLS = frozenset({"github_search", "github_read", "site_state", "read_page", "screenshot_page", "han_input_entries"})
 _NO_PICTURE_RE = re.compile(
@@ -893,28 +895,44 @@ def _unsourced_schemes(text: str, evidence: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def _fold_holder(text: str) -> str:
+    """A holder's name as it is compared, whichever script it is written in."""
+    return _fold_cjk(text.translate(_HOLDER_FOLD))
+
+
 def _unnamed_holders(text: str, evidence: str) -> list[str]:
     """The holders a reply names in a clause about who has something, and that nothing in the turn names."""
-    known = re.sub(r"\s+", "", evidence).translate(_HOLDER_FOLD)
+    known = _fold_holder(re.sub(r"\s+", "", evidence))
     found = []
     for clause in _CLAUSE_RE.findall(text):
-        if re.search(r"[？?吗嗎]|如果|要是|若", clause):
+        if re.search(r"[？?吗嗎]|如果|要是|若|不是|[并並]非", clause):
             continue
         for name in _HOLDER_RE.findall(clause):
             # The name starts somewhere in the run of characters before 圖書館, so the two next to it are compared.
             kind = re.search(rf"{_HOLDER}$", name)
+            if kind and _ANY_HOLDER_RE.search(name[:kind.start()]):
+                continue
             core = name[max(0, kind.start() - 2):] if kind else name
-            if _HELD_RE.search(clause) and core.translate(_HOLDER_FOLD) not in known:
+            if _HELD_RE.search(clause) and _fold_holder(core) not in known:
                 found.append(name)
     return list(dict.fromkeys(found))
 
 
 def _denies_own_feature(text: str) -> bool:
     """Whether a text says that one of our own sites or tools cannot do something."""
-    for clause in _CLAUSE_RE.findall(text):
-        if _LACKS_FEATURE_RE.search(clause) and _OWN_SITE_RE.search(text) and not re.search(r"[？?吗嗎]|如果|要是|若", clause):
+    for sentence in re.split(r"(?<=[。！？!?\n])", text):
+        if not _OWN_SITE_RE.search(sentence) or re.search(r"[没沒未](?:有|去)?(?:查|看|[确確][认認定])|不[确確]定", sentence):
+            continue
+        if any(_LACKS_FEATURE_RE.search(clause) and not re.search(r"[？?吗嗎]|如果|要是|若", clause)
+               for clause in _CLAUSE_RE.findall(sentence)):
             return True
     return False
+
+
+def _loses_picture(text: str) -> bool:
+    """Whether a text says that a picture of the chat did not arrive. One missing on a web page, or in a screenshot, is another matter."""
+    return any(_NO_PICTURE_RE.search(clause) and not re.search(r"[？?吗嗎]|如果|要是|若|[网網][页頁站]|[页頁]面|截[图圖屏]", clause)
+               for clause in _CLAUSE_RE.findall(text))
 
 
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
@@ -974,7 +992,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append(f"珍字集覽 refused an IDS you worked out yourself ({', '.join(refused[:REPLY_FAULTS_SHOWN])}), and its "
                       "character was not written. Nest the parts as the picture shows them (⿳ for three stacked parts, ⿲ for three side by "
                       "side) and write the record now. Ask how the parts are laid out only when the picture does not show it.")
-    if getattr(lookup, "pictures_shown", 0) and _NO_PICTURE_RE.search(own):
+    if getattr(lookup, "pictures_shown", 0) and _loses_picture(own):
         faults.append(f"You say a picture did not arrive, but {lookup.pictures_shown} came with this turn. Look at them again; when "
                       "the strokes are too small to read, say that.")
     if _denies_own_feature(own) and not OWN_SITE_PROOF_TOOLS & set(ran):
@@ -6956,6 +6974,8 @@ class DeepSeek(Model):
                 if pictures:
                     log.warning("DeepSeek %s answer unusable (%s); asking again without pictures", task, error)
                     pictures = []
+                    if lookup is not None:
+                        lookup.pictures_shown = 0
                     user = format_chat(room_name, room_topic, events, names, task=task, trigger=trigger,
                                        bot_user_id=bot_user_id, stickers=stickers, sticker_mood=sticker_mood,
                                        rooms=rooms, memory=memory, room_facts=room_facts, seen=(),
@@ -7209,6 +7229,8 @@ class Gemini(Model):
                     # A picture the model refuses, or a body too large with them, must not cost the
                     # answer: the turn goes on without pictures, with both of its tries left.
                     images = []
+                    if lookup is not None:
+                        lookup.pictures_shown = 0
                     rounds = 0
                     body = {
                         "model": self.model,
