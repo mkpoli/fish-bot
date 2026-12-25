@@ -4088,16 +4088,22 @@ class Store:
         self.mark_handled(event_id, "deferred-follow" if passive else "deferred")
 
     def quoted_post(self, room_id: str, sender: str, quote: str, before_ts: int) -> str:
-        """The newest message of a sender that a quoted text comes from, as a bridge quotes it: without its
-        line breaks and links, and cut short at the end."""
+        """The newest message a quoted text comes from, as a bridge quotes it: without its line breaks and links,
+        and cut short at the end. Empty unless the sender wrote it: others use the same words too."""
         words = _quote_words(quote)
         if len(words) < QUOTE_CHARS:
             return ""
         for row in self.db.execute(
-                "SELECT event_id, body FROM events WHERE room_id=? AND sender=? AND ts<=? AND ts>=? ORDER BY ts DESC LIMIT 200",
-                (room_id, sender, before_ts, before_ts - QUOTE_DAYS * 86_400_000)):
-            if words[:60] in _quote_words(str(row["body"])):
-                return str(row["event_id"])
+                "SELECT * FROM (SELECT event_id, sender, body, ts FROM events WHERE room_id=? AND sender=? AND ts<=? "
+                "AND ts>=? ORDER BY ts DESC LIMIT 200) UNION ALL SELECT * FROM (SELECT event_id, sender, body, ts FROM events WHERE room_id=? "
+                "AND sender<>? AND ts<=? AND ts>=? ORDER BY ts DESC LIMIT 400) ORDER BY ts DESC",
+                (room_id, sender, before_ts, before_ts - QUOTE_DAYS * 86_400_000) * 2):
+            body = str(row["body"])
+            if row["sender"] != sender:
+                # What somebody quotes is not what they wrote, the message that is being looked at included.
+                body = "\n".join(line for line in body.splitlines() if not line.lstrip().startswith(">"))
+            if words[:60] in _quote_words(body):
+                return str(row["event_id"]) if row["sender"] == sender else ""
         return ""
 
     def deferred_rooms(self) -> list[str]:
@@ -15240,7 +15246,7 @@ QUOTE_DAYS = 7
 
 def _quote_words(text: str) -> str:
     """The letters and digits of a text, without links, by which a quote is recognised."""
-    return re.sub(r"[\W_]+", "", re.sub(r"https?://\S+", "", text)).casefold()
+    return re.sub(r"[\W_]+", "", re.sub(r"https?://[!-~]+", "", text)).casefold()
 
 
 def _leading_quote(body: str) -> str:
@@ -15330,7 +15336,7 @@ def _mentions_me(body: str, content: dict[str, Any], user_id: str, display_name:
                     and re.match(r"\s*(?:[,，、:：]|[?？!！]?$)", suffix)
                 ):
                     return True
-        if re.search(rf"(?<![\w@])@{PLAYFUL_NICKNAME.pattern}", scan) or re.match(r"^\s*(?:@\S+\s+)+[🐟🐳🐋🐠]", scan):
+        if re.search(rf"(?<![\w@])@{PLAYFUL_NICKNAME.pattern}", scan) or re.match(rf"^\s*(?:@\S+\s+)+[🐟🐳🐋🐠](?![{NOT_ADDRESS}])", scan):
             return True
         for match in PLAYFUL_NICKNAME.finditer(scan):
             prefix = scan[:match.start()]
@@ -15371,6 +15377,17 @@ def _prompt(body: str, user_id: str, display_name: str, aliases: Iterable[str] =
     text = re.sub(r"^[\s,，、:：]*(?:さん|ちゃん|さま|様|님|씨|醬|酱)", " ", text)
     text = " ".join(text.split()).strip(" ,:;!?-，、：；！？")
     return text[:MAX_PROMPT]
+
+
+def _only_calls(text: str, user_id: str, display_name: str, aliases: Iterable[str] = ()) -> bool:
+    """Whether a text is the bot's name and nothing else, however often it is written."""
+    left = text
+    while left:
+        shorter = _prompt(left, user_id, display_name, aliases).strip("@。.～~…·⋯ ")
+        if shorter == left:
+            return False
+        left = shorter
+    return bool(text)
 
 
 def human_message(event: dict[str, Any], user_id: str, ignored: Iterable[str] = ()) -> str | None:
@@ -17484,7 +17501,7 @@ class Bot:
                     }
             if trigger is not None and trigger < len(events) and task in ("called", "catchup"):
                 line = str(events[trigger]["body"])
-                if not _prompt(_mention_scan_text(line), self.user_id, self.config.display_name, self.config.aliases):
+                if _only_calls(_mention_scan_text(line), self.user_id, self.config.display_name, self.config.aliases):
                     facts = {**facts, "name_only_call": (
                         "`trigger_message` has nothing but your name in the sender's own words: they are calling you. What they want is "
                         + ("in the text they quote above it." if _leading_quote(line) else "in what they wrote or posted just before it.")

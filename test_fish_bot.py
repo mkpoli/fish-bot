@@ -13632,3 +13632,30 @@ def test_her_name_alone_is_a_call_and_no_answer(tmp_path, body, where):
     assert len(bot.gemini.turns) == 1
     told = bot.gemini.room_facts.get("name_only_call", "")
     assert where in told if where else not told
+
+
+@pytest.mark.parametrize(("line", "only"), [
+    ("@大肥魚", True), ("鱼。", True), ("鱼～", True), ("鱼...", True), ("鱼鱼", True), ("鱼 🐟", True), ("大肥魚", True),
+    ("鱼，在吗", False), ("「林」", False), ("", False),
+])
+def test_only_the_name_is_a_bare_call(line, only):
+    assert fish_bot._only_calls(fish_bot._mention_scan_text(line), USER, "大肥魚", fish_bot.DEFAULT_ALIASES) is only
+
+
+def test_a_quote_of_somebody_elses_words_is_no_reply_to_her(tmp_path):
+    store = fish_bot.Store(tmp_path / "quotes.sqlite3")
+    now = fish_bot.now_ms()
+    said = "这个字在珍字集览里已经收录了"
+    store.add_event("$hers", ROOM, USER, now - 90_000, f"老师，{said} https://rare.glyphatlas.org/R+2099，您看看", "m.text", backfilled=False)
+    assert store.quoted_post(ROOM, USER, said, now) == "$hers"
+    assert store.quoted_post(ROOM, USER, "R+2099，您看看已经收录了", now) == ""
+    assert store.quoted_post(ROOM, USER, f"{said} https://rare.glyphatlas.org/R+2099，您看看", now) == "$hers"
+    store.add_event("$quoting", ROOM, "@b:example", now - 60_000, f"> {said}\n\n太好了", "m.text", backfilled=False)
+    assert store.quoted_post(ROOM, USER, said, now) == "$hers"
+    store.add_event("$other", ROOM, "@a:example", now - 50_000, said, "m.text", backfilled=False)
+    assert store.quoted_post(ROOM, USER, said, now) == ""
+
+
+def test_a_dried_fish_told_to_somebody_is_no_call():
+    assert not fish_bot._mentions_me("@宇宙微光 🐟干好吃", {}, USER, "大肥魚", fish_bot.DEFAULT_ALIASES)
+    assert fish_bot._mentions_me("@宇宙微光 🐟 看看這個", {}, USER, "大肥魚", fish_bot.DEFAULT_ALIASES)
