@@ -17103,13 +17103,13 @@ class Bot:
                     )
                     act = dataclasses.replace(act, say=(honest,))
             empty_reply = not act.say and not act.recap and act.proposal != "file" and not (self.lookup is not None and self.lookup.pending_images)
-            if empty_reply and (ack_sent or (task == "called" and not act.react and not act.sticker)):
+            if empty_reply and not act.react and not act.sticker and (ack_sent or task == "called"):
                 if addressed_other_only and not ack_sent:
                     log.info(
                         "staying quiet on empty say for %s in %s (message @-addresses another user without naming bot)",
                         event_id, room_id,
                     )
-                elif task == "called" and not act.react and not act.sticker and not self._direct_write_handled():
+                elif task == "called" and not (act.issue or act.pr or act.feedback) and not self._direct_write_handled():
                     # Kept like any call the model failed, so the promised second try happens.
                     raise ModelError("the answer was empty")
                 else:
@@ -17377,8 +17377,8 @@ class Bot:
                         "sticker": act.sticker, "task": task})
         if len(box) > waiting:
             box[waiting]["first"] = True
-        # From here a stop still sends what is in the box, so the call is not answered anew.
-        self._performed = event_id
+            # From here a stop still sends what is in the box, so the call is not answered anew.
+            self._performed = event_id
         self.deliver(room_id)
 
     def deliver(self, room_id: str, *, everything: bool = False) -> None:

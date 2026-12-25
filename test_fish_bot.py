@@ -4243,6 +4243,16 @@ def test_a_reaction_after_the_working_line_is_still_posted(tmp_path, monkeypatch
     call_her(bot, "$one")
     assert store.outcome("$one")[0] == "chatted"
     assert [content["m.relates_to"]["key"] for _, _, content in matrix.events] == ["👍"]
+    assert [msg["body"] for _, msg, _ in matrix.sent] == [fish_bot.WORKING_LINES["zh-Hant"]]
+
+
+def test_a_blank_answer_that_asks_for_an_issue_still_reaches_the_desk(tmp_path):
+    bot, _, store = make_bot(tmp_path)
+    desk = []
+    bot._to_desk = lambda *args, **_: desk.append(args[1])
+    bot.gemini.act = lambda *_, **__: fish_bot.Act(say=(), react_to=None, react="", issue=True)
+    call_her(bot, "$one")
+    assert desk == ["$one"] and store.outcome("$one")[0] == "chatted"
 
 
 def test_a_stop_after_a_write_does_not_repeat_the_call(tmp_path):
