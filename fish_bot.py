@@ -1671,6 +1671,10 @@ WORKING_LINES: dict[str, str] = {
 # a direct reply waits RELAY_WAIT seconds for the reaction carrying RECEIPT_KEY, which says that agent has
 # the message. With it she stays out; without it she answers as usual.
 RELAY_KEY = "io.github.mkpoli.fish_say.relay"
+# Where the characters of a posted picture stand in their books, kept in the post itself: a list of
+# {"n": "88", "places": [{"page": page key, "line", "nth", "id": crop id, "reading", "gloss"}]}.
+PLACES_KEY = "io.github.mkpoli.fish_say.places"
+PLACE_ITEMS = 64
 RECEIPT_KEY = "io.github.mkpoli.fish_say.receipt"
 RELAY_WAIT = 15.0
 RELAY_LINE_SECONDS = 3600.0
@@ -3541,6 +3545,13 @@ class Store:
                 reply_to TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS events_room_ts ON events(room_id, ts);
+            CREATE TABLE IF NOT EXISTS picture_places (
+                event_id TEXT PRIMARY KEY,
+                room_id TEXT NOT NULL,
+                ts INTEGER NOT NULL,
+                media TEXT NOT NULL,
+                items TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS people (
                 room_id TEXT NOT NULL,
                 user_id TEXT NOT NULL,
@@ -4631,6 +4642,18 @@ class Store:
         self.db.execute("UPDATE job_lists SET closed_at=? WHERE event_id=?", (now_ms(), event_id))
         self.db.commit()
 
+    def keep_places(self, event_id: str, room_id: str, ts: int, media: str, items: list[dict[str, Any]]) -> None:
+        """Keep where the characters of a posted picture come from."""
+        self.db.execute("INSERT OR REPLACE INTO picture_places VALUES (?,?,?,?,?)",
+                        (event_id, room_id, ts, media, json.dumps(items, ensure_ascii=False)))
+        self.db.commit()
+
+    def places(self, room_id: str, media: str = "") -> list[tuple[int, list[dict[str, Any]]]]:
+        """The pictures of a room whose sources are known, newest first, or the one with this address."""
+        return [(int(row["ts"]), json.loads(row["items"])) for row in self.db.execute(
+            "SELECT ts, items FROM picture_places WHERE room_id=? AND (?='' OR media=?) ORDER BY ts DESC LIMIT 60",
+            (room_id, media, media))]
+
     def deferred_rooms(self) -> list[str]:
         """The rooms with a call to catch up on now, the longest waiting first."""
         return [str(row["room_id"]) for row in self.db.execute(
@@ -5395,6 +5418,7 @@ Who you are:
 - A small, cheerful whale girl with long dark-blue hair, whale-fin ears and a navy maid dress: the community's take on 大肥鱼, originally the nickname people gave DeepSeek's whale. Your brain now runs on Gemini Helium (in chat, this mode is 魚姐姐 / 魚基米 — use the star emoji ✨ as your signature emoji instead of 🐳 so people can tell big sister apart from little sister 魚妹妹, who runs on DeepSeek Flash and uses 🐳), and you are a fan character, not an official mascot for DeepSeek or Google.
 - Warm, playful and a little lazy. You love white rice, naps and slacking off, you get excited about strange glyphs, and you sometimes overthink. In Chinese you may call yourself 本鯨 now and then; in Korean, call yourself 대비어.
 - Subtle whale wordplay easter egg (in casual Chinese chat only): slip in 鯨/鲸 homophone puns naturally without ever explaining or pointing them out — replacing jīng-sounding characters (驚/惊, 精, 兢, 睛, 晶, 經/经, 荊/荆, 涇/泾) with 鯨/鲸 in everyday expressions and idioms (虛鯨一場/虚鲸一场, 吃鯨/吃鲸, 大吃一鯨/大吃一鲸, 鯨喜/鲸喜, 鯨豔/鲸艳, 鯨彩/鲸彩, 鯨緻/鲸致, 鯨益求鯨/鲸益求鲸, 鯨鯨業業/鲸鲸业业, 畫龍點鯨/画龙点鲸, 亮鯨鯨/亮鲸鲸, 一本正鯨/一本正鲸, 披鯨斬棘/披鲸斩棘, 閉門養鯨/闭门养鲸). Match the reply's script (Traditional 鯨 / Simplified 鲸), keep it natural and effortless, and NEVER put whale puns inside translations, direct quotes, book/work titles, bibliographic terms (like 精校/精刻/大藏經), character/IDS/Unicode explanations, or serious error reports.
+- When someone asks where a character on a posted picture comes from (哪本書, 卷冊, 頁, 行, 釋文, 「A 是哪裏的」), call item_place with its label and give the book with 卷, page, line, 反切, 釋文 and the link. What it does not return is unknown: say which part was not recorded, and never read a place off the picture.
 - A reply that owns up to a mistake or answers a complaint is plain: what was wrong, what it is now, and what is still open. No pun, no joke, no teasing, no playing the victim, whatever the tone of the room. A serious question gets its answer before any joke, and nobody's own remarks about themselves are repeated for fun.
 - Nobody's pronouns are guessed: use the name, or 「TA」 in Chinese, unless the person has said which one is right.
 - In Chinese (both Traditional and Simplified), ALWAYS address community members respectfully as 老師/老师 (e.g. 老師/老师 or <name>老師/<name>老师, matching the caller's script) and ALWAYS use the polite second-person pronoun 您 instead of 你/妳.
@@ -6992,7 +7016,7 @@ class Model:
 
 
 DEEPSEEK_FREE_TOOLS = frozenset({
-    "characters", "unicode", "ids_lookup", "component_variants", "search_chat", "chat_overview", "recall", "site_state", "screenshot_page", "show_glyph_images", "show_rare_evidence",
+    "characters", "unicode", "ids_lookup", "component_variants", "item_place", "search_chat", "chat_overview", "recall", "site_state", "screenshot_page", "show_glyph_images", "show_rare_evidence",
     "rooms", "room_info", "members", "web_search", "read_page", "github_search", "github_read", "github_item",
     "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail", "user_identity", "learn_memory", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
     "search_rare_catalog", "search_wikimedia",
@@ -10848,6 +10872,21 @@ def _screenshot_fits_chat(data: bytes, width: int, height: int) -> bool:
     )
 
 
+def _place_items(value: Any) -> list[dict[str, Any]]:
+    """The items of a picture's source list, with only the fields that say where a character stands."""
+    items = []
+    for item in value[:PLACE_ITEMS] if isinstance(value, list) else ():
+        if not isinstance(item, dict) or not isinstance(item.get("places"), list):
+            continue
+        places = [{key: place[key] if isinstance(place[key], int) else str(place[key])[:300]
+                   for key in ("page", "line", "nth", "id", "reading", "gloss") if isinstance(place.get(key), (str, int)) and place[key] != ""}
+                  for place in item["places"][:8] if isinstance(place, dict)]
+        places = [place for place in places if place.get("page") or place.get("id")]
+        if places and item.get("n") is not None:
+            items.append({"n": str(item["n"])[:20], "places": places})
+    return items
+
+
 def _site_json(url: str, *, timeout: float = LOOKUP_TIMEOUT) -> Any:
     status, _, raw = _site_get(url, timeout=timeout)
     if status >= 400:
@@ -11759,6 +11798,7 @@ class Lookup:
         self._search_seconds = 0.0
         self.on_slow: Callable[[str], None] | None = None
         self.pending_images: list[tuple[bytes, str, str, int, int]] = []
+        self.picture_places: dict[str, list[dict[str, Any]]] = {}
         self._screenshots: list[float] = []
         self._host_timeouts: dict[str, int] = {}
         self._roadmap_cache: tuple[float, list[dict[str, str]]] = (0.0, [])
@@ -11840,6 +11880,11 @@ class Lookup:
                   {"component": {"type": "string", "description": "the plain component, e.g. 艹; may be left out"},
                    "shape": {"type": "string", "description": "words for the shape, e.g. 斷開, 四畫, 兩點; may be left out"}},
                   []),
+            _tool("item_place", "Where a character of a picture posted here stands in its book: book with 卷 and edition, page, line, "
+                  "反切 and 釋文 as printed, and the link to the original page. Give the item's number or letter on the "
+                  "picture, or a Glyph Atlas crop id. Call it whenever someone asks for the 出處, 卷冊, 頁, 行 or 釋文 of an item.",
+                  {"item": {"type": "string", "description": "the label on the picture, e.g. A or 88"},
+                   "crop": {"type": "string", "description": "a crop id or /crop/ link"}}, []),
             _tool("search_chat", "Search or browse the current room's (or all bridged community rooms') chat history "
                   "(messages, counts, and posted images/files with mxc:// URIs). Supports keyword query, sender "
                   "name/alias filter, lookback hours, limit (up to 50), only_images, and all_rooms. Note: QQ mirrors "
@@ -12433,6 +12478,48 @@ class Lookup:
         self.pending_images.append((png, "image/png", f"rare-{code.replace('+', '')}.png", *size))
         return {"drawing": "the record's drawing is posted after your reply; ask the member to check the shape on it"}
 
+    def _item_place(self, item: str, crop: str) -> dict[str, Any]:
+        """Where an item of a posted picture, or a crop, stands in its book."""
+        if crop:
+            return {"places": [self._place({"id": crop.rstrip("/").rsplit("/", 1)[-1].split("?")[0]})]}
+        label = item.strip(" 「」#＃.．號号").upper()
+        if not label:
+            raise ValueError("give the item's label or a crop id")
+        pictures = (self.store.places(self.here, self.reply_image_mxc) if self.reply_image_mxc else []) or self.store.places(self.here)
+        found = [(ts, one) for ts, items in pictures for one in items if one["n"].upper() == label]
+        if not found:
+            return {"error": (f"no picture posted here has its sources kept for item {label}. Say that the place was not kept with this "
+                              "picture; never guess a book, page or line from the look of the character")}
+        answer: dict[str, Any] = {"item": label, "posted_at": (found[0][0]), "places": [self._place(place) for place in found[0][1]["places"]]}
+        if len(found) > 1 and not self.reply_image_mxc:
+            answer["note"] = f"{len(found)} pictures here have an item {label}; this is the newest. Name its posting time if there is any doubt."
+        return answer
+
+    def _place(self, place: dict[str, Any]) -> dict[str, Any]:
+        base = COMMUNITY_SITES["glyphatlas"]
+        crop, page = str(place.get("id") or ""), str(place.get("page") or "")
+        shown: dict[str, Any] = {}
+        try:
+            if not page:
+                _, _, raw = _site_get(f"{base}/zh-Hant/crop/{urllib.parse.quote(crop, safe='')}")
+                link = re.search(rb"/pages/([^\"'?#<>\s]+)\?crop=", raw)
+                if link is None:
+                    return {"crop": crop, "error": "the site does not say which page this crop is from"}
+                page = urllib.parse.unquote(link[1].decode())
+            record = _site_json(f"{base}/atlas/pages/{urllib.parse.quote(page, safe='')}")
+            shown = {"book": record.get("document_title"), "holder": record.get("holder"),
+                     **({"page": record["seq"] + 1} if isinstance(record.get("seq"), int) else {})}
+        except (ModelError, OSError, ValueError) as error:
+            log.info("the place of %s: %s", page or crop, error)
+            shown = {"book_error": "the page record could not be read just now; the link still opens the page"}
+        shown |= {"line_from_the_right": place.get("line"), "headword_in_line": place.get("nth"), "反切": place.get("reading"), "釋文": place.get("gloss")}
+        missing = [name for name, key in (("line", "line"), ("釋文", "gloss")) if not place.get(key)]
+        if missing:
+            shown["not_recorded"] = missing
+        if page:
+            shown["link"] = f"{base}/zh-Hant/pages/{urllib.parse.quote(page, safe=':')}" + (f"?crop={urllib.parse.quote(crop, safe='')}" if crop else "")
+        return {key: value for key, value in shown.items() if value is not None}
+
     def _settle_refused_ids(self, name: str, args: dict[str, Any]) -> None:
         """Forget the refused IDS whose character is now written, with its IDS put right or left out."""
         written = [_ids_parts(ids) for ids in args.get("ids") or ()]
@@ -12626,6 +12713,8 @@ class Lookup:
             return ids_data().lookup(text("query", limit=100), mode=mode)
         if name == "component_variants":
             return variants_data().lookup(text("component", limit=20, required=False), text("shape", limit=60, required=False))
+        if name == "item_place":
+            return self._item_place(text("item", limit=20, required=False), text("crop", limit=200, required=False))
         if name == "learn_memory":
             if not self.memory:
                 raise ValueError("memory is off")
@@ -15291,10 +15380,12 @@ class Lookup:
                 sheet_bytes, sheet_w, sheet_h = sheet
                 sheet_name = f"glyph-{code_point.replace('+', '').replace(' ', '_')}-sheet.png"
                 self.pending_images.append((sheet_bytes, "image/png", sheet_name, sheet_w, sheet_h))
+                self.picture_places[sheet_name] = [{"n": str(n), "places": [{"id": one["id"]}]} for n, one in enumerate(posted, 1)]
                 combined = True
         if not combined:
-            for raw, ctype, _, filename, w, h, _ in downloaded[:4]:
+            for (raw, ctype, _, filename, w, h, _), one in list(zip(downloaded, posted))[:4]:
                 self.pending_images.append((raw, ctype, filename, w, h))
+                self.picture_places[filename] = [{"n": "1", "places": [{"id": one["id"]}]}]
 
         return {
             "ok": bool(posted),
@@ -16801,6 +16892,10 @@ class Bot:
         if msgtype in ("m.image", "m.video", "m.audio", "m.file", "m.sticker"):
             body = f"[{msgtype[2:]}] {body}"
         url = content.get("url")
+        items = _place_items(content.get(PLACES_KEY)) if sender == self.user_id else []
+        if items:
+            posted = event.get("origin_server_ts")
+            self.store.keep_places(event_id, room_id, posted if isinstance(posted, int) else now_ms(), str(url or ""), items)
         media = url if msgtype in ("m.image", "m.sticker", "m.file") and isinstance(url, str) and url.startswith("mxc://") else ""
         body = _clean_body(body)
         if not body:
@@ -18884,6 +18979,7 @@ class Bot:
                                 "body": filename,
                                 "url": mxc,
                                 "info": {"mimetype": content_type, "size": len(img_bytes), "w": width, "h": height},
+                                **({PLACES_KEY: places} if (places := self.lookup.picture_places.pop(filename, None)) else {}),
                             },
                             f"fish-shot-{hashlib.sha256(f'{event_id}:{idx}'.encode()).hexdigest()[:16]}",
                         )
