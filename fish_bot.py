@@ -10547,10 +10547,12 @@ HAN_INPUT_EDITS_PER_HOUR = 20
 HAN_INPUT_EDITS_PER_PERSON_PER_HOUR = 8
 HAN_INPUT_WRITE_TOOLS = frozenset({"edit_han_taboo", "set_han_radical", "edit_han_dialect"})
 HAN_TABOO_KINDS = ("stroke-omission", "component-omission", "component-substitution", "substitution", "decomposition", "blank")
+# Where a taken-out stroke or component sat, in a step of a taboo method.
+HAN_TABOO_PLACES = ("last", "last2", "first", "middle", "inner", "lower")
 # The fields of a taboo record, under the names the dataset gives them.
 HAN_TABOO_FIELDS = ("char", "tabooForm", "altForms", "ids", "formIds", "category", "evidence", "script", "wording", "dynasty",
-                    "ruler", "rulerEn", "kind", "omissionZh", "omissionEn", "related", "citation")
-# Fields the site keeps by itself when a record is edited. Any other field would be lost, so its entry is left alone.
+                    "ruler", "rulerEn", "kind", "change", "avoids", "omissionZh", "omissionEn", "citation")
+# Fields the site keeps by itself when a record is edited. Any other field must be one its wiki stores, or it would be lost.
 HAN_TABOO_KEPT = frozenset({"id", "rev", "witnessImg", "sourceId"})
 # The varieties the dialect characters are filed under, by the label the page shows.
 HAN_DIALECTS = {
@@ -10610,17 +10612,27 @@ class HanInput:
                 entries.pop(entry_id, None)
                 continue
             data = row["data"]
-            # The site falls back to the shipped entry for these alone, and for a structure only while the form is the same.
+            # The site falls back to the shipped entry for these alone: a structure while the form is the same, a method
+            # while its kind is too, and the character avoided while the character is.
             old = entries.get(entry_id, {})
-            same = all(old.get(name) == data.get(name) for name in ("char", "tabooForm"))
-            kept = {"category", "evidence", "script", *(("ids", "formIds") if same else ())}
+            same_char = old.get("char") == data.get("char")
+            same_form = same_char and old.get("tabooForm") == data.get("tabooForm")
+            kept = {"category", "evidence", "script", *(("ids", "formIds") if same_form else ()),
+                    *(("change",) if same_form and old.get("kind") == data.get("rule") else ()),
+                    *(("avoids",) if same_char else ())}
             shipped = {name: value for name, value in old.items() if name in kept or name not in HAN_TABOO_FIELDS}
             entry = {**shipped, **data, "id": entry_id, "rev": int(row["rev"]),
                      "kind": data.get("rule"), "citation": data.get("source")}
-            entry.pop("rule", None)
-            entry.pop("source", None)
+            # The site works out related characters by itself and ignores the ones older records hold.
+            for name in ("rule", "source", "related", *(name for name in ("change", "avoids") if not entry.get(name))):
+                entry.pop(name, None)
             entries[entry_id] = entry
         return entries
+
+    def taboo_stored(self) -> frozenset[str]:
+        """The fields the running site's validator reads from a taboo record; none when its source cannot be read that way."""
+        found = re.search(r"data\.kind === 'taboo'[^\n]*\n\s*const \{([^{}]*)\} = data\b", self._shipped("worker/wiki.js"))
+        return frozenset(re.findall(r"(?:^|,)\s*(\w+)", found.group(1))) if found else frozenset()
 
     def radicals(self) -> dict[str, dict[str, Any]]:
         """Every split radical as the page shows it, by \"<Kangxi number>.<character>\"."""
@@ -10677,15 +10689,38 @@ class HanInput:
         return {"error": f"not saved: {reason}"}
 
 
-def _han_taboo_record(entry: dict[str, Any]) -> dict[str, Any]:
-    """An entry in the shape the wiki stores."""
+def _han_taboo_record(entry: dict[str, Any], carried: Iterable[str] = ()) -> dict[str, Any]:
+    """An entry in the shape the wiki stores, with the carried fields as they are."""
     record = {name: entry[name] for name in HAN_TABOO_FIELDS if entry.get(name) not in (None, "", [], {})}
     record["rule"] = record.pop("kind", "")
     record["source"] = record.pop("citation", "")
     forms = {entry.get("tabooForm"), *(entry.get("altForms") or [])}
     if "formIds" in record:
         record["formIds"] = {form: ids for form, ids in record["formIds"].items() if form in forms}
-    return {"kind": "taboo", "id": entry["id"], "tabooForm": "", "related": [], "rulerEn": "", "omissionEn": "", **record}
+    # The site shows the shipped method and avoided character again when a record leaves them out, so empty ones are sent too.
+    return {"kind": "taboo", "id": entry["id"], "tabooForm": "", "rulerEn": "", "change": [], "avoids": "", "omissionZh": "",
+            "omissionEn": "", **record, **{name: entry[name] for name in carried}}
+
+
+def _han_taboo_change(value: Any) -> list[dict[str, str]]:
+    """The steps of a taboo method, held to the rules of the site's cleanTabooChange."""
+    if not isinstance(value, list) or len(value) > 4:
+        raise ValueError("change must be a list of at most 4 steps")
+    steps = []
+    for step in value:
+        if not isinstance(step, dict) or set(step) - {"part", "lost", "at", "to"}:
+            raise ValueError("a step of change holds only part, lost, at and to")
+        if any(not isinstance(text, str) or len(text.strip()) > 12 for text in step.values()):
+            raise ValueError("each value in a step of change is text of at most 12 characters")
+        clean = {name: step[name].strip() for name in ("part", "lost", "at", "to") if step.get(name, "").strip()}
+        if ("lost" in clean) == ("to" in clean):
+            raise ValueError("a step of change has either lost or to")
+        if "to" in clean and ("part" not in clean or "at" in clean):
+            raise ValueError("a step of change with to also needs part, and has no at")
+        if "at" in clean and clean["at"] not in HAN_TABOO_PLACES:
+            raise ValueError(f"at must be one of {', '.join(HAN_TABOO_PLACES)}")
+        steps.append(clean)
+    return steps
 
 
 def _han_dialect_record(row: dict[str, Any]) -> dict[str, Any]:
@@ -11046,7 +11081,13 @@ class Lookup:
                                                             "evidence (primary, secondary, inferred), script, dynasty, ruler, rulerEn, "
                                                             f"kind ({', '.join(HAN_TABOO_KINDS)} = 缺筆, 省旁, 改旁, 改字, 拆字, 空字), "
                                                             "wording (for 拆字 only, the words used, such as 從木從勻), "
-                                                            "omissionZh, omissionEn, related, citation (the published source, never the chat)"}},
+                                                            "change (the 避諱方式: a list of at most 4 steps, [] for none; the page words it by itself. "
+                                                            "{\"part\": \"玄\", \"lost\": \"丶\", \"at\": \"last\"} is 「玄」 without its last 丶, "
+                                                            "{\"part\": \"世\", \"to\": \"云\"} is 「世」 written as 「云」; without part, lost is taken from "
+                                                            f"the whole character; at is {', '.join(HAN_TABOO_PLACES)}, or left out), "
+                                                            "avoids (the one character avoided, when char is avoided along with it, such as 玄 "
+                                                            "for 絃; \"\" for none), omissionZh and omissionEn (optional remarks beyond the method), "
+                                                            "citation (the published source, never the chat)"}},
                 ["id", "patch"],
             ))
             tools.append(_tool(
@@ -12458,25 +12499,46 @@ class Lookup:
                 raise ValueError("rev is not the entry's current one; look it up again with han_input_entries and redo the edit on what it says now")
         elif f"taboo-{entry_id}" in site.heads("taboo"):
             raise ValueError("an entry with this id was removed; choose another id")
-        lost = sorted(set(entry or ()) - set(HAN_TABOO_FIELDS) - HAN_TABOO_KEPT)
+        # A field the bot does not know goes back as it was when the site stores it.
+        carried = sorted(set(entry or ()) - set(HAN_TABOO_FIELDS) - HAN_TABOO_KEPT)
+        lost = sorted(set(carried) - site.taboo_stored()) if carried else []
         if lost:
             raise ValueError(f"an edit here would lose this entry's {', '.join(lost)}; open an issue for the change instead")
         before = dict(entry or {"id": entry_id})
+        patch = dict(patch)
+        if "change" in patch:
+            patch["change"] = _han_taboo_change(patch["change"])
+        if "avoids" in patch:
+            if not isinstance(patch["avoids"], str) or len(patch["avoids"].strip()) > 1:
+                raise ValueError('avoids must be one character, or "" for none')
+            patch["avoids"] = patch["avoids"].strip()
         after = {**before, **patch, "id": entry_id}
+        if after.get("avoids") and after["avoids"] == after.get("char"):
+            raise ValueError('avoids names another character than char; set it to "" when char itself is avoided')
+        # The site shows one remark in the place of the other when that is empty.
+        if any(name in patch and before.get(name) and not after.get(name) and after.get(other)
+               for name, other in (("omissionZh", "omissionEn"), ("omissionEn", "omissionZh"))):
+            raise ValueError("the site shows the other language's remark when one is empty; clear omissionZh and omissionEn together")
+        # A recorded method describes the recorded form and kind, so a new one needs it said again.
+        if before.get("change") and "change" not in patch and any(
+                (after.get(name) or "") != (before.get(name) or "") for name in ("char", "tabooForm", "kind")):
+            raise ValueError(f"the entry's change {json.dumps(before['change'], ensure_ascii=False)} describes the form and kind it has now; "
+                             "give change as well: the same steps if they still hold, the new ones, or []")
         # A recorded structure describes the recorded form only.
         if "ids" not in patch and any(after.get(name) != before.get(name) for name in ("char", "tabooForm")):
             after.pop("ids", None)
-        missing = [name for name in ("char", "dynasty", "ruler", "kind", "omissionZh", "citation") if not after.get(name)]
+        missing = [name for name in ("char", "dynasty", "ruler", "kind", "citation") if not after.get(name)]
         if missing:
             raise ValueError(f"the entry still needs {', '.join(missing)}")
         if patch.get("ids"):
             error = validate_ids(str(patch["ids"]))
             if error is not None:
                 raise ValueError(error)
-        if _han_taboo_record(after) == _han_taboo_record(before) and not new:
+        record = _han_taboo_record(after, carried)
+        if record == _han_taboo_record(before, carried) and not new:
             return {"unchanged": "the entry says this already"}
         url = f"{site.endpoint}/taboo?q={urllib.parse.quote(str(after['char']))}"
-        answer = self._han_input_saved(site, "edit_han_taboo", "taboo", f"taboo-{entry_id}", base, _han_taboo_record(after), url)
+        answer = self._han_input_saved(site, "edit_han_taboo", "taboo", f"taboo-{entry_id}", base, record, url)
         if answer.get("ok"):
             answer["changed"] = {name: {"from": before.get(name), "to": after.get(name)} for name in patch}
         return answer
