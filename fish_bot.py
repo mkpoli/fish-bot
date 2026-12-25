@@ -1147,7 +1147,8 @@ def _asks(text: str) -> bool:
 
 
 _SAVE_TOOLS = frozenset({"submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission",
-                         "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail", "lib_check_wanted"})
+                         "edit_han_taboo", "set_han_radical", "edit_han_dialect", "edit_han_music", "queue_bookget", "submit_writing_fail",
+                         "lib_check_wanted"})
 _SAVE_VERBS = ("add_", "edit_", "create_", "update_", "merge_", "link_", "remove_", "restore_", "unmerge_",
                "set_", "redact_", "resolve_")
 

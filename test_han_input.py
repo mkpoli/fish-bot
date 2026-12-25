@@ -681,6 +681,10 @@ def test_a_pitch_nobody_gave_is_refused(music):
     assert "part of the pitch: 黃鐘" in music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "pitch": "黃鐘"}})["error"]
 
 
+def test_every_write_to_the_site_counts_as_saving():
+    assert all(fish_bot._saves(name) for name in fish_bot.HAN_INPUT_WRITE_TOOLS)
+
+
 def test_values_are_stored_as_the_site_takes_them(music):
     music.said.append("出自 L2/22-206")
     done = music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "citation": "", "sourceId": "l2-22-206", "refs": ["l2-22-206"] * 2,
