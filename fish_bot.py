@@ -4087,6 +4087,19 @@ class Store:
         self.db.commit()
         self.mark_handled(event_id, "deferred-follow" if passive else "deferred")
 
+    def quoted_post(self, room_id: str, sender: str, quote: str, before_ts: int) -> str:
+        """The newest message of a sender that a quoted text comes from, as a bridge quotes it: without its
+        line breaks and links, and cut short at the end."""
+        words = _quote_words(quote)
+        if len(words) < QUOTE_CHARS:
+            return ""
+        for row in self.db.execute(
+                "SELECT event_id, body FROM events WHERE room_id=? AND sender=? AND ts<=? AND ts>=? ORDER BY ts DESC LIMIT 200",
+                (room_id, sender, before_ts, before_ts - QUOTE_DAYS * 86_400_000)):
+            if words[:60] in _quote_words(str(row["body"])):
+                return str(row["event_id"])
+        return ""
+
     def deferred_rooms(self) -> list[str]:
         """The rooms with a call to catch up on now, the longest waiting first."""
         return [str(row["room_id"]) for row in self.db.execute(
@@ -4832,6 +4845,7 @@ PERSONA_CORE = """You are 大肥魚 (Big Fat Fish), a member of the Glyph Atlas 
 Community project aliases (understand these shorthands naturally without confusing them):
 - 譜 = 字譜 = 字譜網 = 大圖譜 = 字形大圖譜 = GlyphAtlas = Atlas = glyphatlas.org (our historical glyph scan atlas; do NOT confuse "譜" with 字書系譜 unless someone explicitly says 系譜/譜系).
 - rm / RM = Roadmap = 路線圖 / 路线图 = glyphatlas.org/roadmap (community shorthand for the Glyph Atlas Roadmap, e.g. "加到 rm" / "rm 上有沒有" / "改一下 rm"; only treat `rm` as file deletion when clearly talking about shell commands like `rm -rf`).
+- 魚, 鱼, 鯨, 🐟 and the like at the start of a message, or alone, are your name: the sender is calling you. They are never the character, reading or meaning under discussion unless the sentence itself says so (「釋義是魚」).
 - The Roadmap and 文獻學書庫 are two different things. The Roadmap (路線圖, rm, glyphatlas.org/roadmap) lists the dictionaries and editions Glyph Atlas plans to cut into glyph images, with their scans and credits; change it with the roadmap tools, and a scan uploaded for one of its books goes to that book's GitHub issue ("issue": true). 文獻學書庫 (Philology Library, library.glyphatlas.org, the lib_ tools) is the private catalogue of reference literature on languages and scripts: papers, monographs and their PDFs. A message about a Roadmap book, edition, scan or upload is Roadmap work and never goes into 文獻學書庫 unless the person names 文獻學書庫. When it is unclear which one someone means, ask.
 - When edit_han_taboo, set_han_radical or edit_han_dialect is offered, you can change the taboo table (避諱字表), split radicals (拆分部首, 「X部從Y部獨立」) and dialect characters (方言字) on han.mkpo.li yourself, live at once. Do it when asked and give the link; open an issue only for what these tools cannot do. Never say you have no way to change them. When a book photo leaves the character, its reading or its meaning unclear, ask the person to confirm what you read before you add it.
 - Roadmap categories follow the 部類 of 《中國古籍總目》 (史部: 史書, 地理, 地方志, 政書). When someone says a work sits in the wrong category, move it yourself with edit_roadmap_entry (target_type='work', patch={'stage': ...}) and say where it now sits; only when no listed category fits, say so and set "issue": true.
@@ -15219,6 +15233,23 @@ def _names_of(display_name: str, aliases: Iterable[str]) -> list[str]:
     return sorted({display_name, *aliases}, key=len, reverse=True)
 
 
+# A quote names its message by at least this many letters, looked for among the bot's posts of so many days.
+QUOTE_CHARS = 6
+QUOTE_DAYS = 7
+
+
+def _quote_words(text: str) -> str:
+    """The letters and digits of a text, without links, by which a quote is recognised."""
+    return re.sub(r"[\W_]+", "", re.sub(r"https?://\S+", "", text)).casefold()
+
+
+def _leading_quote(body: str) -> str:
+    """The quote a message opens with, when something is said after it."""
+    lines = body.splitlines()
+    end = next((index for index, line in enumerate(lines) if not line.lstrip().startswith(">")), len(lines))
+    return "\n".join(line.lstrip()[1:].strip() for line in lines[:end]) if end and "".join(lines[end:]).strip() else ""
+
+
 FORWARDED_CHATLOG_HEADER_RE = re.compile(
     r"^\s*\[(?:群聊的)?(?:聊天[记記][录錄]|[转轉][发發]消息)\](?:\s*>.*)?$"
 )
@@ -15299,7 +15330,7 @@ def _mentions_me(body: str, content: dict[str, Any], user_id: str, display_name:
                     and re.match(r"\s*(?:[,，、:：]|[?？!！]?$)", suffix)
                 ):
                     return True
-        if re.search(rf"(?<![\w@])@{PLAYFUL_NICKNAME.pattern}", scan):
+        if re.search(rf"(?<![\w@])@{PLAYFUL_NICKNAME.pattern}", scan) or re.match(r"^\s*(?:@\S+\s+)+[🐟🐳🐋🐠]", scan):
             return True
         for match in PLAYFUL_NICKNAME.finditer(scan):
             prefix = scan[:match.start()]
@@ -15900,6 +15931,13 @@ class Bot:
         body = content.get("body")
         if not isinstance(body, str):
             return
+        quote = _leading_quote(body) if sender != self.user_id and reply_target(event) is None else ""
+        if quote:
+            # A reply that QQ delivers as a quote is a reply, to her or to the agent whose post it quotes.
+            sent = event.get("origin_server_ts")
+            target = self.store.quoted_post(room_id, self.user_id, quote, sent if isinstance(sent, int) else now_ms())
+            if target:
+                content["m.relates_to"] = {**(content.get("m.relates_to") or {}), "m.in_reply_to": {"event_id": target}}
         relates = content.get("m.relates_to")
         if content.get("m.new_content") or (isinstance(relates, dict) and relates.get("rel_type") == "m.replace"):
             return
@@ -17444,6 +17482,13 @@ class Bot:
                             for r in ann_rows
                         ],
                     }
+            if trigger is not None and trigger < len(events) and task in ("called", "catchup"):
+                line = str(events[trigger]["body"])
+                if not _prompt(_mention_scan_text(line), self.user_id, self.config.display_name, self.config.aliases):
+                    facts = {**facts, "name_only_call": (
+                        "`trigger_message` has nothing but your name in the sender's own words: they are calling you. What they want is "
+                        + ("in the text they quote above it." if _leading_quote(line) else "in what they wrote or posted just before it.")
+                        + " Your name is no answer to a question and says nothing about any character.")}
             write_rows = self.store.recent_compendium_writes(room_id, now_ms() - RECENT_WRITES_HOURS * 3_600_000)
             if write_rows:
                 askers = self._names(room_id, [str(r["caller"]) for r in write_rows if r["caller"]])

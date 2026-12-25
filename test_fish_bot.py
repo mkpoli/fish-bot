@@ -13582,3 +13582,53 @@ def test_an_uploads_name_does_not_choose_the_reply_language():
     assert fish_bot._reply_language(f"{upload}，鱼，越南的避讳，开issue加到避讳字表", room_name="中文") == "zh-Hans"
     assert fish_bot._reply_language(upload, room_name="中文") == "zh-Hant"
     assert fish_bot._reply_language(f"{upload} mở issue giúp mình nhé", room_name="中文") == "vi"
+
+
+def quoting_room(tmp_path):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    post = event("[圖譜] 谢谢 allen 老师～《改併五音類聚四聲篇海》这份切框也是您提供的，370 页 55,914 字总算都上线了，\n金刊元修补本的全书字图接下来也会慢慢补齐 🐳",
+                 sender=USER, event_id="$post")
+    bot.ingest(ROOM, post, backfilled=False)
+    return bot, matrix, store
+
+
+@pytest.mark.parametrize(("body", "calls"), [
+    ("> [圖譜] 谢谢 allen 老师～《改併五音類聚四聲篇海》这份切框也是您提供的，370 页 55,914 字总算都上线了，金刊元修补本的全书字图接下来也会…\n\n后面发的几个修订包的用了吗之类", 1),
+    ("> 谁还记得那本书\n\n我记得", 0),
+    ("> [圖譜] 谢谢 allen 老师～《改併五音類聚四聲篇海》这份切框也是您提供的", 0),
+    ("> 谢谢\n\n不客气", 0),
+])
+def test_a_quote_of_her_own_post_is_a_reply_to_it(tmp_path, body, calls):
+    bot, _, store = quoting_room(tmp_path)
+    arrive(bot, event(body, event_id="$quote"))
+    assert len(bot.gemini.turns) == calls
+    row = store.db.execute("SELECT reply_to FROM events WHERE event_id='$quote'").fetchone()
+    assert row["reply_to"] == ("$post" if calls else "")
+
+
+def test_a_quote_of_an_agents_post_goes_to_the_agent(tmp_path):
+    bot, _, store = quoting_room(tmp_path)
+    store.add_relay_post("$post")
+    arrive(bot, event("> 金刊元修补本的全书字图接下来也会慢慢补齐 🐳\n\n后面发的几个修订包的用了吗之类", event_id="$quote"))
+    assert "$quote" in bot._relayed and not bot.gemini.turns
+
+
+@pytest.mark.parametrize(("body", "expected"), [
+    ("@宇宙微光 🐟魚兒開議敘刪下劃線", True), ("@宇宙微光 🐟", True), ("@宇宙微光 今天吃🐟嗎", False),
+])
+def test_a_fish_after_someone_elses_name_calls_her(body, expected):
+    assert fish_bot._mentions_me(body, {}, USER, "Big Fat Fish", ("大肥魚", "大肥鱼")) is expected
+
+
+@pytest.mark.parametrize(("body", "where"), [
+    ("> A的上下文是什么，释义是什么 [图片]\n\n鱼", "quote above it"), ("鱼", "just before it"), ("魚？", "just before it"),
+    ("鱼，C D F的现标反而都是对的", None), ("大肥魚 A是林", None),
+])
+def test_her_name_alone_is_a_call_and_no_answer(tmp_path, body, where):
+    bot, _, _ = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    arrive(bot, event(body, event_id="$call"))
+    assert len(bot.gemini.turns) == 1
+    told = bot.gemini.room_facts.get("name_only_call", "")
+    assert where in told if where else not told
