@@ -552,6 +552,17 @@ def test_an_opened_address_with_brackets_can_be_cited(music, address):
         assert (done.get("ok") is True) == fine, done
 
 
+@pytest.mark.parametrize("given, opened, cited, fine", [
+    ("https://a.org/book/section", "https://a.org/book", "https://a.org/book/section", True),
+    ("https://zh.wikisource.org/wiki/三才圖會", "https://zh.wikisource.org/", "https://zh.wikisource.org/wiki/三才圖會", True),
+    ("", "https://a.org/", "https://a.org/12", False), ("", "https://a.org/book", "https://a.org/book?page=12", False),
+    ("", "https://a.org/book", "https://a.org/book。", True), ("", "https://a.org/book", "(https://a.org/book).", True)])
+def test_an_opened_address_vouches_for_that_link_alone(music, given, opened, cited, fine):
+    music.said, music.opened = [f"{ASKED} {given}"], [opened]
+    done = music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "citation": f"《頖宮禮樂疏》卷四頁12 {cited}"}})
+    assert (done.get("ok") is True) == fine, done
+
+
 @pytest.mark.parametrize("message", [f"請加 ⿰南太 到律呂，是南呂＋太簇，見 https://a.org/b，《頖宮禮樂疏》卷四頁12", f"{ASKED}，https://a.org/b，謝謝",
                                      f"{ASKED} https://a.org/b？可以嗎",
                                      "⿰南太 是南呂＋太簇，https://a.org/b：《頖宮禮樂疏》卷四頁12", "⿰南太 是南呂＋太簇，https://a.org/b,《頖宮禮樂疏》卷四頁12"])

@@ -11233,7 +11233,7 @@ def _unsupported_citation(citation: str, known: str, opened: Iterable[str] = ())
     """The names, numbers and links of a citation that neither a text nor the pages opened hold."""
     # An opened address may hold brackets, where a link in running text would end.
     for address in sorted({form for link in opened for form in (link, urllib.parse.unquote(link))}, key=len, reverse=True):
-        citation = citation.replace(address, " ")
+        citation = re.sub(re.escape(address) + r"(?=$|[\s<>「」『』（）()，。、！？；：《》〈〉【】\"'`\]]|[.,;:](?:\s|$))", " ", citation)
     # Links are found first: a full-width comma ends one, and an ASCII comma does not.
     cited, plain = (unicodedata.normalize("NFKC", _CITED_LINK_RE.sub(" ", value)).casefold().replace("卷之", "卷") for value in (citation, known))
     names = re.sub(r"\s+", "", plain)
