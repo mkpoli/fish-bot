@@ -1078,6 +1078,41 @@ def _unnamed_holders(text: str, evidence: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+_CANNOT_FILE_RE = re.compile(
+    r"[權权]限|権限|권한|只能|(?:[沒没]法|不能|[無无]法)[^，。]{0,12}[開开]|[開开]不了|不[會会][開开]|[搬挪]|[移轉转][到交過过]|移[しす]|已[經经]|[開开][了著着過过]|立てた|立って"
+    r"|\bonly (?:file|open)\b|\bcan(?:['’]t|not) (?:file|open)\b|\bmoves?\b|\balready\b|\bpermission\b|\bno (?:right|access)\b", re.IGNORECASE)
+_WRONG_PLACE_RE = re.compile(
+    r"[開开][錯错]|[錯错][^，。！？\n]{0,3}[倉仓]|[選选放][錯错][^，。！？\n]{0,4}(?:[倉仓]|repo)|\bwrong repo|間違ったリポジトリ|リポジトリを間違|違うリポジトリ", re.IGNORECASE)
+_NO_RIGHT_RE = re.compile(
+    r"[權权]限|権限|권한|只能[^，。]{0,4}[開开]|[開开]不了|(?:[沒没]法|不能|[無无]法)[^，。]{0,12}[開开]"
+    r"|\bonly (?:file|open)\b|\bcan(?:['’]t|not) (?:file|open)\b|\bnot allowed\b|\bpermission\b|\b(?:no|lack|write) (?:right|write|access)\b", re.IGNORECASE)
+_NO_PLAN_RE = re.compile(
+    r"(?:[沒没無无]有?|未)[^，。！？\n]{0,8}(?:[計计][劃划畫画]|排定|排期|排上|安排)|(?:[沒没]有?|未)[^，。！？\n]{0,14}(?:改[進进][^，。]{0,4}(?:[條条]目|issue)|相[關关][^，。]{0,3}(?:issue|PR))"
+    r"|(?:予定|計画)(?:は|が|も)?(?:まだ|今のところ|特に)?(?:ありません|ない|なし)|계획(?:은|이)?\s*없"
+    r"|\bno (?:current )?plans?\b|\bnot (?:currently )?planned\b|\bnothing (?:is )?planned\b", re.IGNORECASE)
+# What makes a plan one of the projects' work and no one's afternoon.
+_WORK_RE = re.compile(r"issue|\bPR\b|pull request|repo|roadmap|feature|\bfix|功能|改[進进善]|修[復复正]|優化|优化|[倉仓]|機能|改善|修正|実装|기능|개선", re.IGNORECASE)
+
+
+def _files_where_it_cannot(text: str, repos: Iterable[str]) -> str:
+    """A repository a text offers or promises to open an issue in, though she may not."""
+    for sentence in re.split(r"(?<=[。！？!?\n])", text):
+        if _CANNOT_FILE_RE.search(sentence):
+            continue
+        for repo in repos:
+            owner, _, short = repo.partition("/")
+            name = rf"(?:{re.escape(owner)}/)?{re.escape(short)}(?![A-Za-z0-9-])"
+            if re.search(
+                    rf"(?<![公打離离展])[開开建](?:一|[個个條条張张份這这新的\s]|issue|[單单]子?)*(?:在|到|[進进])\s*{name}"
+                    rf"|提[^，。]{{0,6}}(?:issue|[條条]|(?<![簡简])[單单])[^，。]{{0,4}}(?:在|到|[進进])\s*{name}"
+                    rf"|(?:在|到|以|往|[給给]|向)\s*{name}[^，。]{{0,12}}(?<![公打離离展])[開开建提](?![源到議议出放始發发])[^，。]{{0,4}}(?:issue|[條条]|(?<![簡简])[單单])"
+                    rf"|\b(?:file|open|create|raise)\s+(?:it|one|(?:an?|the|this|that|another)\s+(?:new\s+)?(?:issue|ticket|bug))\b[^\n,;]{{0,60}}?\b(?:in|on|at|under)\s+{name}"
+                    rf"|{name}\s*(?:に|で|へ)\s*(?:[^、。\n]{{0,10}}(?:issue|イシュー)[^、。\n]{{0,3}}(?:立て|起票|作|出)|起票)"
+                    rf"|{name}에\s*(?:이슈|issue)[를을]?\s*(?:올|만들|등록)", sentence, re.IGNORECASE):
+                return repo
+    return ""
+
+
 def _concedes(text: str) -> bool:
     """Whether a text takes a mistake as her own."""
     return any(_CONCEDES_RE.search(clause) and not _NO_CONCESSION_RE.search(clause)
@@ -1205,6 +1240,18 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append("You accept a correction of a fact and looked at nothing in this turn. Look at the source now (the record, the page, "
                       "the picture, the code). When it bears them out, say so and set it right; when it shows something else, say "
                       "that and cite it. When the source cannot be reached, say that it is unchecked.")
+    barred = _files_where_it_cannot(own, getattr(lookup, "no_filing", ()))
+    if barred:
+        faults.append(f"You offer an issue in {barred}, where you may not open any. Say now that you can only file in the repository named in "
+                      "room.issue_filing, and that an agent moves the issue from there.")
+    moved = getattr(lookup, "moved_issues", [])
+    if moved and _WRONG_PLACE_RE.search(own) and not _NO_RIGHT_RE.search(own):
+        faults.append(f"You call it a wrong choice that {moved[-1]['issue']} was opened there. The reason is that you have no right to open issues in "
+                      f"{moved[-1]['meant_for']}. Say that, and that you should have said it before.")
+    if (_NO_PLAN_RE.search(own) and _WORK_RE.search(own) and lookup is not None and getattr(lookup, "github", None) is not None
+            and not getattr(lookup, "plans_searched", False)):
+        faults.append("You say that nothing is planned, and you did not search the open issues and pull requests. Do it now with "
+                      "github_search (kind issues, the sign itself and English words), and give the number of what you find.")
     if _BLAMES_RE.search(own) and _MISTAKE_RE.search(own):
         faults.append("You put your own mistake on somebody else. Say what was wrong and what it is now, without naming who asked for it.")
     if (_UNREAD_RE.search(own) and not _READ_ANYWAY_RE.search(own) and _LINK_RE.search(request) and not (act.issue or act.feedback or act.pr or _ISSUE_NUMBER_RE.search(own))
@@ -1325,6 +1372,19 @@ ISSUE_QUESTIONS: dict[str, dict[str, str]] = {
         "en": "That issue didn't go through just now. Shall I try again?",
     },
 }
+
+
+# Said with the link when an issue had to be opened in another repository than the one it is about.
+MOVED_LINES = {
+    "zh-Hans": "这条是 {wanted} 的事，本鲸在那边没有开 issue 的权限，只能先开在 {repo}，由负责的伙伴搬过去～",
+    "zh-Hant": "這條是 {wanted} 的事，本鯨在那邊沒有開 issue 的權限，只能先開在 {repo}，由負責的夥伴搬過去～",
+    "ja": "これは {wanted} の件だけど、そちらにissueを立てる権限がないので、いったん {repo} に立てたよ。担当の仲間が移すね～",
+    "ko": "이건 {wanted} 쪽 일인데, 거기에는 이슈를 올릴 權限이 없어서 우선 {repo}에 올렸어요. 담당 동료가 옮길 거예요~",
+    "vi": "Việc này thuộc {wanted}, nhưng mình không có quyền mở issue ở đó nên tạm mở ở {repo}; một bạn phụ trách sẽ chuyển sang~",
+    "en": "This one belongs to {wanted}. I have no right to open issues there, so it is in {repo} for now, and an agent will move it~",
+}
+# How long a room is reminded that an issue stands in another repository than meant.
+MOVED_HOURS = 48
 
 
 # Tries the bot makes by itself for an issue it told the room about, and the wait before each.
@@ -3256,6 +3316,12 @@ class ModelError(Exception):
 
 class SpendError(ModelError):
     """The day's money is spent, or the upstream provider refused payment (HTTP 402)."""
+
+
+def _is_sign(char: str) -> bool:
+    """Whether a character is a sign such as ㇯ or ⿰, which GitHub's search leaves out. An older Python does not know
+    the newest signs, ㇯ among them, and calls them unassigned."""
+    return not char.isascii() and (unicodedata.category(char).startswith("S") or unicodedata.category(char) in ("Cn", "Co"))
 
 
 class GitHubError(Exception):
@@ -5471,6 +5537,8 @@ Community project aliases (understand these shorthands naturally without confusi
 - 「\\鱼」, with a backslash, is the plain character and calls nobody. Tell people so when they ask how to write 魚 without calling you.
 - When you asked someone and they give the answer (「是“林”」), take it up and go on with it. Never put the same question to them again, also in other words.
 - Before you say that one of the community's sites or tools cannot do something, look at its page or search its code. Say where you looked (「在 data/music.json 裡沒找到」): not found in one place is not 「沒有」. A form may be written with other parts, so look for it by its parts too. Holders, books and people go by the full name the record gives, never 「某圖書館」.
+- room.issue_filing says where you can open issues. Before you offer one for a repository under no_right_in, say that you can only open it in the other one and that an agent moves it; never name a repository you have no right in as the place. When an issue stands in another place than meant, the missing right is the reason: say that, and do not call it a mistake of choice.
+- Before you say that something has no plan or nobody works on it, search the open issues and pull requests with github_search. Work under way stands in pull requests.
 - A complaint gets a short apology for the thing itself and the fix, when a tool of yours can make it. Do not answer it with an offer to open an issue.
 - The Roadmap and 文獻學書庫 are two different things. The Roadmap (路線圖, rm, glyphatlas.org/roadmap) lists the dictionaries and editions Glyph Atlas plans to cut into glyph images, with their scans and credits; change it with the roadmap tools, and a scan uploaded for one of its books goes to that book's GitHub issue ("issue": true). 文獻學書庫 (Philology Library, library.glyphatlas.org, the lib_ tools) is the private catalogue of reference literature on languages and scripts: papers, monographs and their PDFs. A message about a Roadmap book, edition, scan or upload is Roadmap work and never goes into 文獻學書庫 unless the person names 文獻學書庫. When it is unclear which one someone means, ask.
 - When edit_han_taboo, set_han_radical or edit_han_dialect is offered, you can change the taboo table (避諱字表), split radicals (拆分部首, 「X部從Y部獨立」) and dialect characters (方言字) on han.mkpo.li yourself, live at once. Do it when asked and give the link; open an issue only for what these tools cannot do. Never say you have no way to change them. When a book photo leaves the character, its reading or its meaning unclear, ask the person to confirm what you read before you add it.
@@ -8048,6 +8116,11 @@ class Gemini(Model):
             raise ModelError(f"the key does not serve {self.model}")
 
 
+def _refused(error: GitHubError) -> bool:
+    """Whether GitHub refuses a repository's issues to the token for good, and not for asking too often."""
+    return bool(re.search(r"answered (?:403|404|410)", str(error))) and not re.search(r"rate limit|abuse", str(error), re.IGNORECASE)
+
+
 class GitHub:
     """The two issue calls the bot needs: what is open, and one new issue."""
 
@@ -8057,6 +8130,8 @@ class GitHub:
         self.timeout = timeout
         self._issues: list[IssueRef] = []
         self._issues_at = 0.0
+        # Open issues and pull requests with their texts, by the scope they were read for, with the time.
+        self._open: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
     def _call(self, method: str, path: str, body: dict[str, Any] | None = None,
               accept: str = "application/vnd.github+json", timeout: float | None = None) -> Any:
@@ -8144,6 +8219,17 @@ class GitHub:
             raise GitHubError("GitHub returned an issue without a number or URL")
         return IssueRef(number=number, title=str(answer.get("title") or title), labels=tuple(wanted), url=url)
 
+    def may_file(self, repo: str) -> bool | None:
+        """Whether the token may open issues in a repository, None when GitHub does not say. The request has no
+        title, so that nothing is ever opened: one with the right is told so, one without it is refused before."""
+        try:
+            self._call("POST", f"/repos/{repo}/issues", {}, timeout=LOOKUP_TIMEOUT)
+        except GitHubError as error:
+            if "answered 422" in str(error):
+                return True
+            return False if _refused(error) else None
+        return True
+
     def add_label(self, number: int, label: str, *, repo: str | None = None) -> None:
         self._call("POST", f"/repos/{repo or self.repo}/issues/{number}/labels", {"labels": [label]})
 
@@ -8210,13 +8296,24 @@ class GitHub:
                                  if isinstance(match, dict)]}
                     for item in _items(answer)]
         if kind in ("issues", "pulls"):
-            q += " is:issue" if kind == "issues" else " is:pr"
-            answer = self._get("/search/issues?" + urllib.parse.urlencode({"q": q, "per_page": 8}))
-            return [{"repo": "/".join(str(item.get("repository_url") or "").split("/")[-2:]),
-                     "number": item.get("number"), "title": str(item.get("title") or "")[:200],
-                     "state": str(item.get("state") or ""), "updated": str(item.get("updated_at") or "")[:10],
-                     "url": str(item.get("html_url") or "")}
-                    for item in _items(answer)]
+            def ask(only: str) -> list[dict[str, Any]]:
+                return _items(self._get("/search/issues?" + urllib.parse.urlencode({"q": f"{q} {only}", "per_page": 8})))
+
+            # What is planned stands in open pull requests as often as in issues, so an issue search brings them too.
+            items = ask("is:issue") + ask("is:pr is:open") if kind == "issues" else ask("is:pr")
+            if not query.isascii() and (not items or any(_is_sign(char) for char in query)):
+                # GitHub's search knows no signs such as ㇯ and answers with nothing.
+                try:
+                    items = [item for item in self._open_with(query, scope)
+                             if kind == "issues" or item.get("pull_request") is not None] + items
+                except GitHubError as error:
+                    log.warning("reading the open work of %s: %s", scope, error)
+            return list({item.get("html_url"): {
+                "repo": "/".join(str(item.get("repository_url") or "").split("/")[-2:]),
+                "type": "pull request" if item.get("pull_request") is not None else "issue",
+                "number": item.get("number"), "title": str(item.get("title") or "")[:200],
+                "state": str(item.get("state") or ""), "updated": str(item.get("updated_at") or "")[:10],
+                "url": str(item.get("html_url") or "")} for item in items}.values())
         if kind == "commits":
             answer = self._get("/search/commits?" + urllib.parse.urlencode({"q": q, "per_page": 8, "sort": "committer-date"}))
             return [{"repo": str((item.get("repository") or {}).get("full_name") or ""), "sha": str(item.get("sha") or "")[:10],
@@ -8225,6 +8322,28 @@ class GitHub:
                      "url": str(item.get("html_url") or "")}
                     for item in _items(answer)]
         raise ValueError("kind must be code, issues, pulls or commits")
+
+    def _open_with(self, query: str, scope: str) -> list[dict[str, Any]]:
+        """The open issues and pull requests of a scope whose title or text has a sign of a query that GitHub's
+        search cannot find, those with the most of its words first."""
+        at, items = self._open.get(scope, (0.0, []))
+        if not at or time.monotonic() - at > 600:
+            items = []
+            for only in ("is:pr", "is:issue"):
+                for page in range(1, 6):
+                    answer = _items(self._get("/search/issues?" + urllib.parse.urlencode(
+                        {"q": f"{scope} is:open {only}", "sort": "updated", "per_page": 100, "page": page})))
+                    items += answer
+                    if len(answer) < 100:
+                        break
+            self._open[scope] = (time.monotonic(), items)
+        words = set(re.findall(r"\w+", query.casefold())) | {char for char in query if _is_sign(char)}
+        ranked = []
+        for item in items:
+            text = f"{item.get('title') or ''}\n{item.get('body') or ''}".casefold()
+            if any(word in text for word in words if not word.isascii()):
+                ranked.append((sum(word in text for word in words), item))
+        return [item for _, item in sorted(ranked, key=lambda one: -one[0])][:8]
 
     def read(self, repo: str, path: str = "", ref: str = "") -> dict[str, Any]:
         """A file's text, or a directory's entries, in a repository."""
@@ -11873,6 +11992,8 @@ class Lookup:
         self.reply_image_mxc: str = ""
         # The picture replied to, whoever posted it.
         self.reply_picture = ""
+        # Whether open issues and pull requests were searched in this turn.
+        self.plans_searched = False
         # Searches of 珍字集覽 that did not reach the last record, the IDS looked up among every record, and
         # IDS of her own that it refused.
         self.searches_unfinished: list[str] = []
@@ -11881,6 +12002,9 @@ class Lookup:
         self.several_callers = False
         self.sources = []
         self.bot_user_id = ""
+        # Repositories she may not open issues in, and issues of the room that were opened elsewhere for that reason.
+        self.no_filing: tuple[str, ...] = ()
+        self.moved_issues: list[dict[str, Any]] = []
         self._search_pages = 0
         self._search_seconds = 0.0
         self.on_slow: Callable[[str], None] | None = None
@@ -12354,7 +12478,9 @@ class Lookup:
                 log.warning("reading the tools of philology-library: %s", error)
         if self.github is not None:
             tools += [
-                _tool("github_search", f"Search code, issues, pull requests or commits in a repository, or across {self.owner}'s repositories when repo is empty.",
+                _tool("github_search", f"Search code, issues, pull requests or commits in a repository, or across {self.owner}'s repositories when repo is empty. "
+                      "issues also brings the open pull requests, where most planned work stands. Before you say that nothing is planned, search with more than "
+                      "one word: the sign itself, and English terms, since titles are in English.",
                       {"kind": {"type": "string", "enum": ["code", "issues", "pulls", "commits"]},
                        "query": {"type": "string"}, "repo": repo}, ["kind", "query"]),
                 _tool("github_read", "Read a file, or list a directory, in a repository.",
@@ -13294,7 +13420,10 @@ class Lookup:
         if name == "github_search":
             kind = text("kind", limit=10)
             scope = f"repo:{repo()}" if str(args.get("repo") or "").strip() else f"user:{self.owner}"
-            return {"results": self.github.search(kind, text("query"), scope)}
+            found = self.github.search(kind, text("query"), scope)
+            if kind == "issues":
+                self.plans_searched = True
+            return {"results": found}
         if name == "github_read":
             return self.github.read(repo(), text("path", limit=500, required=False), text("ref", limit=200, required=False))
         if name == "github_item":
@@ -13466,6 +13595,8 @@ class Lookup:
         self.sourced = ""
         self.reply_image_mxc = ""
         self.reply_picture = ""
+        # Whether open issues and pull requests were searched in this turn.
+        self.plans_searched = False
         self._host_timeouts = {}
         self.saved = []
         self.existing = []
@@ -16750,6 +16881,9 @@ class Bot:
         if self.lookup is not None:
             self.lookup.bot_user_id = config.user_id
         self._drafts_due = 0.0
+        # Whether issues can be opened in a repository, for each one GitHub gave an answer about.
+        self._filing: dict[str, bool] = {}
+        self._filing_due = 0.0
         self._chats: list[float] = []
         self._user_chats: dict[str, list[float]] = {}
         self._room_chats: dict[str, list[float]] = {}
@@ -16837,6 +16971,7 @@ class Bot:
         self.join_rooms()
         self.prune()
         self.refresh_identities()
+        self.refresh_filing()
         since = self.state.load()
         if since is None:
             since = self.initial_sync()
@@ -16866,6 +17001,8 @@ class Bot:
                 self.prune()
             if time.monotonic() - self._identities_at >= IDENTITIES_REFRESH_SECONDS:
                 self.refresh_identities()
+            if time.monotonic() >= self._filing_due:
+                self.refresh_filing()
 
     def refresh_identities(self) -> None:
         """Merge the shared contributor table; on failure the names already stored stay in use."""
@@ -18751,6 +18888,10 @@ class Bot:
                         "`trigger_message` has nothing but your name in the sender's own words: they are calling you. What they want is "
                         + ("in the text they quote above it." if _leading_quote(line) else "in what they wrote or posted just before it.")
                         + " Your name is no answer to a question and says nothing about any character.")}
+            facts = {**facts, **self._filing_facts(room_id)}
+            if self.lookup is not None:
+                self.lookup.no_filing = tuple(self._barred())
+                self.lookup.moved_issues = self._moved_issues(room_id)
             agent_rows = self.store.agent_posts(now_ms() - AGENT_POSTS_HOURS * 3_600_000)
             if agent_rows:
                 facts = {**facts, "agent_posts": [
@@ -19784,9 +19925,9 @@ class Bot:
         room_name, _ = self._room(room_id)
         today = local_day(now_ms())
         body = issue_body(decision, room_id, room_name, events, names, today, bot_user_id=self.user_id)
-        target_repo = self._target_repo(decision)
+        wanted = self._target_repo(decision)
         try:
-            target_repo, issue = self._create_issue_with_fallback(decision, body, target_repo)
+            target_repo, issue = self._create_issue_with_fallback(decision, body, wanted)
         finally:
             # Also when the answer is lost: the issue may exist, and the next reading must see it.
             self.github._issues = []
@@ -19795,7 +19936,7 @@ class Bot:
         read["pointed"][f"{room_id}#{issue.number}"] = now_ms()
         self.store.set_setting("feedback-read", json.dumps(read))
         log.info("filed #%s from feedback in %s", issue.number, room_id)
-        self._tell(room_id, event_id, f"#{issue.number}: {issue.url}" if after_chat else reply_for(decision, issue))
+        self._tell(room_id, event_id, self._filed_text(room_id, event_id, decision, issue, wanted, target_repo, after_chat=after_chat))
 
     def _decide(self, room_id: str, event_id: str, call: Call, decision: Decision,
                 events: list[sqlite3.Row], names: dict[str, str], open_issues: list[IssueRef], *,
@@ -20001,19 +20142,74 @@ class Bot:
         assert self.github is not None
         if target_repo == self.github.repo:
             return target_repo, self.github.create_issue(decision.title, body, decision.labels)
+        if self._filing.get(target_repo) is not False:
+            try:
+                return target_repo, self.github.create_issue(decision.title, body, decision.labels, repo=target_repo)
+            except GitHubError as error:
+                if not _refused(error):
+                    raise
+                self._filing[target_repo] = False
+                log.warning("GitHub token lacks write access to %s (%s); falling back to %s", target_repo, error, self.github.repo)
+        short = target_repo.split("/", 1)[-1]
+        fb_title = decision.title if decision.title.startswith(f"[{short}]") else f"[{short}] {decision.title}"
+        fb_body = f"> Target repository: `{target_repo}` (token lacks write access there)\n\n{body}"
+        return self.github.repo, self.github.create_issue(fb_title[:MAX_TITLE], fb_body[:MAX_BODY], decision.labels)
+
+    def refresh_filing(self) -> None:
+        """Ask GitHub in which repositories issues can be opened, before anybody is promised one."""
+        self._filing_due = time.monotonic() + 86_400
+        ask = getattr(self.github, "may_file", None)
+        if ask is None:
+            return
+        for repo in dict.fromkeys((self.github.repo, *self.config.issue_repos)):
+            may = ask(repo)
+            if may is not None:
+                self._filing[repo] = may
+            else:
+                self._filing_due = time.monotonic() + 600
+        log.info("issues can be opened in %s; not in %s", ", ".join(repo for repo, may in self._filing.items() if may) or "no repository",
+                 ", ".join(repo for repo, may in self._filing.items() if not may) or "none")
+
+    def _moved_issues(self, room_id: str) -> list[dict[str, Any]]:
+        """The issues of a room that lately had to be opened in another repository than meant."""
+        since = now_ms() - MOVED_HOURS * 3_600_000
+        return [one for one in self._moved() if one["room"] == room_id and one["ts"] >= since]
+
+    def _moved(self) -> list[dict[str, Any]]:
         try:
-            return target_repo, self.github.create_issue(decision.title, body, decision.labels, repo=target_repo)
-        except GitHubError as error:
-            if "answered 403" not in str(error):
-                raise
-            short = target_repo.split("/", 1)[-1]
-            log.warning(
-                "GitHub token lacks write access to %s (%s); falling back to %s",
-                target_repo, error, self.github.repo,
-            )
-            fb_title = decision.title if decision.title.startswith(f"[{short}]") else f"[{short}] {decision.title}"
-            fb_body = f"> Target repository: `{target_repo}` (token lacks write access there)\n\n{body}"
-            return self.github.repo, self.github.create_issue(fb_title[:MAX_TITLE], fb_body[:MAX_BODY], decision.labels)
+            kept = json.loads(self.store.setting("moved-issues") or "[]")
+        except ValueError:
+            return []
+        return [one for one in kept if isinstance(one, dict) and {"room", "ts", "issue", "meant_for"} <= one.keys()] if isinstance(kept, list) else []
+
+    def _barred(self) -> list[str]:
+        """Repositories she has no right to open issues in."""
+        return [repo for repo, may in self._filing.items() if not may and self.github is not None and repo != self.github.repo]
+
+    def _filed_text(self, room_id: str, event_id: str, decision: Decision, issue: IssueRef, wanted: str, filed: str, *,
+                    after_chat: bool) -> str:
+        """The link of a new issue, and why it stands in another repository when it does."""
+        if filed == wanted:
+            return f"#{issue.number}: {issue.url}" if after_chat else reply_for(decision, issue)
+        asked = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
+        lang = _reply_language(str(asked["body"]) if asked else "", room_name=self._room(room_id)[0], aliases=self.config.aliases)
+        note = (MOVED_LINES.get(lang) or MOVED_LINES["en"]).format(wanted=wanted, repo=filed)
+        moved = {"room": room_id, "ts": now_ms(), "issue": f"{filed}#{issue.number}", "meant_for": wanted}
+        self.store.set_setting("moved-issues", json.dumps([*self._moved(), moved][-20:]))
+        text = f"#{issue.number}: {issue.url}" if after_chat else reply_for(
+            dataclasses.replace(decision, reply=decision.reply[:MAX_REPLY - 600]), issue)
+        return f"{text}\n{note}"
+
+    def _filing_facts(self, room_id: str) -> dict[str, Any]:
+        """Where she can open issues, for the turn that may offer one."""
+        barred = self._barred()
+        if self.github is None or not barred:
+            return {}
+        moved = [{"issue": one["issue"], "meant_for": one["meant_for"]} for one in self._moved_issues(room_id)]
+        return {"issue_filing": {
+            "you_can_file_in": [repo for repo, may in self._filing.items() if may] or [self.github.repo], "no_right_in": barred,
+            "rule": f"An issue about a repository under no_right_in is opened in {self.github.repo}, and an agent moves it. Say so when you offer it.",
+            **({"opened_here_for_lack_of_right": moved} if moved else {})}}
 
     def _file(self, room_id: str, event_id: str, decision: Decision,
               events: list[sqlite3.Row], names: dict[str, str], *, day: str | None = None,
@@ -20047,7 +20243,7 @@ class Bot:
         target_repo, issue = self._create_issue_with_fallback(decision, body, requested_repo)
         self.github._issues = []
         self.store.add_issue(target_repo, issue.number, issue.title, issue.url, room_id, event_id)
-        text = f"#{issue.number}: {issue.url}" if after_chat else reply_for(decision, issue)
+        text = self._filed_text(room_id, event_id, decision, issue, requested_repo, target_repo, after_chat=after_chat)
         if asker is not None and target_repo == requested_repo:
             queued = self._queue(room_id, issue, asker, repo=target_repo)
             text = queued if after_chat else f"{text}\n{queued}"[:MAX_REPLY]
