@@ -6,7 +6,7 @@ import re
 import pytest
 
 import fish_bot
-from test_fish_bot import ROOM, FakeGemini, OpenPurse, event, make_bot
+from test_fish_bot import ROOM, FakeGemini, OpenPurse, event, make_bot, message_row, paid_gemini
 
 # 25 December 2026: seven books asked for at once, with the entries the Roadmap has for them now. Three requests
 # to go on were needed then, because one turn looked all seven up before it saved any.
@@ -389,3 +389,104 @@ def test_old_jobs_are_pruned_with_their_list(room):
     here.call("大肥鱼，把乙也挂上", "$next")
     here.store.prune(here.clock + 1)
     assert here.states() == [] and here.states("$next") == ["waiting"]
+
+
+def test_a_later_request_is_done_from_its_own_message(room):
+    here = room(([], listed("甲")), ([], said("好", jobs=(1, fish_bot.Job("乙", "挂上乙")), feedback=True)), (["甲"], SAVED), (["乙"], SAVED))
+    here.call()
+    here.store.set_job_desk("$ask", "draft", "$ask")
+    here.call("大肥鱼，乙也挂上，书影在 https://example.org/scan", "$second")
+    here.go_on(2)
+    assert here.model.lines == [REQUEST, "大肥鱼，乙也挂上，书影在 https://example.org/scan"] * 2
+    # A smaller wish does not replace the pull request asked for first.
+    assert here.store.job_list("@reader:example", ROOM)["desk"] == "draft"
+
+
+def test_a_person_has_one_list_in_each_room(room):
+    here = room(([], listed("甲")))
+    here.call()
+    assert here.store.job_list("@reader:example", ROOM)["event_id"] == "$ask"
+    assert here.store.job_list("@reader:example", "!other:example") is None
+
+
+@pytest.mark.parametrize("jobs", [(), (fish_bot.Job("乙", "挂上乙", 1),)])
+def test_missed_calls_of_several_people_change_nobodys_list(room, jobs):
+    here = room(([], listed("甲")), ([], said("好", jobs=jobs)))
+    here.call()
+    here.clock += 1000
+    here.bot.ingest(ROOM, event("大肥鱼，早", event_id="$late", sender="@reader:example", ts=here.clock), backfilled=False)
+    here.bot.turn(ROOM, "$late", task="catchup", asked=[("@other:example", "大肥鱼，单子不要了"), ("@reader:example", "大肥鱼，早")])
+    assert "job_list" not in here.model.facts[1]
+    assert here.states() == ["waiting"] * (1 + len(jobs)) and here.store.jobs("$ask")[0]["name"] == "甲"
+
+
+def test_a_catch_up_that_breaks_after_saving_does_not_save_again(room):
+    here = room((["甲"], fish_bot.ModelError("timed out")), (["乙"], SAVED))
+    here.clock += 1000
+    here.bot.ingest(ROOM, event("大肥鱼，把甲和乙挂上", event_id="$ask", sender="@reader:example", ts=here.clock), backfilled=False)
+    here.store.defer("$ask", ROOM, "@reader:example", 0)
+    here.bot.catch_up()
+    assert here.titles == ["甲"] and here.store.db.execute("SELECT COUNT(*) FROM deferred").fetchone()[0] == 0
+    here.go_on(2)
+    assert here.titles == ["甲", "乙"]
+
+
+def test_what_was_saved_before_every_try_broke_off_is_not_called_missing(room):
+    broken = fish_bot.ModelError("down")
+    here = room(([], listed("甲")), (["甲"], broken), ([], broken), ([], broken))
+    here.call()
+    here.go_on(5)
+    assert here.states() == ["done"]
+
+
+def test_a_job_called_failed_is_not_done_by_what_it_saved_before(room):
+    here = room(([], listed("甲")), (["错的版本"], said(job_state="failed", job_reason="版本不对")), ([], said("还在找")), ([], said("还在找")))
+    here.call()
+    here.go_on(5)
+    assert here.states() == ["failed"] and "1. 甲：版本不对 " + COMMONS + "错的版本.pdf" in here.said[-1]
+
+
+def test_every_job_waits_when_there_is_no_money(room):
+    here = room(([], listed("甲", "乙", "丙")))
+    here.call()
+    here.model.purse.left = 0.0
+    here.go_on()
+    assert here.bot._next_job() is None
+
+
+def test_the_line_of_an_open_list_is_not_pruned(room):
+    here = room(([], listed("甲")), (["甲"], SAVED))
+    here.call()
+    here.store.prune(here.clock + 1)
+    here.go_on(2)
+    assert here.states() == ["done"]
+
+
+def test_links_of_saved_things_are_the_ones_that_may_be_shown():
+    link = lambda tool, args, result: fish_bot._saved_entry(tool, args, result)["link"]
+    source = "https://example.org/book.pdf"
+    issue = "https://github.com/mkpoli/glyph-atlas/issues/1"
+    assert link("queue_bookget", {"url": source}, {"ok": True, "html_url": issue}) == issue
+    assert link("submit_roadmap_iiif", {"url": source}, {"ok": True}) == source
+    assert link("submit_roadmap_iiif", {"url": source + "?X-Amz-Signature=abc"}, {"ok": True}) == ""
+    assert link("rare_set_hidden", {"code": "R+1234"}, {"ok": True}) == ""
+    assert fish_bot._saves("lib_check_wanted")
+
+
+def test_a_turn_that_saved_does_not_start_over_without_its_pictures(room, monkeypatch):
+    here = room(([], said("好")))
+    lookup = here.bot.lookup
+    lookup.saved = [{"title": "甲", "tool": "submit_roadmap_iiif", "link": "", "page": "", "result": ""}]
+    asked = []
+
+    def post(body, **_):
+        asked.append(body)
+        raise fish_bot.ModelError("Gemini answered 400: invalid image", status=400)
+
+    model = paid_gemini("key")
+    monkeypatch.setattr(model, "_post", post)
+    lookup.offer_compendium = False
+    with pytest.raises(fish_bot.ModelError):
+        model.act("Room", "", [message_row("[image] x.png")], {}, task="called", trigger=0, bot_user_id="@fish:example",
+                  images=[(0, "data:image/png;base64,AA")], lookup=lookup)
+    assert len(asked) == 1
