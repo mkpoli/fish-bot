@@ -1087,6 +1087,21 @@ WORKING_LINES: dict[str, str] = {
     "vi": "Ok, để mình đi tra một chút rồi quay lại ngay~ 🐳",
     "en": "On it—let me look that up and get right back to you~ 🐳",
 }
+# Posts agents make on this account with fish-say. A post that carries RELAY_KEY has an agent behind it:
+# a direct reply waits RELAY_WAIT seconds for the reaction carrying RECEIPT_KEY, which says that agent has
+# the message. With it she stays out; without it she answers as usual.
+RELAY_KEY = "io.github.mkpoli.fish_say.relay"
+RECEIPT_KEY = "io.github.mkpoli.fish_say.receipt"
+RELAY_WAIT = 15.0
+RELAY_LINE_SECONDS = 3600.0
+RELAY_LINES: dict[str, str] = {
+    "zh-Hant": "收到，已經轉告負責這件事的夥伴啦～ 🐳",
+    "zh-Hans": "收到，已经转告负责这件事的伙伴啦～ 🐳",
+    "ja": "りょーかい、この件の担当に伝えておいたよ～ 🐳",
+    "ko": "알겠어, 이 일을 맡은 동료에게 전해 뒀어~ 🐳",
+    "vi": "Ok, mình đã chuyển lời tới bạn phụ trách việc này rồi nha~ 🐳",
+    "en": "Got it, I've passed this on to whoever is working on it~ 🐳",
+}
 FAILED_LINES: dict[str, dict[str, str]] = {
     "retry": {
         "zh-Hant": "大肥魚剛才卡住了一下，等我緩一會兒再試一次喔 🐳",
@@ -3058,6 +3073,7 @@ class Store:
                 updated_at INTEGER NOT NULL
             );
         """)
+        self.db.execute("CREATE TABLE IF NOT EXISTS relay_posts(event_id TEXT PRIMARY KEY, at INTEGER NOT NULL)")
         columns = {row["name"] for row in self.db.execute("PRAGMA table_info(events)")}
         for column in ("media", "reply_to"):
             if column not in columns:
@@ -3262,6 +3278,7 @@ class Store:
         Memory has its own horizon: an episode by when it ended, a fact by when it last came up."""
         self.db.execute("DELETE FROM events WHERE ts < ?", (before_ts,))
         self.db.execute("DELETE FROM handled WHERE handled_at < ?", (before_ts,))
+        self.db.execute("DELETE FROM relay_posts WHERE at < ?", (before_ts,))
         self.db.execute("DELETE FROM issue_questions WHERE created_at < ?", (before_ts,))
         self.db.execute("DELETE FROM compendium_writes WHERE at < ?", (before_ts,))
         if memory_before_ts is not None:
@@ -3378,6 +3395,14 @@ class Store:
     def usage(self, days: int = 7) -> list[sqlite3.Row]:
         start = local_day(now_ms() - (days - 1) * 86_400_000)
         return self.db.execute("SELECT * FROM usage WHERE day>=? ORDER BY day, kind", (start,)).fetchall()
+
+    def add_relay_post(self, event_id: str) -> None:
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO relay_posts VALUES(?,?)", (event_id, now_ms()))
+
+    def is_relay_post(self, event_id: str | None) -> bool:
+        return bool(event_id) and self.db.execute(
+            "SELECT 1 FROM relay_posts WHERE event_id=?", (event_id,)).fetchone() is not None
 
     def sender_of(self, event_id: str) -> str | None:
         row = self.db.execute("SELECT sender FROM events WHERE event_id=?", (event_id,)).fetchone()
@@ -15344,6 +15369,9 @@ class Bot:
         self._sync_until = 0.0
         self._talks: dict[str, Talk] = {}
         self._held: dict[str, Held] = {}
+        self._relayed: dict[str, tuple[str, Held]] = {}
+        self._relay_told: dict[tuple[str, str], float] = {}
+        self._sync_began = 0.0
         self._digest_changes: dict[tuple[str, tuple[str, ...]], list[dict[str, Any]]] = {}
         self._call_pause = CALL_PAUSE
         self._follows: list[float] = []
@@ -15467,6 +15495,7 @@ class Bot:
 
     def cycle(self, since: str, timeout_ms: int = SYNC_TIMEOUT_MS) -> str:
         """Wait for the next events, answer them, and keep the token the next cycle resumes from."""
+        self._sync_began = time.monotonic()
         response = self.matrix.sync(since, timeout_ms=timeout_ms)
         self.process(response)
         token = self._token(response)
@@ -15506,6 +15535,8 @@ class Bot:
                     if event.get("type") == "m.room.redaction":
                         self.redact(event)
                         continue
+                    if live and event.get("type") == "m.reaction":
+                        self.receipt(room_id, event)
                     self.ingest(room_id, event, backfilled=not live)
                     if live:
                         self._heard_at = self._heard_in[room_id] = time.monotonic()
@@ -15528,6 +15559,7 @@ class Bot:
             redacts = content.get("redacts")
         if isinstance(redacts, str):
             self.store.delete_event(redacts)
+            self._relayed.pop(redacts, None)
             for room in [room for room, held in self._held.items() if held.event.get("event_id") == redacts]:
                 del self._held[room]
                 self.matrix.typing(room, self.user_id, timeout_ms=0)
@@ -15548,6 +15580,8 @@ class Bot:
         relates = content.get("m.relates_to")
         if content.get("m.new_content") or (isinstance(relates, dict) and relates.get("rel_type") == "m.replace"):
             return
+        if sender == self.user_id and content.get(RELAY_KEY) is True:
+            self.store.add_relay_post(event_id)
         msgtype = content.get("msgtype") if isinstance(content.get("msgtype"), str) else ""
         if event.get("type") == "m.sticker":
             msgtype = "m.sticker"
@@ -15605,12 +15639,55 @@ class Bot:
             return
         if self.store.setting(f"quiet:{room_id}"):
             self.store.set_setting(f"quiet:{room_id}", "")
+        if call.mode == "chat" and self.store.is_relay_post(reply_target(event)):
+            self.store.mark_handled(event_id, "held")
+            now = time.monotonic()
+            self._relayed[event_id] = (room_id, Held(event, call, sender, now, now + RELAY_WAIT))
+            return
         joining = call.mode == "chat" and self._call_pause > 0 and held is not None and held.sender == sender
         if not joining:
             # A direct call can exhaust the allowance for optional conversation, never the reverse.
             self._record_chat(sender, room_id)
         if call.mode != "chat" or not self._hold(room_id, event, call, sender):
             self._take(room_id, event, call, sender)
+
+    def receipt(self, room_id: str, event: dict[str, Any]) -> None:
+        """An agent has a reply that was waiting: say once that it was passed on, and leave it there."""
+        content = event.get("content")
+        relates = content.get("m.relates_to") if isinstance(content, dict) else None
+        if (event.get("sender") != self.user_id or not isinstance(relates, dict)
+                or content.get(RECEIPT_KEY) is not True or not isinstance(relates.get("event_id"), str)):
+            return
+        event_id = relates["event_id"]
+        if self._relayed.pop(event_id, None) is None:
+            return
+        self.store.mark_handled(event_id, "relayed")
+        row = self.store.db.execute("SELECT sender, body FROM events WHERE event_id=?", (event_id,)).fetchone()
+        if row is None:
+            return
+        person = (room_id, str(row["sender"]))
+        now = time.monotonic()
+        told = self._relay_told.get(person)
+        if told is not None and now - told < RELAY_LINE_SECONDS:
+            return
+        self._relay_told = {key: at for key, at in self._relay_told.items() if now - at < RELAY_LINE_SECONDS}
+        self._relay_told[person] = now
+        room_name, _ = self.store.room(room_id)
+        lang = _reply_language(str(row["body"]), room_name=room_name, aliases=self.config.aliases)
+        key = hashlib.sha256(f"relay {event_id}".encode()).hexdigest()[:36]
+        try:
+            # Marked like the post itself, so an answer to this line reaches the agent as well.
+            self._post(room_id, RELAY_LINES[lang], f"fish-rl-{key}", reply_to=event_id, extra_content={RELAY_KEY: True})
+        except MatrixError as error:
+            log.warning("saying a reply was passed on in %s: %s", room_id, error)
+
+    def _release_relayed(self) -> None:
+        """Answer replies no agent has taken. A receipt may have come while she was busy with another
+        turn, so a wait ends only after a sync that began past it."""
+        for event_id in [key for key, (_, held) in self._relayed.items() if held.due <= self._sync_began]:
+            room_id, held = self._relayed.pop(event_id)
+            self._record_chat(held.sender, room_id)
+            self._take(room_id, held.event, held.call, held.sender)
 
     def _take(self, room_id: str, event: dict[str, Any], call: Call, sender: str) -> None:
         """Answer a call in the chat, keeping it for later when the model cannot be asked now."""
@@ -15701,9 +15778,15 @@ class Bot:
             if not body or row["ts"] < cutoff:
                 self.store.mark_handled(event_id, "stale")
                 continue
-            if room not in joined or room not in self.active_rooms or room in self._held:
+            if room not in joined or room not in self.active_rooms or event_id in self._relayed:
                 continue
             call = Call("chat", _prompt(body, self.user_id, self.config.display_name, self.config.aliases))
+            if self.store.is_relay_post(row["reply_to"]):
+                event["content"]["m.relates_to"] = {"m.in_reply_to": {"event_id": row["reply_to"]}}
+                self._relayed[event_id] = (room, Held(event, call, sender, now, now + RELAY_WAIT))
+                continue
+            if room in self._held:
+                continue
             self._held[room] = Held(event, call, sender, now, now)
 
     def release(self, room_id: str | None = None) -> None:
@@ -15758,7 +15841,11 @@ class Bot:
         sender = self.store.sender_of(target) or self._reply_senders.get(target)
         if sender is None:
             try:
-                sender = str(self.matrix.event(room_id, target).get("sender") or "")
+                found = self.matrix.event(room_id, target)
+                sender = str(found.get("sender") or "")
+                content = found.get("content")
+                if sender == self.user_id and isinstance(content, dict) and content.get(RELAY_KEY) is True:
+                    self.store.add_relay_post(target)
             except MatrixError as error:
                 log.info("reading %s: %s", target, error)
                 sender = ""
@@ -15781,6 +15868,9 @@ class Bot:
         if held and held.sender == sender:
             del self._held[room_id]
             self.store.mark_handled(str(held.event["event_id"]), "withdrawn")
+        for key in [key for key, (room, waiting) in self._relayed.items() if room == room_id and waiting.sender == sender]:
+            del self._relayed[key]
+            self.store.mark_handled(key, "withdrawn")
         box = self._outbox.get(room_id, [])
         box[:] = [item for item in box if item["task"] not in ("visit", "follow", "welcome")]
         if not box:
@@ -16152,6 +16242,7 @@ class Bot:
         dues += [waiting["due"] for waiting in self._newcomers.values()]
         dues += [talk.due for talk in self._talks.values() if talk.event_id]
         dues += [held.due for held in self._held.values()]
+        dues += [held.due for _, held in self._relayed.values()]
         if not dues:
             return SYNC_TIMEOUT_MS
         soonest = min(dues)
@@ -16174,6 +16265,7 @@ class Bot:
                                                     if day == self._reported_day}) or "none")
             self._reported_day = day
         self.release()
+        self._release_relayed()
         self.follow()
         try:
             self.catch_up()
