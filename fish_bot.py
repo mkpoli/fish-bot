@@ -1401,6 +1401,8 @@ IDS_CUSTOM_RES = (
 )
 IDS_MAX_COUNT = 20
 IDS_MAX_LENGTH = 200
+# How many spellings of one IDS are compared with the corpus.
+IDS_SPELLINGS = 400
 IDS_JAMO_RANGES = (
     ("L", 0x1100, 0x115E), ("L", 0xA960, 0xA97C),
     ("V", 0x1161, 0x11A7), ("V", 0xD7B0, 0xD7C6),
@@ -7662,17 +7664,23 @@ class IDSData:
                     found.setdefault(seq, []).append(char)
         return found
 
-    def folded(self, ids: str) -> str:
-        """An IDS with each part that is spelt out written as the character it describes: ⿰木⿱宀子 as ⿰木字."""
-        ids = IDS_TAGS.sub("", ids).lstrip("〾")
+    def equivalents(self, ids: str) -> set[str]:
+        """The ways to spell the same IDS: ⿲ and ⿳ written as pairs, and each part that is spelt out as its character."""
+        found = {IDS_TAGS.sub("", ids).lstrip("〾")}
+        frontier = set(found)
         for _ in range(4):
-            parts = {part for at in range(1, len(ids)) if (part := _ids_part_at(ids, at)) and len(part) > 1}
-            chars = self.spelled(parts)
-            part = max((part for part in parts if part in chars), key=len, default=None)
-            if part is None:
+            fresh = set(frontier)
+            while fresh and len(found) < IDS_SPELLINGS:
+                fresh = {spelling for text in fresh for spelling in _ids_regrouped(text)} - found
+                found |= fresh
+                frontier |= fresh
+            parts = {(text, part) for text in frontier for at in range(1, len(text)) if len(part := _ids_part_at(text, at)) > 1}
+            chars = self.spelled({part for _, part in parts})
+            frontier = {text[0] + text[1:].replace(part, char) for text, part in parts for char in chars.get(part, ())} - found
+            if not frontier or len(found) >= IDS_SPELLINGS:
                 break
-            ids = ids[0] + ids[1:].replace(part, chars[part][0])
-        return ids
+            found |= frontier
+        return found
 
     def lookup(self, query: str, *, mode: str = "auto", limit: int = 20) -> dict[str, Any]:
         if not self.available():
@@ -7762,32 +7770,86 @@ def _ids_part_at(ids: str, at: int) -> str:
     return "" if slots else ids[at:end]
 
 
+def _ids_parts_of(ids: str) -> list[str]:
+    """The parts an IDS joins at its first operator; none for a single component."""
+    parts, at = [], 1
+    for _ in range(IDS_OPERATORS.get(ids[:1], 0)):
+        parts.append(_ids_part_at(ids, at))
+        at += len(parts[-1])
+    return parts
+
+
+def _ids_regrouped(ids: str) -> set[str]:
+    """An IDS with one row or stack of three written as pairs, or the pairs as three."""
+    found = set()
+    for at, char in enumerate(ids):
+        for pair, three in (("⿰", "⿲"), ("⿱", "⿳")):
+            whole = _ids_part_at(ids, at) if char in (pair, three) else ""
+            if not whole:
+                continue
+            parts = _ids_parts_of(whole)
+            if char == three:
+                a, b, c = parts
+                groups = [f"{pair}{a}{pair}{b}{c}", f"{pair}{pair}{a}{b}{c}"]
+            else:
+                a, b = parts
+                groups = [three + a + "".join(_ids_parts_of(b))] if b[0] == pair else []
+                groups += [three + "".join(_ids_parts_of(a)) + b] if a[0] == pair else []
+            found.update(ids[:at] + group + ids[at + len(whole):] for group in groups)
+    return found
+
+
 @functools.cache
-def _ucv_parts() -> tuple[list[tuple[str, str, str]], dict[str, str]]:
-    """Each pair of parts UCV unifies, as (entry, part, part), and the characters an entry holds in when it lists them."""
+def _ucv_parts() -> tuple[dict[str, list[tuple[str, str, str]]], dict[str, str]]:
+    """The parts UCV unifies, each with (entry, other part, frame), and the characters an entry holds in when it lists them."""
     table = json.loads(UCV_FILE.read_text(encoding="utf-8"))
     numbered = {name: number for number, name in table["names"].items()}
+    pairs: dict[str, list[tuple[str, str, str]]] = {}
+    for entry, *texts in table["parts"]:
+        a, b, frame = (re.sub(r"&[^;]+;", lambda name: numbered.get(name[0], name[0]), text) for text in texts)
+        pairs.setdefault(a, []).append((entry, b, frame))
+        pairs.setdefault(b, []).append((entry, a, frame))
+    return pairs, table["listed"]
 
-    def spelt(part: str) -> str:
-        return re.sub(r"&[^;]+;", lambda name: numbered.get(name[0], name[0]), part)
 
-    return [(entry, spelt(a), spelt(b)) for entry, a, b, _ in table["parts"]], table["listed"]
+# A component and the shape it takes at one side of a character are the same in a UCV frame.
+_IDS_SIDE_FORMS = str.maketrans("灬氵亻忄扌艹釒钅訁讠糹纟飠饣", "火水人心手艸金金言言糸糸食食")
+
+
+def _ids_frame_fits(frame: str, ids: str, hole: int) -> bool:
+    """Whether an IDS is a UCV frame around the part that starts at a position, or around one that holds it closely."""
+    if frame == "⬚":
+        # 里 stands one step inside ⿰里犬 in 黙.
+        inside = [at for at in range(hole + 1) if at + len(_ids_part_at(ids, at)) > hole]
+        return 0 <= hole < len(ids) and len(inside) <= 3
+    if "⬚" not in frame:
+        return frame.translate(_IDS_SIDE_FORMS) == ids.translate(_IDS_SIDE_FORMS)
+    if frame[0] != ids[:1]:
+        return False
+    at = 1
+    for wanted, part in zip(_ids_parts_of(frame), _ids_parts_of(ids)):
+        if not _ids_frame_fits(wanted, part, hole - at):
+            return False
+        at += len(part)
+    return True
 
 
 def _ucv_swaps(ids: str) -> dict[str, str]:
-    """The IDS that an IDS becomes when one of its parts is written as UCV unifies it, each with the UCV entry."""
+    """The IDS that an IDS becomes when one of its parts is written as UCV unifies it there, each with the UCV entry."""
     swaps: dict[str, str] = {}
-    for entry, a, b in _ucv_parts()[0]:
-        for old, new in ((a, b), (b, a)):
-            for at in range(1, len(ids)):
-                if ids.startswith(old, at) and _ids_part_at(ids, at) == old:
-                    swaps.setdefault(ids[:at] + new + ids[at + len(old):], entry)
+    around = [(at, whole) for at in range(len(ids)) if len(whole := _ids_part_at(ids, at)) > 1]
+    for at in range(1, len(ids)):
+        old = _ids_part_at(ids, at)
+        for entry, new, frame in _ucv_parts()[0].get(old, ()):
+            if any(start < at < start + len(whole) and _ids_frame_fits(frame, whole, at - start) for start, whole in around):
+                swaps.setdefault(ids[:at] + new + ids[at + len(old):], entry)
     return swaps
 
 
-def unified_forms(ids: str) -> list[dict[str, str]]:
-    """Encoded characters that differ from an IDS by one pair of parts of a UCV entry, so may be the same character."""
-    listed, corpus = _ucv_parts()[1], ids_data()
+def unified_forms(spellings: Iterable[str]) -> list[dict[str, str]]:
+    """Encoded characters that differ from an IDS by one part UCV unifies, so may be the same character. The IDS is given
+    in every spelling it has."""
+    spellings, listed, corpus = set(spellings), _ucv_parts()[1], ids_data()
 
     def encoded(swaps: dict[str, str]) -> list[tuple[str, str, str]]:
         return [(char, spelling, swaps[spelling]) for spelling, chars in corpus.spelled(swaps).items() for char in chars
@@ -7795,16 +7857,17 @@ def unified_forms(ids: str) -> list[dict[str, str]]:
 
     # The pair may stand inside a component: 黒 and 黑 differ in one part.
     inner: dict[str, tuple[str, str]] = {}
-    for part, spellings in corpus.decompositions({char for char in ids[1:] if char not in IDS_OPERATORS}).items():
-        for spelling in spellings:
+    for part, own in corpus.decompositions({char for ids in spellings for char in ids[1:] if char not in IDS_OPERATORS}).items():
+        for spelling in own:
             for swapped, entry in _ucv_swaps(IDS_TAGS.sub("", spelling).lstrip("〾")).items():
                 inner[swapped] = (part, entry)
-    swaps = _ucv_swaps(ids)
+    swaps = {swapped: entry for ids in spellings for swapped, entry in _ucv_swaps(ids).items()}
     for char, spelling, entry in encoded({spelling: entry for spelling, (_, entry) in inner.items()}):
         part = inner[spelling][0]
-        for at in range(1, len(ids)):
-            if ids[at] == part and char != part:
-                swaps.setdefault(ids[:at] + char + ids[at + 1:], entry)
+        for ids in spellings:
+            for at in range(1, len(ids)):
+                if ids[at] == part and char != part:
+                    swaps.setdefault(ids[:at] + char + ids[at + 1:], entry)
     found = {unicodedata.normalize("NFC", char): {"char": char, "code_point": f"U+{ord(char):04X}", "ids": spelling, "ucv": entry}
              for char, spelling, entry in reversed(encoded(swaps))}
     return list(found.values())
@@ -10862,15 +10925,17 @@ HAN_DIALECTS = {
 }
 HAN_DIALECT_FIELDS = ("key", "varieties", "readings", "def", "note", "source")
 # The fields of an entry of the music page. An entry names a source the page lists (sourceId, refs), or gives a citation.
-HAN_MUSIC_TEXTS = {"char": 1, "ids": 64, "reading": 80, "pitch": 80, "roleZh": 500, "roleEn": 500, "sourceId": 60, "citation": 500}
-HAN_MUSIC_LISTS = {"variants": 24, "components": 24, "refs": 12}
+HAN_MUSIC_TEXTS = {"char": 2, "ids": 64, "reading": 80, "pitch": 80, "roleZh": 500, "roleEn": 500, "sourceId": 60, "citation": 500}
+# How many texts a list holds, and how long each may be.
+HAN_MUSIC_LISTS = {"variants": (24, 8), "components": (24, 8), "refs": (12, 60)}
 HAN_MUSIC_FIELDS = ("system", "subsystem", *HAN_MUSIC_TEXTS, *HAN_MUSIC_LISTS)
-# Tools whose result is the text of a page. A lookup that repeats its own query shows nothing.
-PAGE_TOOLS = frozenset({"read_page", "read_pdf", "read_file", "github_read", "github_item", "codex_vision", "lib_read_page", "lib_get_record"})
+# Tools whose result is the text of a page, not a lookup, a model's reading or something the bot wrote.
+PAGE_TOOLS = frozenset({"read_page", "read_pdf", "read_file", "github_read", "lib_read_page"})
 _HAN_DONE_RE = re.compile(
     rf"(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表]|方言字[頁页表]|[樂乐][譜谱]字?[頁页表])[^，。！？\n]{{0,16}}{_DONE}"
     rf"|{_DONE}[^，。！？\n]{{0,16}}(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表]|方言字[頁页表]|[樂乐][譜谱]字?[頁页表])"
-    rf"|{_DONE}(?:到|[進进入])[^，。！？\n]{{0,8}}方言字(?!典)", re.IGNORECASE)
+    rf"|{_DONE}(?:到|[進进入])[^，。！？\n]{{0,8}}方言字(?!典)"
+    rf"|{_DONE}[^，。！？\n]{{0,16}}(?:[樂乐]|工尺|工乂|[減减]字|俗字|宮商字|宫商字)[譜谱]", re.IGNORECASE)
 
 
 class HanInput:
@@ -10994,9 +11059,10 @@ class HanInput:
                 if entry_id in found:
                     found[entry_id]["rev"] = int(row["rev"])
                 continue
-            entry = {name: value for name, value in data.items() if name not in ("kind", "source")}
+            listed = data.get("sourceId") in {source["id"] for source in shipped["sources"]}
+            entry = {name: value for name, value in data.items() if name not in ("kind", "source", *(() if listed else ("sourceId",)))}
             found[entry_id] = {**entry, "id": entry_id, "rev": int(row["rev"]),
-                               **({} if data.get("sourceId") else {"citation": data.get("source", "")})}
+                               **({} if listed else {"citation": data.get("source", "")})}
         return found, {source["id"]: source["label"] for source in shipped["sources"]}
 
     def music_groups(self) -> dict[str, dict[str, Any]]:
@@ -11076,28 +11142,69 @@ def _han_dialect_record(row: dict[str, Any]) -> dict[str, Any]:
             **{name: row[name].strip() for name in ("def", "note", "source")}}
 
 
+def _site_length(text: str) -> int:
+    """The length of a text as the site counts it, in UTF-16 units."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 def _han_music_patch(patch: dict[str, Any]) -> dict[str, Any]:
-    """The fields of a music edit, checked and trimmed. An empty value clears its field."""
+    """The fields of a music edit, trimmed and held to what the site stores. An empty value clears its field."""
     unknown = sorted(set(patch) - set(HAN_MUSIC_FIELDS))
     if unknown:
         raise ValueError(f"no music field named {', '.join(unknown)}")
     clean: dict[str, Any] = {}
     for name, value in patch.items():
         if name in HAN_MUSIC_LISTS:
-            if not isinstance(value, list) or len(value) > HAN_MUSIC_LISTS[name] or any(
-                    not isinstance(item, str) or not item.strip() or re.search(r"\s", item.strip()) for item in value):
-                raise ValueError(f"{name} must be a list of at most {HAN_MUSIC_LISTS[name]} texts without spaces")
-            clean[name] = [item.strip() for item in value]
+            most, length = HAN_MUSIC_LISTS[name]
+            if not isinstance(value, list) or len(value) > most or any(
+                    not isinstance(item, str) or not item.strip() or re.search(r"[\s\x00-\x1f\x7f]", item.strip())
+                    or _site_length(item.strip()) > length for item in value):
+                raise ValueError(f"{name} must be a list of at most {most} texts, each without spaces and at most {length} characters long")
+            clean[name] = list(dict.fromkeys(item.strip() for item in value))
             continue
-        if not isinstance(value, str) or len(value.strip()) > HAN_MUSIC_TEXTS.get(name, 40):
-            raise ValueError(f"{name} must be text of at most {HAN_MUSIC_TEXTS.get(name, 40)} characters")
-        clean[name] = value.strip()
+        limit = HAN_MUSIC_TEXTS.get(name, 40)
+        text = re.sub(r"\r\n?", "\n", value).strip() if isinstance(value, str) else None
+        if text is None or _site_length(text) > limit or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", text) or (name == "char" and len(text) > 1):
+            raise ValueError(f"{name} must be {'one character' if name == 'char' else f'text of at most {limit} characters'}")
+        clean[name] = text
+    if clean.get("ids") and clean["ids"][0] not in IDC_CHARS:
+        raise ValueError("ids must start with an operator such as ⿰ or ⿱, without 〾 before it")
     return clean
+
+
+def _page_text(result: Any) -> str:
+    """What a page tool read, without the address, the query and the notes around it."""
+    if isinstance(result, list):
+        return "\n".join(filter(None, map(_page_text, result)))
+    if not isinstance(result, dict):
+        return ""
+    return "\n".join(filter(None, (value if isinstance(value, str) and name in ("text", "title", "snippet", "content", "result")
+                                   else _page_text(value) for name, value in result.items())))
+
+
+# What a citation says around the names and numbers in it.
+_CITATION_WORDS = re.compile(r"[\W\d_]+|[頁页葉叶卷冊册年第見见載载著撰編编輯辑]|\b(?:pp?|vol|no|fig|table|and|in|of|the)\b", re.IGNORECASE)
+
+
+def _unsupported_citation(citation: str, known: str) -> list[str]:
+    """The names and numbers of a citation that a text does not hold."""
+    text, known = (unicodedata.normalize("NFKC", value).casefold() for value in (citation, known))
+    names = re.sub(r"\s+", "", known)
+    absent = [name for name in _CITATION_WORDS.split(_LINK_RE.sub(" ", text)) if name and name not in names]
+    absent += [link for link in _LINK_RE.findall(text) if link.rstrip(".,:;") not in known]
+    plain = _LINK_RE.sub(" ", known)
+    absent += [number for number in re.findall(r"\d+", _LINK_RE.sub(" ", text)) if not re.search(rf"(?<!\d){number}(?!\d)", plain)]
+    # 頁九十九 has to be there as it stands, since 九 and 十 alone say nothing.
+    absent += [place for place in re.findall(r"[頁葉卷冊第][一二三四五六七八九十百〇]+|[一二三四五六七八九十百〇]+[頁葉卷冊]", text)
+               if not re.search(rf"(?<![一二三四五六七八九十百〇]){place.strip('頁葉卷冊第')}(?![一二三四五六七八九十百〇])", names)]
+    return list(dict.fromkeys(absent))
 
 
 def _han_music_record(entry: dict[str, Any], sources: dict[str, str]) -> dict[str, Any]:
     """A music entry in the shape the wiki stores."""
     kept = {name: entry[name] for name in HAN_MUSIC_FIELDS if name != "citation" and entry.get(name)}
+    refs = [name for name in dict.fromkeys(kept.pop("refs", [])) if name != kept.get("sourceId")]
+    kept |= {"refs": refs} if refs else {}
     return {"kind": "music", **{name: "" for name in ("reading", "roleZh", "roleEn")}, **kept,
             "source": sources.get(entry.get("sourceId") or "") or entry.get("citation") or ""}
 
@@ -11707,7 +11814,12 @@ class Lookup:
         if not (isinstance(result, dict) and "error" in result):
             self.evidence.append(json.dumps(result, ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
             if name in PAGE_TOOLS:
-                self.pages.append(self.evidence[-1])
+                # An address can hold any words, so a page that repeats its own shows nothing by it.
+                page = _page_text(result)
+                for address in (args.get("url"), args.get("source")) if isinstance(args, dict) else ():
+                    if isinstance(address, str) and address:
+                        page = page.replace(address, " ").replace(urllib.parse.unquote(address), " ")
+                self.pages.append(page)
         log.info("lookup %s", name)
         return result
 
@@ -13072,7 +13184,8 @@ class Lookup:
         """Add a sign to the music page, or change an entry and keep every field the patch does not name."""
         site = self._han_input_turn()
         patch = _han_music_patch(patch)
-        given = re.sub(r"\s+", "", "\n".join(self.said + self.pages))
+        source = "\n".join(self.said + self.pages)
+        given = re.sub(r"\s+", "", source)
         quote = re.sub(r"\s+", "", quoted)
         if len(quote) < 4 or quote not in given:
             raise ValueError("evidence is not in anyone's message or in a page opened in this turn; copy the words exactly as they stand "
@@ -13105,14 +13218,16 @@ class Lookup:
             groups = site.music_groups()
             if after["subsystem"] not in groups.get(after["system"], {"subsystems": {}})["subsystems"]:
                 raise ValueError("system and subsystem must be ones listed under groups by han_input_entries")
-        if patch.get("citation"):
-            absent = [title for title in re.findall(r"[《〈]([^《》〈〉]+)[》〉]", patch["citation"]) if re.sub(r"\s+", "", title) not in given]
-            absent += _unsupported_details(patch["citation"], "\n".join(self.said + self.pages))
-            absent += [number for number in re.findall(r"\d+", _LINK_RE.sub(" ", patch["citation"]))
-                       if not re.search(rf"(?<!\d){number}(?!\d)", given)]
-            if absent:
-                raise ValueError(f"nobody and no page opened in this turn gave this part of the citation: {', '.join(dict.fromkeys(absent))}")
+        # What the entry says already needs no new evidence.
         old = before or {}
+        known = "\n".join([source, str(old.get("citation") or sources.get(old.get("sourceId") or "", ""))])
+        absent = _unsupported_citation(patch.get("citation", ""), known)
+        if absent:
+            raise ValueError(f"nobody and no page opened in this turn gave this part of the citation: {', '.join(absent)}")
+        if patch.get("pitch"):
+            pitch = _unsupported_citation(patch["pitch"], f"{source}\n{old.get('pitch') or ''}")
+            if pitch:
+                raise ValueError(f"nobody and no page opened in this turn gave this part of the pitch: {', '.join(pitch)}")
         if any((after.get(name) or "") != (old.get(name) or "") for name in ("char", "ids")):
             found = self._han_music_sign(after, old, apart)
             if found is not None:
@@ -13136,28 +13251,37 @@ class Lookup:
         char, ids = after.get("char") or "", after.get("ids") or ""
         seen = "\n".join([self.shown.replace(PERSONA_PROMPT, ""), *self.said, *self.pages])
         new = [sign for sign, was in ((char, old.get("char")), (ids, old.get("ids"))) if sign and sign != was]
-        # The IDS of an encoded character comes from the corpus, so only the sign itself has to have been shown.
-        for sign in new if not char else [char] if char in new else []:
-            if sign not in seen and not (len(sign) == 1 and re.search(rf"U\+{ord(sign):X}(?![0-9A-F])", seen.upper())):
-                raise ValueError(f"nothing in this turn showed {sign}; write the sign as the person or the page gives it, or ask them to confirm it")
-        corpus = ids_data()
+
+        def unseen(sign: str) -> bool:
+            return sign not in seen and not (len(sign) == 1 and re.search(rf"U\+{ord(sign):X}(?![0-9A-F])", seen.upper()))
+
+        hint = "write the sign as the person or the page gives it, or ask them to confirm it"
+        if char in new and unseen(char):
+            raise ValueError(f"nothing in this turn showed {char}; {hint}")
         if not ids:
             return None
         error = validate_ids(ids)
         if error is not None:
             raise ValueError(error)
-        folded = corpus.folded(ids)
-        if char:
-            known = corpus.decompositions({char}).get(char, [])
-            if known and folded not in {corpus.folded(text) for text in known} | {IDS_TAGS.sub("", text).lstrip("〾") for text in known}:
-                raise ValueError(f"{char} U+{ord(char):04X} is {' or '.join(known[:3])}, not {ids}. When the sign is {ids}, set char to \"\"; "
-                                 "when it is the character, give its own IDS")
+        corpus = ids_data()
+        spellings = corpus.equivalents(ids)
+        encoded = list(dict.fromkeys(form for forms in corpus.spelled(spellings).values() for form in forms))
+        # The corpus vouches for the IDS of an encoded character. Any other IDS has to have been shown.
+        if char and char in encoded:
             return None
-        encoded = [form for forms in corpus.spelled({folded, ids}).values() for form in forms]
-        if encoded:
-            named = ", ".join(f"{form} U+{ord(form):04X}" for form in dict.fromkeys(encoded))
-            raise ValueError(f"{ids} is encoded as {named}; set char to it")
-        near = [form for form in unified_forms(folded) if form["char"] not in apart]
+        if char and (known := corpus.decompositions({char}).get(char)):
+            raise ValueError(f"{char} U+{ord(char):04X} is {' or '.join(known[:3])}, not {ids}. When the sign is {ids}, set char to "
+                             f"{encoded[0] if encoded else repr('')}; when it is {char}, give its own IDS")
+        if ids in new and unseen(ids):
+            raise ValueError(f"nothing in this turn showed {ids}; {hint}")
+        if char:
+            return None
+        same = [form for form in encoded if form not in apart]
+        if same:
+            named = ", ".join(f"{form} U+{ord(form):04X}" for form in same)
+            raise ValueError(f"{ids} is encoded as {named}; set char to it. Only when the source keeps the sign apart from it, call again "
+                             "with distinct_from")
+        near = [form for form in unified_forms(spellings) if form["char"] not in apart]
         if near:
             return {"not_saved": f"{ids} differs from an encoded character only by parts that UCV unifies, so it may be that character. When the "
                                  "source prints the encoded one, set char to it. When the source or the person keeps the sign apart, call again with "

@@ -394,15 +394,12 @@ def test_a_music_edit_keeps_every_field_it_does_not_name(music):
     assert (found["total"], found["entries"][0]["id"], found["sources"]) == (1, "ll-jia", {"l2-22-206": "陳永聰（2022）UTC L2/22-206"})
     assert found["groups"]["lulu"]["subsystems"]["yuljabo"] == "律字譜八度"
     edit = {"id": "ll-jia", "rev": 0, "evidence": "⿰彳夾不要用㣣顯示", "patch": {"char": "", "ids": "⿰彳夾"}}
-    # 俠 is one UCV step away, and what the person wrote about does not settle that by itself.
-    assert [form["char"] for form in music.run("edit_han_music", edit)["may_be"]] == ["俠"]
-    assert music.posted == []
-    done = music.run("edit_han_music", {**edit, "distinct_from": ["俠"]})
+    done = music.run("edit_han_music", edit)
     assert done["changed"]["char"] == {"from": "㣣", "to": ""}
     assert music.posted[0][2]["data"] == {
         "kind": "music", "system": "lulu", "subsystem": "yuljabo", "ids": "⿰彳夾", "variants": ["夾"], "reading": "hyeop",
         "pitch": "下倍夾鐘", "roleZh": "低兩八度", "roleEn": "Two octaves lower", "sourceId": "l2-22-206", "source": "陳永聰（2022）UTC L2/22-206"}
-    assert "look it up again" in music.run("edit_han_music", {**edit, "distinct_from": ["俠"]})["error"]
+    assert "look it up again" in music.run("edit_han_music", edit)["error"]
     # A removed edit shows the shipped entry again.
     music.rows["music"].append({**music.rows["music"][0], "rev": 7, "action": "remove"})
     entry = music.han_input.music()[0]["ll-jia"]
@@ -421,12 +418,12 @@ def test_a_music_edit_needs_words_someone_wrote(music, quoted):
 
 def test_an_opened_page_is_evidence_and_a_lookup_is_not(music, monkeypatch):
     music.said = ["把這一頁的字加進去"]
-    monkeypatch.setattr(music, "_run", lambda name, args: {"text": ASKED})
-    music.run("ids_lookup", {"query": "⿰南太"})
-    assert music.pages == []
-    music.run("read_page", {"url": "https://example.org"})
-    assert len(music.pages) == 1
-    monkeypatch.undo()
+    with monkeypatch.context() as patched:
+        patched.setattr(music, "_run", lambda name, args: {"text": ASKED})
+        music.run("ids_lookup", {"query": "⿰南太"})
+        assert music.pages == []
+        music.run("read_page", {"url": "https://example.org"})
+        assert len(music.pages) == 1
 
 
 @pytest.mark.parametrize("patch, said", [
@@ -453,16 +450,103 @@ def test_a_wrong_music_edit_is_not_sent(music, patch, said):
 
 
 def test_an_encoded_sign_must_be_the_character_itself(music):
-    music.said = ["⿰彳夾 用 㣣 代替也行吧，見《頖宮禮樂疏》卷四頁12"]
+    music.said = ["⿰彳夾 用 㣣 代替也行吧，南呂＋太簇，見《頖宮禮樂疏》卷四頁12"]
     wrong = music.run("edit_han_music", {"evidence": "⿰彳夾 用 㣣 代替", "patch": {**SIGN, "char": "㣣", "ids": "⿰彳夾"}})
     assert "is ⿰彳㚒" in wrong["error"]
 
 
-def test_ucv_forms_are_found_in_a_part_and_inside_a_component():
-    assert [form["char"] for form in fish_bot.unified_forms("⿰黒犬")] == ["默"]
-    assert [form["char"] for form in fish_bot.unified_forms("⿰亻兌")] == ["侻"]
-    assert fish_bot.unified_forms("⿰南太") == []
-    assert fish_bot.ids_data().folded("⿰木⿱宀子") == "⿰木字"
+def test_ucv_forms_are_found_in_a_part_and_inside_a_component(music):
+    assert [form["char"] for form in fish_bot.unified_forms(["⿰黒犬"])] == ["默"]
+    assert [form["char"] for form in fish_bot.unified_forms(["⿰亻兌"])] == ["侻"]
+    # 手 and 王 are one part only beside 辶, and 亻 and 彳 only in the frame of 修.
+    assert fish_bot.unified_forms(["⿱奴王"]) == fish_bot.unified_forms(["⿰彳夾"]) == fish_bot.unified_forms(["⿰南太"]) == []
+    music.said.append("還有 ⿰黒犬")
+    add = {"evidence": "還有 ⿰黒犬", "patch": {**SIGN, "ids": "⿰黒犬"}}
+    assert [form["char"] for form in music.run("edit_han_music", add)["may_be"]] == ["默"]
+    assert music.posted == []
+    assert music.run("edit_han_music", {**add, "distinct_from": ["默"]})["ok"] is True
+
+
+@pytest.mark.parametrize("ids, char", [("⿲氵氵林", "㵉"), ("⿰氵⿰氵林", "㵉"), ("⿰⿱十早乞", "乾"), ("⿰木⿱宀子", "𣑑"), ("⿳亠口⿵冂口", "高")])
+def test_an_encoded_character_is_known_in_every_spelling(music, ids, char):
+    music.said.append(f"加 {ids} 這個字，也就是 {char}")
+    add = {"evidence": f"加 {ids} 這個字", "patch": {**SIGN, "ids": ids}}
+    assert f"is encoded as {char}" in music.run("edit_han_music", add)["error"]
+    assert music.run("edit_han_music", {**add, "patch": {**SIGN, "ids": ids, "char": char}})["ok"] is True
+
+
+def test_an_address_and_the_fields_around_a_page_are_no_evidence(music, monkeypatch):
+    address = f"https://example.org/?q={ASKED}"
+    with monkeypatch.context() as patched:
+        patched.setattr(music, "_run", lambda name, args: {"url": address, "query": ASKED, "note": ASKED, "content": f"nothing here {address}"})
+        music.said = ["看這頁"]
+        music.run("read_page", {"url": address})
+    assert "nothing here" in music.pages[0]
+    for quoted in (QUOTE, '"content": '):
+        assert "evidence is not in" in music.run("edit_han_music", {"evidence": quoted, "patch": SIGN})["error"]
+
+
+def test_a_page_is_quoted_as_it_stands(music, monkeypatch):
+    page = 'the sign "⿰南太" is\n南呂＋太簇 (《頖宮禮\n樂疏》卷四頁12)'
+    with monkeypatch.context() as patched:
+        patched.setattr(music, "_run", lambda name, args: {"title": "x", "content": page})
+        music.said = []
+        music.run("read_page", {"url": "https://example.org"})
+    done = music.run("edit_han_music", {"evidence": 'the sign "⿰南太" is 南呂＋太簇', "patch": SIGN})
+    assert done.get("ok") is True, done
+
+
+@pytest.mark.parametrize("citation, fine", [
+    ("《頖宮禮樂疏》卷四頁12", True), ("頖宮禮樂疏，卷四，第12頁", True), ("《頖宮禮樂疏》卷四頁１２", True), ("《頖宮禮樂疏》（1993），12頁", True),
+    ("朱載堉律呂精義內篇", False), ("《頖宮禮樂疏》卷四頁九十九", False), ("《頖宮禮樂疏》卷四十頁12", False), ("《頖宮禮樂疏》頁99", False),
+    ("《頖宮禮樂疏》頁2", False)])
+def test_a_citation_holds_only_what_was_given(music, citation, fine):
+    music.said = [f"{ASKED} 1993 12頁 https://a.org/99"]
+    answer = music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "citation": citation}})
+    assert (answer.get("ok") is True) == fine, answer
+
+
+def test_a_citation_is_corrected_without_repeating_it(music):
+    music.run("edit_han_music", {"evidence": QUOTE, "patch": SIGN})
+    entry = music.run("han_input_entries", {"kind": "music", "query": "⿰南太"})["entries"][0]
+    music.said = ["⿰南太那條的頁碼錯了，應該是頁13"]
+    fix = {"id": entry["id"], "rev": 1, "evidence": "應該是頁13", "patch": {"citation": "《頖宮禮樂疏》卷四頁13"}}
+    assert music.run("edit_han_music", fix)["changed"]["citation"]["to"] == "《頖宮禮樂疏》卷四頁13"
+
+
+def test_a_pitch_nobody_gave_is_refused(music):
+    assert "part of the pitch: 黃鐘" in music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "pitch": "黃鐘"}})["error"]
+
+
+def test_values_are_stored_as_the_site_takes_them(music):
+    done = music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "citation": "", "sourceId": "l2-22-206", "refs": ["l2-22-206"] * 2,
+                                                                     "variants": ["南", "南"], "roleZh": "甲\r\n乙", "roleEn": "a"}})
+    assert done["ok"] is True
+    data = music.posted[0][2]["data"]
+    assert "refs" not in data and data["variants"] == ["南"] and data["roleZh"] == "甲\n乙"
+    for patch in ({"ids": "〾⿰南太"}, {"variants": ["一二三四五六七八九"]}, {"variants": ["𠀀" * 5]}, {"pitch": "a\x00"}, {"char": "南太"}):
+        assert "must" in music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "ids": "⿰南太", "pitch": "太簇", **patch}})["error"]
+    # A record that names a source the page has dropped keeps its citation.
+    music.rows["music"][0]["data"]["sourceId"] = "gone"
+    entry = next(iter(entry for entry in music.han_input.music()[0].values() if entry["rev"] == 1))
+    assert "sourceId" not in entry and entry["citation"] == "陳永聰（2022）UTC L2/22-206"
+
+
+def test_an_ids_beside_an_unknown_character_must_have_been_shown(music):
+    assert "nothing in this turn showed ⿰古黃" in music.run(
+        "edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "char": "", "ids": "⿰古黃"}})["error"]
+    music.said.append("ン")
+    kana = {"evidence": QUOTE, "patch": {**SIGN, "char": "ン", "ids": ""}}
+    assert music.run("edit_han_music", kana)["ok"] is True
+    entry = music.run("han_input_entries", {"kind": "music", "query": "ン"})["entries"][0]
+    edit = {"id": entry["id"], "rev": entry["rev"], "evidence": QUOTE, "patch": {"ids": "⿰古黃"}}
+    assert "nothing in this turn showed" in music.run("edit_han_music", edit)["error"]
+
+
+@pytest.mark.parametrize("line", ["已經把⿰南太加到樂譜了", "已更新工尺譜的條目", "已加到樂譜頁了"])
+def test_saying_a_sign_was_added_needs_an_edit(music, line):
+    act = fish_bot.Act((line,), None, "", False)
+    assert any("Han Input" in fault for fault in fish_bot.reply_faults(act, music))
 
 
 def test_a_turn_tells_other_peoples_messages_from_the_bots_own(tmp_path, monkeypatch):
