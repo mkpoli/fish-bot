@@ -17753,18 +17753,20 @@ class Bot:
                 continue
             outage = json.loads(saved)
             now = now_ms()
-            if outage["error"] == "HTTP 402" and outage["told"]:
+            no_credit = outage["error"] == "HTTP 402"
+            if no_credit and outage.get("told_credit"):
                 # Credit that was left empty is said once, until the model answers again.
                 continue
             if (now - outage["since"] < OUTAGE_SECONDS * 1000 or outage["calls"] < OUTAGE_CALLS
-                    or now - outage["told"] < OUTAGE_REPEAT_SECONDS * 1000):
+                    or not no_credit and now - outage["told"] < OUTAGE_REPEAT_SECONDS * 1000):
                 continue
-            if outage["error"] != "HTTP 402" and outage["last"] - max(outage["since"], outage["told"]) < OUTAGE_SECONDS * 1000:
+            if not no_credit and outage["last"] - max(outage["since"], outage["told"]) < OUTAGE_SECONDS * 1000:
                 # A short burst after which nobody asked the model again. Without credits it is not asked, and stays down.
                 continue
             log.error("model failing for over an hour: %s, since %s, %d calls: %s",
                       name, stamp(outage["since"]), outage["calls"], outage["error"])
             outage["told"] = now
+            outage["told_credit"] = no_credit or outage.get("told_credit", False)
             self.store.set_setting(f"outage:{name}", json.dumps(outage))
 
     def tick(self) -> None:

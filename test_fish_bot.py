@@ -14368,3 +14368,13 @@ def test_little_sister_explains_herself_only_when_asked():
     model.act("Room", "", [message_row("大肥魚，在嗎")], {}, task="called", trigger=0, bot_user_id=USER, gemini_depleted=True)
     assert "only when someone asks" in captured[0] and "temporarily running" not in captured[0]
     assert "defer to a human" not in captured[0] and "so that an agent looks" in captured[0]
+
+
+def test_missing_credit_after_another_failure_is_still_said(tmp_path, monkeypatch, caplog):
+    bot, clock, call = outage_bot(tmp_path, monkeypatch)
+    monkeypatch.setattr(fish_bot, "BREAKER_COOLDOWN", 0.0)
+    for status in (503, 503, 503, 402, 402):
+        clock["now"] += 1_900_000
+        call(status)
+        bot.report_outages()
+    assert [line.rsplit(" ", 1)[1] for line in _outages(caplog)] == ["503", "402"]
