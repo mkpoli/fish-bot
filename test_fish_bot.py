@@ -13065,6 +13065,7 @@ def test_a_reported_search_needs_a_tool_call(tmp_path):
     ("「『街』的俗字」", "「『街』的俗字」"),
     ("他说“这是“街”的俗字”", "他说“这是‘街’的俗字”"),
     ("「街的「俗字", "「街的「俗字"),
+    ("“甲‘乙“丙”乙’甲”", "“甲‘乙“丙”乙’甲”"),
     ("街」的「俗字", "街」的「俗字"),
 ])
 def test_a_quotation_inside_a_quotation_takes_the_inner_marks(text, written):
@@ -13078,10 +13079,12 @@ def test_a_compendium_write_nests_the_quotes_of_its_own_prose_only(tmp_path, mon
     lookup, _, store = compendium_lookup(tmp_path, monkeypatch)
     said = "他說「「街」的俗字」"
     lookup.run("rare_add_record", {"related": [{"character": "街", "basis": said}],
-                                   "sightings": [{"place": said, "vias": [{"quote": said}], "quotes": [{"text": said}]}]})
+                                   "sightings": [{"place": said, "title": said, "aliases": [said],
+                                                  "vias": [{"quote": said}], "quotes": [{"text": said}]}]})
     written = json.loads(store.db.execute("SELECT arguments FROM compendium_writes").fetchone()[0])
     assert written["related"][0]["basis"] == written["sightings"][0]["place"] == "他說「『街』的俗字」"
     assert written["sightings"][0]["vias"][0]["quote"] == written["sightings"][0]["quotes"][0]["text"] == said
+    assert written["sightings"][0]["title"] == written["sightings"][0]["aliases"][0] == said
 
 
 def test_a_quoted_language_does_not_choose_the_reply_language(tmp_path):

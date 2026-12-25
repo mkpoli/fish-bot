@@ -895,20 +895,22 @@ def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None
 # The marks a quotation takes inside a quotation of the same kind.
 _INNER_QUOTES = {"「": "『", "『": "「", "“": "‘"}
 _CLOSING_QUOTES = {"「": "」", "『": "』", "“": "”", "‘": "’"}
-# Text a record gives in someone else's words, or that is no prose.
-_VERBATIM_FIELDS = frozenset({"quote", "quotes", "title", "author", "container", "publisher", "ids", "url", "pictures", "agent"})
+# The fields of a write that hold the bot's own prose. Titles, names and quoted passages stay as given.
+_PROSE_FIELDS = frozenset({"body", "description", "basis", "difference", "place", "note", "summary"})
 
 
 def nest_quotes(text: str) -> str:
     """The text with 「「…」…」 written 「『…』…」; unchanged when its quotation marks do not pair up."""
     out: list[str] = []
     open_: list[tuple[str, str]] = []
+    # A closing single mark is also an apostrophe, so curly marks that already use both kinds are left alone.
+    openings, closings = ("「『", "」』") if "‘" in text else ("「『“", "」』”")
     for char in text:
-        if char in _INNER_QUOTES:
+        if char in openings:
             written = _INNER_QUOTES[char] if open_ and open_[-1][1] == char else char
             open_.append((char, written))
             char = written
-        elif char in "」』”":
+        elif char in closings:
             if not open_ or _CLOSING_QUOTES[open_[-1][0]] != char:
                 return text
             char = _CLOSING_QUOTES[open_.pop()[1]]
@@ -918,12 +920,11 @@ def nest_quotes(text: str) -> str:
 
 def _nest_record_quotes(value: Any) -> Any:
     """The arguments of a 珍字集覽 write with nested quotation marks set right in the bot's own prose."""
-    if isinstance(value, str):
-        return nest_quotes(value)
     if isinstance(value, list):
         return [_nest_record_quotes(item) for item in value]
     if isinstance(value, dict):
-        return {key: item if key in _VERBATIM_FIELDS else _nest_record_quotes(item) for key, item in value.items()}
+        return {key: nest_quotes(item) if key in _PROSE_FIELDS and isinstance(item, str) else _nest_record_quotes(item)
+                for key, item in value.items()}
     return value
 
 
