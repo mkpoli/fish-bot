@@ -743,6 +743,24 @@ _CITED_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:L2/\d\d-\d{3}|(?:IRG\s?)?N\d{4}R?\d*|(?:pp?|vol|v)\.?\s?\d{1,5}|第?\s?\d{1,5}\s?[页頁册冊葉叶]|卷[一二三四五六七八九十百〇]+|1\d{3}\s?年)",
     re.IGNORECASE)
 REPLY_FAULTS_SHOWN = 6
+# The simplification schemes a form may be said to come from, each with the names it goes by. The draft of a scheme
+# and its later revision differ in what they simplify, so each is looked for under its own names.
+_SCHEMES = {name: re.compile(pattern) for name, pattern in (
+    ("二簡", r"二[简簡]|第二次[汉漢]字[简簡]化方案"),
+    ("簡化漢字修訂方案", r"[简簡]化[汉漢]字修[订訂]方案"),
+    ("漢字簡化方案", r"(?<!第二次)[汉漢]字[简簡]化方案|(?<![一-鿿])一[简簡](?=字|方案|[，。、（）的]|$)"),
+    ("簡化字總表", r"[简簡]化字[总總]表"),
+    ("第一批簡體字表", r"第一批[简簡][体體]字表"),
+    ("新加坡簡體字", r"新加坡(?:的)?[简簡][体體化]"),
+)}
+_SENTENCE_RE = re.compile(r"[^。！？!?；;\n]+[。！？!?；;\n]?")
+# A clause that asks, doubts, denies, compares or passes on somebody's words does not itself say where a form comes from.
+_NO_ATTRIBUTION_RE = re.compile(
+    r"[？?吗嗎]|比[较較]|[对對][比照]|[区區][别別]|[并並]非|不[是在算属屬像一确確挂掛叫]|[没沒未]|可能|也[许許]|或[许許]|大概|恐怕|似乎|好像|像是|[应應][该該]|如果|若|[您你他她]们?[^，。]{0,4}[说說]|老[师師][^，。]{0,4}[说說]")
+# What the turn read is taken a sentence at a time. A tool result is JSON, with its line breaks escaped.
+_EVIDENCE_SENTENCE_RE = re.compile(r"[。！？!?；\n]|\\n")
+# The words a search was made with, which a tool result repeats.
+_ECHOED_QUERY_RE = re.compile(r'"(?:query|queries|queries_sent|search|q)": (?:"(?:[^"\\]|\\.)*"|\[[^\]]*\])')
 
 
 def _is_rare_component(char: str) -> bool:
@@ -826,6 +844,35 @@ def _unsupported_details(text: str, evidence: str) -> list[str]:
     return list(dict.fromkeys(missing))
 
 
+def _forms_named(text: str) -> list[str]:
+    """The IDS and the quoted single characters of a text."""
+    return list(dict.fromkeys([*_annotate_ids(text)[1], *re.findall(rf"[「『“]([{HAN}])[」』”]", text)]))
+
+
+def _unsourced_schemes(text: str, evidence: str) -> list[str]:
+    """Forms a reply files under a simplification scheme that nothing in the turn names together with that scheme."""
+    found = []
+    read = _EVIDENCE_SENTENCE_RE.split(_ECHOED_QUERY_RE.sub(" ", evidence))
+    for sentence in _SENTENCE_RE.findall(_LINK_RE.sub(" ", text)):
+        if re.search(r"[？?]|如果", sentence):
+            continue
+        clauses = re.split(r"[，,]", sentence)
+        for scheme, names in _SCHEMES.items():
+            # A scheme's name in quotes is a word that is talked about.
+            bare = [(clause, re.sub(r"「[^」]*」", "", clause)) for clause in clauses]
+            filed = [clause for clause, own in bare if names.search(own) and not _NO_ATTRIBUTION_RE.search(own)]
+            if not filed:
+                continue
+            forms = _forms_named("，".join(filed)) or _forms_named(sentence)
+            near = [part for part in read if names.search(part)]
+            # A character inside a word (重 in 重要) is no mention of the character.
+            unnamed = [form for form in forms if not any(
+                re.search(re.escape(form) if len(form) > 1 else rf"(?<![{HAN}]){form}(?![{HAN}])", part) for part in near)]
+            if unnamed:
+                found.append(f"{' '.join(unnamed)} ({scheme})")
+    return list(dict.fromkeys(found))
+
+
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
     """What a reply says that its turn does not bear out, each fault with what to do about it."""
     if not act.say:
@@ -892,6 +939,11 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         if unseen:
             faults.append(f"Your IDS uses components nothing in this turn showed: {_named(unseen)}. Check them with the "
                           "characters tool; a lookalike is easily written instead.")
+        schemes = _unsourced_schemes(text, evidence)
+        if schemes:
+            faults.append(f"You say which simplification scheme a form comes from, and nothing in this turn shows it: "
+                          f"{'; '.join(schemes[:REPLY_FAULTS_SHOWN])}. Find the form in that scheme's own table and name the "
+                          "table, or leave the scheme out and describe the shape only.")
         details = _unsupported_details(text, evidence)
         if details:
             faults.append(f"Nothing in the chat or in your tool results contains: {', '.join(details[:REPLY_FAULTS_SHOWN])}. "
