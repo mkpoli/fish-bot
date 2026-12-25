@@ -15610,6 +15610,8 @@ class Bot:
         ts = event.get("origin_server_ts")
         held = self._held.get(room_id)
         partner = ((held and held.sender == event.get("sender")) or
+                   any(room == room_id and waiting.sender == event.get("sender")
+                       for room, waiting in self._relayed.values()) or
                    (talk and talk.partner == event.get("sender") and talk.until > time.monotonic()))
         if (body and (call or (partner and not reply_target(event)))
                 and (not isinstance(ts, int) or now_ms() - ts <= CHAT_WINDOW_SECONDS * 1000)
@@ -15670,8 +15672,6 @@ class Bot:
         told = self._relay_told.get(person)
         if told is not None and now - told < RELAY_LINE_SECONDS:
             return
-        self._relay_told = {key: at for key, at in self._relay_told.items() if now - at < RELAY_LINE_SECONDS}
-        self._relay_told[person] = now
         room_name, _ = self.store.room(room_id)
         lang = _reply_language(str(row["body"]), room_name=room_name, aliases=self.config.aliases)
         key = hashlib.sha256(f"relay {event_id}".encode()).hexdigest()[:36]
@@ -15680,6 +15680,9 @@ class Bot:
             self._post(room_id, RELAY_LINES[lang], f"fish-rl-{key}", reply_to=event_id, extra_content={RELAY_KEY: True})
         except MatrixError as error:
             log.warning("saying a reply was passed on in %s: %s", room_id, error)
+            return
+        self._relay_told = {key: at for key, at in self._relay_told.items() if now - at < RELAY_LINE_SECONDS}
+        self._relay_told[person] = now
 
     def _release_relayed(self) -> None:
         """Answer replies no agent has taken. A receipt may have come while she was busy with another
@@ -15687,7 +15690,9 @@ class Bot:
         for event_id in [key for key, (_, held) in self._relayed.items() if held.due <= self._sync_began]:
             room_id, held = self._relayed.pop(event_id)
             self._record_chat(held.sender, room_id)
-            self._take(room_id, held.event, held.call, held.sender)
+            # Several from one person are answered together, as calls are.
+            if held.call.mode != "chat" or not self._hold(room_id, held.event, held.call, held.sender):
+                self._take(room_id, held.event, held.call, held.sender)
 
     def _take(self, room_id: str, event: dict[str, Any], call: Call, sender: str) -> None:
         """Answer a call in the chat, keeping it for later when the model cannot be asked now."""
@@ -15783,6 +15788,8 @@ class Bot:
             call = Call("chat", _prompt(body, self.user_id, self.config.display_name, self.config.aliases))
             if self.store.is_relay_post(row["reply_to"]):
                 event["content"]["m.relates_to"] = {"m.in_reply_to": {"event_id": row["reply_to"]}}
+                call = call_of(event, self.user_id, self.config.display_name, self.config.ignored_senders,
+                               self.config.aliases, replies_to_me=True) or call
                 self._relayed[event_id] = (room, Held(event, call, sender, now, now + RELAY_WAIT))
                 continue
             if room in self._held:

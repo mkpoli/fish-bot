@@ -130,5 +130,45 @@ def test_a_restart_waits_again_and_still_reads_the_receipt(heard, tmp_path):
     assert called(bot) == [] and store.outcome("$reply")[0] == "relayed"
 
 
+def test_a_restart_keeps_what_kind_of_call_it_was(heard, tmp_path):
+    bot, _, store, clock = heard
+    sync(bot, clock, reply("!fish recap"))
+    store.db.close()
+    bot, _, _ = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    bot.restore_held(bot.active_rooms)
+    assert bot._relayed["$reply"][1].call.mode == "recap"
+
+
+def test_a_waiting_person_can_wave_her_off_without_naming_her(heard):
+    bot, _, store, clock = heard
+    sync(bot, clock, reply())
+    sync(bot, clock, event("没问你", event_id="$stop"))
+    assert bot._relayed == {} and store.outcome("$reply")[0] == "withdrawn"
+
+
+def test_two_replies_nobody_takes_share_one_answer(heard):
+    bot, _, store, clock = heard
+    bot._call_pause = fish_bot.CALL_PAUSE
+    sync(bot, clock, reply())
+    sync(bot, clock, reply("還有這裡", "$second"), after=1)
+    sync(bot, clock, after=16)
+    sync(bot, clock, after=fish_bot.CALL_PAUSE)
+    assert called(bot) == ["called"] and store.outcome("$reply")[0] == "joined"
+
+
+def test_a_line_that_failed_to_send_is_said_next_time(heard):
+    bot, matrix, _, clock = heard
+    send = matrix.send
+
+    def fail(*args):
+        raise fish_bot.MatrixError(500, "down")
+    matrix.send = fail
+    sync(bot, clock, reply(), receipt())
+    matrix.send = send
+    sync(bot, clock, reply("還有這裡", "$second"), receipt("$second"))
+    assert len(matrix.sent) == 1
+
+
 def test_every_line_has_a_language():
     assert set(fish_bot.RELAY_LINES) == set(fish_bot.WORKING_LINES)
