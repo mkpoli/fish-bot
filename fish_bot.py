@@ -497,6 +497,10 @@ _RCC_WRITE_CLAIM_RE = re.compile(
     r"created\s+(?:a\s+)?(?:new\s+)?record|added\s+(?:a\s+)?(?:new\s+)?record|updated\s+record)",
     re.IGNORECASE,
 )
+# Of these, the ones that also say what 珍字集覽 already holds.
+_RCC_HELD_RE = re.compile(r"已(?:收[錄录]|[錄录]入|入[庫库]|登[錄录])")
+# With these in the same clause, they tell of something just done.
+_RCC_JUST_DONE_RE = re.compile(r"[剛刚把幫帮替]|(?:我|本[鯨鲸])(?:們|们)?[也都]?已|[到進进]\s*R\+")
 _RCC_CODE_RE = re.compile(r"\bR\+[0-9A-Fa-f]{4}\b")
 # A file.mkpo.li upload is named by its Reference ID, a UUID joined to the file name; people often
 # paste it bare, without the "Reference ID:" label or the link.
@@ -537,6 +541,12 @@ _RCC_WRITE_CODE_PAIR_RE = re.compile(
 )
 
 
+def _without_held(text: str) -> str:
+    """The text without the words that only say a record is there."""
+    return "".join(clause if _RCC_JUST_DONE_RE.search(clause) else _RCC_HELD_RE.sub("", clause)
+                   for clause in re.split(r"(?<=[，,。！？；;\n])", text))
+
+
 def _detect_unverified_rcc_write_claims(
     say: Sequence[str],
     written_codes: set[str],
@@ -552,6 +562,8 @@ def _detect_unverified_rcc_write_claims(
     2. Any R+XXXX code paired directly with a write-claim verb (e.g. 「新建為 R+1A44」「記進 R+1991」)
        that is not in `written_codes` — even if another record WAS written in the same turn.
     3. All R+XXXX codes in `say` when a write-claim verb appears and `written_codes` is empty.
+
+    A code the turn has seen is an existing record, so 「已收錄」 and the like about it claim no write.
     """
     full = "\n".join(say)
     claimed = list(dict.fromkeys(m.upper() for m in _RCC_CODE_RE.findall(full)))
@@ -560,22 +572,24 @@ def _detect_unverified_rcc_write_claims(
     normalized_written = {c.upper() for c in written_codes}
     has_write_claim = bool(_RCC_WRITE_CLAIM_RE.search(full))
     flagged: list[str] = []
+    known = normalized_written | {c.upper() for c in (seen_codes or ())} | {c.upper() for c in (context_codes or ())}
 
     if seen_codes is not None or context_codes is not None:
-        known = normalized_written | {c.upper() for c in (seen_codes or ())} | {c.upper() for c in (context_codes or ())}
         for code in claimed:
             if code not in known and code not in flagged:
                 flagged.append(code)
 
     if has_write_claim:
         if not normalized_written:
+            says_done = bool(_RCC_WRITE_CLAIM_RE.search(_without_held(full)))
             for code in claimed:
-                if code not in flagged:
+                if code not in flagged and (says_done or code not in known):
                     flagged.append(code)
         else:
+            changed = {m.upper() for m in _RCC_WRITE_CODE_PAIR_RE.findall(_without_held(full))}
             for m in _RCC_WRITE_CODE_PAIR_RE.finditer(full):
                 code = m.group(1).upper()
-                if code not in normalized_written and code not in flagged:
+                if code not in normalized_written and code not in flagged and (code in changed or code not in known):
                     flagged.append(code)
 
     return flagged
@@ -607,8 +621,11 @@ def _rcc_unverified_fallback(
     written: set[str],
     fabricated: Sequence[str],
     lang: str,
+    *,
+    asked: bool = True,
 ) -> tuple[str, bool]:
-    """Return (fallback_message, is_write_claim) for an unverified R+XXXX code block."""
+    """Return (fallback_message, is_write_claim) for an unverified R+XXXX code block. The message speaks of
+    adding a record only when the caller asked for one."""
     has_write_claim = bool(_RCC_WRITE_CLAIM_RE.search("\n".join(say)))
     if written and has_write_claim:
         written_str = "、".join(sorted(written))
@@ -618,6 +635,14 @@ def _rcc_unverified_fallback(
             "zh-Hans": f"老师，这轮实际只写入了 {written_str}，其余条目（刚才误报的 {fab_str}）还没来得及写入珍字集览，麻烦您再叫本鲸一次，我立刻帮您补上 🐳",
             "zh-Hant": default_msg,
             "en": f"I only finished writing {written_str} in this turn; the remaining entry ({fab_str}) was not written yet — please ping me once more and I'll finish adding it 🐳",
+        }.get(lang, default_msg)
+        return msg, True
+    if has_write_claim and not asked:
+        default_msg = "老師，本鯨剛才寫的回答有一處跟查到的對不上，就先沒發。您再問一次，本鯨重新查 🐳"
+        msg = {
+            "zh-Hans": "老师，本鲸刚才写的回答有一处跟查到的对不上，就先没发。您再问一次，本鲸重新查 🐳",
+            "zh-Hant": default_msg,
+            "en": "Part of the answer I had written didn't match what I found, so I held it back — ask me again and I'll look it up afresh 🐳",
         }.get(lang, default_msg)
         return msg, True
     if has_write_claim:
@@ -638,20 +663,24 @@ def _rcc_unverified_fallback(
 
 
 def _write_claim_correction(lookup: Any, say: Sequence[str]) -> str:
-    """The note that sends a reply back when it says a 珍字集覽 write happened that no write tool did, in a
-    turn that may write; empty when the reply is fine. The model then makes the write or drops the claim."""
-    if lookup is None or not getattr(lookup, "offer_compendium", False) or not getattr(lookup, "may_write", False):
+    """The note that sends a reply back for 珍字集覽 codes the turn does not bear out; empty when the reply is
+    fine. What it lets through is what may be posted, so the model gets to answer before a stock line does."""
+    if lookup is None:
         return ""
-    seen = {code.upper() for code in getattr(lookup, "compendium_seen_codes", set())}
-    unwritten = [code for code in _detect_unverified_rcc_write_claims(
-        say, set(getattr(lookup, "compendium_writes_succeeded", set()))) if code not in seen]
-    if not unwritten:
+    known = getattr(lookup, "compendium_seen_codes", set()) | getattr(lookup, "chat_codes", set())
+    flagged = _detect_unverified_rcc_write_claims(say, getattr(lookup, "compendium_writes_succeeded", set()), seen_codes=known)
+    if not flagged:
         return ""
+    codes = ", ".join(flagged)
+    if not _RCC_WRITE_CLAIM_RE.search("\n".join(say)):
+        return (f"Nothing in the chat or in your tool results shows {codes}. Look each up in 珍字集覽 now, or leave it out.")
+    may_write = getattr(lookup, "offer_compendium", False) and getattr(lookup, "may_write", False)
     return (
-        f"Your reply says {', '.join(unwritten)} was added to or changed in 珍字集覽, but no 珍字集覽 tool "
-        "returned that code in this turn. If the caller asked for an addition that 珍字集覽 does not have yet, "
-        "call the write tool now (rare_add_record, rare_add_sighting or rare_edit_record) and then reply with "
-        "the code it returned. Otherwise reply without claiming any write."
+        f"Your reply says {codes} was added to or changed in 珍字集覽, but no 珍字集覽 write tool returned that code in this turn. "
+        + ("If the caller asked for an addition that 珍字集覽 does not have yet, call the write tool now (rare_add_record, "
+           "rare_add_sighting or rare_edit_record) and then reply with the code it returned. Otherwise" if may_write else "")
+        + (" answer" if may_write else "Answer") + " what was asked without claiming any write; a record that was there before "
+        "is simply one 珍字集覽 has."
     )
 
 
@@ -897,8 +926,10 @@ def _asks(text: str) -> bool:
 def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None, room_name: str,
                  shown: str) -> Callable[[Act], str]:
     """The check for one turn's replies, holding what the turn was shown: its chat and its standing instructions."""
+    codes = {code.upper() for code in _RCC_CODE_RE.findall(shown)}
     shown = f"{shown}\n{PERSONA_PROMPT}"
     if lookup is not None:
+        lookup.chat_codes = codes
         lookup.shown = shown
     request = str(events[trigger]["body"]) if trigger is not None and 0 <= trigger < len(events) else ""
     return lambda act: reply_correction(act, lookup, request=request, room_name=room_name, shown=shown)
@@ -10752,6 +10783,7 @@ class Lookup:
         # Set for each turn: whether its lines ask about the compendium, whether it may add to it, who asked.
         self.offer_compendium = False
         self.may_write = False
+        self.write_asked = False
         self.caller = ""
         self.told = False
         self._library_told = False
@@ -10766,6 +10798,7 @@ class Lookup:
         self.bookget_issues_created: list[int] = []
         self.compendium_writes_succeeded: set[str] = set()
         self.compendium_seen_codes: set[str] = set()
+        self.chat_codes: set[str] = set()
         # What this turn has seen, for checking its reply: tool results as the model got them, and the tools that ran.
         self.evidence: list[str] = []
         self.ran: list[str] = []
@@ -12122,6 +12155,7 @@ class Lookup:
         self.local_writes_succeeded = set()
         self.received_files_inspected = False
         self.compendium_seen_codes: set[str] = set()
+        self.chat_codes: set[str] = set()
         self.evidence = []
         self.ran = []
         self.shown = ""
@@ -17049,6 +17083,7 @@ class Bot:
                 caller_text = "\n".join(line for _, line in [*asked, *after])
                 self.lookup.offer_compendium = direct
                 self.lookup.may_write = direct and bool(willing)
+                self.lookup.write_asked = bool(asking)
                 self.lookup.caller = (asking[:1] or willing[-1:] or list(newest)[-1:] or [""])[0]
                 self.lookup.told = False
                 self.lookup._library_told = False
@@ -17245,7 +17280,7 @@ class Bot:
             if act.say and self.lookup is not None:
                 written = getattr(self.lookup, "compendium_writes_succeeded", set())
                 seen = getattr(self.lookup, "compendium_seen_codes", set())
-                ctx_codes: set[str] = set()
+                ctx_codes: set[str] = set(getattr(self.lookup, "chat_codes", set()))
                 for row in events:
                     ctx_codes.update(m.upper() for m in _RCC_CODE_RE.findall(str(_column(row, "body") or "")))
                 for row in replied_thread:
@@ -17254,7 +17289,8 @@ class Bot:
                 if fabricated:
                     line = str(events[trigger]["body"]) if trigger is not None else ""
                     lang = _reply_language(line, room_name=room_name, aliases=self.config.aliases)
-                    honest, is_write_claim = _rcc_unverified_fallback(act.say, written, fabricated, lang)
+                    honest, is_write_claim = _rcc_unverified_fallback(
+                        act.say, written, fabricated, lang, asked=getattr(self.lookup, "write_asked", False))
                     log.warning(
                         "blocked %s in %s for %s (claimed %s, written %s, seen %s)",
                         "hallucinated RCC write claim" if is_write_claim else "unverified RCC code reference",

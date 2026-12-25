@@ -12323,20 +12323,47 @@ def test_deepseek_sends_back_a_reply_that_claims_an_unmade_compendium_write(tmp_
     assert calls[1].get("tools")
 
 
-def test_write_claim_correction_only_in_turns_that_may_write_and_only_for_unmade_writes(tmp_path):
-    lookup = fish_bot.Lookup(FakeWeb(), None, fish_bot.Store(tmp_path / "claim2.sqlite3"), owner="mkpoli")
+def test_a_reply_is_sent_back_for_unmade_writes_and_unseen_codes(tmp_path):
+    lookup = fish_bot.Lookup(FakeWeb(), None, fish_bot.Store(tmp_path / "corr.sqlite3"), owner="mkpoli")
     lookup.offer_compendium = True
     lookup.may_write = True
-    assert fish_bot._write_claim_correction(lookup, ("已新建為 R+1FFE",))
+    assert "rare_add_record" in fish_bot._write_claim_correction(lookup, ("已新建為 R+1FFE",))
     lookup.compendium_writes_succeeded.add("R+1FFE")
     assert fish_bot._write_claim_correction(lookup, ("已新建為 R+1FFE",)) == ""
-    assert fish_bot._write_claim_correction(lookup, ("R+0007 目前共 8 條證據",)) == ""
-    # A record a search returned is one 珍字集覽 already has; 「已收錄」 about it is no call to add it again.
+    assert "Look each up" in fish_bot._write_claim_correction(lookup, ("R+0007 目前共 8 條證據",))
+    # A record a search returned, or one the chat names, is one 珍字集覽 already has.
     lookup.compendium_seen_codes.add("R+0007")
-    assert fish_bot._write_claim_correction(lookup, ("這個字珍字集覽已收錄，是 R+0007",)) == ""
+    lookup.chat_codes = {"R+0008"}
+    for code in ("R+0007", "R+0008"):
+        assert fish_bot._write_claim_correction(lookup, (f"這個字珍字集覽已收錄，是 {code}",)) == ""
+    # An unmade change to such a record is still a false claim, and a turn that may not write can only drop it.
+    lookup.compendium_writes_succeeded.clear()
+    assert "R+0007" in fish_bot._write_claim_correction(lookup, ("已更新 R+0007",))
     lookup.may_write = False
-    assert fish_bot._write_claim_correction(lookup, ("已新建為 R+2000",)) == ""
+    note = fish_bot._write_claim_correction(lookup, ("已新建為 R+2000",))
+    assert "R+2000" in note and "rare_add_record" not in note
     assert fish_bot._write_claim_correction(None, ("已新建為 R+2000",)) == ""
+
+
+def test_saying_that_a_record_is_there_is_no_write_claim():
+    def flagged(line, written=(), seen=("R+0DC5",)):
+        return fish_bot._detect_unverified_rcc_write_claims((line,), set(written), seen_codes=set(seen), context_codes=set())
+
+    line = "渚老师，1937年那份是《合體簡字》说明，已收录在珍字集览，例如 R+0DC5"
+    assert flagged(line) == []
+    assert flagged(line, seen=()) == ["R+0DC5"]
+    assert flagged("已新建 R+20A2，⿰亻⿱专布 早已收录 R+0DC5", written=("R+20A2",)) == []
+    for written in ((), ("R+20A2",)):
+        assert flagged("已收录，并已更新 R+0DC5", written=written) == ["R+0DC5"]
+        assert flagged("我剛剛已錄入新的用例到 R+0DC5", written=written) == ["R+0DC5"]
+    assert flagged("我已錄入您提供的新用例，見 R+0DC5。") == ["R+0DC5"]
+
+
+def test_the_stock_line_offers_a_record_only_when_one_was_asked_for():
+    for lang in ("zh-Hans", "zh-Hant", "en"):
+        line, is_write = fish_bot._rcc_unverified_fallback(("已更新 R+0DC5",), set(), ["R+0DC5"], lang, asked=False)
+        assert is_write is True
+        assert not re.search(r"珍字集|建好|Compendium|add it", line)
 
 
 def test_deepseek_keeps_the_first_reply_when_the_correction_round_fails(tmp_path):
