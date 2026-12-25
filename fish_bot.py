@@ -902,7 +902,9 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append("You say the Roadmap was changed, but no Roadmap tool succeeded in this turn. Make the change now "
                       "with the Roadmap tools, or say that it is not done.")
     if (may_write and getattr(lookup, "han_input", None) is not None and not getattr(lookup, "han_input_writes_succeeded", None)
-            and _claims(_HAN_DONE_RE, own)):
+            and (_claims(_HAN_DONE_RE, own) or _claims(_HAN_MUSIC_DONE_RE, own) and not any(
+                getattr(lookup, name, None) for name in ("roadmap_writes_succeeded", "library_writes_succeeded",
+                                                         "compendium_writes_succeeded", "local_writes_succeeded")))):
         faults.append("You say Han Input was changed, but no Han Input tool succeeded in this turn. Make the change now with "
                       "edit_han_taboo, set_han_radical, edit_han_dialect or edit_han_music, or say that it is not done.")
     if may_write and not getattr(lookup, "library_writes_succeeded", None) and _claims(_LIBRARY_DONE_RE, own):
@@ -10934,8 +10936,11 @@ PAGE_TOOLS = frozenset({"read_page", "read_pdf", "read_file", "github_read", "li
 _HAN_DONE_RE = re.compile(
     rf"(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表]|方言字[頁页表]|[樂乐][譜谱]字?[頁页表])[^，。！？\n]{{0,16}}{_DONE}"
     rf"|{_DONE}[^，。！？\n]{{0,16}}(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表]|方言字[頁页表]|[樂乐][譜谱]字?[頁页表])"
-    rf"|{_DONE}(?:到|[進进入])[^，。！？\n]{{0,8}}方言字(?!典)"
-    rf"|{_DONE}[^，。！？\n]{{0,16}}(?:[樂乐]|工尺|工乂|[減减]字|俗字|宮商字|宫商字)[譜谱]", re.IGNORECASE)
+    rf"|{_DONE}(?:到|[進进入])[^，。！？\n]{{0,8}}方言字(?!典)", re.IGNORECASE)
+# The notations have books and glyph pictures too, so this says something of Han Input only when nothing else is named.
+_HAN_MUSIC_DONE_RE = re.compile(
+    rf"{_DONE}[^，。！？\n]{{0,16}}(?:[樂乐]|工尺|工乂|[減减]字|俗字|[宮宫]商字)[譜谱]"
+    r"(?![^，。！？\n]*(?:roadmap|路[线線][图圖]|[书書][库庫]|珍字|切[图圖]|字[图圖]|[扫掃]描|PDF|issue|[记記][录錄]))", re.IGNORECASE)
 
 
 class HanInput:
@@ -11182,21 +11187,41 @@ def _page_text(result: Any) -> str:
                                    else _page_text(value) for name, value in result.items())))
 
 
+def _address_words(address: str) -> list[str]:
+    """An address and the words it asks for, longest first, as a page may repeat them."""
+    parts = urllib.parse.urlsplit(address)
+    asked = [value for _, value in urllib.parse.parse_qsl(parts.query)]
+    # A path names the page, as in /wiki/工尺譜. Only a sign or a citation in it is a request.
+    asked += [part for part in urllib.parse.unquote(parts.path).split("/") if re.search(r"[⿰-⿿㇯《]", part)]
+    asked += [word for value in asked for word in value.split()]
+    return sorted({address, urllib.parse.unquote(address), *(value for value in asked if len(value) > 1)}, key=len, reverse=True)
+
+
 # What a citation says around the names and numbers in it.
-_CITATION_WORDS = re.compile(r"[\W\d_]+|[頁页葉叶卷冊册年第見见載载著撰編编輯辑]|\b(?:pp?|vol|no|fig|table|and|in|of|the)\b", re.IGNORECASE)
+_CITATION_WORDS = re.compile(r"[\W\d_]+|[頁页葉叶卷冊册年第见見載载著撰編编輯辑]|(?<![a-z])(?:pp?|vol|no|fig|table|and|in|of|the)(?![a-z])",
+                             re.IGNORECASE)
+_PLACE_MARKS = "頁页葉叶卷冊册第"
+_NUMERALS = "一二三四五六七八九十百〇"
 
 
-def _unsupported_citation(citation: str, known: str) -> list[str]:
-    """The names and numbers of a citation that a text does not hold."""
+def _unsupported_citation(citation: str, known: str, opened: Iterable[str] = ()) -> list[str]:
+    """The names, numbers and links of a citation that neither a text nor the pages opened hold."""
     text, known = (unicodedata.normalize("NFKC", value).casefold() for value in (citation, known))
     names = re.sub(r"\s+", "", known)
-    absent = [name for name in _CITATION_WORDS.split(_LINK_RE.sub(" ", text)) if name and name not in names]
-    absent += [link for link in _LINK_RE.findall(text) if link.rstrip(".,:;") not in known]
-    plain = _LINK_RE.sub(" ", known)
-    absent += [number for number in re.findall(r"\d+", _LINK_RE.sub(" ", text)) if not re.search(rf"(?<!\d){number}(?!\d)", plain)]
-    # 頁九十九 has to be there as it stands, since 九 and 十 alone say nothing.
-    absent += [place for place in re.findall(r"[頁葉卷冊第][一二三四五六七八九十百〇]+|[一二三四五六七八九十百〇]+[頁葉卷冊]", text)
-               if not re.search(rf"(?<![一二三四五六七八九十百〇]){place.strip('頁葉卷冊第')}(?![一二三四五六七八九十百〇])", names)]
+    plain, cited = _LINK_RE.sub(" ", known), _LINK_RE.sub(" ", text)
+
+    def bare(link: str) -> str:
+        return re.sub(r"^https?://(?:www\.)?", "", urllib.parse.unquote(link).casefold()).rstrip(".,:;/")
+
+    links = {bare(link) for link in [*_LINK_RE.findall(known), *opened]}
+    absent = [name for name in _CITATION_WORDS.split(cited) if name and name not in names]
+    absent += [link for link in _LINK_RE.findall(text) if bare(link) not in links]
+    absent += [number for number in re.findall(r"\d+", cited) if not re.search(rf"(?<!\d){number}(?!\d)", plain)]
+    # 九 alone is found anywhere, so a numeral that counts pages or volumes has to do so in the text as well.
+    for place in re.findall(rf"[{_PLACE_MARKS}][{_NUMERALS}]+|[{_NUMERALS}]+[{_PLACE_MARKS}]", cited):
+        number = place.strip(_PLACE_MARKS)
+        if not re.search(rf"[{_PLACE_MARKS}]{number}(?![{_NUMERALS}])|(?<![{_NUMERALS}]){number}[{_PLACE_MARKS}]", plain):
+            absent.append(place)
     return list(dict.fromkeys(absent))
 
 
@@ -11279,6 +11304,7 @@ class Lookup:
         # The messages of this turn that other people wrote, and the pages it opened.
         self.said: list[str] = []
         self.pages: list[str] = []
+        self.opened: list[str] = []
         self.model_label = ""
         self.reply_image_mxc: str = ""
         # Searches of 珍字集覽 that did not reach the last record, the IDS looked up among every record, and
@@ -11814,11 +11840,13 @@ class Lookup:
         if not (isinstance(result, dict) and "error" in result):
             self.evidence.append(json.dumps(result, ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
             if name in PAGE_TOOLS:
-                # An address can hold any words, so a page that repeats its own shows nothing by it.
+                # An address can hold any words, so a page that repeats its own address or query shows nothing by it.
                 page = _page_text(result)
                 for address in (args.get("url"), args.get("source")) if isinstance(args, dict) else ():
                     if isinstance(address, str) and address:
-                        page = page.replace(address, " ").replace(urllib.parse.unquote(address), " ")
+                        self.opened.append(address)
+                        for words in _address_words(address):
+                            page = page.replace(words, " ")
                 self.pages.append(page)
         log.info("lookup %s", name)
         return result
@@ -12748,6 +12776,7 @@ class Lookup:
         self.shown = ""
         self.said = []
         self.pages = []
+        self.opened = []
         self.reply_image_mxc = ""
         self._host_timeouts = {}
 
@@ -13189,7 +13218,7 @@ class Lookup:
         quote = re.sub(r"\s+", "", quoted)
         if len(quote) < 4 or quote not in given:
             raise ValueError("evidence is not in anyone's message or in a page opened in this turn; copy the words exactly as they stand "
-                             "there, or open the source with read_page first")
+                             "there, or open the source with read_page first. For a scan or a photo, ask the person to write what it says")
         entries, sources = site.music()
         before = entries.get(entry_id)
         if entry_id and before is None:
@@ -13221,7 +13250,7 @@ class Lookup:
         # What the entry says already needs no new evidence.
         old = before or {}
         known = "\n".join([source, str(old.get("citation") or sources.get(old.get("sourceId") or "", ""))])
-        absent = _unsupported_citation(patch.get("citation", ""), known)
+        absent = _unsupported_citation(patch.get("citation", ""), known, self.opened)
         if absent:
             raise ValueError(f"nobody and no page opened in this turn gave this part of the citation: {', '.join(absent)}")
         if patch.get("pitch"):
