@@ -11485,6 +11485,24 @@ def test_edit_roadmap_entry_and_apply_overrides_in_site_state(tmp_path, monkeypa
     assert "Only use feedback/issue=true when asked to rename" not in specs["submit_roadmap_iiif"]
 
 
+def test_roadmap_editions_limited_to_one_part_keep_the_limit():
+    curated = fish_bot._parse_roadmap_js("""
+  { key: 'dictionaries', works: [
+    { title: '甲書', editions: [
+      { edition: '明刻本', part: '隸書序', pages: '3-8', holder: '', status: 'planned' },
+      { edition: '清刻本', holder: '', status: 'planned' }] }] },
+""")
+    assert [(e.get("part"), e.get("pages")) for e in curated] == [("隸書序", "3-8"), (None, None)]
+    edition = {"target_type": "edition", "work_title": "甲書"}
+    out = fish_bot._apply_roadmap_overrides(curated, [
+        {**edition, "op": "patch", "edition_match": "明刻本", "patch": {"part": "", "pages": ""}},
+        {**edition, "op": "patch", "edition_match": "清刻本", "patch": {"brief": "殘本"}},
+        {**edition, "op": "add_edition", "patch": {"edition": "抄本", "part": "隸書跋", "pages": "40"}},
+    ])
+    assert [(e["edition"], e.get("part"), e.get("pages")) for e in out] == [
+        ("明刻本", None, None), ("清刻本", None, None), ("抄本", "隸書跋", "40")]
+
+
 def test_search_rare_catalog_parses_rbook_and_ndl_and_prioritizes_edition(tmp_path, monkeypatch):
     landing_html = '<form><input name="__RequestVerificationToken" type="hidden" value="tok123" /></form>'
     result_html = (

@@ -8562,6 +8562,9 @@ def _parse_roadmap_js(text: str) -> list[dict[str, str]]:
                 entry["credit"] = credit_m.group(1)
             if brief_m:
                 entry["brief"] = brief_m.group(1)
+            for key in ("part", "pages"):
+                if limit_m := re.search(rf"\b{key}:\s*'([^']+)'", line):
+                    entry[key] = limit_m.group(1)
             entries.append(entry)
     return entries
 MICROLINK_URL = "https://api.microlink.io/"
@@ -8987,6 +8990,7 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                         "credit": str(patch.get("credit") or default_credit),
                         "status": str(patch.get("status") or "planned"),
                         "source": href,
+                        **{k: str(patch[k]) for k in ("part", "pages") if patch.get(k)},
                     })
                 continue
             ed_match = str(ov.get("edition_match") or "").strip()
@@ -9007,6 +9011,11 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                     for k in ("edition", "holder", "href", "iiif", "brief", "credit", "status"):
                         if k in patch:
                             e[k] = str(patch[k] or "")
+                    for k in ("part", "pages"):
+                        if patch.get(k):
+                            e[k] = str(patch[k])
+                        elif k in patch:
+                            e.pop(k, None)
                     if "href" in patch and patch["href"]:
                         e["source"] = str(patch["href"])
     return out
@@ -11268,7 +11277,7 @@ class Lookup:
                  "work_title": {"type": "string", "description": "exact title of the work on the Roadmap (check via site_state kind='roadmap' first)"},
                  "edition_match": {"type": "string", "description": "required when target_type='edition' and op is 'patch' or 'delete'; omit for op='add_edition'"},
                  "op": {"type": "string", "enum": ["patch", "delete", "merge_work", "add_work", "add_edition"], "description": "operation (default: patch)"},
-                 "patch": {"type": "object", "description": "fields to add/update: for work (title, by, volumes, desc, stage, credit, lang, or merge_into for merge_work); for edition (edition, holder, href, iiif, brief, volumes, credit, status). brief is the small text: one or two verified facts in at most 120 characters, no URLs, worded like the briefs of the work's other editions (read them with site_state kind='roadmap' first)"},
+                 "patch": {"type": "object", "description": "fields to add/update: for work (title, by, volumes, desc, stage, credit, lang, or merge_into for merge_work); for edition (edition, holder, href, iiif, brief, volumes, part, pages, credit, status). When only one part of a book is wanted, such as its 隸書 preface, use op='add_edition' even if the scan has an IIIF manifest: part names it (隸書序), pages gives its images in the linked scan, counted from 1 (3-8 or 3-8,12; leave it out until you know it). brief is the small text: one or two verified facts in at most 120 characters, no URLs, worded like the briefs of the work's other editions (read them with site_state kind='roadmap' first)"},
                  "reason": {"type": "string", "description": "short audit note (e.g. 'Added planned work per Syzygy request')"}},
                 ["target_type", "work_title"],
             ))
@@ -14819,7 +14828,7 @@ class Lookup:
                         if _matches_roadmap_fields(
                             e.get("title", ""), e.get("edition", ""), e.get("holder", ""),
                             e.get("href", ""), e.get("iiif", ""), e.get("source", ""),
-                            e.get("brief", ""), e.get("credit", ""),
+                            e.get("brief", ""), e.get("credit", ""), e.get("part", ""),
                         )
                     ]
                     p_hits = [
