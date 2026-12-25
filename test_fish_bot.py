@@ -13233,6 +13233,13 @@ def test_a_rare_component_is_looked_up_before_it_is_written_to_the_compendium(tm
     assert "error" not in lookup.run("rare_add_record", {"ids": ["⿸𠝦丶"]})
 
 
+def test_the_cutter_link_may_be_given_without_a_lookup(tmp_path):
+    link = "https://github.com/mkpoli/glyph-cutter/"
+    assert link in fish_bot.PERSONA_PROMPT
+    checked = fish_bot._reply_check(checked_lookup(tmp_path, ran=()), [message_row("切割器有地址嗎")], 0, "中文", "chat")
+    assert checked(fish_bot.Act(say=(f"切割器是開源的：{link}",), react_to=None, react="", issue=False)) == ""
+
+
 def test_characters_gives_the_utf8_bytes(tmp_path):
     lookup = checked_lookup(tmp_path)
     assert lookup.run("characters", {"text": "𠂝"})["characters"][0]["utf8"] == "F0 A0 82 9D"
