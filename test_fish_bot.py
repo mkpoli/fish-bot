@@ -13060,7 +13060,8 @@ def test_everything_sent_is_in_use_only_after_the_uploads_were_listed(tmp_path):
             assert any("list_received_files" in fault for fault in faults(checked_lookup(tmp_path, ran=ran), line)), (line, ran)
         assert not faults(checked_lookup(tmp_path, ran=("list_received_files", "github_item")), line), line
     lookup = checked_lookup(tmp_path, ran=("github_item",))
-    for line in ("修订包都还没用上", "這些包會全部入庫", "修订包都用上了吗？", "丁亥本的修订包已经用上了", "数据都在这里，请看", "字框都对上了"):
+    for line in ("修订包都还没用上", "這些包會全部入庫", "修订包都用上了吗？", "丁亥本的修订包已经用上了", "数据都在这里，请看", "字框都对上了",
+                 "文件都導入失敗了", "請把文件全部導入"):
         assert not faults(lookup, line), line
 
 
