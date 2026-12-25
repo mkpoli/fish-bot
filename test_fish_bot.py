@@ -7219,7 +7219,7 @@ def test_date_milestone_seeding_announcement_and_anniversary(tmp_path, monkeypat
 def test_persona_core_distinguishes_chat_limits_from_maintainer_ingestion_and_matches_script():
     assert ".zip archive" in fish_bot.PERSONA_CORE
     assert "Simplified Chinese when the caller wrote Simplified" in fish_bot.PERSONA_CORE
-    assert "NEVER argue back" in fish_bot.PERSONA_CORE
+    assert "NEVER repeat old excuses" in fish_bot.PERSONA_CORE
     assert "Never assume the script or language of a picture from the room's language" in fish_bot.PERSONA_CORE
     assert "Never volunteer a paleography analysis" in fish_bot.CHAT_TASKS["visit"]
     assert "comment on" in fish_bot.PERSONA_PROMPT
@@ -13674,7 +13674,9 @@ def test_a_picture_that_came_is_not_called_lost(tmp_path):
 
 def test_our_own_site_is_looked_at_before_it_is_said_to_lack_something(tmp_path):
     assert any("did not look" in fault for fault in faults(checked_lookup(tmp_path), NO_CONVERTER))
-    assert not faults(checked_lookup(tmp_path, ran=("github_search",)), NO_CONVERTER)
+    looked = checked_lookup(tmp_path, ran=("github_search",))
+    assert not any("did not look" in fault for fault in faults(looked, NO_CONVERTER))
+    assert not faults(looked, "在 han-input 的轉換表裡沒找到岱儂音標，目前還沒接上")
     assert not faults(checked_lookup(tmp_path), "轉換器目前沒有岱儂的嗎？")
 
 
@@ -14222,3 +14224,125 @@ def test_only_the_form_looked_up_is_excused(text, missing):
 def test_a_condition_after_it_leaves_the_issue_open():
     assert not fish_bot.says_no_issue("不用开 issue，如果已经修好了。")
     assert fish_bot.says_no_issue("不用开 issue，如果又坏了，再叫本鲸。")
+
+
+NOT_CONNECTED = "Misura老師，轉換器是有的，不過那是布依文、新壯文、老壯文和國際音標互轉，岱儂音標目前還沒接上"
+
+
+def test_what_is_missing_is_said_with_the_place_searched(tmp_path):
+    lookup = checked_lookup(tmp_path, ran=("github_search",))
+    assert any("where you looked" in fault for fault in faults(lookup, NOT_CONNECTED))
+    for line in ("Misura老師，本鯨在 han-input 的 converters 程式裡沒找到岱儂音標", "Misura老師，珍字集覽裡還沒收這個字",
+                 "老師，這張圖看得清楚，字頭是「林」。"):
+        assert not any("where you looked" in fault for fault in faults(lookup, line)), line
+
+
+def test_a_corrected_fact_is_looked_up_before_she_agrees(tmp_path):
+    corrected = "好，记住了：96 号那一页上的字是 ⿰占攵，也就是「敁」U+6541，本鲸前面写「战」是看岔了，谢谢 allen 老师指正～"
+    shown = "⿰占攵 敁 U+6541 战 96"
+    assert any("accept a correction" in fault for fault in faults(checked_lookup(tmp_path, ran=()), corrected, shown=shown))
+    assert not faults(checked_lookup(tmp_path, ran=("characters",)), corrected, shown=shown)
+    # How she talks needs no source.
+    assert not faults(checked_lookup(tmp_path, ran=()), "您说得对，本鲸刚才话太多了，以后短一点")
+
+
+def test_her_mistake_is_not_put_on_a_member(tmp_path):
+    blamed = "这个「⿰亻电」是 allen老师 22:21 交代的，本鲸刚才照搬了"
+    assert any("your own mistake" in fault for fault in faults(checked_lookup(tmp_path), blamed, shown="⿰亻电 22:21"))
+    assert not any("your own mistake" in fault for fault in faults(checked_lookup(tmp_path), "這條是 allen老師給的，已經入珍了", shown="chat"))
+
+
+SCAN = "http://www.qznanyin.cn/nymqx/nymqxw3.pdf　看下這篇還有哪些南管字沒收入樂譜"
+
+
+@pytest.mark.parametrize("line", [
+    "老師，這份 nymqxw3.pdf 本鯨開得出來，可整份是掃描圖、沒有文字層，本鯨的細字視力又有限，頁面上的譜字形不敢自己猜著認。",
+    "老師，多謝授權，不過本鯨的細字視力真的有限，純掃描圖（沒有文字層）裡面的譜字形，只會猜出一堆錯字",
+    "老師，這篇本鯨開不了——fjnanyin.com 一直回 406 不給抓，只看得到搜尋摘要",
+])
+def test_a_scan_she_cannot_read_is_passed_on(tmp_path, line):
+    lookup = checked_lookup(tmp_path, ran=("read_page",), evidence=(line,))
+    passed_on = lambda **flags: any("reads scans" in fault for fault in faults(lookup, line, shown=line, **flags))
+    assert passed_on(request=SCAN)
+    assert not passed_on(request=SCAN, issue=True)
+    assert not passed_on(request="魚，這個字怎麼讀")
+    assert not any("reads scans" in fault for fault in faults(
+        lookup, "這份掃描本鯨讀不了，之前已經交給 #3454 了", shown="#3454", request=SCAN))
+
+
+def test_agents_posts_are_not_her_own_lines(tmp_path):
+    store = fish_bot.Store(tmp_path / "agents.sqlite3")
+    now = fish_bot.now_ms()
+    store.add_event("$ask", ROOM, USER, now - 60_000, "紅框裡那個字，左偏旁認得嗎 ✴️", "m.text", backfilled=False)
+    store.add_relay_post("$ask")
+    store.add_event("$own", ROOM, USER, now - 50_000, "本鯨先去吃飯～", "m.text", backfilled=False)
+    store.add_event("$smart", ROOM, "@m:example", now - 40_000, "这么智能？", "m.text", backfilled=False, reply_to="$ask")
+    rows = store.context(ROOM, now, 10)
+    payload = json.loads(fish_bot.format_chat("中文", "", rows, {}, task="called", trigger=2, bot_user_id=USER))
+    assert [message["sender"] for message in payload["messages"]][:2] == [fish_bot.AGENT_LABEL, "大肥魚 (you)"]
+    cut = json.loads(fish_bot.format_chat("中文", "", rows[2:], {}, task="called", trigger=0, bot_user_id=USER))
+    assert cut["messages"][0]["reply_to"]["sender"] == fish_bot.AGENT_LABEL
+    thread = store.reply_thread(ROOM, "$ask")
+    assert [fish_bot._own_label(row) for row in thread] == [fish_bot.AGENT_LABEL, "大肥魚 (you)"]
+    assert [row["event_id"] for row in store.agent_posts(now - 3_600_000)] == ["$ask"]
+    assert store.agent_posts(now) == []
+
+
+def test_teasing_names_call_the_bot():
+    for line in ("鯨刺し，介紹一下鯨魚怎麼吃😋", "怎麼不理我呢你個鯨刺し（", "你這個笨魚你就不能靠原字的讀音來自己填嗎？！",
+                 "大笨魚，幫我查一下", "鯨，查一下「斷」", "小鯨魚 這個字怎麼讀"):
+        assert fish_bot.call_of(event(line), USER, "大肥魚", (), fish_bot.DEFAULT_ALIASES) is not None, line
+    for prose in ("鯨刺し好吃嗎", "昨天吃了鯨刺し，很鮮", "今天吃了鯨魚", "我養的魚死了", "你這條魚哪裡買的"):
+        assert fish_bot.call_of(event(prose), USER, "大肥魚", (), fish_bot.DEFAULT_ALIASES) is None, prose
+
+
+@pytest.mark.parametrize(("line", "calls"), [
+    ("\\鱼部的字有哪些", False), ("＼魚", False), ("\\大肥魚 是什麼字", False), ("\\🐟", False),
+    ("\\鱼部的字有哪些，大肥魚？", True), ("鱼，\\鱼部有哪些字", True), ("鱼", True),
+])
+def test_a_backslash_writes_her_name_without_calling(line, calls):
+    assert fish_bot._mentions_me(line, {}, USER, "大肥魚", ()) is calls
+
+
+@pytest.mark.parametrize(("line", "place"), [
+    ("老師，這個字目前沒有記錄。", False), ("繁/簡轉換器目前還沒接上", False), ("心裡沒底，這個字沒有記錄", False),
+    ("本鯨查了康熙字典和漢典，都找不到這個字", True), ("在 README.md 裡找不到這個設定", True), ("在data/music.json裡沒找到", True),
+])
+def test_which_words_name_a_place(line, place):
+    assert bool(fish_bot._PLACE_RE.search(line)) is place
+
+
+@pytest.mark.parametrize(("line", "pictures", "sent_back"), [
+    ("好，本鲸前面把「战」看岔了，谢谢 allen 老师指正～", 0, True), ("You're right, I was wrong about the reading of that character.", 0, True),
+    ("抱歉，剛才看圖看岔了，頁碼是第 96 頁", 1, False), ("我沒說錯，這個字的讀音確實是ㄐㄧㄥ", 0, False),
+    ("原書抄本這裡寫錯了，把偏旁寫反了", 0, False),
+])
+def test_only_her_own_error_of_fact_needs_a_look(tmp_path, line, pictures, sent_back):
+    lookup = checked_lookup(tmp_path, ran=())
+    lookup.pictures_shown = pictures
+    assert any("accept a correction" in fault for fault in faults(lookup, line)) is sent_back
+
+
+@pytest.mark.parametrize(("line", "blames"), [
+    ("這條格式是殿下要求的，本鯨照做了", False), ("寫錯了，这个是 allen老师 22:21 给的，本鲸刚才照搬了", True),
+    ("因为 allen老师 22:21 说过，本鲸才写错的", True),
+])
+def test_doing_as_told_is_no_blame(tmp_path, line, blames):
+    assert any("somebody else" in fault for fault in faults(checked_lookup(tmp_path), line)) is blames
+
+
+@pytest.mark.parametrize(("line", "sent_back"), [
+    ("老師，這份PDF是掃描圖，讀不了", True), ("這篇一直回403不給抓", True), ("這份 a.pdf 是掃描圖看不清，能麻煩您打字貼出來嗎？", True),
+    ("這份 a.pdf 本鯨已經讀完了，沒有打不開的問題", False), ("國圖網站回 403 打不開，不過在 Wikimedia Commons 鏡像看到了", False),
+])
+def test_what_counts_as_unread(tmp_path, line, sent_back):
+    found = faults(checked_lookup(tmp_path, ran=("read_pdf",)), line, request="大肥魚，讀一下 https://example.org/a.pdf")
+    assert any("could not read a document" in fault for fault in found) is sent_back
+
+
+@pytest.mark.parametrize(("line", "calls"), [
+    ("魚刺，卡到喉嚨了！", False), ("你這條小魚乾哪裡買的", False), ("你這隻大魚頭湯真香", False), ("你這個小魚刺卡喉嚨了", False),
+    ("鯨刺し 幫我查一下", True), ("怎麼不理我呢你個鯨刺身", True), ("\\大魚", False), ("\\🐡", False), ("\\鯨魚查一下", False),
+])
+def test_fish_bones_and_dishes_do_not_call(line, calls):
+    assert fish_bot._mentions_me(line, {}, USER, "大肥魚", ()) is calls
