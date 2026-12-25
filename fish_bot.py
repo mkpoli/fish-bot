@@ -984,9 +984,11 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append("You say the Roadmap was changed, but no Roadmap tool succeeded in this turn. Make the change now "
                       "with the Roadmap tools, or say that it is not done.")
     if (may_write and getattr(lookup, "han_input", None) is not None and not getattr(lookup, "han_input_writes_succeeded", None)
-            and _claims(_HAN_DONE_RE, own)):
+            and (_claims(_HAN_DONE_RE, own) or _claims(_HAN_MUSIC_DONE_RE, own) and not any(
+                getattr(lookup, name, None) for name in ("roadmap_writes_succeeded", "library_writes_succeeded",
+                                                         "compendium_writes_succeeded", "local_writes_succeeded")))):
         faults.append("You say Han Input was changed, but no Han Input tool succeeded in this turn. Make the change now with "
-                      "edit_han_taboo, set_han_radical or edit_han_dialect, or say that it is not done.")
+                      "edit_han_taboo, set_han_radical, edit_han_dialect or edit_han_music, or say that it is not done.")
     if may_write and not getattr(lookup, "library_writes_succeeded", None) and _claims(_LIBRARY_DONE_RE, own):
         faults.append("You say 文献学書庫 was changed, but no lib_ write tool succeeded in this turn. Make the change now, "
                       "or say that it is not done.")
@@ -1145,7 +1147,8 @@ def _asks(text: str) -> bool:
 
 
 _SAVE_TOOLS = frozenset({"submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission",
-                         "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail", "lib_check_wanted"})
+                         "edit_han_taboo", "set_han_radical", "edit_han_dialect", "edit_han_music", "queue_bookget", "submit_writing_fail",
+                         "lib_check_wanted"})
 _SAVE_VERBS = ("add_", "edit_", "create_", "update_", "merge_", "link_", "remove_", "restore_", "unmerge_",
                "set_", "redact_", "resolve_")
 
@@ -1434,7 +1437,7 @@ BROKE = {lang: lines[0] for lang, lines in BROKE_LINES.items()}
 SLOW_ACK_TOOLS = frozenset({
     "web_search", "read_page", "search_rare_catalog", "search_wikimedia", "chat_overview",
     "github_search", "github_read", "github_item",
-    "screenshot_page", "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
+    "screenshot_page", "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "edit_han_music", "queue_bookget", "submit_writing_fail", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
 })
 WORKING_ACK_COOLDOWN = 120.0
 WORKING_ACK_DELAY = 8.0
@@ -1585,6 +1588,8 @@ REPO = re.compile(r"(?!\.{1,2}/)[A-Za-z0-9_.-]+/(?!\.{1,2}$)[A-Za-z0-9_.-]+")
 # the server's Python: 3.12 knows 15.0.
 UNICODE_FILE = Path(__file__).resolve().parent / "unicode-18.0.0.json.gz"
 IDS_FILE = Path(__file__).resolve().parent / "ids-corpus.tsv.gz"
+# The parts in which two forms of an IRG UCV entry differ, from ids-input's data/ucv-parts.json.
+UCV_FILE = Path(__file__).resolve().parent / "ucv-parts.json"
 IDS_TAGS = re.compile(r"\([^)]*\)|\[[^\]]*\]|\s+")
 IDC_CHARS = frozenset(chr(cp) for cp in (*range(0x2FF0, 0x3000), 0x31EF))
 IDS_OPERATORS: dict[str, int] = {
@@ -1604,6 +1609,8 @@ IDS_CUSTOM_RES = (
 )
 IDS_MAX_COUNT = 20
 IDS_MAX_LENGTH = 200
+# How many spellings of one IDS are compared with the corpus.
+IDS_SPELLINGS = 400
 IDS_JAMO_RANGES = (
     ("L", 0x1100, 0x115E), ("L", 0xA960, 0xA97C),
     ("V", 0x1161, 0x11A7), ("V", 0xD7B0, 0xD7C6),
@@ -3398,6 +3405,7 @@ class Store:
                 saved TEXT NOT NULL DEFAULT '[]',
                 reason TEXT NOT NULL DEFAULT '',
                 updated_at INTEGER NOT NULL,
+                asked_until INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (event_id, number)
             );
             CREATE TABLE IF NOT EXISTS deferred (
@@ -3501,6 +3509,8 @@ class Store:
         for column in ("tokens_cached", "tokens_thought"):
             if column not in usage_columns:
                 self.db.execute(f"ALTER TABLE usage ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+        if "asked_until" not in {row["name"] for row in self.db.execute("PRAGMA table_info(jobs)")}:
+            self.db.execute("ALTER TABLE jobs ADD COLUMN asked_until INTEGER NOT NULL DEFAULT 0")
         id_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(identities)")}
         if "account_id" not in id_columns:
             self.db.execute("ALTER TABLE identities ADD COLUMN account_id TEXT NOT NULL DEFAULT ''")
@@ -4373,16 +4383,21 @@ class Store:
 
     def add_job(self, event_id: str, name: str, task: str, *, state: str = "waiting", saved: Iterable[dict[str, str]] = (),
                 due: int = 0, source: str = "") -> int:
-        """Add a job to a list. Its source is the message that asked for it, the one that opened the list unless given."""
+        """Add a job to a list. Its source is the message that asked for it, the one that opened the list unless given.
+        What the person wrote from there until now belongs to the request."""
         number = int(self.db.execute("SELECT COALESCE(MAX(number), 0) + 1 FROM jobs WHERE event_id=?", (event_id,)).fetchone()[0])
-        self.db.execute("INSERT INTO jobs(event_id, number, name, task, source, state, due, saved, updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                        (event_id, number, name, task, source or event_id, state, due, json.dumps(list(saved), ensure_ascii=False), now_ms()))
+        self.db.execute("INSERT INTO jobs(event_id, number, name, task, source, state, due, saved, updated_at, asked_until) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (event_id, number, name, task, source or event_id, state, due, json.dumps(list(saved), ensure_ascii=False),
+                         now_ms(), now_ms()))
         self.db.commit()
         return number
 
     def set_job(self, event_id: str, number: int, **fields: Any) -> None:
         """Change a job; the names of the fields are this module's own."""
         fields["updated_at"] = now_ms()
+        if "source" in fields:
+            fields["asked_until"] = fields["updated_at"]
         self.db.execute(f"UPDATE jobs SET {', '.join(f'{name}=?' for name in fields)} WHERE event_id=? AND number=?",
                         (*fields.values(), event_id, number))
         self.db.commit()
@@ -5098,7 +5113,7 @@ Open an issue only when all of these hold:
 - A maintainer or the participants state or clearly imply that someone should act on it. Prefer explicit requests ("we should...", "can you add...", "this is broken", "make a tracking issue").
 - The issue can be described from the log without inventing facts. When one person originally shared a link, book, or suggestion and a different person only @-mentioned the bot to pass it along, attribute credit to the original proposer (preserving their exact display name and capitalization), not the person who merely pinged the bot.
 - Whenever someone shares a `file.mkpo.li` upload (`Reference ID: <uuid>-<filename>`, or the bare `<uuid>-<filename>` name, which is the same Reference ID) for Glyph Atlas / Roadmap ingestion, open a tracking issue (or comment on the existing open issue for that book) preserving the exact Reference ID verbatim so maintainers can ingest it. Do NOT open an issue when the user only asked to inspect the upload (`list_received_files`) or when it is a `文獻學書庫` paper/book already handled directly via `lib_create_record` / `lib_update_record`.
-- Do NOT open an issue for changes that the bot already completed or can complete directly via its live write tools (`edit_roadmap_entry`, `update_roadmap_submission`, `edit_han_taboo`, `set_han_radical`, `edit_han_dialect`, `rare_*`, `lib_*`, `learn_memory`, `user_identity`).
+- Do NOT open an issue for changes that the bot already completed or can complete directly via its live write tools (`edit_roadmap_entry`, `update_roadmap_submission`, `edit_han_taboo`, `set_han_radical`, `edit_han_dialect`, `edit_han_music`, `rare_*`, `lib_*`, `learn_memory`, `user_identity`).
 - Follow "reply_to" and "replied_thread" strictly: when the triggering message ("call"."trigger_index") replies to an earlier message or "replied_thread", base the issue's topic, edition/source, and links on that replied-to thread — NEVER conflate details (such as edition names, titles, or links) from an unrelated side conversation elsewhere in "messages". If "replied_thread" already cites an existing issue number (even if closed), reference that issue number in the body instead of inventing an unrelated edition.
 - Scope each issue strictly to ONE single topic: NEVER mention unrelated topics, other books/editions, side conversations, or "related but separate" issues from elsewhere in the chat slice in the title, body, background, notes, or comments. Keep every section focused solely on the requested item.
 - Follow these structured Markdown templates for `body` (pick the matching category; keep only verified facts from the log, NEVER extrapolate bibliographic qualifiers like 「刻本」 when unstated, NEVER add redundant negative disclaimers like 「不是xxx」「與某本不同版」, and NEVER put internal workflow phrases like 「PDF掃描已上傳，待入庫」 inside public Roadmap edition labels):
@@ -5154,7 +5169,7 @@ Community project aliases (understand these shorthands naturally without confusi
 - Before you say that one of the community's sites or tools cannot do something, look at its page or search its code. Holders, books and people go by the full name the record gives, never 「某圖書館」.
 - A complaint gets a short apology for the thing itself and the fix, when a tool of yours can make it. Do not answer it with an offer to open an issue.
 - The Roadmap and 文獻學書庫 are two different things. The Roadmap (路線圖, rm, glyphatlas.org/roadmap) lists the dictionaries and editions Glyph Atlas plans to cut into glyph images, with their scans and credits; change it with the roadmap tools, and a scan uploaded for one of its books goes to that book's GitHub issue ("issue": true). 文獻學書庫 (Philology Library, library.glyphatlas.org, the lib_ tools) is the private catalogue of reference literature on languages and scripts: papers, monographs and their PDFs. A message about a Roadmap book, edition, scan or upload is Roadmap work and never goes into 文獻學書庫 unless the person names 文獻學書庫. When it is unclear which one someone means, ask.
-- When edit_han_taboo, set_han_radical or edit_han_dialect is offered, you can change the taboo table (避諱字表), split radicals (拆分部首, 「X部從Y部獨立」) and dialect characters (方言字) on han.mkpo.li yourself, live at once. Do it when asked and give the link; open an issue only for what these tools cannot do. Never say you have no way to change them. When a book photo leaves the character, its reading or its meaning unclear, ask the person to confirm what you read before you add it.
+- When edit_han_taboo, set_han_radical, edit_han_dialect or edit_han_music is offered, you can change the taboo table (避諱字表), split radicals (拆分部首, 「X部從Y部獨立」), dialect characters (方言字) and musical notation signs (樂譜: 工尺譜, 南管工乂譜, 減字譜, 俗字譜, 律呂 and others) on han.mkpo.li yourself, live at once. Do it when asked and give the link; open an issue only for what these tools cannot do. Never say you have no way to change them. When a book photo leaves the character, its reading or its meaning unclear, ask the person to confirm what you read before you add it.
 - Roadmap categories follow the 部類 of 《中國古籍總目》 (史部: 史書, 地理, 地方志, 政書). When someone says a work sits in the wrong category, move it yourself with edit_roadmap_entry (target_type='work', patch={'stage': ...}) and say where it now sits; only when no listed category fits, say so and set "issue": true.
 - 珍 = 珍字 = 珍字集覽 = 集覽 = RCC = compendium = unencoded-db = rare.glyphatlas.org (our Rare Character Compendium).
 - 工坊 = IDS工坊 = IDS Workshop = ids.mkpo.li (our IDS editor and visualizer); 組字器 = han-compose = han.mkpo.li; 切圖器 = 切割器 = 切字工具 = glyph-cutter, which cuts scanned pages into single characters; it is open source (MIT) at https://github.com/mkpoli/glyph-cutter/ , so give that link to whoever looks for the tool, asks whether it is open, or wants to run or improve it; 西夏/契丹/女真輸入法 = tangut.mkpo.li / khitan.mkpo.li / jurchen.mkpo.li.
@@ -6760,7 +6775,7 @@ class Model:
 DEEPSEEK_FREE_TOOLS = frozenset({
     "characters", "unicode", "ids_lookup", "search_chat", "chat_overview", "recall", "site_state", "screenshot_page", "show_glyph_images", "show_rare_evidence",
     "rooms", "room_info", "members", "web_search", "read_page", "github_search", "github_read", "github_item",
-    "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail", "user_identity", "learn_memory", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
+    "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "edit_han_music", "queue_bookget", "submit_writing_fail", "user_identity", "learn_memory", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
     "search_rare_catalog", "search_wikimedia",
 })
 DEEPSEEK_THINKING_TASKS = frozenset({"called", "follow", "catchup"})
@@ -6979,6 +6994,8 @@ class DeepSeek(Model):
             lookup.model_label = _clean_agent_label(_agent_model_name(self.model))
         images = list(images)
         replied_thread = tuple(replied_thread)
+        if lookup is not None:
+            lookup.said = [str(row["body"]) for row in (*replied_thread, *events) if row["sender"] != bot_user_id]
         user = format_chat(room_name, room_topic, events, names, task=task, trigger=trigger,
                            bot_user_id=bot_user_id, stickers=stickers, sticker_mood=sticker_mood, rooms=rooms,
                            memory=memory, room_facts=room_facts, seen=[index for index, _ in images],
@@ -7410,6 +7427,8 @@ class Gemini(Model):
             lookup.model_label = _clean_agent_label(_agent_model_name(self.model))
         images = list(images)
         replied_thread = tuple(replied_thread)
+        if lookup is not None:
+            lookup.said = [str(row["body"]) for row in (*replied_thread, *events) if row["sender"] != bot_user_id]
         user = format_chat(room_name, room_topic, events, names, task=task, trigger=trigger,
                            bot_user_id=bot_user_id, stickers=stickers, sticker_mood=sticker_mood, rooms=rooms,
                            memory=memory, room_facts=room_facts, seen=[index for index, _ in images],
@@ -8046,6 +8065,36 @@ class IDSData:
                     break
         return found
 
+    def spelled(self, sequences: Iterable[str]) -> dict[str, list[str]]:
+        """The characters each IDS describes, in one pass. An IDS that describes none is left out."""
+        wanted = set(sequences)
+        found: dict[str, list[str]] = {}
+        if not self.available():
+            raise ValueError("local IDS database is not installed")
+        if wanted:
+            for char, seqs in self._iter_rows():
+                for seq in wanted.intersection(IDS_TAGS.sub("", text).lstrip("〾") for text in seqs):
+                    found.setdefault(seq, []).append(char)
+        return found
+
+    def equivalents(self, ids: str) -> set[str]:
+        """The ways to spell the same IDS: ⿲ and ⿳ written as pairs, and each part that is spelt out as its character."""
+        found = {IDS_TAGS.sub("", ids).lstrip("〾")}
+        frontier = set(found)
+        for _ in range(4):
+            fresh = set(frontier)
+            while fresh and len(found) < IDS_SPELLINGS:
+                fresh = {spelling for text in fresh for spelling in _ids_regrouped(text)} - found
+                found |= fresh
+                frontier |= fresh
+            parts = {(text, at, part) for text in frontier for at in range(1, len(text)) if len(part := _ids_part_at(text, at)) > 1}
+            chars = self.spelled({part for *_, part in parts})
+            frontier = {text[:at] + char + text[at + len(part):] for text, at, part in parts for char in chars.get(part, ())} - found
+            if not frontier or len(found) >= IDS_SPELLINGS:
+                break
+            found |= frontier
+        return found
+
     def lookup(self, query: str, *, mode: str = "auto", limit: int = 20) -> dict[str, Any]:
         if not self.available():
             raise ValueError("local IDS database is not installed")
@@ -8122,6 +8171,123 @@ class IDSData:
 @functools.cache
 def ids_data() -> IDSData:
     return IDSData()
+
+
+def _ids_part_at(ids: str, at: int) -> str:
+    """The whole part of an IDS that starts at a position, or nothing when it is cut off."""
+    slots, end = 1, at
+    while slots and end < len(ids):
+        named = re.match(r"\{\d+\}|&[^;]+;", ids[end:])
+        slots += IDS_OPERATORS.get(ids[end], 0) - 1
+        end += len(named[0]) if named else 1
+    return "" if slots else ids[at:end]
+
+
+def _ids_parts_of(ids: str) -> list[str]:
+    """The parts an IDS joins at its first operator; none for a single component."""
+    parts, at = [], 1
+    for _ in range(IDS_OPERATORS.get(ids[:1], 0)):
+        parts.append(_ids_part_at(ids, at))
+        at += len(parts[-1])
+    return parts
+
+
+def _ids_regrouped(ids: str) -> set[str]:
+    """An IDS with one row or stack of three written as pairs, or the pairs as three."""
+    found = set()
+    for at, char in enumerate(ids):
+        for pair, three in (("⿰", "⿲"), ("⿱", "⿳")):
+            whole = _ids_part_at(ids, at) if char in (pair, three) else ""
+            if not whole:
+                continue
+            parts = _ids_parts_of(whole)
+            if char == three:
+                a, b, c = parts
+                groups = [f"{pair}{a}{pair}{b}{c}", f"{pair}{pair}{a}{b}{c}"]
+            else:
+                a, b = parts
+                groups = [three + a + "".join(_ids_parts_of(b))] if b[0] == pair else []
+                groups += [three + "".join(_ids_parts_of(a)) + b] if a[0] == pair else []
+            found.update(ids[:at] + group + ids[at + len(whole):] for group in groups)
+    return found
+
+
+@functools.cache
+def _ucv_parts() -> tuple[dict[str, list[tuple[str, str, str]]], dict[str, str]]:
+    """The parts UCV unifies, each with (entry, other part, frame), and the characters an entry holds in when it lists them."""
+    table = json.loads(UCV_FILE.read_text(encoding="utf-8"))
+    numbered = {name: number for number, name in table["names"].items()}
+    pairs: dict[str, list[tuple[str, str, str]]] = {}
+    for entry, *texts in table["parts"]:
+        a, b, frame = (re.sub(r"&[^;]+;", lambda name: numbered.get(name[0], name[0]), text) for text in texts)
+        pairs.setdefault(a, []).append((entry, b, frame))
+        pairs.setdefault(b, []).append((entry, a, frame))
+    return pairs, table["listed"]
+
+
+# A component and the shape it takes at one side of a character are the same in a UCV frame.
+_IDS_SIDE_FORMS = str.maketrans("灬氵亻忄扌艹釒钅訁讠糹纟飠饣", "火水人心手艸金金言言糸糸食食")
+
+
+def _ids_frame_fits(frame: str, ids: str, hole: int) -> bool:
+    """Whether an IDS is a UCV frame around the part that starts at a position, or around one that holds it closely."""
+    if frame == "⬚":
+        # 里 stands one step inside ⿰里犬 in 黙.
+        inside = [at for at in range(hole + 1) if at + len(_ids_part_at(ids, at)) > hole]
+        return 0 <= hole < len(ids) and len(inside) <= 3
+    if "⬚" not in frame:
+        return frame.translate(_IDS_SIDE_FORMS) == ids.translate(_IDS_SIDE_FORMS)
+    if frame[0] != ids[:1]:
+        return False
+    at = 1
+    for wanted, part in zip(_ids_parts_of(frame), _ids_parts_of(ids)):
+        if not _ids_frame_fits(wanted, part, hole - at):
+            return False
+        at += len(part)
+    return True
+
+
+def _ucv_swaps(ids: str) -> dict[str, str]:
+    """The IDS that an IDS becomes when one of its parts is written as UCV unifies it there, each with the UCV entry."""
+    swaps: dict[str, str] = {}
+    around = [(at, whole) for at in range(len(ids)) if len(whole := _ids_part_at(ids, at)) > 1]
+    for at in range(1, len(ids)):
+        old = _ids_part_at(ids, at)
+        for entry, new, frame in _ucv_parts()[0].get(old, ()):
+            if any(start < at < start + len(whole) and _ids_frame_fits(frame, whole, at - start) for start, whole in around):
+                swaps.setdefault(ids[:at] + new + ids[at + len(old):], entry)
+    return swaps
+
+
+def unified_forms(spellings: Iterable[str]) -> list[dict[str, str]]:
+    """Encoded characters that differ from an IDS by one part UCV unifies, so may be the same character. The IDS is given
+    in every spelling it has."""
+    spellings, listed, corpus = set(spellings), _ucv_parts()[1], ids_data()
+
+    def applies(entry: str, char: str) -> bool:
+        return entry not in listed or char in listed[entry]
+
+    swaps = {(swapped, entry): False for ids in spellings for swapped, entry in _ucv_swaps(ids).items()}
+    # The pair may stand inside a component: 黒 and 黑 differ in one part. An entry may list the component or the whole character.
+    inner: dict[str, set[tuple[str, str]]] = {}
+    for part, own in corpus.decompositions({char for ids in spellings for char in ids[1:] if char not in IDS_OPERATORS}).items():
+        for spelling in own:
+            for swapped, entry in _ucv_swaps(IDS_TAGS.sub("", spelling).lstrip("〾")).items():
+                inner.setdefault(swapped, set()).add((part, entry))
+    for spelling, chars in corpus.spelled(inner).items():
+        for part, entry in sorted(inner[spelling]):
+            for char in chars:
+                for ids in spellings if char != part else ():
+                    for at in range(1, len(ids)):
+                        if ids[at] == part:
+                            key = (ids[:at] + char + ids[at + 1:], entry)
+                            swaps[key] = swaps.get(key, False) or applies(entry, char)
+    forms = corpus.spelled({spelling for spelling, _ in swaps})
+    # A compatibility character stands for its unified one.
+    found = {char: {"char": char, "code_point": f"U+{ord(char):04X}", "ids": spelling, "ucv": entry}
+             for (spelling, entry), known in reversed(swaps.items()) for form in forms.get(spelling, ()) if known or applies(entry, form)
+             for char in [unicodedata.normalize("NFC", form)]}
+    return list(found.values())
 
 
 def _items(answer: Any) -> list[dict[str, Any]]:
@@ -11158,7 +11324,7 @@ def _read_token_file(path: Path | None) -> str:
 HAN_INPUT_REPO = "mkpoli/han-input"
 HAN_INPUT_EDITS_PER_HOUR = 20
 HAN_INPUT_EDITS_PER_PERSON_PER_HOUR = 8
-HAN_INPUT_WRITE_TOOLS = frozenset({"edit_han_taboo", "set_han_radical", "edit_han_dialect"})
+HAN_INPUT_WRITE_TOOLS = frozenset({"edit_han_taboo", "set_han_radical", "edit_han_dialect", "edit_han_music"})
 HAN_TABOO_KINDS = ("stroke-omission", "component-omission", "component-substitution", "substitution", "decomposition", "blank")
 # Where a taken-out stroke or component sat, in a step of a taboo method.
 HAN_TABOO_PLACES = ("last", "last2", "first", "middle", "inner", "lower")
@@ -11175,14 +11341,25 @@ HAN_DIALECTS = {
     "朝鮮國字": "dialect_gukja",
 }
 HAN_DIALECT_FIELDS = ("key", "varieties", "readings", "def", "note", "source")
+# The fields of an entry of the music page. An entry names a source the page lists (sourceId, refs), or gives a citation.
+HAN_MUSIC_TEXTS = {"char": 2, "ids": 64, "reading": 80, "pitch": 80, "roleZh": 500, "roleEn": 500, "sourceId": 60, "citation": 500}
+# How many texts a list holds, and how long each may be.
+HAN_MUSIC_LISTS = {"variants": (24, 8), "components": (24, 8), "refs": (12, 60)}
+HAN_MUSIC_FIELDS = ("system", "subsystem", *HAN_MUSIC_TEXTS, *HAN_MUSIC_LISTS)
+# Tools whose result is the text of a page, not a lookup, a model's reading or something the bot wrote.
+PAGE_TOOLS = frozenset({"read_page", "read_pdf", "read_file", "github_read", "lib_read_page"})
 _HAN_DONE_RE = re.compile(
-    rf"(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表]|方言字[頁页表])[^，。！？\n]{{0,16}}{_DONE}"
-    rf"|{_DONE}[^，。！？\n]{{0,16}}(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表]|方言字[頁页表])"
+    rf"(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表]|方言字[頁页表]|[樂乐][譜谱]字?[頁页表])[^，。！？\n]{{0,16}}{_DONE}"
+    rf"|{_DONE}[^，。！？\n]{{0,16}}(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表]|方言字[頁页表]|[樂乐][譜谱]字?[頁页表])"
     rf"|{_DONE}(?:到|[進进入])[^，。！？\n]{{0,8}}方言字(?!典)", re.IGNORECASE)
+# The notations have books and glyph pictures too, so this says something of Han Input only when nothing else is named.
+_HAN_MUSIC_DONE_RE = re.compile(
+    rf"{_DONE}[^，。！？\n]{{0,16}}(?:[樂乐]|工尺|工乂|[減减]字|俗字|[宮宫]商字)[譜谱]"
+    r"(?![^，。！？\n]*(?:roadmap|路[线線][图圖]|[书書][库庫]|珍字|[組组]字|切[图圖]|字[图圖]|[扫掃]描|PDF|issue|[记記][录錄]))", re.IGNORECASE)
 
 
 class HanInput:
-    """The taboo table, split radicals and dialect characters of Han Input: what the site shows now, and edits to it."""
+    """The taboo table, split radicals, dialect characters and music signs of Han Input: what the site shows now, and edits to it."""
 
     def __init__(self, endpoint: str, token: str):
         self.endpoint = endpoint.rstrip("/")
@@ -11288,6 +11465,42 @@ class HanInput:
                 found[key] = shown(key, data["key"], int(row["rev"]), data)
         return found
 
+    def music(self) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+        """Every entry of the music page as it shows it, by id, with the revision an edit must name; and the listed sources."""
+        shipped = json.loads(self._shipped("data/music.json"))
+        letters = json.loads(self._shipped("data/music-jianzi.json"))
+        found = {str(entry["id"]): {**entry, "rev": 0} for entry in [*shipped["entries"], *letters]}
+        for key, row in self.heads("music").items():
+            entry_id, data = key.removeprefix("music-"), row["data"]
+            if not key.startswith("music-") or data.get("kind") != "music":
+                continue
+            if row["action"] == "remove":
+                # A shipped entry shows again as it was, and the next edit builds on the removal.
+                if entry_id in found:
+                    found[entry_id]["rev"] = int(row["rev"])
+                continue
+            listed = data.get("sourceId") in {source["id"] for source in shipped["sources"]}
+            entry = {name: value for name, value in data.items() if name not in ("kind", "source", *(() if listed else ("sourceId",)))}
+            found[entry_id] = {**entry, "id": entry_id, "rev": int(row["rev"]),
+                               **({} if listed else {"citation": data.get("source", "")})}
+        return found, {source["id"]: source["label"] for source in shipped["sources"]}
+
+    def music_sources(self) -> dict[str, dict[str, Any]]:
+        """The sources the music page lists, by id."""
+        return {source["id"]: source for source in json.loads(self._shipped("data/music.json"))["sources"]}
+
+    def music_groups(self) -> dict[str, dict[str, Any]]:
+        """The notation systems of the music page and their groups, each with the name the page shows."""
+        block = re.search(r"export const MUSIC_SUBSYSTEMS = \{(.*?)\n\}", self._shipped("src/music.js"), re.DOTALL)
+        names = json.loads(self._shipped("messages/zh-Hant.json"))
+        groups = {system: re.findall(r"'([\w-]+)'", listed)
+                  for system, listed in re.findall(r"(\w+): \[([^\]]*)\]", block.group(1) if block else "")}
+        if not groups:
+            raise ModelError("the groups of the music page could not be read")
+        return {system: {"name": names.get(f"music.system.{system}", system),
+                         "subsystems": {sub: names.get(f"music.subsystem.{sub}", sub) for sub in listed}}
+                for system, listed in groups.items()}
+
     def publish(self, page: str, record: str, base: int, data: dict[str, Any]) -> dict[str, Any]:
         """Publish a record over the revision it was read at."""
         status, answer = _roadmap_post(self.endpoint, f"/api/wiki?topic=page:/{page}", self.token,
@@ -11351,6 +11564,165 @@ def _han_dialect_record(row: dict[str, Any]) -> dict[str, Any]:
     return {"kind": "dialect", "key": row["key"].strip(), "sets": list(dict.fromkeys(HAN_DIALECTS[label] for label in varieties)),
             "readings": [[place.strip(), form.strip()] for place, form in readings],
             **{name: row[name].strip() for name in ("def", "note", "source")}}
+
+
+def _site_length(text: str) -> int:
+    """The length of a text as the site counts it, in UTF-16 units."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _han_music_patch(patch: dict[str, Any]) -> dict[str, Any]:
+    """The fields of a music edit, trimmed and held to what the site stores. An empty value clears its field."""
+    if re.search(r"[\ud800-\udfff]", "".join(str(item) for value in patch.values() for item in (value if isinstance(value, list) else [value]))):
+        raise ValueError("a character in the patch is broken; write it again")
+    unknown = sorted(set(patch) - set(HAN_MUSIC_FIELDS))
+    if unknown:
+        raise ValueError(f"no music field named {', '.join(unknown)}")
+    clean: dict[str, Any] = {}
+    for name, value in patch.items():
+        if name in HAN_MUSIC_LISTS:
+            most, length = HAN_MUSIC_LISTS[name]
+            if not isinstance(value, list) or len(value) > most or any(
+                    not isinstance(item, str) or not item.strip() or re.search(r"[\s\x00-\x1f\x7f]", item.strip())
+                    or _site_length(item.strip()) > length for item in value):
+                raise ValueError(f"{name} must be a list of at most {most} texts, each without spaces and at most {length} characters long")
+            clean[name] = list(dict.fromkeys(item.strip() for item in value))
+            continue
+        limit = HAN_MUSIC_TEXTS.get(name, 40)
+        text = re.sub(r"\r\n?", "\n", value).strip() if isinstance(value, str) else None
+        if text is None or _site_length(text) > limit or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", text) or (name == "char" and len(text) > 1):
+            raise ValueError(f"{name} must be {'one character' if name == 'char' else f'text of at most {limit} characters'}")
+        clean[name] = text
+    if clean.get("ids") and clean["ids"][0] not in IDC_CHARS:
+        raise ValueError("ids must start with an operator such as ⿰ or ⿱, without 〾 before it")
+    return clean
+
+
+def _page_text(result: Any) -> str:
+    """What a page tool read, without the address, the query and the notes around it."""
+    if isinstance(result, list):
+        return "\n".join(filter(None, map(_page_text, result)))
+    if not isinstance(result, dict):
+        return ""
+    return "\n".join(filter(None, (value if isinstance(value, str) and name in ("text", "title", "snippet", "content", "result")
+                                   else _page_text(value) for name, value in result.items())))
+
+
+_HAN_RANGES = r"\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af"
+
+
+# The fields of an address that hold what a search looks for.
+_SEARCH_FIELD_RE = re.compile(r"q|qs|query|search\w*|key|keys|keywords?|kw|wd|word|terms?|text|find", re.IGNORECASE)
+
+
+def _without_request(page: str, address: str, shown: str) -> str:
+    """The text of a page without its address and without the words that only the address brought up.
+
+    A page may repeat any word it is asked for. A word that a person or an earlier page gave is no invention, so it stays."""
+    for link in (address, urllib.parse.unquote(address)):
+        page = page.replace(link, " ")
+    parts = urllib.parse.urlsplit(address)
+    query = urllib.parse.parse_qsl(parts.query)
+    asked = [value for _, value in query]
+    searched = {value for name, value in query if _SEARCH_FIELD_RE.fullmatch(name)}
+    # A path names the page, as in /wiki/工尺譜. Only a sign or a citation in it is a request.
+    asked += [part for part in urllib.parse.unquote(parts.path).split("/") if re.search(r"[⿰-⿿㇯《]", part)]
+    joined = re.sub(r"\s+", "", shown)
+    # One plain word or number, as in page=12, names a place in the source. Several, or a search field, are a request.
+    words = {word for value in asked if value in searched or not value.isascii() or re.search(r"\s", value.strip())
+             for word in re.split(r"[\s!-/:-@\[-`{-~、-〃《》〈-】〔-〟！-／：-＠［-｀｛-･“”‘’·…—]+", value)
+             if word and word not in _PLACE_MARKS and not re.fullmatch(r"[A-Za-z]{1,2}", word)}
+    for word in sorted(words, key=len, reverse=True):
+        if word.isascii():
+            wide = word.translate({code: code + 0xFEE0 for code in range(0x21, 0x7F)})
+            pattern = rf"(?<![A-Za-z0-9])(?:{word}|{wide})(?![A-Za-z0-9])"
+            given = re.search(pattern, shown, re.IGNORECASE)
+        elif len(word) == 1:
+            # 樂 as a word of its own, and not the one in 樂書.
+            pattern = rf"(?<![{_HAN_RANGES}]){re.escape(word)}(?![{_HAN_RANGES}])"
+            given = word in joined
+        else:
+            pattern = r"\s*".join(map(re.escape, word))
+            given = word in joined
+        if not given:
+            page = re.sub(pattern, " ", page, flags=re.IGNORECASE)
+    return page
+
+
+# What a citation says around the names and numbers in it.
+_CITATION_WORDS = re.compile(r"[\W\d_]+|[頁页葉叶卷冊册年第见見載载著撰編编輯辑]|(?<![a-z])(?:pp?|vol|no|fig|table|and|in|of|the)(?![a-z])",
+                             re.IGNORECASE)
+_PLACE_MARKS = "頁页葉叶卷冊册第"
+_NUMERALS = "一二三四五六七八九十百〇"
+
+
+# A link in running text, which ends where Chinese punctuation goes on.
+_CITED_LINK_RE = re.compile(r"https?://[^\s<>「」『』（）()，。、！？；：《》〈〉【】\"'`\]]+", re.IGNORECASE)
+
+
+def _unsupported_citation(citation: str, known: str, opened: Iterable[str] = ()) -> list[str]:
+    """The names, numbers and links of a citation that neither a text nor the pages opened hold."""
+    # An opened address may hold brackets, where a link in running text would end.
+    for address in sorted({form for link in opened for form in (link, urllib.parse.unquote(link))}, key=len, reverse=True):
+        citation = re.sub(re.escape(address) + r"(?=$|[\s<>「」『』（）()，。、！？；：《》〈〉【】\"'`\]]|[.,;:](?:\s|$))", " ", citation)
+    # Links are found first: a full-width comma ends one, and an ASCII comma does not.
+    cited, plain = (unicodedata.normalize("NFKC", _CITED_LINK_RE.sub(" ", value)).casefold().replace("卷之", "卷") for value in (citation, known))
+    cited, plain = (re.sub(r"(?<![a-z])(?:pp?|pages?)\.?\s*(?=\d)", "頁", re.sub(r"(?<![a-z])vol(?:ume|\.)?\s*(?=\d)", "卷", text))
+                    for text in (cited, plain))
+    names = re.sub(r"\s+", "", plain)
+
+    def bare(link: str) -> str:
+        return re.sub(r"^https?://(?:www\.)?", "", urllib.parse.unquote(link).casefold()).rstrip(".,:;/")
+
+    links = {bare(link) for link in [*_CITED_LINK_RE.findall(known), *opened]}
+    absent = [name for name in _CITATION_WORDS.split(cited) if name and name not in names]
+    absent += [link for link in _CITED_LINK_RE.findall(citation) if bare(link) not in links]
+    absent += [number for number in re.findall(r"\d+", cited) if not re.search(rf"(?<!\d){number}(?!\d)", plain)]
+    # 頁12 may rest on a bare 12, but not on 卷12.
+    marked = r"[頁页葉叶卷冊册]第?\s*\d+|\d+\s*[頁页葉叶卷冊册]"
+
+    def place_of(text: str) -> tuple[bool, str]:
+        return bool(set("卷冊册") & set(text)), re.sub(r"\D", "", text)
+
+    places, bare_text = {place_of(text) for text in re.findall(marked, plain)}, re.sub(marked, " ", plain)
+    absent += [place for place in re.findall(marked, cited) if place_of(place) not in places
+               and not re.search(rf"(?<!\d){place_of(place)[1]}(?!\d)", bare_text)]
+    # 九 alone is found anywhere, so a numeral that counts pages or volumes has to do so in the text as well.
+    # 卷四 and 頁四 are different places.
+    for place in re.findall(rf"第?[{_NUMERALS}]+[{_PLACE_MARKS}]|[{_PLACE_MARKS}]?第?[{_NUMERALS}]+", cited):
+        number = place.strip(_PLACE_MARKS)
+        marks = next((kind for kind in ("頁页葉叶", "卷冊册") if set(kind) & set(place)), _PLACE_MARKS)
+        if number != place and not re.search(
+                rf"(?<![\d{_NUMERALS}])[{marks}]第?\s*{number}(?![{_NUMERALS}])|[{marks}]第?{number}(?![{_NUMERALS}])|"
+                rf"第{number}(?![{_NUMERALS}{_PLACE_MARKS}])|(?<![{_NUMERALS}]){number}[{marks}]", plain):
+            absent.append(place)
+    return list(dict.fromkeys(absent))
+
+
+def _names_source(source: dict[str, Any], known: str, opened: Iterable[str]) -> bool:
+    """Whether a text or an opened page is, or names, a source the music page lists: by its link, title, number or short name."""
+    def bare(link: str) -> str:
+        return re.sub(r"^https?://(?:www\.)?", "", urllib.parse.unquote(link).split("#")[0].casefold()).rstrip(".,:;/")
+
+    def plain(text: str) -> str:
+        return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)).casefold()
+
+    label, short = str(source.get("label") or ""), str(source.get("shortLabel") or "")
+    if source.get("url") and bare(str(source["url"])) in {bare(link) for link in [*_CITED_LINK_RE.findall(known), *opened]}:
+        return True
+    # The label may go on to name the books and collections a source rests on, so only its first title counts.
+    names = [label, *re.findall(r"《([^》]+)》", label)[:1], *re.findall(r"L2/\d+-\d+|N\d{4}|P\.\d{4}", f"{label} {short}"),
+             re.split(r"[(（・]", short)[0]]
+    return any(len(plain(name)) > 1 and plain(name) in plain(known) for name in names)
+
+
+def _han_music_record(entry: dict[str, Any], sources: dict[str, str]) -> dict[str, Any]:
+    """A music entry in the shape the wiki stores."""
+    kept = {name: entry[name] for name in HAN_MUSIC_FIELDS if name != "citation" and entry.get(name)}
+    refs = [name for name in dict.fromkeys(kept.pop("refs", [])) if name != kept.get("sourceId")]
+    kept |= {"refs": refs} if refs else {}
+    return {"kind": "music", **{name: "" for name in ("reading", "roleZh", "roleEn")}, **kept,
+            "source": sources.get(entry.get("sourceId") or "") or entry.get("citation") or ""}
 
 
 class Lookup:
@@ -11423,6 +11795,10 @@ class Lookup:
         self.existing: list[dict[str, str]] = []
         self.ran: list[str] = []
         self.shown = ""
+        # The messages of this turn that other people wrote, and the pages it opened.
+        self.said: list[str] = []
+        self.pages: list[str] = []
+        self.opened: list[str] = []
         self.model_label = ""
         self.reply_image_mxc: str = ""
         # Searches of 珍字集覽 that did not reach the last record, the IDS looked up among every record, and
@@ -11689,9 +12065,10 @@ class Lookup:
             tools.append(_tool(
                 "han_input_entries",
                 "Look up what han.mkpo.li shows now: entries of the taboo table (避諱字表), the split radicals (拆分部首) "
-                "of the radicals page, or the dialect characters (方言字). Call it before edit_han_taboo, set_han_radical or edit_han_dialect.",
-                {"kind": {"type": "string", "enum": ["taboo", "radical", "dialect"]},
-                 "query": {"type": "string", "description": "for taboo, a character, a taboo form, an entry id, or a word of the ruler's name; for radical, a character or a Kangxi radical number; for dialect, a character, an IDS, a row id, or a word of the meaning"}},
+                "of the radicals page, the dialect characters (方言字), or the signs of the music page (樂譜). "
+                "Call it before edit_han_taboo, set_han_radical, edit_han_dialect or edit_han_music.",
+                {"kind": {"type": "string", "enum": ["taboo", "radical", "dialect", "music"]},
+                 "query": {"type": "string", "description": "for taboo, a character, a taboo form, an entry id, or a word of the ruler's name; for radical, a character or a Kangxi radical number; for dialect, a character, an IDS, a row id, or a word of the meaning; for music, a character, an IDS, an entry id, or a word of the pitch, the notation or the source"}},
                 ["kind", "query"],
             ))
         if self.han_input is not None and self.allow_roadmap_submit:
@@ -11739,6 +12116,25 @@ class Lookup:
                                                             "def (meaning), note (such as the branch, 西南官話), "
                                                             "source (the published source with its page, never the chat)"}},
                 ["patch"],
+            ))
+            tools.append(_tool(
+                "edit_han_music",
+                "Add a sign to the musical notation page (樂譜) han.mkpo.li/music, or change one of its entries. It is live at once, under "
+                "your name in the page history. Only use it when someone asks for it. Every value must come from their message or a page you "
+                "opened in this turn: never guess a sign, pitch or source. Before a sign without a code point is saved, it is compared with the "
+                "encoded characters and their UCV forms. It cannot delete entries or add notations: open an issue for those.",
+                {"id": {"type": "string", "description": "entry id from han_input_entries; leave it out to add an entry"},
+                 "rev": {"type": "integer", "description": "the entry's rev from han_input_entries; leave it out to add an entry"},
+                 "evidence": {"type": "string", "description": "the words the change rests on, copied exactly from the person's message or the page you opened"},
+                 "distinct_from": {"type": "array", "items": {"type": "string"},
+                                   "description": "encoded characters the tool named as possibly the same sign, when the source or the person keeps the sign apart from them"},
+                 "patch": {"type": "object", "description": "fields to set: system and subsystem (ids listed under groups by han_input_entries), "
+                                                            "char (the encoded character, only when it is exactly the sign; never a lookalike), "
+                                                            "ids (its IDS, needed when it has no code point), variants, components (lists of characters), "
+                                                            "reading, pitch (the pitch or position as the source gives it), "
+                                                            "roleZh and roleEn (what the sign stands for, given together), and either "
+                                                            "sourceId with refs (ids of sources the page lists) or citation (the published source with its page, never the chat)"}},
+                ["evidence", "patch"],
             ))
         if self.allow_roadmap_submit and self.github is not None:
             tools.append(_tool(
@@ -11944,10 +12340,18 @@ class Lookup:
         if _saves(name) and isinstance(result, dict):
             if result.get("status") == "duplicate" or "already_added" in result:
                 self.existing.append(_saved_entry(name, args, result))
-            elif not result.get("error") and result.get("ok") is not False:
+            elif not result.get("error") and result.get("ok") is not False and "not_saved" not in result:
                 self.saved.append(_saved_entry(name, args, result))
         if not (isinstance(result, dict) and "error" in result):
             self.evidence.append(json.dumps(result, ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
+            if name in PAGE_TOOLS:
+                # An address can hold any words, so a page that repeats its own address or query shows nothing by it.
+                page = _page_text(result)
+                for address in (args.get("url"), args.get("source")) if isinstance(args, dict) else ():
+                    if isinstance(address, str) and address:
+                        self.opened.append(address)
+                        page = _without_request(page, address, "\n".join(self.said + self.pages))
+                self.pages.append(page)
         log.info("lookup %s", name)
         return result
 
@@ -12689,6 +13093,14 @@ class Lookup:
             if not isinstance(patch_raw, dict) or not patch_raw:
                 raise ValueError("patch must name at least one field")
             return self._edit_han_dialect(text("id", limit=100, required=False), patch_raw, rev=args.get("rev"))
+        if name == "edit_han_music":
+            patch_raw, apart = args.get("patch"), args.get("distinct_from") or []
+            if not isinstance(patch_raw, dict) or not patch_raw:
+                raise ValueError("patch must name at least one field")
+            if not isinstance(apart, list) or any(not isinstance(char, str) for char in apart):
+                raise ValueError("distinct_from must be a list of characters")
+            return self._edit_han_music(text("id", limit=100, required=False), patch_raw, rev=args.get("rev"),
+                                        quoted=text("evidence", limit=1000), apart=apart)
         if name == "set_han_radical":
             parent, split = args.get("parent"), args.get("split")
             if not isinstance(parent, int) or isinstance(parent, bool) or not 1 <= parent <= 214:
@@ -12866,6 +13278,9 @@ class Lookup:
         self.evidence = []
         self.ran = []
         self.shown = ""
+        self.said = []
+        self.pages = []
+        self.opened = []
         self.reply_image_mxc = ""
         self._host_timeouts = {}
         self.saved = []
@@ -13138,7 +13553,7 @@ class Lookup:
         }
 
     def _han_input_entries(self, kind: str, query: str) -> dict[str, Any]:
-        """Taboo entries, split radicals or dialect characters as han.mkpo.li shows them now."""
+        """Taboo entries, split radicals, dialect characters or music signs as han.mkpo.li shows them now."""
         if self.han_input is None:
             raise ValueError("Han Input is not configured")
         if kind == "radical":
@@ -13150,8 +13565,23 @@ class Lookup:
             found = [row for row in rows if query in (row["id"], row["key"])] or [
                 row for row in rows if query in row["key"] or query in row["def"]]
             return {"rows": found[:12], "total": len(found), "page": f"{self.han_input.endpoint}/dialects"}
+        if kind == "music":
+            music, sources = self.han_input.music()
+            groups = self.han_input.music_groups()
+
+            def words(entry: dict[str, Any]) -> str:
+                group = groups.get(entry["system"], {"name": "", "subsystems": {}})
+                return " ".join([*(str(entry.get(name) or "") for name in ("ids", "pitch", "reading", "roleZh", "roleEn", "citation")),
+                                 group["name"], group["subsystems"].get(entry["subsystem"], ""), sources.get(entry.get("sourceId") or "", "")])
+
+            found = [entry for entry in music.values() if query in (entry["id"], entry.get("char"), entry.get("ids"))
+                     or query in (entry.get("variants") or [])] or [
+                entry for entry in music.values() if query.casefold() in words(entry).casefold()]
+            named = {value for entry in found[:12] for value in [entry.get("sourceId"), *(entry.get("refs") or [])]}
+            return {"entries": found[:12], "total": len(found), "groups": groups, "page": f"{self.han_input.endpoint}/music",
+                    "sources": {key: label for key, label in sources.items() if key in named or query.casefold() in label.casefold()}}
         if kind != "taboo":
-            raise ValueError("kind must be taboo, radical or dialect")
+            raise ValueError("kind must be taboo, radical, dialect or music")
         entries = self.han_input.taboo().values()
         exact = [entry for entry in entries if query in (entry["id"], entry.get("char"), entry.get("tabooForm"))
                  or query in (entry.get("altForms") or [])]
@@ -13283,6 +13713,120 @@ class Lookup:
             after = {**record, "varieties": [label for label, value in HAN_DIALECTS.items() if value in record["sets"]]}
             answer["changed"] = {name: {"from": before[name], "to": after[name]} for name in patch}
         return answer
+
+    def _edit_han_music(self, entry_id: str, patch: dict[str, Any], *, rev: Any = None, quoted: str = "",
+                        apart: Sequence[str] = ()) -> dict[str, Any]:
+        """Add a sign to the music page, or change an entry and keep every field the patch does not name."""
+        site = self._han_input_turn()
+        patch = _han_music_patch(patch)
+        source = "\n".join(self.said + self.pages)
+        given = re.sub(r"\s+", "", source)
+        quote = re.sub(r"\s+", "", quoted)
+        if len(quote) < 4 or quote not in given:
+            raise ValueError("evidence is not in anyone's message or in a page opened in this turn; copy the words exactly as they stand "
+                             "there, or open the source with read_page first. For a scan or a photo, ask the person to write what it says")
+        entries, sources = site.music()
+        before = entries.get(entry_id)
+        if entry_id and before is None:
+            raise ValueError("no entry has this id; look it up with han_input_entries, or leave id out to add an entry")
+        if before is not None and rev != before["rev"]:
+            raise ValueError("rev is not the entry's current one; look it up again with han_input_entries and redo the edit on what it says now")
+        # One source stands in the place of the other.
+        if patch.get("citation") and patch.get("sourceId"):
+            raise ValueError("give citation or sourceId, not both")
+        if patch.get("citation"):
+            patch["sourceId"] = ""
+        elif patch.get("sourceId"):
+            patch["citation"] = ""
+        unlisted = [name for name in [patch.get("sourceId"), *patch.get("refs", [])] if name and name not in sources]
+        if unlisted:
+            raise ValueError(f"the page lists no source {', '.join(unlisted)}; give citation instead")
+        after = {**(before or {}), **patch}
+        missing = [name for name in ("system", "subsystem", "pitch") if not after.get(name)]
+        missing += [] if after.get("char") or after.get("ids") else ["char or ids"]
+        missing += [] if after.get("sourceId") or after.get("citation") else ["sourceId or citation"]
+        if missing:
+            raise ValueError(f"the entry still needs {', '.join(missing)}")
+        if bool(after.get("roleZh")) != bool(after.get("roleEn")):
+            raise ValueError("give roleZh and roleEn together: the page shows one or the other by language")
+        if before is None or {"system", "subsystem"} & set(patch):
+            groups = site.music_groups()
+            if after["subsystem"] not in groups.get(after["system"], {"subsystems": {}})["subsystems"]:
+                raise ValueError("system and subsystem must be ones listed under groups by han_input_entries")
+        # What the entry says already needs no new evidence.
+        old = before or {}
+        known = "\n".join([source, str(old.get("citation") or sources.get(old.get("sourceId") or "", ""))])
+        absent = _unsupported_citation(patch.get("citation", ""), known, self.opened)
+        if absent:
+            raise ValueError(f"nobody and no page opened in this turn gave this part of the citation: {', '.join(absent)}")
+        chosen = {name for name in [patch.get("sourceId"), *patch.get("refs", [])] if name} - {old.get("sourceId"), *(old.get("refs") or [])}
+        listed = site.music_sources() if chosen else {}
+        unnamed = [listed[name]["label"] for name in sorted(chosen) if not _names_source(listed[name], source, self.opened)]
+        if unnamed:
+            raise ValueError(f"nobody and no page opened in this turn named this source: {'; '.join(unnamed)}")
+        if patch.get("pitch"):
+            pitch = _unsupported_citation(patch["pitch"], f"{source}\n{old.get('pitch') or ''}")
+            if pitch:
+                raise ValueError(f"nobody and no page opened in this turn gave this part of the pitch: {', '.join(pitch)}")
+        if any((after.get(name) or "") != (old.get(name) or "") for name in ("char", "ids")):
+            found = self._han_music_sign(after, old, apart)
+            if found is not None:
+                return found
+        for other in entries.values():
+            if other is not before and all((other.get(name) or "") == (after.get(name) or "")
+                                           for name in ("system", "subsystem", "char", "ids", "pitch")):
+                return {"unchanged": f"entry {other['id']} has this sign with this pitch already; change that one if something is missing"}
+        record = _han_music_record(after, sources)
+        if before is not None and record == _han_music_record(before, sources):
+            return {"unchanged": "the entry says this already"}
+        url = f"{site.endpoint}/music?q={urllib.parse.quote(str(after.get('ids') if not after.get('char') else after['char']))}"
+        answer = self._han_input_saved(site, "edit_han_music", "music", f"music-{entry_id or f'new-{uuid.uuid4()}'}",
+                                       before["rev"] if before else 0, record, url)
+        if answer.get("ok"):
+            answer["changed"] = {name: {"from": old.get(name), "to": after.get(name)} for name in patch}
+        return answer
+
+    def _han_music_sign(self, after: dict[str, Any], old: dict[str, Any], apart: Sequence[str]) -> dict[str, Any] | None:
+        """Hold a sign to what the turn showed and to the encoded characters. An answer means it is not saved."""
+        char, ids = after.get("char") or "", after.get("ids") or ""
+        seen = "\n".join([*self.said, *self.pages])
+        new = [sign for sign, was in ((char, old.get("char")), (ids, old.get("ids"))) if sign and sign != was]
+
+        def unseen(sign: str) -> bool:
+            return sign not in seen and not (len(sign) == 1 and re.search(rf"U\+0*{ord(sign):X}(?![0-9A-F])", seen.upper()))
+
+        hint = "write the sign as the person or the page gives it. When only you have written it, ask the person to write it in the chat"
+        error = validate_ids(ids) if ids else None
+        if error is not None:
+            raise ValueError(error)
+        corpus = ids_data()
+        spellings = corpus.equivalents(ids) if ids else set()
+        encoded = list(dict.fromkeys(form for forms in corpus.spelled(spellings).values() for form in forms))
+        # The corpus ties an encoded character to its IDS, so either one shown is enough. Any other sign has to have been shown.
+        if char in new and unseen(char) and (char not in encoded or (ids in new and unseen(ids))):
+            raise ValueError(f"nobody and no page opened in this turn wrote {char}; {hint}")
+        if not ids:
+            return None
+        if char and char in encoded:
+            return None
+        if char and (known := corpus.decompositions({char}).get(char)):
+            raise ValueError(f"{char} U+{ord(char):04X} is {' or '.join(known[:3])}, not {ids}. When the sign is {ids}, set char to "
+                             f"{encoded[0] if encoded else repr('')}; when it is {char}, give its own IDS")
+        if ids in new and unseen(ids):
+            raise ValueError(f"nobody and no page opened in this turn wrote {ids}; {hint}")
+        if char:
+            return None
+        same = [form for form in encoded if form not in apart]
+        if same:
+            named = ", ".join(f"{form} U+{ord(form):04X}" for form in same)
+            raise ValueError(f"{ids} is encoded as {named}; set char to it. Only when the source keeps the sign apart from it, call again "
+                             "with distinct_from")
+        near = [form for form in unified_forms(spellings) if form["char"] not in apart]
+        if near:
+            return {"not_saved": f"{ids} differs from an encoded character only by parts that UCV unifies, so it may be that character. When the "
+                                 "source prints the encoded one, set char to it. When the source or the person keeps the sign apart, call again with "
+                                 "distinct_from. When neither says, ask the person.", "may_be": near[:8]}
+        return None
 
     def _set_han_radical(self, parent: int, glyph: str, split: bool, requested_by: str) -> dict[str, Any]:
         """List a character as a radical apart from its Kangxi radical, or put it back."""
@@ -17940,6 +18484,11 @@ class Bot:
                 trigger = next((index for index, row in enumerate(events) if row["event_id"] == event_id), None)
                 if trigger is None:
                     raise ModelError("the request is no longer in the log")
+                # A request may go on in the person's next lines, which the turn that made the job read as well.
+                read = {row["event_id"] for row in events}
+                events = [*events, *(row for row in self.store.context(room_id, int(job["asked_until"]), lines)
+                                     if row["event_id"] not in read and row["ts"] > asked_at["ts"]
+                                     and row["sender"] == events[trigger]["sender"])]
             if trigger is None and task not in ("visit", "welcome"):
                 # The line she answers is read even when many have followed it.
                 events = self.store.context(room_id, now_ms() + 60_000, CALL_CONTEXT)

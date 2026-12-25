@@ -234,6 +234,62 @@ def test_a_claimed_save_without_a_write_does_not_count(room):
     assert here.states() == ["failed"] and "1. 甲：试了 3 次都断在半路" in here.said[-1]
 
 
+def test_an_answer_that_nothing_was_saved_does_not_count(room, monkeypatch):
+    here = room(([], listed("甲", "乙")), (["甲"], SAVED), failing(), failing())
+    monkeypatch.setattr(here.bot.lookup, "_run", lambda name, args: {"not_saved": "it may be another one", "may_be": []})
+    here.call()
+    here.go_on()
+    assert here.bot.lookup.saved == [] and "done" not in here.states()
+
+
+class Reads(Turns):
+    def act(self, *args, **kwargs):
+        self.read = [row["body"] for row in args[2]]
+        return super().act(*args, **kwargs)
+
+
+def in_lines(here, event_id, *lines):
+    """Send a request that goes on in more lines, with someone else's words between them, before she answers."""
+    for number, body in enumerate(lines):
+        here.clock += 1000
+        asked = asked if number else here.clock
+        for sender, text, name in (("@reader:example", body, f"{event_id}{number or ''}"), ("@else:example", "午飯吃甚麼", f"{event_id}else{number}")):
+            here.bot.ingest(ROOM, event(text, event_id=name, sender=sender, ts=here.clock), backfilled=False)
+    here.bot._take(ROOM, event(lines[0], event_id=event_id, sender="@reader:example", ts=asked), fish_bot.Call(mode="chat", prompt=lines[0]),
+                   "@reader:example")
+    here.clock += 1000
+    here.bot.ingest(ROOM, event("以後再說", event_id=f"{event_id}later", sender="@reader:example", ts=here.clock), backfilled=False)
+
+
+def test_a_job_reads_what_the_person_wrote_right_after_the_request(room):
+    here = room(model=Reads(([], listed("甲", "乙")), (["甲"], SAVED)))
+    in_lines(here, "$ask", "大肥魚，把下面兩本加進去", "甲和乙", "都在頁12")
+    here.go_on()
+    assert [line for line in here.model.read if line != "午飯吃甚麼"] == ["大肥魚，把下面兩本加進去", "甲和乙", "都在頁12"]
+    assert here.model.lines[-1] == "大肥魚，把下面兩本加進去"
+
+
+@pytest.mark.parametrize("change", [lambda: fish_bot.Job("丙", "挂上《丙》"), lambda: fish_bot.Job("丙", "改成《丙》", 1)])
+def test_a_job_added_or_changed_later_reads_its_own_request(room, change):
+    kept = 2 if change().number else 1
+    here = room(model=Reads(([], listed("甲", "乙")), ([], said("好", jobs=(kept, change()))), (["丙"], SAVED), (["丙"], SAVED)))
+    here.call()
+    in_lines(here, "$next", "大肥魚，還有下面這個", "丙，頁12")
+    here.store.db.execute("UPDATE jobs SET state='cancelled' WHERE name<>'丙'")
+    here.go_on()
+    assert here.model.lines[-1] == "大肥魚，還有下面這個"
+    assert "丙，頁12" in here.model.read and "以後再說" not in here.model.read
+
+
+def test_jobs_from_before_the_column_are_kept(tmp_path):
+    path = tmp_path / "old.db"
+    old = fish_bot.Store(path)
+    old.add_job("$ask", "甲", "")
+    old.db.execute("ALTER TABLE jobs DROP COLUMN asked_until")
+    old.db.commit()
+    assert [(job["name"], job["asked_until"]) for job in fish_bot.Store(path).jobs("$ask")] == [("甲", 0)]
+
+
 def test_an_item_that_was_there_already_is_reported_as_such(room):
     here = room(([], listed("甲")), (["甲"], said(job_state="exists")))
     here.shelf.append({"title": "甲"})
