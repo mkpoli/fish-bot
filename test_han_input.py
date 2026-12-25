@@ -500,15 +500,34 @@ def test_a_page_that_repeats_its_query_is_no_evidence(music, monkeypatch, addres
     "https://lib.example.org/view?id=77&page=12", "https://zh.example.org/w/index.php?title=頖宮禮樂疏",
     "https://ctext.example.org/s?searchu=南呂", "https://lib.example.org/search?q=⿰南太"])
 def test_a_page_opened_through_a_query_keeps_its_own_words(music, monkeypatch, address):
+    page = "搜尋 登入 結果 1：⿰南太 是南呂＋太簇，found in 《頖宮禮樂疏》卷四頁12"
     with monkeypatch.context() as patched:
-        patched.setattr(music, "_run", lambda name, args: {"title": "頖宮禮樂疏", "content": "搜尋結果：⿰南太\n⿰南太 是南呂＋太簇，《頖宮禮樂疏》卷四頁12"})
-        music.said = ["把這頁的字加進去"]
+        patched.setattr(music, "_run", lambda name, args: {"title": "頖宮禮樂疏", "content": page})
+        music.said = ["把《頖宮禮樂疏》的 ⿰南太 南呂 加進去"]
         music.run("read_page", {"url": address})
-    assert music.run("edit_han_music", {"evidence": "⿰南太 是南呂＋太簇", "patch": SIGN}).get("ok") is True
+    assert music.run("edit_han_music", {"evidence": "是南呂＋太簇", "patch": SIGN}).get("ok") is True
+
+
+@pytest.mark.parametrize("page", [
+    "{} - Bing", "No items matched {}", "There is nothing for “{}” here", "沒有符合「{}」的條目。", "您輸入的是：{}", "The page “{}” does not exist."])
+@pytest.mark.parametrize("query, repeated", [
+    ("⿰南太 南呂＋太簇 《頖宮禮樂疏》卷四頁12", None), ("⿰南太  南呂＋太簇 《頖宮禮樂疏》卷四 12", "⿰南太, 南呂＋太簇, 《頖宮禮樂疏》卷四 12"),
+    ("⿰南太。南呂＋太簇。《頖宮禮樂疏》卷四頁12", "⿰南太\n南呂＋太簇\n《頖宮禮樂疏》卷四頁12")])
+def test_words_only_the_address_brought_up_are_no_evidence(music, monkeypatch, page, query, repeated):
+    text = page.format(repeated or query)
+    with monkeypatch.context() as patched:
+        patched.setattr(music, "_run", lambda name, args: {"title": text, "content": text})
+        music.said = ["看這頁"]
+        music.run("read_page", {"url": f"https://example.org/search?q={urllib.parse.quote(query)}"})
+    for quoted in (text, QUOTE, page.format("").strip(), "example"):
+        assert "error" in music.run("edit_han_music", {"evidence": quoted, "patch": SIGN})
+    assert music.posted == []
+    assert not re.search("南|頖|12", music.pages[0])
 
 
 @pytest.mark.parametrize("message", [f"請加 ⿰南太 到律呂，是南呂＋太簇，見 https://a.org/b，《頖宮禮樂疏》卷四頁12", f"{ASKED}，https://a.org/b，謝謝",
-                                     f"{ASKED} https://a.org/b？可以嗎"])
+                                     f"{ASKED} https://a.org/b？可以嗎",
+                                     "⿰南太 是南呂＋太簇，https://a.org/b：《頖宮禮樂疏》卷四頁12", "⿰南太 是南呂＋太簇，https://a.org/b,《頖宮禮樂疏》卷四頁12"])
 def test_a_link_ends_at_a_full_width_mark(music, message):
     music.said = [message]
     patch = {**SIGN, "citation": "《頖宮禮樂疏》卷四頁12，https://a.org/b"}

@@ -11187,29 +11187,24 @@ def _page_text(result: Any) -> str:
                                    else _page_text(value) for name, value in result.items())))
 
 
-# How a page introduces the words it was asked for.
-_REPEATS_QUERY_RE = re.compile(
-    r"\b(?:results?|search(?:ed|ing)?|query|quer(?:y|ies)|found|match(?:es)?|not found)\b|搜[尋寻索]|[檢检][索]|[查][詢询]|検索|結果|结果|검색|找不到|[沒没]有找到",
-    re.IGNORECASE)
+def _without_request(page: str, address: str, shown: str) -> str:
+    """The text of a page without its address and without the words that only the address brought up.
 
-
-def _without_request(page: str, address: str) -> str:
-    """The text of a page without its address and without the sentences that only repeat what the address asks for."""
+    A page may repeat any word it is asked for. A word that a person or an earlier page gave is no invention, so it stays."""
     for link in (address, urllib.parse.unquote(address)):
         page = page.replace(link, " ")
     parts = urllib.parse.urlsplit(address)
-    asked = [value.strip() for _, value in urllib.parse.parse_qsl(parts.query)]
+    asked = [value for _, value in urllib.parse.parse_qsl(parts.query)]
     # A path names the page, as in /wiki/工尺譜. Only a sign or a citation in it is a request.
     asked += [part for part in urllib.parse.unquote(parts.path).split("/") if re.search(r"[⿰-⿿㇯《]", part)]
-    asked = [value for value in asked if len(value) > 1 and not value.isascii()]
-
-    def repeats(sentence: str) -> bool:
-        said = [value for value in asked if value in sentence]
-        for value in said:
-            sentence = sentence.replace(value, " ")
-        return bool(said) and (_REPEATS_QUERY_RE.search(sentence) is not None or not re.search(r"\w", sentence))
-
-    return "".join(sentence for sentence in re.split(r"(?<=[\n。！？])|(?<=[.!?]\s)", page) if not repeats(sentence))
+    shown = re.sub(r"\s+", "", shown)
+    # A number alone, as in page=12, names a place in the source. Beside other words it is part of a request.
+    words = {word for value in asked if not value.isascii()
+             for word in re.split(r"[\s!-/:-@\[-`{-~、-〃《》〈-】〔-〟！-／：-＠［-｀｛-･“”‘’·…—]+", value)
+             if word and word not in _PLACE_MARKS and word not in shown}
+    for word in sorted(words, key=len, reverse=True):
+        page = re.sub(rf"(?<!\d){word}(?!\d)" if word.isdecimal() else re.escape(word), " ", page)
+    return page
 
 
 # What a citation says around the names and numbers in it.
@@ -11219,18 +11214,22 @@ _PLACE_MARKS = "頁页葉叶卷冊册第"
 _NUMERALS = "一二三四五六七八九十百〇"
 
 
+# A link in running text, which ends where Chinese punctuation goes on.
+_CITED_LINK_RE = re.compile(r"https?://[^\s<>「」『』（）()，。、！？；：《》〈〉【】\"'`\]]+", re.IGNORECASE)
+
+
 def _unsupported_citation(citation: str, known: str, opened: Iterable[str] = ()) -> list[str]:
     """The names, numbers and links of a citation that neither a text nor the pages opened hold."""
     # Links are found first: a full-width comma ends one, and an ASCII comma does not.
-    cited, plain = (unicodedata.normalize("NFKC", _LINK_RE.sub(" ", value)).casefold().replace("卷之", "卷") for value in (citation, known))
+    cited, plain = (unicodedata.normalize("NFKC", _CITED_LINK_RE.sub(" ", value)).casefold().replace("卷之", "卷") for value in (citation, known))
     names = re.sub(r"\s+", "", plain)
 
     def bare(link: str) -> str:
         return re.sub(r"^https?://(?:www\.)?", "", urllib.parse.unquote(link).casefold()).rstrip(".,:;/")
 
-    links = {bare(link) for link in [*_LINK_RE.findall(known), *opened]}
+    links = {bare(link) for link in [*_CITED_LINK_RE.findall(known), *opened]}
     absent = [name for name in _CITATION_WORDS.split(cited) if name and name not in names]
-    absent += [link for link in _LINK_RE.findall(citation) if bare(link) not in links]
+    absent += [link for link in _CITED_LINK_RE.findall(citation) if bare(link) not in links]
     absent += [number for number in re.findall(r"\d+", cited) if not re.search(rf"(?<!\d){number}(?!\d)", plain)]
     # 九 alone is found anywhere, so a numeral that counts pages or volumes has to do so in the text as well.
     for place in re.findall(rf"[{_PLACE_MARKS}][{_NUMERALS}]+|[{_NUMERALS}]+[{_PLACE_MARKS}]", cited):
@@ -11861,7 +11860,7 @@ class Lookup:
                 for address in (args.get("url"), args.get("source")) if isinstance(args, dict) else ():
                     if isinstance(address, str) and address:
                         self.opened.append(address)
-                        page = _without_request(page, address)
+                        page = _without_request(page, address, "\n".join(self.said + self.pages))
                 self.pages.append(page)
         log.info("lookup %s", name)
         return result
