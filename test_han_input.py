@@ -9,7 +9,7 @@ import fish_bot
 ENTRY = {
     "id": "qing-xuan-old", "char": "玄", "tabooForm": "𢆯", "altForms": ["𬺤"], "formIds": {"𢆯": "⿱幺丨", "𬺤": "⿱亠公"},
     "evidence": "secondary", "dynasty": "qing", "ruler": "清聖祖玄燁（康熙）", "rulerEn": "Xuanye", "kind": "component-substitution",
-    "omissionZh": "舊本改寫字形", "omissionEn": "Reshaped", "related": [], "sourceId": "zhang-1928", "citation": "張惟驤《歷代諱字譜》",
+    "omissionZh": "舊本改寫字形", "omissionEn": "Reshaped", "sourceId": "zhang-1928", "citation": "張惟驤《歷代諱字譜》",
 }
 SHIPPED = {
     "data/taboo.json": json.dumps({"entries": [ENTRY]}, ensure_ascii=False),
@@ -68,8 +68,8 @@ def test_a_taboo_edit_keeps_every_field_it_does_not_name(han):
     assert (path, token) == ("/api/wiki?topic=page:/taboo", "tok")
     assert (body["id"], body["base"], body["action"]) == ("taboo-qing-xuan-old", 0, "publish")
     kept = {name: ENTRY[name] for name in ("id", "char", "tabooForm", "altForms", "formIds", "evidence", "dynasty", "ruler",
-                                           "rulerEn", "omissionZh", "omissionEn", "related")}
-    assert body["data"] == {"kind": "taboo", "rule": "substitution", "source": ENTRY["citation"], **kept}
+                                           "rulerEn", "omissionZh", "omissionEn")}
+    assert body["data"] == {"kind": "taboo", "rule": "substitution", "source": ENTRY["citation"], "change": [], "avoids": "", **kept}
     # The next edit starts from the published revision, and an equal one is not sent.
     assert han.run("han_input_entries", {"kind": "taboo", "query": "𬺤"})["entries"][0]["kind"] == "substitution"
     assert "unchanged" in han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 1, "patch": {"kind": "substitution"}})
@@ -103,12 +103,108 @@ def test_a_new_form_does_not_keep_the_structure_of_the_old_one(han):
 def test_an_edit_keeps_the_wording_and_leaves_an_entry_with_unknown_fields_alone(han, monkeypatch):
     chai = {**ENTRY, "id": "chai", "kind": "decomposition", "wording": "從木從勻", "witnessImg": "/x.webp"}
     ivd = {**ENTRY, "id": "ivd", "ivd": "玄󠄀"}
-    shipped = {**SHIPPED, "data/taboo.json": json.dumps({"entries": [chai, ivd]})}
+    shipped = {**SHIPPED, "data/taboo.json": json.dumps({"entries": [chai, ivd]}), "worker/wiki.js": VALIDATOR}
     monkeypatch.setattr(han.han_input, "_shipped", shipped.__getitem__)
     assert han.run("edit_han_taboo", {"id": "chai", "rev": 0, "patch": {"omissionEn": "Spelled out"}})["ok"] is True
     assert (han.posted[0][2]["data"]["rule"], han.posted[0][2]["data"]["wording"]) == ("decomposition", "從木從勻")
     assert "ivd" in han.run("edit_han_taboo", {"id": "ivd", "rev": 0, "patch": {"omissionEn": "x"}})["error"]
     assert len(han.posted) == 1
+
+
+XIAN = {**ENTRY, "id": "xian", "char": "絃", "tabooForm": "𬗌", "altForms": [], "formIds": {}, "kind": "stroke-omission", "avoids": "玄",
+        "change": [{"part": "玄", "lost": "丶", "at": "last"}], "omissionZh": "", "omissionEn": ""}
+VALIDATOR = """
+  if (data.kind === 'taboo' && topic === 'page:/taboo' && /^taboo-[\\w-]{1,100}$/.test(id)) {
+    const { char, tabooForm, rule, change, avoids, seal } = data
+"""
+
+
+@pytest.fixture
+def xian(han, monkeypatch):
+    shipped = {**SHIPPED, "data/taboo.json": json.dumps({"entries": [XIAN]}), "worker/wiki.js": VALIDATOR}
+    monkeypatch.setattr(han.han_input, "_shipped", shipped.__getitem__)
+    han.shipped = shipped
+    return han
+
+
+def test_an_edit_keeps_the_method_and_the_character_avoided(xian):
+    shown = xian.run("han_input_entries", {"kind": "taboo", "query": "絃"})["entries"][0]
+    assert (shown["change"], shown["avoids"]) == (XIAN["change"], "玄")
+    assert xian.run("edit_han_taboo", {"id": "xian", "rev": 0, "patch": {"evidence": "primary"}})["ok"] is True
+    assert (xian.posted[0][2]["data"]["change"], xian.posted[0][2]["data"]["avoids"]) == (XIAN["change"], "玄")
+
+
+def test_the_method_and_the_character_avoided_are_changed_and_cleared(xian):
+    steps = [{"part": "玄", "to": " 𤣥 ", "at": ""}]
+    done = xian.run("edit_han_taboo", {"id": "xian", "rev": 0, "patch": {"kind": "component-substitution", "change": steps, "avoids": "弦"}})
+    assert done["changed"]["change"] == {"from": XIAN["change"], "to": [{"part": "玄", "to": "𤣥"}]}
+    assert xian.posted[0][2]["data"]["avoids"] == "弦"
+    xian.run("edit_han_taboo", {"id": "xian", "rev": 1, "patch": {"change": [], "avoids": ""}})
+    # The site shows the shipped values again unless the record says there are none.
+    assert (xian.posted[1][2]["data"]["change"], xian.posted[1][2]["data"]["avoids"]) == ([], "")
+    assert not {"change", "avoids"} & set(xian.han_input.taboo()["xian"])
+
+
+def test_the_remarks_are_cleared_together(han):
+    for name in ("omissionZh", "omissionEn"):
+        assert "together" in han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {name: ""}})["error"]
+    assert han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {"omissionZh": "", "omissionEn": ""}})["ok"] is True
+    assert (han.posted[0][2]["data"]["omissionZh"], han.posted[0][2]["data"]["omissionEn"]) == ("", "")
+    assert han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 1, "patch": {"omissionZh": "新註", "omissionEn": ""}})["ok"] is True
+
+
+def test_a_new_form_or_kind_needs_the_method_said_again(xian):
+    for patch in ({"tabooForm": ""}, {"kind": "substitution"}):
+        assert "give change" in xian.run("edit_han_taboo", {"id": "xian", "rev": 0, "patch": patch})["error"]
+    assert xian.run("edit_han_taboo", {"id": "xian", "rev": 0, "patch": {"tabooForm": "", "change": XIAN["change"]}})["ok"] is True
+    assert len(xian.posted) == 1
+
+
+@pytest.mark.parametrize("patch", [
+    {"change": "缺末筆"},
+    {"change": [{"lost": "丶"}] * 5},
+    {"change": ["丶"]},
+    {"change": [{"part": "玄"}]},
+    {"change": [{"part": "玄", "lost": "丶", "to": "𤣥"}]},
+    {"change": [{"to": "𤣥"}]},
+    {"change": [{"part": "玄", "to": "𤣥", "at": "last"}]},
+    {"change": [{"lost": "丶", "at": "末筆"}]},
+    {"change": [{"lost": "丶" * 13}]},
+    {"change": [{"lost": 1}]},
+    {"change": [{"lost": "丶", "where": "last"}]},
+    {"avoids": "玄朗"},
+    {"avoids": ["玄"]},
+    {"avoids": "絃"},
+])
+def test_a_method_the_site_would_refuse_is_not_sent(xian, patch):
+    assert "error" in xian.run("edit_han_taboo", {"id": "xian", "rev": 0, "patch": patch})
+    assert xian.posted == []
+
+
+def test_an_older_record_shows_the_shipped_method_while_it_still_fits(xian):
+    data = {"kind": "taboo", "id": "xian", "char": "絃", "tabooForm": "𬗌", "rule": "stroke-omission", "dynasty": "qing",
+            "ruler": "清聖祖", "related": ["玄"], "source": "書"}
+    xian.rows["taboo"].append({"id": "taboo-xian", "rev": 3, "action": "publish", "data": data})
+    entry = xian.han_input.taboo()["xian"]
+    assert (entry["change"], entry["avoids"]) == (XIAN["change"], "玄")
+    assert "related" not in entry
+    data["rule"] = "substitution"
+    entry = xian.han_input.taboo()["xian"]
+    assert "change" not in entry and entry["avoids"] == "玄"
+    data["char"] = "弦"
+    assert "avoids" not in xian.han_input.taboo()["xian"]
+
+
+def test_a_field_new_to_the_bot_goes_back_unchanged_when_the_site_stores_it(xian):
+    seal = {"style": ["zhuanshu"], "note": ""}
+    xian.shipped["data/taboo.json"] = json.dumps({"entries": [{**XIAN, "seal": seal}]})
+    assert xian.run("edit_han_taboo", {"id": "xian", "rev": 0, "patch": {"evidence": "primary"}})["ok"] is True
+    assert xian.posted[0][2]["data"]["seal"] == seal
+    assert "seal" in xian.run("edit_han_taboo", {"id": "xian", "rev": 1, "patch": {"seal": {}}})["error"]
+    # When the validator cannot be read, nothing is taken for stored.
+    xian.shipped["worker/wiki.js"] = "export {}"
+    assert "seal" in xian.run("edit_han_taboo", {"id": "xian", "rev": 1, "patch": {"evidence": "secondary"}})["error"]
+    assert len(xian.posted) == 1
 
 
 def test_an_edit_made_since_the_lookup_is_not_overwritten(han):
