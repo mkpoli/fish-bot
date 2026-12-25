@@ -16609,6 +16609,7 @@ class Bot:
             return
         outage = json.loads(saved) if saved else {"since": now_ms(), "calls": 0, "told": 0}
         outage["calls"] += 1
+        outage["last"] = now_ms()
         # The provider's words may name the account, so only the kind of failure is kept.
         outage["error"] = f"HTTP {error.status}" if error.status is not None else "no usable answer"
         self.store.set_setting(f"outage:{name}", json.dumps(outage))
@@ -16624,6 +16625,9 @@ class Bot:
             now = now_ms()
             if (now - outage["since"] < OUTAGE_SECONDS * 1000 or outage["calls"] < OUTAGE_CALLS
                     or now - outage["told"] < OUTAGE_REPEAT_SECONDS * 1000):
+                continue
+            if outage["error"] != "HTTP 402" and outage["last"] - max(outage["since"], outage["told"]) < OUTAGE_SECONDS * 1000:
+                # A short burst after which nobody asked the model again. Without credits it is not asked, and stays down.
                 continue
             log.error("model failing for over an hour: %s, since %s, %d calls: %s",
                       name, stamp(outage["since"]), outage["calls"], outage["error"])

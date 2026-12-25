@@ -13647,3 +13647,16 @@ def test_a_few_failures_are_no_outage(tmp_path, monkeypatch, caplog, statuses):
     clock["now"] += 7_200_000
     bot.report_outages()
     assert _outages(caplog) == []
+
+
+def test_a_burst_of_failures_before_a_quiet_night_is_no_outage(tmp_path, monkeypatch, caplog):
+    bot, clock, call = outage_bot(tmp_path, monkeypatch)
+    for status in (503, 503, 503):
+        call(status)
+    clock["now"] += 7_200_000
+    bot.report_outages()
+    assert _outages(caplog) == []
+    # Asked again after the hour, and failing still.
+    call(503)
+    bot.report_outages()
+    assert len(_outages(caplog)) == 1
