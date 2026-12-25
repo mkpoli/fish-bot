@@ -2380,7 +2380,7 @@ def test_a_called_turn_looks_something_up_before_it_answers(tmp_path, monkeypatc
                     bot_user_id=USER, lookup=lookup, on_step=lambda: steps.append(1))
     assert act.say == ("It is a script.",) and steps == [1] and web.queries == ["Tangut script"]
     assert [tool["name"] for tool in bodies[0]["tools"]] == [
-        "web_search", "read_page", "read_pdf", "read_file", "search_rare_catalog", "search_wikimedia", "characters", "unicode", "ids_lookup", "search_chat", "chat_overview", "user_identity", "render_diagram", "work_overview", "site_state", "learn_memory", "recall",
+        "web_search", "read_page", "read_pdf", "read_file", "search_rare_catalog", "search_wikimedia", "characters", "unicode", "ids_lookup", "component_variants", "search_chat", "chat_overview", "user_identity", "render_diagram", "work_overview", "site_state", "learn_memory", "recall",
     ]
     assert bodies[1]["previous_interaction_id"] == "v1_r1"
     assert bodies[1]["input"][0]["type"] == "function_result"
