@@ -13157,6 +13157,43 @@ def test_a_character_must_match_the_code_point_beside_it(tmp_path):
         assert not faults(lookup, line), line
 
 
+def test_a_simplification_scheme_needs_a_source_that_names_the_form(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    line = "对，右边那个就是「重」的二简化法叠成的 ⿱千龶，看快了就是丿车一那样。"
+    chat = "右旁寫作⿱千龶。原来是重的丿车一"
+    assert "⿱千龶 重 (二簡)" in faults(lookup, line, shown=chat)[0]
+    # A page that has the scheme and only uses the character in a word is no source for the form.
+    assert faults(lookup, line, shown=chat + "\n二简草案的重要性")
+    # Nor are the words the bot searched for.
+    lookup.evidence = [json.dumps({"queries_sent": ["「重」 二简 ⿱千龶"], "answer": "没有结果"}, ensure_ascii=False)]
+    assert faults(lookup, line, shown=chat)
+    lookup.evidence = []
+    assert not faults(lookup, line, shown=chat + "\n第二次汉字简化方案（草案）第一表：「重」作⿱千龶")
+    # Another scheme's table does not vouch for this one.
+    assert faults(lookup, line, shown=chat + "\n简化汉字修订方案草案：「重」")
+    assert not faults(lookup, "《简化汉字修订方案（草案）》里「重」简成丿车一。", shown="简化汉字修订方案草案 「重」简成丿车一")
+
+
+def test_each_form_needs_its_own_source_and_only_its_own_clause_excuses_it(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    assert "乙 (二簡)" in faults(lookup, "「甲」和「乙」都是二简字。", shown="二简表：「甲」。")[0]
+    for line in ("「重」是二简字，不过我没记住页码。", "「未」是二简字。"):
+        assert faults(lookup, line, shown="「重」「未」"), line
+
+
+def test_only_the_form_filed_under_the_scheme_needs_the_source(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    assert not faults(lookup, "「云」见于《简化字总表》，「雲」是对应的繁体。", shown="简化字总表：「云」。「雲」是繁体。")
+    assert not faults(lookup, "所以把右边 ⿱千龶 叫作「二简化法」是本鲸乱归类了。", shown="⿱千龶")
+
+
+def test_doubt_denial_and_general_talk_name_no_scheme(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    for line in ("「重」是二简字吗？", "「重」可能是二简的写法。", "二简草案里没有「重」。", "「重」不是二简字。", "「重」并非二简字。",
+                 "渚老师说「重」是二简。", "二简草案后来停用了。", "请比较「重」和二简字的笔画。", "竹简一简一字，「重」字清楚。"):
+        assert not faults(lookup, line, shown="重"), line
+
+
 def test_rare_ids_components_must_have_been_seen(tmp_path):
     lookup = checked_lookup(tmp_path)
     assert "𠝦 U+20766" in faults(lookup, "寫成 ⿸𠝦丶 🐳", shown="⿸𠂝丶")[0]
