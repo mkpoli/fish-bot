@@ -15174,6 +15174,7 @@ class Bot:
         self._room_chats: dict[str, list[float]] = {}
         self._recent_stickers: dict[str, list[str]] = {}
         self._unread: dict[str, dict[str, Any]] = {}
+        self._performed = ""
         self._outbox: dict[str, list[dict[str, Any]]] = {}
         self._undelivered: set[str] = set()
         self._pace = 1.0
@@ -15477,7 +15478,7 @@ class Bot:
             # Stopped before she answered or changed anything: held again, so the next start answers it.
             outcome = self.store.outcome(event_id)
             if (call.mode == "chat" and outcome is not None and outcome[0] == "started"
-                    and not self._outbox.get(room_id) and not self._direct_write_handled()):
+                    and self._performed != event_id and not self._direct_write_handled()):
                 self.store.mark_handled(event_id, "held")
             raise
         except ModelError as error:
@@ -17108,16 +17109,16 @@ class Bot:
                         "staying quiet on empty say for %s in %s (message @-addresses another user without naming bot)",
                         event_id, room_id,
                     )
-                elif task == "called" and not self._direct_write_handled():
+                elif task == "called" and not act.react and not act.sticker and not self._direct_write_handled():
                     # Kept like any call the model failed, so the promised second try happens.
                     raise ModelError("the answer was empty")
                 else:
                     lang = _reply_language(called_line, room_name=room_name, aliases=self.config.aliases)
                     log.warning(
-                        "empty say for %s in %s (task=%s, ack_sent=%s); posting retry fallback",
+                        "empty say for %s in %s (task=%s, ack_sent=%s); saying it failed",
                         event_id, room_id, task, ack_sent,
                     )
-                    act = dataclasses.replace(act, say=(FAILED_LINES["retry"].get(lang) or FAILED_LINES["retry"]["zh-Hant"],))
+                    act = dataclasses.replace(act, say=(FAILED_LINES["hard"].get(lang) or FAILED_LINES["hard"]["zh-Hant"],))
             if act.say or act.sticker:
                 self._set_persona_name(DEEPSEEK_DISPLAY_NAME if used_deepseek else GEMINI_DISPLAY_NAME)
             if task == "visit":
@@ -17376,6 +17377,8 @@ class Bot:
                         "sticker": act.sticker, "task": task})
         if len(box) > waiting:
             box[waiting]["first"] = True
+        # From here a stop still sends what is in the box, so the call is not answered anew.
+        self._performed = event_id
         self.deliver(room_id)
 
     def deliver(self, room_id: str, *, everything: bool = False) -> None:

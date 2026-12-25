@@ -4209,6 +4209,42 @@ def test_a_call_cut_off_by_a_stop_is_answered_after_the_restart(tmp_path, where)
     assert store.outcome("$one")[0] == "chatted"
 
 
+def test_a_stop_while_an_older_answer_goes_out_keeps_the_new_call(tmp_path):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    bot._outbox[ROOM] = [{"due": 0.0, "content": {"msgtype": "m.text", "body": "older"}, "key": "fish-s0-old",
+                          "type": "m.room.message", "task": "called"}]
+    matrix.send = raises(SystemExit(0))
+    with pytest.raises(SystemExit):
+        call_her(bot, "$one")
+    assert store.outcome("$one")[0] == "held"
+
+
+def test_a_stop_after_the_answer_went_out_does_not_answer_again(tmp_path):
+    bot, matrix, store = make_bot(tmp_path, act=act("在！"))
+    bot.active_rooms = {ROOM}
+    bot._listen = raises(SystemExit(0))
+    with pytest.raises(SystemExit):
+        call_her(bot, "$one")
+    assert [msg["body"] for _, msg, _ in matrix.sent] == ["在！"] and store.outcome("$one")[0] == "started"
+
+
+def test_a_reaction_after_the_working_line_is_still_posted(tmp_path, monkeypatch):
+    monkeypatch.setattr(fish_bot, "WORKING_ACK_DELAY", 0.0)
+    bot, matrix, store = make_bot(tmp_path)
+    bot.lookup = fish_bot.Lookup(FakeWeb(), None, store, owner="mkpoli")
+
+    def reacts(*_, lookup=None, **__):
+        lookup.on_slow("web_search")
+        fish_bot.time.sleep(0.05)
+        return fish_bot.Act(say=(), react_to=0, react="👍", issue=False)
+
+    bot.gemini.act = reacts
+    call_her(bot, "$one")
+    assert store.outcome("$one")[0] == "chatted"
+    assert [content["m.relates_to"]["key"] for _, _, content in matrix.events] == ["👍"]
+
+
 def test_a_stop_after_a_write_does_not_repeat_the_call(tmp_path):
     bot, _, store = make_bot(tmp_path)
     bot.active_rooms = {ROOM}
