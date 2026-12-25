@@ -71,7 +71,7 @@ def test_a_refused_ids_comes_back_with_its_nesting():
         assert fish_bot.validate_ids(hinted) is None
 
 
-@pytest.mark.parametrize("text", ["⿰刀", "⿰刀⿱ㄉㄨㄢ", "⿰一二三四五", "峠", ""])
+@pytest.mark.parametrize("text", ["⿰刀", "⿰一⬚二", "⿰刀 ㄉ", "⿰&a;", "⿰刀⿱ㄉㄨㄢ", "⿰一二三四五", "峠", ""])
 def test_no_nesting_is_offered_where_it_would_be_a_guess(text):
     assert fish_bot._nesting_hint(text) == ""
 
@@ -133,6 +133,42 @@ def test_a_whole_ids_is_looked_up_as_a_form(tmp_path, monkeypatch):
     lookup, server = compendium(tmp_path, monkeypatch, pages=[()] * 9, same=["R+209D"])
     assert lookup.run("rare_search_records", {"query": "⿰設十"})["result"]["records"] == [{"code": "R+209D"}]
     assert [name for name, _ in server.calls] == ["find_similar_records"]
+
+
+@pytest.mark.parametrize("line, missing", [
+    ("珍字集覽里没有。", True), ("珍字集覽里查无此字。", True), ("珍字集覽裡沒有這個字", True), (MISSING, True),
+    ("I searched 珍字集覽 and it isn't recorded.", True),
+    ("已经都在珍字集覽里了，没有这个问题。", False), ("珍字集覽没查完，殿下今天不在，等会儿再查。", False),
+    ("珍字集覽的检索没有完成，结果还没查到。", False), ("要是这个字在珍字集覽里，还没收进去，本鲸就补上", False),
+    ("是不是还没收录，要我再查吗？", False),
+])
+def test_what_counts_as_calling_a_character_missing(line, missing):
+    assert fish_bot._says_missing(line) is missing
+
+
+def test_a_lookup_of_the_form_settles_an_unfinished_search(tmp_path, monkeypatch):
+    lookup, _ = compendium(tmp_path, monkeypatch, pages=[None])
+    lookup.run("rare_search_records", {"query": "文字改革論集"})
+    lookup.run("rare_find_similar_records", {"ids": "⿰設十"})
+    assert "珍字集覽" not in faults(lookup, MISSING)
+
+
+def test_a_search_the_site_refuses_proves_nothing(tmp_path, monkeypatch):
+    lookup, _ = compendium(tmp_path, monkeypatch)
+    monkeypatch.setattr(lookup.compendium, "call", lambda *_: {"error": "too many terms"})
+    lookup.run("rare_search_records", {"query": "文字改革論集"})
+    assert "did not cover" in faults(lookup, MISSING)
+
+
+def test_another_characters_record_does_not_settle_a_refused_ids(tmp_path, monkeypatch):
+    lookup, _ = compendium(tmp_path, monkeypatch)
+    lookup.shown = fish_bot.PERSONA_PROMPT
+    lookup.run("rare_add_record", {"ids": ["⿱二山中"], "sightings": [{"place": "p"}]})
+    lookup.shown = ""
+    lookup.run("rare_add_record", {"ids": ["⿰氵太"], "sightings": [{"place": "p"}]})
+    assert lookup.own_ids_refused == ["⿱二山中"]
+    lookup.run("rare_add_record", {"ids": ["⿳二山中"], "sightings": [{"place": "p"}]})
+    assert not lookup.own_ids_refused
 
 
 def test_a_day_of_records_is_in_the_room_facts(tmp_path):
@@ -212,6 +248,8 @@ def test_a_reply_that_settles_it_gets_no_question(tmp_path):
 @pytest.mark.parametrize("reply, settled", [
     ("這個不用開 issue 啦", True), ("これはissueにしなくても、issueは不要だよ", True), ("There's no need to open an issue for this.", True),
     ("這個不用記嗎？", False), ("收到，謝謝。", False), ("不用擔心，本鯨看看", False),
+    ("不用开玩笑啦，能具体说一下是哪一页吗？", False), ("这个您不用记住，是哪一页？", False),
+    ("并不是不用开 issue，只是需要更多细节。", False), ("There's no need to record your screen.", False),
 ])
 def test_what_counts_as_settling_it(reply, settled):
     assert fish_bot.says_no_issue(reply) is settled
@@ -219,6 +257,8 @@ def test_what_counts_as_settling_it(reply, settled):
 
 @pytest.mark.parametrize("reply", ["這條本鯨替您記下來給殿下補。", "這組本鯨也替您記進 issue 了", "本鯨轉給殿下了。",
                                    "之後要補的話可以照同樣的比對欄接進來，本鯨先把這條記下來給殿下 🐳",
-                                   "真要做的话它算「语词忌避」类，本鲸这就把这条记给殿下"])
+                                   "真要做的话它算「语词忌避」类，本鲸这就把这条记给殿下",
+                                   "你的话本鲸听明白了，本鲸记给殿下。", "谁发现的本鲸已经记进 issue 了。",
+                                   "刚才那张图如果是真的，本鲸替您记进 issue 了。"])
 def test_a_real_promise_is_still_a_promise(reply):
     assert fish_bot.promises_handover([reply])

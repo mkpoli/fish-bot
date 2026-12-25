@@ -474,7 +474,7 @@ COMPENDIUM_ROUNDS = 4
 # A search of 珍字集覽 answers for one stretch of its records at a time and names where the next begins, so
 # an empty answer with a `next` is read on, for this many stretches and seconds in one turn.
 COMPENDIUM_SEARCH_PAGES = 40
-COMPENDIUM_SEARCH_SECONDS = 45.0
+COMPENDIUM_SEARCH_SECONDS = 35.0
 LIBRARY_TIMEOUT = 25.0
 LIBRARY_TOOLS_SECONDS = 3600
 LIBRARY_MAX_BYTES = 2 * 1024 * 1024
@@ -666,7 +666,7 @@ _QUOTED_RE = re.compile(r"「[^」]*」|『[^』]*』|“[^”]*”|《[^》]*�
 _CLAUSE_RE = re.compile(r"[^。！？!?；;\n，,～~]+[。！？!?；;\n，,～~]?")
 # A clause that offers, asks, denies or supposes is no statement that something was done.
 _NOT_A_CLAIM_RE = re.compile(
-    r"[？?]|可以|能不能|要不要|需要|如果|要是|若|的[话話]|[吗嗎]|[没沒]|未|别|別|不[会會能用必亂乱]|[誰谁]|之前|上次|昨天"
+    r"[？?]|可以|能不能|要不要|需要|如果|要是|若|的[话話]|[吗嗎]|[没沒]|未|别|別|不[会會能用必]|不[亂乱](?![说說])|[誰谁](?:叫|[讓让]|要|再|想)|之前|上次|昨天"
     r"|请|請(?!求)|麻[烦煩]|[您你](?:可|把|自己|直接)|ください|\bplease\b"
     r"|\b(?:can|could|if|would|should|not|never|shall)\b|n't", re.IGNORECASE)
 _HANDOVER_RE = re.compile(
@@ -674,11 +674,12 @@ _HANDOVER_RE = re.compile(
     r"|(?:[记記]|[写寫]|[补補]|[录錄]|加|[开開]|建|提)(?:[进進]|[开開]|好|到|成|了|[个個]|一|[条條]|\s){0,4}\s*(?:issue|[遗遺][书書])"
     r"|\b(?:filed|opened|logged|reported)\b[^.!?\n]{0,30}\b(?:issue|maintainers?)\b",
     re.IGNORECASE)
-_SUPPOSED_RE = re.compile(r"如果|要是|倘若|的[话話]|[说說叫喊]一?[声聲]")
+_SUPPOSED_RE = re.compile(r"如果|要是|倘若|(?<![你您])的[话話](?=[，,]|$)|[说說叫喊]一?[声聲]")
 _NO_ISSUE_RE = re.compile(
-    r"(?:不用|不必|不需要?|[无無][需须須]|用不[着著]|[没沒](?:有)?必要)[^。！!?？\n]{0,12}(?:issue|[遗遺][书書]|[记記]|[开開报報])"
+    r"(?<!不是)(?:不用|不必|不需要?|[无無][需须須]|用不[着著]|[没沒](?:有)?必要)[^。！!?？\n]{0,12}"
+    r"(?:issue|[遗遺][书書]|[记記](?![得住挂掛仇])|上[报報])"
     r"|(?:issue|イシュー)[^。！!?？\n]{0,8}(?:いらない|不要|必要(?:は|も)?(?:ない|ありません))"
-    r"|\b(?:no need|(?:do|does)(?: not|n['’]t) need)\b[^.!?\n]{0,30}\b(?:issue|file|track|record)", re.IGNORECASE)
+    r"|\b(?:no need|(?:do|does)(?: not|n['’]t) need)\b[^.!?\n]{0,30}\b(?:issue|file (?:it|this|that)|track)", re.IGNORECASE)
 _NOTED_RE = re.compile(r"[记記]下(?:[来來]?了|啦|[来來])|\bnoted (?:it|this|that) down\b", re.IGNORECASE)
 _DONE = (r"(?:已[经經]?[^，。！？\n]{0,8}(?:改|更正|修正|加|添|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)"
          r"|(?:改|加|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)(?:好|上|[进進]去?|完)[^，。！？\n]{0,6}[了啦])")
@@ -696,8 +697,11 @@ _SEARCHED_RE = re.compile(
     r"(?:查|翻|搜|[检檢]索)(?:[过過了]|[遍完]了|不到)|找不到|[没沒](?:有)?(?:收[录錄入]|[查搜找]到)|[还還][没沒]有?(?:收|建|加|入)|尚未收"
     r"|\b(?:I (?:checked|searched|looked)|could not find|couldn't find)\b", re.IGNORECASE)
 _MISSING_RE = re.compile(
-    r"(?:[没沒]有?|未|不)(?:被|曾)?(?:在|收|[进進]|入|存|[录錄]|[补補]|建|[查搜找]到|[见見])|[没沒]有(?:它|[这這那]|[记記][录錄]|[条條]目)|找不到"
-    r"|\b(?:is|are)(?: not|n['’]t) in\b|\bnot (?:there|recorded)\b", re.IGNORECASE)
+    r"(?:[没沒]有?|未|不)(?:被|曾)?(?:收|[进進]|入|存|[录錄]|[补補]|建|[查搜找]到|[见見])|不在(?:[里裡其]|珍|$)|(?:[里裡]|都|也)[没沒]有(?:它|[，,。！!]|$)"
+    r"|[没沒]有(?:[这這那][个個條条]?字|[记記][录錄]|[条條]目)|[查無无][無无](?:此字|[记記][录錄])|[无無][记記][录錄]|找不到"
+    r"|(?:\b(?:is|are|was|were)(?: not|n['’]t)) (?:in|there|recorded|found)\b", re.IGNORECASE)
+_UNCHECKED_RE = re.compile(
+    r"[没沒未](?:能|有)?(?:[查搜][完全遍]|確認|确认)|(?:[没沒]有?|未)(?:能)?(?:完成|[查搜]完)|[查搜]不[了完]|[无無]法(?:[查確确])|(?:could|can)(?: not|n['’]t) (?:check|finish)", re.IGNORECASE)
 _CODE_AFTER_CHAR_RE = re.compile(
     r"(?P<open>[「『])?(?P<char>[\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U0003347f])(?P<close>[」』])?"
     r"\s?(?P<paren>[（(])?\s?U\+(?P<code>[0-9A-Fa-f]{4,6})(?![0-9A-Fa-f])")
@@ -736,7 +740,7 @@ def promises_handover(say: Sequence[str]) -> bool:
         supposed = False
         for clause in _CLAUSE_RE.findall(sentence):
             # 「要是還缺，跟本鯨說一聲，本鯨記給殿下」 offers; nothing is passed on yet.
-            if _claims(_HANDOVER_RE, clause) and not (supposed and not re.search(r"已|先|[這这]就", clause)):
+            if _claims(_HANDOVER_RE, clause) and not (supposed and not re.search(r"已|先|[這这]就|了", clause)):
                 return True
             supposed = supposed or bool(_SUPPOSED_RE.search(clause))
     return False
@@ -744,7 +748,7 @@ def promises_handover(say: Sequence[str]) -> bool:
 
 def says_no_issue(reply: str) -> bool:
     """Whether a reply settles that no issue is needed."""
-    return any(_NO_ISSUE_RE.search(clause) and not re.search(r"[？?吗嗎]", clause)
+    return any(_NO_ISSUE_RE.search(clause) and not re.search(r"[？?吗嗎]|如果|要是|若是", clause)
                for clause in _CLAUSE_RE.findall(_QUOTED_RE.sub("", reply)))
 
 
@@ -838,9 +842,9 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
                       "rare_find_similar_records with the IDS of each character you call missing. If that cannot be done, "
                       "say that you could not check.")
     refused = list(dict.fromkeys(getattr(lookup, "own_ids_refused", [])))
-    if refused and not getattr(lookup, "compendium_writes_succeeded", None):
-        faults.append(f"珍字集覽 refused an IDS you worked out yourself ({', '.join(refused[:REPLY_FAULTS_SHOWN])}), and nothing "
-                      "was written. Nest the parts as the picture shows them (⿳ for three stacked parts, ⿲ for three side by "
+    if refused:
+        faults.append(f"珍字集覽 refused an IDS you worked out yourself ({', '.join(refused[:REPLY_FAULTS_SHOWN])}), and its "
+                      "character was not written. Nest the parts as the picture shows them (⿳ for three stacked parts, ⿲ for three side by "
                       "side) and write the record now. Ask how the parts are laid out only when the picture does not show it.")
     if not ran and _reports_search(own):
         faults.append("You say what a search found, or that something is not there, but no tool ran in this turn. "
@@ -859,9 +863,17 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
 
 
 def _says_missing(text: str) -> bool:
-    """Whether a text says that something is not there."""
-    return any(_MISSING_RE.search(clause) and not re.search(r"[？?吗嗎]|如果|要是|若|的[话話]", clause)
-               for clause in _CLAUSE_RE.findall(text))
+    """Whether a text says that something is not there, and does not say that this could not be checked."""
+    if _UNCHECKED_RE.search(text):
+        return False
+    for sentence in re.split(r"(?<=[。！？!?\n])", text):
+        if re.search(r"[？?]|[吗嗎]", sentence):
+            continue
+        clauses = _CLAUSE_RE.findall(sentence)
+        supposed = next((at for at, clause in enumerate(clauses) if re.search(r"如果|要是|倘若", clause)), len(clauses))
+        if any(_MISSING_RE.search(clause.rstrip("，,。！!；; ")) for clause in clauses[:supposed]):
+            return True
+    return False
 
 
 def _reports_search(text: str) -> bool:
@@ -1493,13 +1505,20 @@ def validate_compendium_ids(ids: Any) -> str | None:
     return None
 
 
+def _ids_parts(ids: Any) -> list[str]:
+    """The components of an IDS without its operators, for telling a corrected IDS from another character's."""
+    return sorted(char for char in str(ids) if char not in IDS_OPERATORS)
+
+
 def _nesting_hint(text: str) -> str:
     """How an IDS with one two-part operator and three or four parts is written when the last ones form a group."""
     parts = text[1:]
     if (IDS_OPERATORS.get(text[:1]) != 2 or len(parts) not in (3, 4)
-            or any(char in IDS_OPERATORS or char in "[](){}#" or unicodedata.category(char).startswith("M") for char in parts)):
+            or any(char in IDS_OPERATORS or char in "[](){}#&;" or unicodedata.category(char).startswith("M") for char in parts)):
         return ""
     down, across = ("⿱", "⿰") if len(parts) == 3 else ("⿳", "⿲")
+    if validate_ids(f"{text[0]}{parts[0]}{down}{parts[1:]}") is not None:
+        return ""
     return (f" An operator takes a fixed number of parts, and a part may be an IDS: {text[0]}{parts[0]}{down}{parts[1:]} "
             f"when {parts[1:]} stand one above another, {text[0]}{parts[0]}{across}{parts[1:]} when they stand side by side.")
 
@@ -8562,9 +8581,12 @@ def _validate_roadmap_note(note: str) -> str:
             "note must contain only concise bibliographic metadata, not chat context or requester/date attributions "
             "(credit_name handles attribution)"
         )
-    if len(_strip_roadmap_volume_lines(cleaned)) > ROADMAP_NOTE_MAX:
+    own = _strip_roadmap_volume_lines(cleaned)
+    if re.search(r"(?:https?|mxc)://", own, re.IGNORECASE):
+        raise ValueError("the small text must not include URLs: the entry has its own link, and links to further volumes go in the book's issue")
+    if len(own) > ROADMAP_NOTE_MAX:
         raise ValueError(
-            f"the small text is {len(cleaned)} characters; keep it to one or two verified facts (call number, volumes, "
+            f"the small text is {len(own)} characters; keep it to one or two verified facts (call number, volumes, "
             f"seals, missing volumes) in at most {ROADMAP_NOTE_MAX}, as the other editions do, and put the rest in the book's issue"
         )
     return cleaned
@@ -11361,7 +11383,7 @@ class Lookup:
             if name in ("add_record", "edit_record") and "ids" in args and not clears_ids:
                 ids_error = validate_compendium_ids(args.get("ids"))
                 if ids_error is not None:
-                    given = re.sub(r"</?ids>", "", self.shown)
+                    given = re.sub(r"</?ids>", "", self.shown.replace(PERSONA_PROMPT, ""))
                     self.own_ids_refused += [ids for ids in args["ids"] or () if isinstance(ids, str) and ids not in given
                                              and validate_ids(ids)] if isinstance(args.get("ids"), list) else []
                     return {"error": ids_error}
@@ -11410,12 +11432,17 @@ class Lookup:
                 found_codes = {m.upper() for m in _RCC_CODE_RE.findall(json.dumps(answer, ensure_ascii=False))}
                 self.compendium_writes_succeeded.update(found_codes)
                 self.compendium_seen_codes.update(found_codes)
+                written_parts = [_ids_parts(ids) for ids in args.get("ids") or ()]
+                self.own_ids_refused = [ids for ids in self.own_ids_refused if _ids_parts(ids) not in written_parts]
                 parts = "".join(dict.fromkeys(
                     char for ids in args.get("ids") or () for char in str(ids) if _is_rare_component(char)))
                 if parts:
                     answer = {**answer, "components_written": self._run("characters", {"text": parts[:20]})["characters"]}
         else:
             answer = self._search_compendium(args) if name == "search_records" else self.compendium.call(name, args)
+            if name == "find_similar_records" and "error" not in answer:
+                # It covers every record, so what an earlier search left open is settled.
+                self.searches_unfinished = []
             if isinstance(answer, dict) and "error" not in answer:
                 self.compendium_seen_codes.update(
                     m.upper() for m in _RCC_CODE_RE.findall(json.dumps(answer, ensure_ascii=False))
@@ -11429,6 +11456,7 @@ class Lookup:
         """A search of 珍字集覽, read on past empty stretches until it finds something or reaches the last record.
         A complete IDS is looked up as the same form first, which covers every record in one call."""
         query = str(args.get("query") or "").strip()
+        began = time.monotonic()
         try:
             if query and not args.get("after") and validate_ids(query) is None:
                 found = self.compendium.call("find_similar_records", {"ids": query})
@@ -11439,6 +11467,10 @@ class Lookup:
         except CompendiumError:
             self.searches_unfinished.append(query)
             raise
+        finally:
+            self._search_seconds += time.monotonic() - began
+        if "error" in answer:
+            self.searches_unfinished.append(query)
 
         def more() -> str:
             page = answer.get("result")
@@ -12486,8 +12518,6 @@ class Lookup:
         if isinstance(clean_patch.get("edition"), str):
             clean_patch["edition"] = _validate_roadmap_edition(clean_patch["edition"])
         if target_type == "edition" and isinstance(clean_patch.get("brief"), str):
-            if re.search(r"https?://", clean_patch["brief"], re.IGNORECASE):
-                raise ValueError("brief must not include URLs: href links the edition, and links to further volumes go in the book's issue")
             clean_patch["brief"] = _validate_roadmap_note(clean_patch["brief"])
         payload: dict[str, Any] = {
             "target_type": target_type,
@@ -17937,7 +17967,8 @@ class Bot:
             self.store.mark_handled(event_id, "duplicate")
             return
         if not decision.open:
-            if (owed or call.confirmed or _asks(decision.reply)) and not says_no_issue(decision.reply):
+            if (owed or call.confirmed or _asks(decision.reply)) and (
+                    _asks(decision.reply) or not says_no_issue(decision.reply)):
                 self._ask_back(room_id, event_id, decision, "detail")
                 self.store.mark_handled(event_id, "asked")
                 return
