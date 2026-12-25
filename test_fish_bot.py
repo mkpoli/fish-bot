@@ -3121,8 +3121,6 @@ def test_the_first_message_of_a_thread_on_her_post_is_not_a_reply_to_her(tmp_pat
     assert bot.gemini.turns == [] and matrix.sent == []
 
 
-
-
 def test_reads_the_catch_up_command():
     for body in ("!fish recap", "大肥魚 前情提要", "大肥鱼，之前都聊了些什么？", "大肥魚，我錯過了什麼？",
                  "大肥魚さん、これまでの話", "@bigfatfish catch me up please", "大肥魚 지금까지 요약해 줘"):
@@ -4987,8 +4985,6 @@ def test_compendium_writes_stamp_bot_agent_and_hide_it_from_model(tmp_path, monk
     assert bot.lookup.compendium.agent == {"harness": "大肥魚", "model": "Gemini Helium"}
 
 
-
-
 def test_wecombot_is_ignored_by_default():
     assert "@wecombot:glyphatlas.org" in fish_bot.Config().ignored_senders
     example = fish_bot.Config.load(fish_bot.Path(__file__).with_name("config.example.toml"))
@@ -5064,8 +5060,6 @@ def test_deepseek_gates_quiet_visit_and_follow_turns_before_calling_gemini(tmp_p
     assert pic_gate.gate("Test", "", store.context(ROOM, start + 10, 5), {}, task="visit", trigger=0,
                          bot_user_id=USER, images=[(0, "data:image/png;base64,AA==")]) == (False, 1, False)
     assert pic_gate.calls == [("gate", 1), ("gate", 0)]
-
-
 
 
 def test_recap_prompt_includes_community_and_tools_orientation():
@@ -8835,7 +8829,6 @@ def test_codex_vision_runs_local_cli_and_blocks_cross_room(tmp_path, monkeypatch
     assert "error" in blocked and "not posted in this room" in blocked["error"]
 
 
-
 def test_config_translate_section(tmp_path):
     token_file = tmp_path / "translate-token"
     token_file.write_text("secret-token\n", encoding="utf-8")
@@ -8996,34 +8989,6 @@ def test_translate_http_server_end_to_end():
     finally:
         server.shutdown()
         server.server_close()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_image_dimensions_and_thumbnail_skips_oversized_pixel_box(monkeypatch):
@@ -10394,7 +10359,6 @@ def test_queue_bookget_tool_creates_labelled_issue_and_blocks_invalid_hosts(tmp_
         assert "error" in bad, bad_url
 
 
-
 def test_library_write_tools_allowlist_and_direct_call_guard(tmp_path):
     lib = fish_bot.PhilologyLibrary("https://library.example.test/mcp")
     calls = []
@@ -11439,6 +11403,7 @@ def test_edit_roadmap_entry_and_apply_overrides_in_site_state(tmp_path, monkeypa
         fish_bot, "_roadmap_post",
         lambda ep, path, tok, body, **kw: (posted.append((path, body)) or (201, {"override": {"id": "ov-1", **body}})),
     )
+    monkeypatch.setattr(lookup, "_live_editions", lambda base, title: [{"edition": title}])
     res = lookup.run("edit_roadmap_entry", {
         "target_type": "work",
         "work_title": "清代試帖・奏疏・檔案（手寫文獻）",
@@ -11446,7 +11411,7 @@ def test_edit_roadmap_entry_and_apply_overrides_in_site_state(tmp_path, monkeypa
         "patch": {"title": "明清試卷"},
         "reason": "Renamed per Syzygy",
     })
-    assert res["ok"] is True
+    assert res["ok"] is True and res["live_now"] == [{"edition": "明清試卷"}]
     assert posted == [("/api/roadmap/overrides", {
         "target_type": "work",
         "work_title": "清代試帖・奏疏・檔案（手寫文獻）",
@@ -12738,7 +12703,6 @@ def test_whale_pun_easter_egg_replaces_casual_jing_and_preserves_protected_spans
     assert "闭门养鲸" in fish_bot.PERSONA_CORE
 
 
-
 def test_parse_inbox_message_formats() -> None:
     fb = fish_bot.parse_inbox_message(
         "Feedback (ja) [unencoded-db]\nKind: data\nSubject: Record UDB-0012\n"
@@ -13980,3 +13944,40 @@ def test_an_offer_with_feedback_set_waits_for_the_answer(tmp_path):
     arrive(bot, event("大肥魚，對照一下這頁還缺哪些音字", event_id="$ask"))
     assert not bot.github.created and not bot.github.commented
     assert store.question(ROOM, "@reader:example") is not None
+
+
+def test_a_line_that_comes_while_she_works_is_answered_with_the_first(tmp_path):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    bot.lookup = fish_bot.Lookup(bot.gemini, None, store, owner="mkpoli")
+    now = fish_bot.now_ms()
+    later = event("還有 Y95h 是另一部", event_id="$later", ts=now + 1000)
+    other = event("我也想看", event_id="$other", sender="@bob:example", ts=now + 1000)
+    seen = {}
+
+    def act_(room_name, topic, events, names, *, task, trigger, bot_user_id, lookup=None, **_):
+        check = fish_bot._reply_check(lookup, events, trigger, room_name, "shown")
+        matrix._messages = {"chunk": [other, later]}
+        seen["note"] = check(speak("改好了"))
+        lookup.sent_back = True
+        return speak("兩部都改好了")
+
+    bot.gemini.act = act_
+    arrive(bot, event("大肥魚，類合的記號改成 Y95", event_id="$first", ts=now))
+    assert "Y95h 是另一部" in seen["note"] and "我也想看" not in seen["note"]
+    assert store.outcome("$later")[0] == "joined" and store.outcome("$other") is None
+    assert sent_texts(matrix) == ["兩部都改好了"]
+    arrive(bot, later)
+    assert not bot._talks[ROOM].event_id
+
+
+def test_a_roadmap_edit_returns_the_entry_as_it_now_stands(tmp_path, monkeypatch):
+    lookup = fish_bot.Lookup(FakeGemini(), None, fish_bot.Store(tmp_path / "chat.sqlite3"), owner="example")
+    lookup.allow_roadmap_submit, lookup.roadmap_endpoint, lookup.roadmap_token = True, "https://glyphatlas.org", "t"
+    patch = {"target_type": "edition", "work_title": "類合", "edition_match": "GI40425_00", "op": "patch", "patch": {"brief": "請求記號 一簑古418.3-Y95"}}
+    monkeypatch.setattr(fish_bot, "_roadmap_post", lambda *a, **k: (201, {"override": patch}))
+    monkeypatch.setattr(fish_bot, "_site_json", lambda *a, **k: {"items": [], "overrides": [patch]})
+    lookup._roadmap_entries = lambda: [{"title": "類合", "edition": "朝鮮木板本（1冊）", "href": "https://kyudb.snu.ac.kr/book/view.do?book_cd=GI40425_00",
+                                        "brief": "一簑古418.3-Y95ha、一簑古418.3-Y95h", "status": "planned"}]
+    done = lookup.run("edit_roadmap_entry", patch)
+    assert [row["brief"] for row in done["live_now"]] == ["請求記號 一簑古418.3-Y95"]

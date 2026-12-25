@@ -1294,7 +1294,20 @@ def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None
         lookup.shown = shown
         lookup.pictures_shown = pictures
     request = str(events[trigger]["body"]) if trigger is not None and 0 <= trigger < len(events) else ""
-    return lambda act: reply_correction(act, lookup, request=request, room_name=room_name, shown=shown)
+    def check(act: Act) -> str:
+        newer = getattr(lookup, "newer", None)
+        lines = newer() if newer is not None else []
+        note = reply_correction(act, lookup, request=request, room_name=room_name, shown=shown)
+        if not lines:
+            return note
+        told = "\n".join(f"- {line[:500]}" for line in lines)
+        lookup.shown += f"\n{told}"
+        return (f"Your reply was not posted yet: while you worked, the same person wrote:\n{told}\n"
+                "Answer everything together in one reply; where it changes what they asked for, the newest line counts. Do what it asks "
+                "with your tools first, and take what an entry says from the result of the write or from a fresh look, never from the chat. "
+                "Then return the whole json object again." + (f"\n\n{note}" if note else ""))
+
+    return check
 
 
 # The marks a quotation takes inside a quotation of the same kind.
@@ -1471,7 +1484,7 @@ SLOW_ACK_TOOLS = frozenset({
     "screenshot_page", "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
 })
 WORKING_ACK_COOLDOWN = 120.0
-WORKING_ACK_DELAY = 8.0
+WORKING_ACK_DELAY = 15.0
 WORKING_LINES: dict[str, str] = {
     "zh-Hant": "收到，大肥魚去查一下，馬上回來～ 🐳",
     "zh-Hans": "收到，大肥鱼去查一下，马上回来～ 🐳",
@@ -7214,6 +7227,7 @@ class DeepSeek(Model):
                             correction = "" if held is not None else checked(parsed)
                             if correction and round_idx + 2 < max_rounds and not past_deadline:
                                 held = parsed
+                                lookup.sent_back = True
                                 log.info("sending back a reply: %s", correction[:400].replace("\n", " "))
                                 answered = {"role": "assistant", "content": said[:4000]}
                                 if msg.get("reasoning_content"):
@@ -7523,6 +7537,7 @@ class Gemini(Model):
                 if (correction and lookup is not None and isinstance(answered_id, str) and answered_id
                         and rounds < lookup.rounds() and time.monotonic() <= deadline):
                     held = act
+                    lookup.sent_back = True
                     log.info("sending back a reply: %s", correction[:400].replace("\n", " "))
                     body = {
                         "model": self.model,
@@ -12904,6 +12919,9 @@ class Lookup:
         self._host_timeouts = {}
         self.saved = []
         self.existing = []
+        # What the caller wrote since the turn began, and whether the turn was given it.
+        self.newer: Callable[[], list[str]] | None = None
+        self.sent_back = False
 
     @staticmethod
     def _roadmap_source_url(url: str) -> str:
@@ -13163,13 +13181,25 @@ class Lookup:
         status, data = _roadmap_post(self.roadmap_endpoint, "/api/roadmap/overrides", self.roadmap_token, payload)
         if status in (200, 201):
             self._site_json_cache.clear()
-            return {"ok": True, "override": data.get("override"), "roadmap_url": roadmap_url}
+            title = str(clean_patch.get("merge_into") or clean_patch.get("title") or work_title)
+            return {"ok": True, "override": data.get("override"), "roadmap_url": roadmap_url, "live_now": self._live_editions(base, title)}
         return {
             "ok": False,
             "status": status,
             "error": str(data.get("detail") or data.get("message") or f"roadmap override returned HTTP {status}"),
             "roadmap_url": roadmap_url,
         }
+
+    def _live_editions(self, base: str, title: str) -> list[dict[str, str]] | str:
+        """The editions of a work as the Roadmap shows them after an edit, so a reply quotes that and not the chat."""
+        try:
+            data = _site_json(f"{base}/api/roadmap/submissions?limit=100", timeout=10.0)
+        except (ModelError, ValueError, OSError) as error:
+            log.info("reading the Roadmap after an edit: %s", error)
+            return "not read; look it up with site_state before you say what the entry shows"
+        overrides = [ov for ov in data.get("overrides") or [] if isinstance(ov, dict)] if isinstance(data, dict) else []
+        return [{key: entry[key] for key in ("edition", "holder", "href", "brief", "status") if entry.get(key)}
+                for entry in _apply_roadmap_overrides(self._roadmap_entries(), overrides) if entry.get("title") == title][:8]
 
     def _han_input_entries(self, kind: str, query: str) -> dict[str, Any]:
         """Taboo entries, split radicals or dialect characters as han.mkpo.li shows them now."""
@@ -16702,10 +16732,30 @@ class Bot:
             self._outbox.pop(room_id, None)
             self.matrix.typing(room_id, self.user_id, timeout_ms=0)
 
+    def _newer_lines(self, room_id: str, events: list[sqlite3.Row], trigger: int, joined: list[str]) -> list[str]:
+        """What the caller wrote to her while the turn ran. Their event IDs go into `joined`."""
+        try:
+            self.refresh(room_id, limit=20)
+        except MatrixError as error:
+            log.info("looking for newer lines in %s: %s", room_id, error)
+            return []
+        read = {row["event_id"] for row in events}
+        caller, after = events[trigger]["sender"], int(events[-1]["ts"])
+        lines = []
+        for row in self.store.context(room_id, now_ms() + 60_000, 20):
+            reply_to = str(_column(row, "reply_to") or "")
+            if (row["event_id"] in read or row["sender"] != caller or int(row["ts"]) < after or self.store.handled(str(row["event_id"]))
+                    or (reply_to and self.store.sender_of(reply_to) not in (self.user_id, caller))
+                    or _dismissal(str(row["body"]), self.user_id, self.config.display_name, self.config.aliases)):
+                continue
+            joined.append(str(row["event_id"]))
+            lines.append(str(row["body"]))
+        return lines
+
     def notice(self, room_id: str, event: dict[str, Any]) -> None:
         """A person's message that does not call the bot: a quiet moment after it may be one to join in."""
         event_id = event.get("event_id")
-        if not isinstance(event_id, str) or self.store.setting(f"quiet:{room_id}"):
+        if not isinstance(event_id, str) or self.store.setting(f"quiet:{room_id}") or (self.store.outcome(event_id) or ("",))[0] == "joined":
             return
         body = human_message(event, self.user_id, self.config.ignored_senders)
         is_media = False
@@ -18148,6 +18198,9 @@ class Bot:
                     str(_column(request, "reply_body") or "") if request and _column(request, "reply_sender") != self.user_id else "",
                 )
                 self.lookup.pending_images.clear()
+                joined: list[str] = []
+                if task in ("called", "follow") and trigger is not None and job is None:
+                    self.lookup.newer = lambda: self._newer_lines(room_id, events, trigger, joined)
                 acked = False
 
                 def ack_working(_tool: str) -> None:
@@ -18399,6 +18452,9 @@ class Bot:
             if task == "follow" and any(row["sender"] != self.user_id for row in events[(trigger or 0) + 1:]):
                 # Others spoke after the line she answers, so the answer says which line it is for.
                 reply_to = event_id
+            if self.lookup is not None and self.lookup.sent_back and self.lookup.newer is not None:
+                for line in joined:
+                    self.store.mark_handled(line, "joined")
             if job is None and task in ("called", "follow") and self._waits_for_link(act):
                 self._awaiting[room_id] = event_id
             self.perform(room_id, event_id, act, events, task=task, reply_to=reply_to, typed=time.monotonic() - started if shown else 0.0)
