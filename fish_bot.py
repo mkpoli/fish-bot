@@ -86,6 +86,11 @@ DEEPSEEK_STEP_TIMEOUT = 150.0
 # Rounds past the budget for a write whose arguments did not parse.
 DEEPSEEK_REPAIR_ROUNDS = 2
 BAD_ARGUMENTS = "invalid tool arguments JSON"
+# A request for several things to be saved is kept as a list of jobs, each done in a turn of its own.
+JOBS_MAX = 20
+JOB_TRIES = 3
+JOB_RETRY_SECONDS = 60
+JOB_MONEY_SECONDS = 900
 GITHUB_API = "https://api.github.com"
 JST = datetime.timezone(datetime.timedelta(hours=9), "JST")
 
@@ -644,11 +649,11 @@ def _rcc_unverified_fallback(
     if written and has_write_claim:
         written_str = "、".join(sorted(written))
         fab_str = "、".join(fabricated)
-        default_msg = f"老師，這輪實際只寫入了 {written_str}，其餘條目（剛才誤報的 {fab_str}）還沒來得及寫入珍字集覽，麻煩您再叫本鯨一次，我立刻幫您補上 🐳"
+        default_msg = f"老師，這輪實際只寫入了 {written_str}，其餘條目（剛才誤報的 {fab_str}）還沒寫入珍字集覽，本鯨接著補，補好再告訴您 🐳"
         msg = {
-            "zh-Hans": f"老师，这轮实际只写入了 {written_str}，其余条目（刚才误报的 {fab_str}）还没来得及写入珍字集览，麻烦您再叫本鲸一次，我立刻帮您补上 🐳",
+            "zh-Hans": f"老师，这轮实际只写入了 {written_str}，其余条目（刚才误报的 {fab_str}）还没写入珍字集览，本鲸接着补，补好再告诉您 🐳",
             "zh-Hant": default_msg,
-            "en": f"I only finished writing {written_str} in this turn; the remaining entry ({fab_str}) was not written yet — please ping me once more and I'll finish adding it 🐳",
+            "en": f"I only finished writing {written_str} in this turn; the remaining entry ({fab_str}) was not written yet. I'm adding it now and will tell you when it's done 🐳",
         }.get(lang, default_msg)
         return msg, True
     if has_write_claim and not asked:
@@ -660,11 +665,11 @@ def _rcc_unverified_fallback(
         }.get(lang, default_msg)
         return msg, True
     if has_write_claim:
-        default_msg = "老師，本鯨這輪其實沒把它寫進珍字集覽，差點跟您誤報了。麻煩您再叫本鯨一次，我這回一定真的建好 🐳"
+        default_msg = "老師，本鯨其實還沒把它寫進珍字集覽，差點跟您誤報了。本鯨這就去寫，寫好再告訴您 🐳"
         msg = {
-            "zh-Hans": "老师，本鲸这轮其实没把它写进珍字集览，差点跟您误报了。麻烦您再叫本鲸一次，我这回一定真的建好 🐳",
+            "zh-Hans": "老师，本鲸其实还没把它写进珍字集览，差点跟您误报了。本鲸这就去写，写好再告诉您 🐳",
             "zh-Hant": default_msg,
-            "en": "I had not actually written it to the Rare Character Compendium in this turn, so no record was created yet — please ping me once more and I'll add it right away 🐳",
+            "en": "I had not actually written it to the Rare Character Compendium in this turn, so no record exists yet. I'm writing it now and will tell you when it's done 🐳",
         }.get(lang, default_msg)
         return msg, True
     default_msg = "老師，本鯨剛才差點報出這輪查詢裡沒核實到的珍字集覽編號，先攔住了。麻煩您再叫本鯨一次，或指定具體字形或編號，我再核對回覆 🐳"
@@ -1057,7 +1062,7 @@ def _asks(text: str) -> bool:
 
 
 _SAVE_TOOLS = frozenset({"submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission",
-                         "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail"})
+                         "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail", "lib_check_wanted"})
 _SAVE_VERBS = ("add_", "edit_", "create_", "update_", "merge_", "link_", "remove_", "restore_", "unmerge_",
                "set_", "redact_", "resolve_")
 
@@ -1066,6 +1071,100 @@ def _saves(name: str) -> bool:
     """Whether a tool changes something someone may have asked for."""
     prefix, _, rest = name.partition("_")
     return name in _SAVE_TOOLS or (prefix in ("rare", "lib") and rest.startswith(_SAVE_VERBS))
+
+
+_KEYED_URL_RE = re.compile(r"[?&](?:[\w-]*(?:token|signature|secret|key|password)|sig|auth)=", re.IGNORECASE)
+_HIDING_TOOLS = frozenset({"rare_set_hidden", "rare_set_comment_hidden", "rare_redact_revision"})
+
+
+def _saved_entry(tool: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, str]:
+    """One write as it is reported: what was saved, and where people can open it."""
+    text = json.dumps(result, ensure_ascii=False, default=str)
+    codes = [code.upper() for code in _RCC_CODE_RE.findall(json.dumps(args, ensure_ascii=False, default=str) + text)]
+    if tool.startswith("rare_") and codes:
+        link, title = f"https://rare.glyphatlas.org/zh-Hant/{codes[0]}", codes[0]
+    else:
+        link = next((str(value) for value in (result.get("html_url"), result.get("url"), args.get("url"))
+                     if str(value or "").startswith("https://") and not _KEYED_URL_RE.search(str(value))), "")
+        title = " ".join(str(args.get(key) or "").strip() for key in ("title", "edition") if args.get(key))[:120]
+    if tool.startswith("lib_") or tool in _HIDING_TOOLS:
+        # The library is private, and what was hidden is not pointed to.
+        link = ""
+    return {"tool": tool, "title": title, "link": link, "page": str(result.get("roadmap_url") or ""), "result": text[:400]}
+
+
+# A sentence that asks people to call the bot again so it can finish.
+_CALL_AGAIN_RE = re.compile(
+    r"(?:再|重新)\s*(?:叫|喊|召|戳|ping|@|call)\s*(?:我|本[鯨鲸]|大?肥[魚鱼鱼])?\s*(?:一[次聲声下]|我|本[鯨鲸])"
+    r"|\b(?:ping|call|poke) me (?:again|once more)\b", re.IGNORECASE)
+
+
+def _asks_to_be_called(say: Iterable[str]) -> bool:
+    return any(_CALL_AGAIN_RE.search(_QUOTED_RE.sub("", line)) for line in say)
+
+
+# What the issue desk may have to do after a list, the least first: a later line does not lower it.
+_DESK_ORDER = ("", "notice", "issue", "draft")
+# The two posts of a job list: `start` when it is taken up, the others in the report at its end.
+JOB_LINES: dict[str, dict[str, str]] = {
+    "zh-Hant": {
+        "start": "收到，一共 {count} 件，本鯨一件一件做，全部做完再一起回報 🐳",
+        "over": "一次最多收 {limit} 件，後面這些沒有收進來：{names}",
+        "done": "{count} 件都做完了 🐳", "part": "做完了 {done} 件，有 {failed} 件沒做成 🐳",
+        "none": "這 {failed} 件都沒做成 🐳", "exists": "本來就有",
+        "failed": "沒做成：", "why": "試了 {tries} 次都斷在半路", "off": "好，剩下的不做了 🐳", "rest": "這條請求裡還沒存好的部分", "colon": "：", "comma": "，",
+    },
+    "zh-Hans": {
+        "start": "收到，一共 {count} 件，本鲸一件一件做，全部做完再一起回报 🐳",
+        "over": "一次最多收 {limit} 件，后面这些没有收进来：{names}",
+        "done": "{count} 件都做完了 🐳", "part": "做完了 {done} 件，有 {failed} 件没做成 🐳",
+        "none": "这 {failed} 件都没做成 🐳", "exists": "本来就有",
+        "failed": "没做成：", "why": "试了 {tries} 次都断在半路", "off": "好，剩下的不做了 🐳", "rest": "这条请求里还没存好的部分", "colon": "：", "comma": "，",
+    },
+    "ja": {
+        "start": "全部で{count}件ですね。1件ずつ進めて、終わったらまとめて報告します 🐳",
+        "over": "一度に受けられるのは{limit}件までなので、次の分は入っていません：{names}",
+        "done": "{count}件すべて終わりました 🐳", "part": "{done}件終わりました。{failed}件はできませんでした 🐳",
+        "none": "{failed}件ともできませんでした 🐳", "exists": "登録済み",
+        "failed": "できなかったもの：", "why": "{tries}回試しましたが、途中で止まりました", "off": "わかりました、残りはやめておきます 🐳", "rest": "この依頼でまだ保存していない分", "colon": "：", "comma": "、",
+    },
+    "ko": {
+        "start": "모두 {count}건이네요. 하나씩 처리하고 다 끝나면 한꺼번에 알려 드릴게요 🐳",
+        "over": "한 번에 {limit}건까지 받을 수 있어서 다음은 빠졌어요: {names}",
+        "done": "{count}건 모두 끝났어요 🐳", "part": "{done}건 끝났고 {failed}건은 못 했어요 🐳",
+        "none": "{failed}건 모두 못 했어요 🐳", "exists": "이미 있음",
+        "failed": "못 한 것:", "why": "{tries}번 해 봤지만 도중에 멈췄어요", "off": "알겠어요, 나머지는 그만할게요 🐳", "rest": "이 요청에서 아직 저장하지 못한 부분", "colon": ": ", "comma": ", ",
+    },
+    "en": {
+        "start": "Got it, {count} in all. I'll do them one at a time and report when they're all done 🐳",
+        "over": "I take at most {limit} at once, so these are not on the list: {names}",
+        "done": "All {count} done 🐳", "part": "{done} done, {failed} not 🐳",
+        "none": "None of the {failed} worked out 🐳", "exists": "already there",
+        "failed": "Not done:", "why": "{tries} tries all broke off", "off": "Okay, I'll leave the rest 🐳", "rest": "what this request still needs saved", "colon": ": ", "comma": ", ",
+    },
+}
+
+
+def job_report(jobs: Sequence[sqlite3.Row], lang: str) -> str:
+    """The end of a job list: what was saved, with its links, and what was not, with the reason."""
+    text = JOB_LINES.get(lang, JOB_LINES["en"])
+    done = [job for job in jobs if job["state"] in ("done", "exists")]
+    failed = [job for job in jobs if job["state"] == "failed"]
+    lines = [text["done" if not failed else "part" if done else "none"].format(count=len(done), done=len(done), failed=len(failed))]
+    pages: list[str] = []
+    for job in done:
+        entries = json.loads(job["saved"])
+        name = job["name"].strip("《》「」『』")
+        titles = [title for title in dict.fromkeys(entry["title"].removeprefix(name).strip() for entry in entries) if title]
+        notes = ([text["exists"]] if job["state"] == "exists" else []) + titles[:3]
+        links = list(dict.fromkeys(entry["link"] for entry in entries if entry["link"]))
+        pages += [entry["page"] for entry in entries if entry["page"]]
+        lines.append(" ".join([f"{job['number']}. {job['name']}" + (text["colon"] + text["comma"].join(notes) if notes else ""), *links[:3]]))
+    if failed:
+        lines.append(text["failed"])
+        lines += [" ".join([f"{job['number']}. {job['name']}{text['colon']}{job['reason'] or text['why'].format(tries=JOB_TRIES)}",
+                            *dict.fromkeys(entry["link"] for entry in json.loads(job["saved"]) if entry["link"])]) for job in failed]
+    return "\n".join([*lines, *dict.fromkeys(pages)])
 
 
 def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None, room_name: str,
@@ -2543,6 +2642,15 @@ class Held:
 
 
 @dataclasses.dataclass(frozen=True)
+class Job:
+    """One thing to save: its name as people know it, and what is to be done. `number` is the job it changes."""
+
+    name: str
+    task: str = ""
+    number: int = 0
+
+
+@dataclasses.dataclass(frozen=True)
 class Act:
     """What the bot does in one chat turn: the lines it says, an emoji on one message, whether the
     person asked for an issue, and whether the lines hold feedback worth filing unasked."""
@@ -2560,6 +2668,12 @@ class Act:
     # What she does about an issue she is not sure of: "ask" whether to open it, or, once that was
     # answered, "file" or "drop" it.
     proposal: str = ""
+    # The things to save, each to be done in a turn of its own; in a change to an open list, a number keeps the
+    # job that has it. None leaves the list as it is.
+    jobs: tuple[int | Job, ...] | None = None
+    # How the one job of a job turn ended: "saved", "exists" or "failed", and why.
+    job_state: str = ""
+    job_reason: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -3179,6 +3293,29 @@ class Store:
                 arguments TEXT NOT NULL,
                 outcome TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS job_lists (
+                event_id TEXT PRIMARY KEY,
+                room_id TEXT NOT NULL,
+                sender TEXT NOT NULL,
+                desk TEXT NOT NULL DEFAULT '',
+                desk_event TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                closed_at INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS jobs (
+                event_id TEXT NOT NULL,
+                number INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                task TEXT NOT NULL,
+                source TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'waiting',
+                tries INTEGER NOT NULL DEFAULT 0,
+                due INTEGER NOT NULL DEFAULT 0,
+                saved TEXT NOT NULL DEFAULT '[]',
+                reason TEXT NOT NULL DEFAULT '',
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (event_id, number)
+            );
             CREATE TABLE IF NOT EXISTS deferred (
                 event_id TEXT PRIMARY KEY,
                 room_id TEXT NOT NULL,
@@ -3474,11 +3611,15 @@ class Store:
     def prune(self, before_ts: int, memory_before_ts: int | None = None) -> None:
         """Drop old text and old bookkeeping; the open issues on GitHub remain the durable record.
         Memory has its own horizon: an episode by when it ended, a fact by when it last came up."""
-        self.db.execute("DELETE FROM events WHERE ts < ?", (before_ts,))
+        self.db.execute("DELETE FROM events WHERE ts < ? AND event_id NOT IN (SELECT event_id FROM job_lists WHERE closed_at=0 "
+                        "UNION SELECT desk_event FROM job_lists WHERE closed_at=0 "
+                        "UNION SELECT j.source FROM jobs j JOIN job_lists l ON l.event_id=j.event_id WHERE l.closed_at=0)", (before_ts,))
         self.db.execute("DELETE FROM handled WHERE handled_at < ?", (before_ts,))
         self.db.execute("DELETE FROM relay_posts WHERE at < ?", (before_ts,))
         self.db.execute("DELETE FROM issue_questions WHERE created_at < ?", (before_ts,))
         self.db.execute("DELETE FROM compendium_writes WHERE at < ?", (before_ts,))
+        self.db.execute("DELETE FROM job_lists WHERE closed_at > 0 AND closed_at < ?", (before_ts,))
+        self.db.execute("DELETE FROM jobs WHERE event_id NOT IN (SELECT event_id FROM job_lists)")
         if memory_before_ts is not None:
             self.db.execute("DELETE FROM episodes WHERE end_ts < ?", (memory_before_ts,))
             self.db.execute("DELETE FROM facts WHERE MAX(updated_at, recalled_at) < ?", (memory_before_ts,))
@@ -3615,6 +3756,8 @@ class Store:
         self.db.execute("DELETE FROM events WHERE event_id=?", (event_id,))
         self.db.execute("UPDATE handled SET outcome='redacted' WHERE event_id=? AND outcome='held'", (event_id,))
         self.db.execute("DELETE FROM deferred WHERE event_id=?", (event_id,))
+        self.db.execute("DELETE FROM jobs WHERE event_id=? OR (source=? AND state='waiting')", (event_id, event_id))
+        self.db.execute("DELETE FROM job_lists WHERE event_id=?", (event_id,))
         self.db.commit()
 
     def _delete_episodes(self, episodes: list[int]) -> None:
@@ -4109,6 +4252,53 @@ class Store:
         self.db.commit()
         self.mark_handled(event_id, "deferred-follow" if passive else "deferred")
 
+    def job_list(self, sender: str, room_id: str) -> sqlite3.Row | None:
+        """The open list of a person in a room; there is one at most."""
+        return self.db.execute("SELECT * FROM job_lists WHERE sender=? AND room_id=? AND closed_at=0 ORDER BY created_at LIMIT 1",
+                               (sender, room_id)).fetchone()
+
+    def job_lists(self) -> list[sqlite3.Row]:
+        return list(self.db.execute("SELECT * FROM job_lists WHERE closed_at=0 ORDER BY created_at"))
+
+    def jobs(self, event_id: str) -> list[sqlite3.Row]:
+        return list(self.db.execute("SELECT * FROM jobs WHERE event_id=? ORDER BY number", (event_id,)))
+
+    def open_jobs(self, event_id: str, room_id: str, sender: str) -> None:
+        self.db.execute("INSERT OR IGNORE INTO job_lists(event_id, room_id, sender, created_at) VALUES(?,?,?,?)",
+                        (event_id, room_id, sender, now_ms()))
+        self.db.commit()
+
+    def add_job(self, event_id: str, name: str, task: str, *, state: str = "waiting", saved: Iterable[dict[str, str]] = (),
+                due: int = 0, source: str = "") -> int:
+        """Add a job to a list. Its source is the message that asked for it, the one that opened the list unless given."""
+        number = int(self.db.execute("SELECT COALESCE(MAX(number), 0) + 1 FROM jobs WHERE event_id=?", (event_id,)).fetchone()[0])
+        self.db.execute("INSERT INTO jobs(event_id, number, name, task, source, state, due, saved, updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                        (event_id, number, name, task, source or event_id, state, due, json.dumps(list(saved), ensure_ascii=False), now_ms()))
+        self.db.commit()
+        return number
+
+    def set_job(self, event_id: str, number: int, **fields: Any) -> None:
+        """Change a job; the names of the fields are this module's own."""
+        fields["updated_at"] = now_ms()
+        self.db.execute(f"UPDATE jobs SET {', '.join(f'{name}=?' for name in fields)} WHERE event_id=? AND number=?",
+                        (*fields.values(), event_id, number))
+        self.db.commit()
+
+    def hold_jobs(self, until: int) -> None:
+        """Let every waiting job wait until then at least."""
+        self.db.execute("UPDATE jobs SET due=? WHERE state='waiting' AND due<?", (until, until))
+        self.db.commit()
+
+    def set_job_desk(self, event_id: str, desk: str, desk_event: str) -> None:
+        """Keep what the issue desk has to do once the list is settled, and the line that asked for it."""
+        self.db.execute("UPDATE job_lists SET desk=?, desk_event=? WHERE event_id=?", (desk, desk_event, event_id))
+        self.db.commit()
+
+    def close_jobs(self, event_id: str) -> None:
+        """The list was reported or called off. Its jobs stay readable, for whoever looks into the failed ones."""
+        self.db.execute("UPDATE job_lists SET closed_at=? WHERE event_id=?", (now_ms(), event_id))
+        self.db.commit()
+
     def deferred_rooms(self) -> list[str]:
         """The rooms with a call to catch up on now, the longest waiting first."""
         return [str(row["room_id"]) for row in self.db.execute(
@@ -4279,6 +4469,8 @@ class Store:
         self.db.execute("DELETE FROM facts WHERE subject=?", (user_id,))
         self.db.execute("DELETE FROM lessons WHERE taught_by_id=?", (user_id,))
         self.db.execute("DELETE FROM deferred WHERE sender=?", (user_id,))
+        self.db.execute("DELETE FROM jobs WHERE event_id IN (SELECT event_id FROM job_lists WHERE sender=?)", (user_id,))
+        self.db.execute("DELETE FROM job_lists WHERE sender=?", (user_id,))
         episodes = [int(row["id"]) for row in self.db.execute(
             "SELECT episodes.id FROM episodes, json_each(episodes.people) WHERE json_each.value=?", (user_id,))]
         self._delete_episodes(episodes)
@@ -4922,6 +5114,8 @@ Return only a json object with this shape:
 "stickers" in the user message lists the stickers you have, drawn as you; send one alone or after a line. When "sticker_mood" is true, send one whenever one of them shows the mood of what you say. When it is false, send one only when someone asks for a sticker.
 Set "issue" to true when someone explicitly asks you to file, open, track, update, comment on, or close a GitHub issue (including adding a correction, attribution fix, or link to an existing issue like #1725), or to report a bug to the maintainers.
 Also set "issue" to true when someone shares an uploaded file and says it is for a Roadmap book: a `Reference ID: <uuid>-<filename>`, a file.mkpo.li link, or the bare `<uuid>-<filename>` name (such as `b3f32192-19b0-…-广韵 五卷 ….zip`). The issue step records it on the open issue for that book. An upload goes into 文献学書庫 only when the person asks for 文献学書庫; when they say neither, ask which one.
+A request to save or change several things (books, characters, tags, records) is done as a list of jobs, one turn each. As soon as you know what the items are, answer with "jobs": [{"name": "short name of the item in the person's language", "task": "what to do for it, with every detail, link, edition and category already known"}], one entry per item in the order asked, and stop: look nothing up for the items and save nothing in this turn. Use tools before that only to learn which items are meant, such as reading the issue that lists them. The room gets the list from you automatically and hears again when all of it is done. `room.job_list` is the list still open for the person you answer. When they change it, give "jobs" again: the number of every waiting job that stays, {"number": 1, "name": "...", "task": "..."} for one that changes, new objects for additions, and [] to call off all that is waiting; `say` confirms the change in one line. Otherwise leave "jobs" out. Do not do a listed job in such a turn, and never ask anyone to call you again.
+
 Set "proposal" to "ask" when you cannot tell whether someone wants an issue for something that would make a good one, such as "should this be added?" about the community's own sites: `say` answers them and ends with one short question whether you should open it, and "issue" and "feedback" stay false. Never ask when they already asked for an issue: open it.
 `room.open_issue_question` is a question about an issue you asked here that nobody has answered yet: what you asked, whom, the title you have in mind and how many minutes ago. When the message you answer agrees (「好」「开吧」「嗯嗯」 "sure"), set "proposal" to "file" and leave `say` empty: the bot opens the issue and posts its link. When it declines (「不用」「算了」), set "proposal" to "drop" with a short friendly line. When it agrees and adds or changes details, or answers what you asked about them, set both "proposal" to "file" and "issue" to true, so that the discussion is read again. When the message is about something else, another issue included, leave "proposal" null and do not ask again.
 Set "pr" to true when someone asks you for a pull request, a patch or a fix to the community's own sites and tools ("做個 PR", "幫忙修一下這個 bug", "open a PR for #123"). The bot then finds or files its issue and queues a draft, which a program on a maintainer's machine writes later and a maintainer reviews. Say you will queue it; never say it is done, when it will come, or that it will be merged.
@@ -5774,6 +5968,24 @@ def _replace_idc_in_mermaid(mermaid: str) -> str:
     return "".join(out)
 
 
+def _parse_jobs(value: Any) -> tuple[int | Job, ...] | None:
+    """The jobs of an answer; None when it has none or they cannot be read."""
+    if not isinstance(value, list):
+        return None
+    jobs: list[int | Job] = []
+    for item in value:
+        if isinstance(item, int) and not isinstance(item, bool):
+            jobs.append(item)
+        elif isinstance(item, str) and item.strip():
+            jobs.append(Job(" ".join(item.split())[:80], " ".join(item.split())[:600]))
+        elif isinstance(item, dict) and str(item.get("name") or "").strip():
+            number = item.get("number")
+            jobs.append(Job(" ".join(str(item["name"]).split())[:80], " ".join(str(item.get("task") or "").split())[:600],
+                            number if isinstance(number, int) and not isinstance(number, bool) else 0))
+    # An empty list calls the work off, so one that only could not be read must not pass for it.
+    return tuple(dict.fromkeys(jobs)) if jobs or not value else None
+
+
 def parse_act(raw: str, count: int, stickers: Iterable[str] = ()) -> Act:
     """The model's chat turn, kept to what the room can take: a few short bubbles and one emoji."""
     data = _json_object(raw)
@@ -5791,10 +6003,15 @@ def parse_act(raw: str, count: int, stickers: Iterable[str] = ()) -> Act:
     sticker = data.get("sticker")
     sticker = sticker if isinstance(sticker, str) and sticker in set(stickers) else ""
     proposal = data.get("proposal")
+    result = data.get("job_result")
+    result = result if isinstance(result, dict) else {}
     return Act(say=bubbles, react_to=react_to, react=react, issue=data.get("issue") is True, sticker=sticker,
                recap=data.get("recap") is True, interest=_interest(data.get("interest")),
                remember=data.get("remember") is True, feedback=data.get("feedback") is True, pr=data.get("pr") is True,
-               proposal=proposal if proposal in ("ask", "file", "drop") else "")
+               proposal=proposal if proposal in ("ask", "file", "drop") else "",
+               jobs=_parse_jobs(data.get("jobs")),
+               job_state=str(result.get("state") or "") if result.get("state") in ("saved", "exists", "failed") else "",
+               job_reason=" ".join(str(result.get("reason") or "").split())[:300])
 
 
 def _lzw(data: bytes, min_size: int, count: int) -> bytes:
@@ -6740,8 +6957,9 @@ class DeepSeek(Model):
                                     "lacks tools). Report ONLY actions that actually succeeded in the tool results above. "
                                     "NEVER claim to have created, edited, merged, or submitted a record, tag, Roadmap entry, or "
                                     "R+XXXX code unless the corresponding write tool actually returned success in this turn; "
-                                    "if requested writes did not run in time, say plainly that this turn ran out of time after "
-                                    "looking up sources and invite the user to ping you once more to finish saving them."
+                                    "put each requested thing that is not saved yet in \"jobs\", with the source you found for it in its "
+                                    "\"task\": each is then done in a turn of its own. In a turn for one job, set \"job_result\". "
+                                    "Never ask anyone to call you again."
                                 ),
                             },
                         ]
@@ -6852,7 +7070,7 @@ class DeepSeek(Model):
                                 continue
                             if held is not None and not parsed.say and not parsed.recap:
                                 return held
-                            if (parsed.say or parsed.recap or task != "called"
+                            if (parsed.say or parsed.recap or (parsed.job_state and "this_job" in (room_facts or {})) or parsed.jobs is not None or task != "called"
                                     or (not has_tool_history and (parsed.react or parsed.sticker or quiet_ok or parsed.proposal == "file"))):
                                 return parsed
                             empty_direct_reply = True
@@ -6894,7 +7112,7 @@ class DeepSeek(Model):
                     if isinstance(said, str) and said.strip():
                         try:
                             cand = parse_act(said, len(events), stickers)
-                            if cand.say or cand.recap or not has_tool_history or task != "called":
+                            if cand.say or cand.recap or cand.job_state or cand.jobs is not None or not has_tool_history or task != "called":
                                 nudge_parsed = cand
                         except (TypeError, ValueError):
                             pass
@@ -6943,6 +7161,9 @@ class DeepSeek(Model):
                     or "circuit breaker" in str(error).lower()
                 ):
                     raise
+                if getattr(lookup, "saved", None):
+                    # Starting over would save the same things again; what is left becomes a job.
+                    raise ModelError(f"broke off after saving something: {error}") from error
                 last = error
                 if pictures:
                     log.warning("DeepSeek %s answer unusable (%s); asking again without pictures", task, error)
@@ -7166,6 +7387,9 @@ class Gemini(Model):
                 if held is not None:
                     log.warning("the corrected answer failed (%s); keeping the first", error)
                     return held
+                if images and isinstance(error, ModelError) and error.status == 400 and getattr(lookup, "saved", None):
+                    # The turn would start over without its pictures and save the same things again.
+                    raise
                 if isinstance(error, ModelError) and (
                     error.status in (429, 502, 503, 504)
                     or "circuit breaker" in str(error).lower()
@@ -11071,6 +11295,9 @@ class Lookup:
         self.chat_codes: set[str] = set()
         # What this turn has seen, for checking its reply: tool results as the model got them, and the tools that ran.
         self.evidence: list[str] = []
+        # What this turn saved and what it found saved before, an entry each.
+        self.saved: list[dict[str, str]] = []
+        self.existing: list[dict[str, str]] = []
         self.ran: list[str] = []
         self.shown = ""
         self.model_label = ""
@@ -11080,6 +11307,7 @@ class Lookup:
         self.searches_unfinished: list[str] = []
         self.forms_looked_up: set[str] = set()
         self.own_ids_refused: list[str] = []
+        self.several_callers = False
         self._search_pages = 0
         self._search_seconds = 0.0
         self.on_slow: Callable[[str], None] | None = None
@@ -11553,6 +11781,11 @@ class Lookup:
             ]
         return tools
 
+    def nearly_used_up(self) -> bool:
+        """Whether this hour's lookups would not last for another job."""
+        now = time.monotonic()
+        return self.per_hour is not None and sum(now - at < 3600 for at in self._used) > self.per_hour * 0.9
+
     def run(self, name: str, arguments: Any) -> dict[str, Any]:
         """One tool call, answered with its result or an error the model can read. Describing
         characters and reading the homeserver are local and free; every other call counts against
@@ -11585,6 +11818,11 @@ class Lookup:
         if isinstance(result, dict) and "error" not in result:
             self.compendium_seen_codes.update(_extract_rcc_codes_from_result(result))
         self.ran.append(name)
+        if _saves(name) and isinstance(result, dict):
+            if result.get("status") == "duplicate" or "already_added" in result:
+                self.existing.append(_saved_entry(name, args, result))
+            elif not result.get("error") and result.get("ok") is not False:
+                self.saved.append(_saved_entry(name, args, result))
         if not (isinstance(result, dict) and "error" in result):
             self.evidence.append(json.dumps(result, ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
         log.info("lookup %s", name)
@@ -12507,6 +12745,8 @@ class Lookup:
         self.shown = ""
         self.reply_image_mxc = ""
         self._host_timeouts = {}
+        self.saved = []
+        self.existing = []
 
     @staticmethod
     def _roadmap_source_url(url: str) -> str:
@@ -15737,6 +15977,7 @@ class Bot:
         self._recent_stickers: dict[str, list[str]] = {}
         self._unread: dict[str, dict[str, Any]] = {}
         self._performed = ""
+        self._jobs_due = 0.0
         self._outbox: dict[str, list[dict[str, Any]]] = {}
         self._undelivered: set[str] = set()
         self._pace = 1.0
@@ -16099,6 +16340,8 @@ class Bot:
             if (call.mode == "chat" and outcome is not None and outcome[0] == "started"
                     and self._performed != event_id and not self._direct_write_handled()):
                 self.store.mark_handled(event_id, "held")
+            elif outcome is not None and outcome[0] == "started" and self._performed != event_id:
+                self._keep_broken_off(room_id, event_id, sender)
             raise
         except ModelError as error:
             line = human_message(event, self.user_id, self.config.ignored_senders) or ""
@@ -16109,7 +16352,8 @@ class Bot:
                 self._say_failed(room_id, event_id, line, kind="issue")
                 return
             log.warning("the answer in %s waits: %s", room_id, error)
-            self.store.defer(event_id, room_id, sender, 60_000)
+            if not self._keep_broken_off(room_id, event_id, sender):
+                self.store.defer(event_id, room_id, sender, 60_000)
             if isinstance(error, SpendError):
                 self._say_broke(room_id, event_id, line)
             else:
@@ -16559,7 +16803,10 @@ class Bot:
                 handled_direct = self._direct_write_handled(act)
                 question = self.store.question(room_id, sender)
                 asked = question is not None and question.asked == sender
-                if act is not None and (partner or asked) and self._settle_question(room_id, event_id, body, sender, act):
+                if act is not None and act.jobs is not None:
+                    # The desk gets the request once its jobs are settled.
+                    pass
+                elif act is not None and (partner or asked) and self._settle_question(room_id, event_id, body, sender, act):
                     pass
                 elif act is not None and partner and (act.pr or (act.issue and not handled_direct)):
                     self._to_desk(room_id, event_id, body, sender, draft=act.pr)
@@ -16570,7 +16817,7 @@ class Bot:
                                  wanted=act.feedback)
             except ModelError as error:
                 log.info("not followed in %s: %s", room_id, error)
-                if partner and not turned:
+                if not turned and not self._keep_broken_off(room_id, event_id, sender) and partner:
                     self.store.defer(event_id, room_id, sender, 60_000, passive=True)
             except Exception:
                 log.exception("following in %s", room_id)
@@ -16629,6 +16876,8 @@ class Bot:
         dues += [talk.due for talk in self._talks.values() if talk.event_id]
         dues += [held.due for held in self._held.values()]
         dues += [held.due for _, held in self._relayed.values()]
+        if self._next_job() is not None:
+            dues.append(time.monotonic())
         if not dues:
             return SYNC_TIMEOUT_MS
         soonest = min(dues)
@@ -16653,6 +16902,11 @@ class Bot:
         self.release()
         self._release_relayed()
         self.follow()
+        try:
+            self.run_jobs()
+        except Exception:
+            log.exception("doing a job")
+            self._jobs_due = time.monotonic() + JOB_RETRY_SECONDS
         try:
             self.catch_up()
         except Exception:
@@ -16795,6 +17049,8 @@ class Bot:
                             asked=[(str(row["sender"]), str(row["body"])) for row in rows])
         except ModelError as error:
             log.info("catching up in %s waits: %s", room_id, error)
+            if self._keep_broken_off(room_id, event_id, sender):
+                self.store.finish_deferred([str(row["event_id"]) for row in rows if row["sender"] == newest["sender"]], "caught-up")
             return
         # Her answer goes out at once, so the calls are closed only when it is posted. One of which no
         # bubble got out is tried again; after the first, a second try would look like the same message.
@@ -16805,7 +17061,9 @@ class Bot:
         log.info("caught up on %s missed calls in %s", len(rows), room_id)
         handled_direct = self._direct_write_handled(act)
         catchup_prompt = str(newest["body"])[:MAX_PROMPT]
-        if act is not None and self._settle_question(room_id, event_id, catchup_prompt, sender, act):
+        if act is not None and act.jobs is not None:
+            pass
+        elif act is not None and self._settle_question(room_id, event_id, catchup_prompt, sender, act):
             pass
         elif act is not None and (act.pr or (act.issue and not handled_direct)):
             self._to_desk(room_id, event_id, catchup_prompt, sender, draft=act.pr)
@@ -17234,7 +17492,10 @@ class Bot:
         act = self.turn(room_id, event_id, task="called", reply_to=event_id)
         self.store.mark_handled(event_id, "chatted")
         handled_direct = self._direct_write_handled(act)
-        if act is not None and self._settle_question(room_id, event_id, call.prompt, sender, act):
+        if act is not None and act.jobs is not None:
+            # The desk gets the request once its jobs are settled.
+            pass
+        elif act is not None and self._settle_question(room_id, event_id, call.prompt, sender, act):
             pass
         elif act is not None and (act.pr or (act.issue and not handled_direct)):
             self._to_desk(room_id, event_id, call.prompt, sender, draft=act.pr)
@@ -17428,10 +17689,10 @@ class Bot:
         return Act(say=(), react_to=react_to, react=react, issue=False, interest=interest, feedback=feedback)
 
     def turn(self, room_id: str, event_id: str, *, task: str, reply_to: str | None = None,
-             rooms: str = "", asked: list[tuple[str, str]] | None = None) -> Act | None:
+             rooms: str = "", asked: list[tuple[str, str]] | None = None, job: sqlite3.Row | None = None) -> Act | None:
         """Read the room, ask the model for one turn, and post what it says. Only a turn that owes
         an answer shows typing; an unasked one is mostly silent, as is a follow-up that may be for
-        someone else."""
+        someone else. With `job` it does that one job of the list `event_id` asked for, and posts nothing."""
         talk = self._talks.get(room_id)
         if talk is not None:
             talk.event_id = ""
@@ -17439,7 +17700,7 @@ class Bot:
         # What she is still typing goes out first, so she reads the room with it and answers after it.
         self.deliver(room_id, everything=True)
         started = time.monotonic()
-        shown = task not in ("visit", "follow", "welcome", "catchup")
+        shown = job is None and task not in ("visit", "follow", "welcome", "catchup")
         typing_shown = False
 
         def show_typing() -> None:
@@ -17472,6 +17733,13 @@ class Bot:
             lines = THRIFT_CONTEXT if short else VISIT_CONTEXT if task == "visit" else CHAT_CONTEXT
             events = self.store.context(room_id, now_ms() + 60_000, lines)
             trigger = next((index for index, row in enumerate(events) if row["event_id"] == event_id), None)
+            if job is not None:
+                # Read as it stood when it was asked for, however far the room has moved on; changes are in the job.
+                asked_at = self.store.db.execute("SELECT ts FROM events WHERE event_id=?", (event_id,)).fetchone()
+                events = self.store.context(room_id, int(asked_at["ts"]) + 1, lines) if asked_at else []
+                trigger = next((index for index, row in enumerate(events) if row["event_id"] == event_id), None)
+                if trigger is None:
+                    raise ModelError("the request is no longer in the log")
             if trigger is None and task not in ("visit", "welcome"):
                 # The line she answers is read even when many have followed it.
                 events = self.store.context(room_id, now_ms() + 60_000, CALL_CONTEXT)
@@ -17509,8 +17777,26 @@ class Bot:
                 facts = {**facts, "open_issue_question": {
                     "you_asked": question.text, "asked": self._names(room_id, [question.asked]).get(question.asked, ""),
                     "title": question.decision.title, "minutes_ago": question.minutes}}
+            # Missed calls of several people are answered together, and only one of them is the trigger.
+            several = task == "catchup" and len({sender for sender, _ in asked or ()}) > 1
+            if job is not None:
+                facts = {**facts, "this_job": {
+                    "number": int(job["number"]), "name": job["name"], "task": job["task"],
+                    "saved_already": json.loads(job["saved"]), "last_try_failed_because": job["reason"],
+                    "how": ("`trigger_message` asked for several things and you now do only this one, by yourself. Look up what it "
+                            "needs, save it, then answer. Save nothing that is in saved_already, and after a failed try look whether "
+                            "it is there before you save it again. Nobody reads `say`; what counts is \"job_result\": "
+                            "{\"state\": \"saved\", \"exists\" when it was there already, or \"failed\", \"reason\": \"for a failure, "
+                            "one short sentence in the person's language on what was missing\"}.")}}
+            elif trigger is not None and trigger < len(events) and task in ("called", "follow", "catchup"):
+                kept = self.store.job_list(str(events[trigger]["sender"]), room_id)
+                if kept is not None and not several:
+                    facts = {**facts, "job_list": [
+                        {"number": int(row["number"]), "name": row["name"], "task": row["task"], "state": row["state"]}
+                        for row in self.store.jobs(str(kept["event_id"]))]}
             if self.lookup is not None:
                 self.lookup.here = room_id
+                self.lookup.several_callers = several
                 direct = task in ("called", "follow", "catchup") and trigger is not None
                 if asked is None:
                     asked = [(str(row["sender"]), str(row["body"])) for row in events[max(0, (trigger or 0) - 3):(trigger or 0) + 1]
@@ -17584,7 +17870,7 @@ class Bot:
                             return
                     send_ack()
 
-                self.lookup.on_slow = ack_working if task == "called" else None
+                self.lookup.on_slow = ack_working if task == "called" and job is None else None
             trigger_reply_to = (str(_column(events[trigger], "reply_to") or "")
                                 if trigger is not None and 0 <= trigger < len(events) else "")
             replied_thread = (
@@ -17694,6 +17980,8 @@ class Bot:
                     if gemini_breaker and getattr(self.gemini, "_depleted", False):
                         log.warning("DeepSeek %s failed (%s) and Gemini credits are depleted; not falling back to 402 Gemini", task, error)
                         raise
+                    if self.lookup is not None and self.lookup.saved:
+                        raise
                     log.warning("DeepSeek %s failed, falling back to Gemini: %s", task, error)
                     act = self.gemini.act(room_name, room_topic, events, names, task=task, trigger=trigger,
                                           bot_user_id=self.user_id, stickers=offered,
@@ -17714,6 +18002,8 @@ class Bot:
                 except ModelError as error:
                     if self.deepseek is None:
                         raise
+                    if self.lookup is not None and self.lookup.saved:
+                        raise
                     log.warning("Gemini could not answer, falling back to DeepSeek: %s", error)
                     ds_extra = {**quiet, **({"gemini_depleted": True} if getattr(self.gemini, "_depleted", False) else {})}
                     act = self.deepseek.act(room_name, room_topic, events, names, task=task, trigger=trigger,
@@ -17725,6 +18015,11 @@ class Bot:
                                             **thread_kw, **ds_extra)
                     used_deepseek = True
             cancel_working_ack()
+            if job is not None:
+                if self.lookup is not None:
+                    self.lookup.pending_images.clear()
+                return act
+            owed = ""
             if act.say and self.lookup is not None:
                 written = getattr(self.lookup, "compendium_writes_succeeded", set())
                 seen = getattr(self.lookup, "compendium_seen_codes", set())
@@ -17745,6 +18040,9 @@ class Bot:
                         room_id, event_id, fabricated, sorted(written), sorted(seen),
                     )
                     act = dataclasses.replace(act, say=(honest,))
+                    if is_write_claim and act.jobs is None and getattr(self.lookup, "write_asked", False):
+                        owed = f"{', '.join(fabricated)} was claimed, and no write returned it"
+            act = self._take_jobs(room_id, event_id, act, events, trigger, task=task, room_name=room_name, owed=owed)
             empty_reply = not act.say and not act.recap and act.proposal != "file" and not (self.lookup is not None and self.lookup.pending_images)
             if empty_reply and not act.react and not act.sticker and (ack_sent or task == "called"):
                 if addressed_other_only and not ack_sent:
@@ -17821,6 +18119,216 @@ class Bot:
             if typing_shown and room_id not in self._outbox:
                 with contextlib.suppress(MatrixError):
                     self.matrix.typing(room_id, self.user_id, timeout_ms=0)
+
+    def _take_jobs(self, room_id: str, event_id: str, act: Act, events: list[sqlite3.Row], trigger: int | None, *,
+                   task: str, room_name: str, owed: str = "") -> Act:
+        """Keep the jobs of an answer, or change the open list, and let the reply name them."""
+        if self.lookup is None or trigger is None or trigger >= len(events) or task not in ("called", "follow", "catchup"):
+            return act
+        sender, line = str(events[trigger]["sender"]), str(events[trigger]["body"])
+        lang = _reply_language(line, room_name=room_name, aliases=self.config.aliases)
+        text = JOB_LINES.get(lang, JOB_LINES["en"])
+        jobs = act.jobs
+        kept = self.store.job_list(sender, room_id)
+        if jobs is not None and self.lookup.several_callers:
+            # Nobody can tell whose list was meant, so nothing on it is changed or called off; new jobs are taken.
+            new = tuple(job for job in jobs if isinstance(job, Job))
+            if not new:
+                return dataclasses.replace(act, jobs=None)
+            jobs = (*(int(row["number"]) for row in (self.store.jobs(str(kept["event_id"])) if kept is not None else ())
+                      if row["state"] == "waiting"), *(dataclasses.replace(job, number=0) for job in new))
+        if jobs is None and self.lookup.may_write and (owed or (self.lookup.ran and _asks_to_be_called(act.say))):
+            jobs = (Job(text["rest"], f"{owed or ' '.join(act.say)[:400]}. Do what this message asks for and is not saved yet: {line[:300]}"),)
+            if kept is not None:
+                # It joins what is waiting already.
+                jobs = (*(int(row["number"]) for row in self.store.jobs(str(kept["event_id"])) if row["state"] == "waiting"), *jobs)
+        if jobs is None:
+            return act
+        desk = "draft" if act.pr else "issue" if act.issue else "notice" if self._should_notice(
+            room_id, line, act, allow_followup=True) else ""
+        if kept is not None:
+            self._change_jobs(str(kept["event_id"]), jobs, event_id)
+            if desk and _DESK_ORDER.index(desk) >= _DESK_ORDER.index(str(kept["desk"])):
+                self.store.set_job_desk(str(kept["event_id"]), desk, event_id)
+            say = act.say if not _asks_to_be_called(act.say) else ()
+            return dataclasses.replace(act, say=say or (self._job_names(str(kept["event_id"]), "waiting") or text["off"],), jobs=jobs)
+        new = [job for job in jobs if isinstance(job, Job)]
+        if not new:
+            return dataclasses.replace(act, jobs=None)
+        self.store.open_jobs(event_id, room_id, sender)
+        self.store.set_job_desk(event_id, desk, event_id)
+        for entry in self.lookup.saved:
+            self.store.add_job(event_id, entry["title"] or entry["tool"], "", state="done", saved=[entry])
+        for job in new[:JOBS_MAX]:
+            self.store.add_job(event_id, job.name, job.task)
+        log.info("took %d job(s) for %s in %s", len(new[:JOBS_MAX]), event_id, room_id)
+        if owed:
+            # The reply says already that it was not saved and is being done.
+            return dataclasses.replace(act, jobs=jobs)
+        say = text["start"].format(count=len(self.store.jobs(event_id))) + "\n" + self._job_names(event_id)
+        if new[JOBS_MAX:]:
+            say += "\n" + text["over"].format(limit=JOBS_MAX, names=text["comma"].join(job.name for job in new[JOBS_MAX:]))
+        return dataclasses.replace(act, say=(say,), jobs=jobs)
+
+    def _job_names(self, event_id: str, state: str = "") -> str:
+        return "\n".join(f"{job['number']}. {job['name']}" for job in self.store.jobs(event_id) if not state or job["state"] == state)
+
+    def _change_jobs(self, event_id: str, jobs: Sequence[int | Job], source: str) -> None:
+        """Bring an open list to what its owner now wants: only what is waiting can still change."""
+        waiting = {int(job["number"]): job for job in self.store.jobs(event_id) if job["state"] == "waiting"}
+        stays = {job if isinstance(job, int) else job.number for job in jobs}
+        for number in waiting:
+            if number not in stays:
+                self.store.set_job(event_id, number, state="cancelled")
+        room = JOBS_MAX - len(stays & set(waiting))
+        for job in jobs:
+            if isinstance(job, int):
+                continue
+            if job.number in waiting:
+                self.store.set_job(event_id, job.number, name=job.name, task=job.task, source=source, tries=0, due=0, reason="")
+            elif room > 0:
+                room -= 1
+                self.store.add_job(event_id, job.name, job.task, source=source)
+        log.info("changed the jobs of %s: %d waiting", event_id, sum(job["state"] == "waiting" for job in self.store.jobs(event_id)))
+
+    def _keep_broken_off(self, room_id: str, event_id: str, sender: str) -> bool:
+        """Keep a call that broke off after saving something, so that the rest is done and nothing twice."""
+        kept = self.store.job_list(sender, room_id)
+        if self.lookup is None or not self.lookup.saved:
+            return False
+        asked = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
+        body = str(asked["body"]) if asked else ""
+        lang = _reply_language(body, room_name=self.store.room(room_id)[0], aliases=self.config.aliases)
+        list_id = event_id if kept is None else str(kept["event_id"])
+        self.store.open_jobs(list_id, room_id, sender)
+        for entry in self.lookup.saved:
+            self.store.add_job(list_id, entry["title"] or entry["tool"], "", state="done", saved=[entry], source=event_id)
+        saved = "; ".join(entry["title"] or entry["result"] for entry in self.lookup.saved)[:300]
+        self.store.add_job(list_id, JOB_LINES.get(lang, JOB_LINES["en"])["rest"],
+                           f"Do what this message asks for and is not saved yet: {body[:300]} (saved so far: {saved})",
+                           due=now_ms() + JOB_RETRY_SECONDS * 1000, source=event_id)
+        self.store.mark_handled(event_id, "chatted")
+        return True
+
+    def _next_job(self) -> tuple[sqlite3.Row, sqlite3.Row | None] | None:
+        """The list to go on with and its next job that is due, or None for the job when all are settled.
+        Lists take turns, so a long one does not keep the others waiting, and everyone's calls go first."""
+        if self._held or any(talk.event_id for talk in self._talks.values()) or time.monotonic() < self._jobs_due:
+            return None
+        ready: list[tuple[int, sqlite3.Row, sqlite3.Row | None]] = []
+        now = now_ms()
+        for kept in self.store.job_lists():
+            if kept["room_id"] not in self.active_rooms or self.store.setting(f"quiet:{kept['room_id']}"):
+                continue
+            jobs = self.store.jobs(str(kept["event_id"]))
+            waiting = [job for job in jobs if job["state"] == "waiting"]
+            # One that failed is tried again after the others have had their turn.
+            due = min((job for job in waiting if int(job["due"]) <= now), key=lambda job: (job["tries"], job["number"]), default=None)
+            if due is not None or not waiting:
+                ready.append((max((int(job["updated_at"]) for job in jobs if job["tries"]), default=0), kept, due))
+        if not ready:
+            return None
+        _, kept, job = min(ready, key=lambda item: (item[2] is not None, item[0]))
+        return kept, job
+
+    def run_jobs(self) -> None:
+        """Do one job, unless someone is waiting for an answer: calls are answered between two jobs."""
+        found = self._next_job()
+        if found is None:
+            return
+        kept, job = found
+        event_id, room_id = str(kept["event_id"]), str(kept["room_id"])
+        if job is None:
+            self._report_jobs(kept)
+            return
+        if self.lookup is None or self.lookup.nearly_used_up() or not (
+                self.gemini.purse.remaining() >= CATCH_UP_FLOOR
+                or (self.deepseek is not None and self.deepseek.purse.remaining() >= CATCH_UP_FLOOR)):
+            self.store.hold_jobs(now_ms() + JOB_MONEY_SECONDS * 1000)
+            return
+        number, tries = int(job["number"]), int(job["tries"]) + 1
+        if tries > JOB_TRIES:
+            # Its last try ended with the process.
+            self._fail_job(kept, job, str(job["reason"]))
+            return
+        # Counted before the try, so that one that brings the bot down is not made forever.
+        self.store.set_job(event_id, number, tries=tries, due=now_ms() + JOB_RETRY_SECONDS * 1000)
+        self.lookup.begin_roadmap_turn("")
+        act: Act | None = None
+        counted, reason = True, ""
+        try:
+            act = self.turn(room_id, str(job["source"]), task="called", job=job)
+        except SpendError as error:
+            log.info("job %d of %s waits for money: %s", number, event_id, error)
+            counted = False
+        except ModelError as error:
+            log.warning("job %d of %s broke off: %s", number, event_id, error)
+        except SystemExit:
+            counted = False
+            raise
+        except Exception:
+            log.exception("job %d of %s", number, event_id)
+        finally:
+            saved = [*json.loads(job["saved"]), *self.lookup.saved]
+            self.store.set_job(event_id, number, saved=json.dumps(saved, ensure_ascii=False), **({} if counted else {"tries": tries - 1}))
+        if not counted:
+            self.store.set_job(event_id, number, due=now_ms() + JOB_MONEY_SECONDS * 1000)
+            return
+        if act is not None:
+            reason = act.job_reason
+            if saved and act.job_state != "failed" and (act.job_state == "saved" or self.lookup.saved or not job["reason"]):
+                self.store.set_job(event_id, number, state="done", reason="")
+                log.info("job %d of %s saved: %s", number, event_id, job["name"])
+                return
+            if act.job_state == "exists" and self.lookup.ran:
+                self.store.set_job(event_id, number, state="exists", reason="",
+                                   saved=json.dumps(self.lookup.existing[:1], ensure_ascii=False))
+                log.info("job %d of %s was there already: %s", number, event_id, job["name"])
+                return
+        if tries >= JOB_TRIES:
+            if saved and not (reason or job["reason"]):
+                # It broke off after saving, each time, and nothing says that more was missing.
+                self.store.set_job(event_id, number, state="done")
+                return
+            self._fail_job(kept, job, reason or str(job["reason"]))
+            return
+        log.info("job %d of %s is tried again: %s", number, event_id, reason or "the try broke off")
+        self.store.set_job(event_id, number, reason=reason or str(job["reason"]), due=now_ms() + JOB_RETRY_SECONDS * 1000 * tries)
+
+    def _fail_job(self, kept: sqlite3.Row, job: sqlite3.Row, reason: str) -> None:
+        """Give a job up; the room hears of it in the report, and the log line is what the fault watch looks for."""
+        self.store.set_job(str(kept["event_id"]), int(job["number"]), state="failed", reason=reason)
+        log.error("job given up after %d tries: %d of %s in %s, %s: %s", JOB_TRIES, int(job["number"]), kept["event_id"],
+                  kept["room_id"], job["name"], reason or "every try broke off")
+
+    def _report_jobs(self, kept: sqlite3.Row) -> None:
+        """Post the end of a list, and hand to the issue desk what its request left for it."""
+        event_id, room_id, sender = str(kept["event_id"]), str(kept["room_id"]), str(kept["sender"])
+        jobs = self.store.jobs(event_id)
+        asked = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
+        body = str(asked["body"]) if asked else ""
+        report = ""
+        if any(job["state"] != "cancelled" for job in jobs):
+            self.deliver(room_id, everything=True)
+            lang = _reply_language(body, room_name=self._room(room_id)[0], aliases=self.config.aliases)
+            key = hashlib.sha256(f"jobs {event_id}".encode()).hexdigest()[:40]
+            # An error leaves the list open, and the next round posts it under the same key.
+            report = job_report(jobs, lang)
+            self._post(room_id, report, f"fish-j-{key}", reply_to=event_id)
+            self._spoke_at[room_id] = time.monotonic()
+            self._listen(room_id, sender)
+        self.store.close_jobs(event_id)
+        log.info("jobs of %s settled: %s", event_id, ", ".join(str(job["state"]) for job in jobs))
+        if not kept["desk"] or not report:
+            return
+        asked = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (kept["desk_event"],)).fetchone()
+        if asked is None:
+            return
+        prompt = f"{str(asked['body'])[:MAX_PROMPT // 2]}\n(Since then you have reported: {report})"[:MAX_PROMPT]
+        if kept["desk"] == "notice":
+            self._notice(room_id, str(kept["desk_event"]), prompt, direct=True)
+        else:
+            self._to_desk(room_id, str(kept["desk_event"]), prompt, sender, draft=kept["desk"] == "draft")
 
     def _picture_for_row(self, row: sqlite3.Row, fetches_left: list[int]) -> str:
         if _column(row, "msgtype") == "m.file":
