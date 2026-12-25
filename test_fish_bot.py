@@ -13921,3 +13921,30 @@ def test_a_turn_past_its_deadline_repairs_nothing(monkeypatch):
     shelf.run = slow
     act()
     assert not shelf.books and len(sent) == 2 and sent[1]["tool_choice"] == "none"
+
+
+def speak(say, **fields):
+    return fish_bot.parse_act(json.dumps({"say": say, **fields}, ensure_ascii=False), 1)
+
+
+@pytest.mark.parametrize(("say", "waits"), [
+    ("都是只看得到書影、頁面上沒有 IIIF 清單，所以沒法直接掛上路線圖。要是您想先掛上這兩條、書影鏈接由殿下她們再補，本鯨就在 issue 裡記一筆 🐳", True),
+    ("還有本鯨上次單列的那七個鉤形也已排進 #3401。要本鯨把這幾條補到 #3401 一起給殿下嗎？", True),
+    ("需要我把这条补进 #3374 吗？", True),
+    ("本鲸这就把这件事开成 issue 交给殿下定 🐳", False),
+    ("如果还缺，本鲸已经记给殿下了 🐳", False),
+    ("這幾條已經補到 #3401 了 🐳", False),
+    ("您要的那本書在 #3401 裡，還缺哪一卷？", False),
+])
+def test_nothing_is_filed_while_she_asks_whether_to(say, waits):
+    for fields in ({"feedback": True}, {"issue": True}, {}):
+        assert fish_bot.offers_issue(speak(say, **fields)) is waits, fields
+
+
+def test_an_offer_with_feedback_set_waits_for_the_answer(tmp_path):
+    say = "還沒進頁面的有「勾」。要本鯨把這幾條補到 #3401 一起給殿下嗎？"
+    bot, _, store = make_bot(tmp_path, act=speak(say, feedback=True), decision_value=decision(confidence=0.99), github=FakeGitHub())
+    bot.active_rooms = {ROOM}
+    arrive(bot, event("大肥魚，對照一下這頁還缺哪些音字", event_id="$ask"))
+    assert not bot.github.created and not bot.github.commented
+    assert store.question(ROOM, "@reader:example") is not None

@@ -1127,9 +1127,22 @@ _ISSUE_OFFER_RE = re.compile(
     r"|(?:issue|イシュー|이슈)[^。！!?？\n]{0,8}(?:する|しておく|立て|作|올)[^。！!\n]{0,12}[?？]", re.IGNORECASE)
 
 
+# 「要本鯨把這幾條補到 #3401 嗎？」 and 「要是您想先掛上，本鯨就在 issue 裡記一筆」 wait for an answer too.
+_NOTE_OFFER_RE = re.compile(
+    r"(?:(?<![不只想正需重主])要(?!是)|需要|想[让讓])(?:不要)?[^。！!?？\n]{0,4}(?:本[鲸鯨]|我)[^。！!?？\n]{0,40}(?:#\d+|issue|[遗遺][书書]|殿下|[维維][护護])[^。！!?？\n]{0,16}[?？]"
+    r"|(?:要是|如果|若)[您你]?(?:想|要|愿意|願意|需要|同意|[觉覺]得)[^。！!?？\n]{0,40}(?:本[鲸鯨]|我)[^。！!?？\n]{0,4}(?:就|再)[^。！!?？\n]{0,20}(?:#\d+|issue|[遗遺][书書]|殿下|[维維][护護])",
+    re.IGNORECASE)
+
+
 def offers_issue(act: Act) -> bool:
-    """Whether a reply leaves it to the room whether an issue is opened."""
-    if not act.say or act.issue or act.pr:
+    """Whether a reply leaves it to the room whether an issue is opened. What it says to the room counts
+    for more than the fields the turn set: nothing is opened while the question stands."""
+    if not act.say:
+        return False
+    said = _QUOTED_RE.sub("", act.say[-1])
+    if _NOTE_OFFER_RE.search(said) and not promises_handover(act.say):
+        return True
+    if act.issue or act.pr:
         return False
     if act.proposal or act.feedback:
         return act.proposal == "ask"
