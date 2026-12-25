@@ -14012,3 +14012,85 @@ def test_a_slow_failure_does_not_hold_up_the_other_rooms(tmp_path, monkeypatch):
     monkeypatch.setattr(bot.gemini, "act", lambda *_, **__: tries.append(1) or raises(fish_bot.ModelError("timed out"))())
     arrive(bot, event("大肥魚，這本書還有嗎", event_id="$c"))
     assert len(tries) == 1 and store.db.execute("SELECT 1 FROM deferred").fetchone()
+
+
+def test_a_line_her_answer_never_read_is_left_for_the_next_turn(monkeypatch):
+    model = paid_gemini("key")
+    said = iter(['{"say": "改好了"}', '{"say": ""}'])
+    monkeypatch.setattr(model, "_post", lambda body, **_: answer(next(said)))
+    lookup = types.SimpleNamespace(specs=lambda: [], rounds=lambda: 6, offer_compendium=False, sent_back=False, saved=[], ran=[], evidence=[],
+                                   newer=lambda: ["還有 Y95h 是另一部"], run=lambda *_: {})
+    act_ = model.act("Room", "", [message_row("大肥魚，改一下")], {}, task="called", trigger=0, bot_user_id=USER, lookup=lookup)
+    assert act_.say == ("改好了",) and lookup.sent_back is False
+
+
+def test_pictures_and_other_wishes_sent_meanwhile_are_not_joined(tmp_path):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    now = fish_bot.now_ms()
+    bot.ingest(ROOM, event("大肥魚，改一下", event_id="$first", ts=now), backfilled=False)
+    events = store.context(ROOM, now + 1, 10)
+    for number, line in enumerate(("大肥魚，忘記我", "大肥魚，自我介紹一下", "還有一條")):
+        bot.ingest(ROOM, event(line, event_id=f"$l{number}", ts=now + 1000 + number), backfilled=False)
+    bot.ingest(ROOM, picture("$pic", ts=now + 2000), backfilled=False)
+    joined = []
+    assert bot._newer_lines(ROOM, events, 0, joined) == ["還有一條"] and joined == ["$l2"]
+
+
+def owing(tmp_path, *, desk=None):
+    """A room that was told of an issue GitHub did not take."""
+    bot, matrix, store, github = issue_room(tmp_path, desk=desk or decision(title="Qing forms"), act_value=act("好，記給殿下～", issue=True))
+    create = github.create_issue
+    github.create_issue = raises(fish_bot.GitHubError("down"))
+    talk_to(bot, "大肥魚，開個 issue", "$a")
+    assert len(bot._owed()) == 1
+    return bot, store, github, create
+
+
+def test_an_owed_issue_waits_for_its_room_and_for_money(tmp_path):
+    bot, store, github, create = owing(tmp_path)
+    bot.active_rooms = set()
+    pay(bot)
+    assert len(bot._owed()) == 1 and bot._owed()[0]["tries"] == 0
+    bot.active_rooms = {ROOM}
+    file_ = bot._file_pending
+    bot._file_pending = raises(fish_bot.SpendError("no money"))
+    for _ in range(5):
+        pay(bot)
+    assert bot._owed()[0]["tries"] == 0 and bot._owed()[0]["due"] > fish_bot.now_ms()
+    bot._file_pending, github.create_issue = file_, create
+    pay(bot)
+    assert len(github.created) == 1 and bot._owed() == []
+
+
+def test_a_decision_made_on_a_retry_is_kept_for_the_next(tmp_path):
+    bot, store, github, _ = owing(tmp_path)
+    owed = bot._owed()
+    store.set_setting("owed-issues", json.dumps([{**owed[0], "decision": fish_bot.dataclasses.asdict(fish_bot.NO_DECISION)}]))
+    pay(bot)
+    assert bot._owed()[0]["decision"]["title"] == "Qing forms"
+
+
+def test_a_fault_while_catching_up_leaves_the_other_rooms_alone(tmp_path):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    bot.ingest(ROOM, event("大肥魚，在嗎", event_id="$c"), backfilled=False)
+    store.defer("$c", ROOM, "@reader:example", 0)
+    bot.turn = raises(KeyError("text"))
+    bot.catch_up()
+    assert store.db.execute("SELECT tries FROM deferred").fetchone()["tries"] == 1
+
+
+def test_an_offer_after_something_done_still_waits():
+    say = "這條已經補到 #3401 了。要本鯨把另外兩條也補到 #3401 嗎？"
+    assert fish_bot.offers_issue(speak(say, feedback=True))
+
+
+def test_stopping_denies_no_issue(tmp_path):
+    bot, matrix, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    bot.ingest(ROOM, event("大肥魚，記一下", event_id="$c"), backfilled=False)
+    bot._awaiting[ROOM] = "$c"
+    bot._outbox[ROOM] = [{"due": 0.0, "content": {"msgtype": "m.text", "body": "本鯨這就記給殿下～"}, "key": "k", "type": "m.room.message", "held": True}]
+    bot._settle_held(ROOM, stopping=True)
+    assert not any("issue" in text for text in sent_texts(matrix))
