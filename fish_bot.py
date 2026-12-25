@@ -7327,9 +7327,8 @@ class DeepSeek(Model):
         use_thinking = task in DEEPSEEK_THINKING_TASKS
         tool_names = ", ".join(t["function"]["name"] for t in tools)
         depleted_note = (
-            " Big sister 魚基米 (Gemini) ran out of 米 (API credits, HTTP 402), so little sister 魚妹妹 had to "
-            "step in and handle the job — when it fits naturally (e.g. if someone asks or with a cute brief aside), "
-            "mention playfully that big sister ran out of 米 so little sister is covering for her."
+            " Big sister 魚基米 (Gemini) ran out of 米 (API credits), and little sister 魚妹妹 does the job for good. "
+            "Say so only when someone asks about it."
             if gemini_depleted else ""
         )
         vision_note = (
@@ -7337,18 +7336,19 @@ class DeepSeek(Model):
             "NEVER contradict, second-guess, or correct a submitter's reading of a character, radical, or IDS in a photo "
             "(such as claiming a sign only shows a common character instead of the rare or variant glyph they reported), "
             "and never guess fine strokes or radicals when unsure — record the submitter's reading verbatim when adding "
-            "evidence, and if asked to judge fine glyph details on an image, say plainly that little sister's eyesight "
-            "on fine strokes is limited and defer to a human or big sister."
+            "evidence. That covers what a picture shows. A record, a page or a dictionary you looked up in this turn may say "
+            "otherwise about a fact: then say so and cite it. If asked to judge fine glyph details on an image, say in one "
+            "short line that your eyesight on fine strokes is limited and set \"issue\" to true, so that an agent looks."
         )
         note = (
-            "Your brain is temporarily running on DeepSeek Flash (in chat, you are the little sister 魚妹妹 / 大肥魚 — "
+            "Your brain runs on DeepSeek Flash (in chat, you are the little sister 魚妹妹 / 大肥魚 — "
             "use the whale emoji 🐳 as your signature emoji instead of ✨ so people can tell little sister apart from "
             "big sister 魚姐姐 who uses ✨; you can see attached pictures in this message and look up earlier posted images via search_chat)."
             f"{depleted_note}{vision_note} "
             f"Tools available right now in this turn: {tool_names} "
             "(use any offered tool directly; never claim an offered tool is unavailable, and never invent code points)"
             if tools else
-            "Your brain is temporarily running on DeepSeek Flash (in chat, you are the little sister 魚妹妹 / 大肥魚 — "
+            "Your brain runs on DeepSeek Flash (in chat, you are the little sister 魚妹妹 / 大肥魚 — "
             "use the whale emoji 🐳 as your signature emoji instead of ✨ so people can tell little sister apart from "
             "big sister 魚姐姐 who uses ✨; you can see attached pictures in this message, "
             f"and have no external lookup tools in this turn, so never claim to run tools or invent code points).{depleted_note}{vision_note}"
@@ -17753,15 +17753,20 @@ class Bot:
                 continue
             outage = json.loads(saved)
             now = now_ms()
-            if (now - outage["since"] < OUTAGE_SECONDS * 1000 or outage["calls"] < OUTAGE_CALLS
-                    or now - outage["told"] < OUTAGE_REPEAT_SECONDS * 1000):
+            no_credit = outage["error"] == "HTTP 402"
+            if no_credit and outage.get("told_credit"):
+                # Credit that was left empty is said once, until the model answers again.
                 continue
-            if outage["error"] != "HTTP 402" and outage["last"] - max(outage["since"], outage["told"]) < OUTAGE_SECONDS * 1000:
+            if (now - outage["since"] < OUTAGE_SECONDS * 1000 or outage["calls"] < OUTAGE_CALLS
+                    or not no_credit and now - outage["told"] < OUTAGE_REPEAT_SECONDS * 1000):
+                continue
+            if not no_credit and outage["last"] - max(outage["since"], outage["told"]) < OUTAGE_SECONDS * 1000:
                 # A short burst after which nobody asked the model again. Without credits it is not asked, and stays down.
                 continue
             log.error("model failing for over an hour: %s, since %s, %d calls: %s",
                       name, stamp(outage["since"]), outage["calls"], outage["error"])
             outage["told"] = now
+            outage["told_credit"] = no_credit or outage.get("told_credit", False)
             self.store.set_setting(f"outage:{name}", json.dumps(outage))
 
     def tick(self) -> None:
