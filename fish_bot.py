@@ -9018,11 +9018,14 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                     for k in ("edition", "holder", "href", "iiif", "brief", "credit", "status"):
                         if k in patch:
                             e[k] = str(patch[k] or "")
+                    was_whole = not _extent(e)
                     for k in ("part", "pages"):
                         if patch.get(k):
                             e[k] = str(patch[k])
                         elif k in patch:
                             e.pop(k, None)
+                    if was_whole and _extent(e):
+                        e["narrowed"] = "yes"
                     if "href" in patch and patch["href"]:
                         e["source"] = str(patch["href"])
     return out
@@ -14793,7 +14796,8 @@ class Lookup:
                 curated_urls = {
                     urllib.parse.unquote(u).rstrip("/").casefold()
                     for e in curated
-                    if not (e.get("part") or e.get("pages"))  # a proposal is a whole book, which a part does not stand for
+                    # A proposal is a whole book, which a part stands for only if an override narrowed it from the whole.
+                    if not (e.get("part") or e.get("pages")) or e.get("narrowed")
                     for u in (e.get("href", ""), e.get("iiif", ""), e.get("source", ""))
                     if u and u.startswith("http")
                 }
