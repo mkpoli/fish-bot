@@ -676,6 +676,12 @@ _ROADMAP_DONE_RE = re.compile(
     rf"(?:roadmap|路[线線][图圖])[^，。！？\n]{{0,16}}{_DONE}|{_DONE}[^，。！？\n]{{0,16}}(?:roadmap|路[线線][图圖])", re.IGNORECASE)
 _LIBRARY_DONE_RE = re.compile(
     rf"(?:文[献獻][学學][书書][库庫]|[书書][库庫])[^，。！？\n]{{0,16}}{_DONE}|{_DONE}[^，。！？\n]{{0,16}}(?:文[献獻][学學][书書][库庫]|[书書][库庫])")
+# Everything someone sent is said to be in use: 「修訂包基本都用上了」.
+_ALL_APPLIED_RE = re.compile(
+    r"(?:包|[档檔]案?|文件|[数數][据據]|字框|切框|上[传傳]的?)[^，。！？!?；;\n]{0,10}(?:都|全部?|一[个個]不[落漏])[^，。！？!?；;\n]{0,6}"
+    r"(?:用上|用[进進]|入[库庫]|上[线線站]|[应應套]用|[导導]入|[并併][进進入]|[处處]理[好完])")
+_NOT_APPLIED_RE = re.compile(r"[？?吗嗎]|[没沒]|未|不|[会會]|[将將要]|等|如果|若|的[话話]")
+APPLIED_PROOF_TOOLS = frozenset({"github_search", "github_item", "site_state"})
 _SEARCHED_RE = re.compile(
     r"(?:查|翻|搜|[检檢]索)(?:[过過了]|[遍完]了|不到)|找不到|[没沒](?:有)?(?:收[录錄入]|[查搜找]到)|[还還][没沒]有?(?:收|建|加|入)|尚未收"
     r"|\b(?:I (?:checked|searched|looked)|could not find|couldn't find)\b", re.IGNORECASE)
@@ -794,6 +800,11 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             or (_claims(_NOTED_RE, own) and not getattr(lookup, "local_writes_succeeded", None))):
         faults.append('You say something was noted, filed or passed to 殿下, but nothing is recorded unless you set "issue" '
                       'or "feedback" to true, or save it with learn_memory. Do one of these, or drop the claim.')
+    if (any(_ALL_APPLIED_RE.search(clause) and not _NOT_APPLIED_RE.search(clause) for clause in _CLAUSE_RE.findall(own))
+            and not ("list_received_files" in ran and APPLIED_PROOF_TOOLS & set(ran))):
+        faults.append("You say that everything someone sent is in use, and chat lines do not show that. List what they sent "
+                      "with list_received_files, look up the issue or pull request of each file with the GitHub tools or "
+                      "site_state, and name which ones you found in use and which you could not confirm.")
     if not ran and _reports_search(own):
         faults.append("You say what a search found, or that something is not there, but no tool ran in this turn. "
                       "Look it up now.")
