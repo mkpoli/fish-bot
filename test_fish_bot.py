@@ -13181,6 +13181,35 @@ def test_a_reported_search_needs_a_tool_call(tmp_path):
     assert not faults(checked_lookup(tmp_path, ran=()), "您查过了吗？")
 
 
+@pytest.mark.parametrize(("text", "written"), [
+    ("宇宙微光說「「街」的俗字」", "宇宙微光說「『街』的俗字」"),
+    ("「甲「乙「丙」乙」甲」", "「甲『乙「丙」乙』甲」"),
+    ("「街」的俗字，與「衚」不同", "「街」的俗字，與「衚」不同"),
+    ("「『街』的俗字」", "「『街』的俗字」"),
+    ("他说“这是“街”的俗字”", "他说“这是‘街’的俗字”"),
+    ("「街的「俗字", "「街的「俗字"),
+    ("“甲‘乙“丙”乙’甲”", "“甲‘乙“丙”乙’甲”"),
+    ("街」的「俗字", "街」的「俗字"),
+])
+def test_a_quotation_inside_a_quotation_takes_the_inner_marks(text, written):
+    assert fish_bot.nest_quotes(text) == written
+
+
+def test_a_compendium_write_nests_the_quotes_of_its_own_prose_only(tmp_path, monkeypatch):
+    monkeypatch.setitem(globals(), "COMPENDIUM_TOOLS", [*COMPENDIUM_TOOLS, {
+        "name": "add_record", "description": "Add a record", "annotations": {"readOnlyHint": False},
+        "inputSchema": {"type": "object", "properties": {"related": {"type": "array"}, "sightings": {"type": "array"}}}}])
+    lookup, _, store = compendium_lookup(tmp_path, monkeypatch)
+    said = "他說「「街」的俗字」"
+    lookup.run("rare_add_record", {"related": [{"character": "街", "basis": said}],
+                                   "sightings": [{"place": said, "title": said, "aliases": [said],
+                                                  "vias": [{"quote": said}], "quotes": [{"text": said}]}]})
+    written = json.loads(store.db.execute("SELECT arguments FROM compendium_writes").fetchone()[0])
+    assert written["related"][0]["basis"] == written["sightings"][0]["place"] == "他說「『街』的俗字」"
+    assert written["sightings"][0]["vias"][0]["quote"] == written["sightings"][0]["quotes"][0]["text"] == said
+    assert written["sightings"][0]["title"] == written["sightings"][0]["aliases"][0] == said
+
+
 def test_a_quoted_language_does_not_choose_the_reply_language(tmp_path):
     lookup = checked_lookup(tmp_path)
     request = "大肥魚，這句「ちょっと調べてください」出自哪裡"
