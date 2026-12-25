@@ -6148,7 +6148,7 @@ def test_deepseek_fallback_offers_all_free_tools_enables_thinking_and_skips_imag
     tool_names = {t["function"]["name"] for t in req["tools"]}
     assert {"github_search", "github_read", "github_item", "submit_roadmap_iiif", "read_page", "rare_search", "web_search"} <= tool_names
     assert req["thinking"] == {"type": "enabled"}
-    assert req["max_tokens"] == 4096
+    assert req["max_tokens"] == fish_bot.DEEPSEEK_STEP_TOKENS
     assert "temperature" not in req
     # User content includes the attached image_url block so DeepSeek Flash can see pictures directly.
     user_msg = req["messages"][1]["content"]
@@ -6160,7 +6160,7 @@ def test_deepseek_fallback_offers_all_free_tools_enables_thinking_and_skips_imag
     ds.act("中文", "", [message_row("隨便聊聊")], {}, task="visit", trigger=0, bot_user_id=USER, lookup=lookup)
     visit_req = calls[1]
     assert visit_req["thinking"] == {"type": "disabled"}
-    assert visit_req["max_tokens"] == 2000
+    assert visit_req["max_tokens"] == fish_bot.DEEPSEEK_STEP_TOKENS
     assert "temperature" in visit_req
 
 
@@ -13674,3 +13674,173 @@ def test_after_a_refused_picture_she_may_say_she_sees_none(tmp_path, monkeypatch
     model.act("Room", "", [message_row("[image] x.png")], {}, task="called", trigger=0, bot_user_id=USER,
               images=[(0, "data:image/png;base64,AA")], lookup=lookup)
     assert len(asked) == 2 and lookup.pictures_shown == 0
+
+
+def outage_bot(tmp_path, monkeypatch):
+    clock = {"now": 1_796_688_000_000}
+    monkeypatch.setattr(fish_bot, "now_ms", lambda: clock["now"])
+    store = fish_bot.Store(tmp_path / "chat.sqlite3")
+    model = paid_gemini("key", "gemini", purse=OpenPurse())
+    bot = fish_bot.Bot(fish_bot.Config(user_id=USER), store, FakeMatrix(), model, None, fish_bot.State(tmp_path / "state.json"))
+
+    def call(status=None):
+        def send(body, timeout=None):
+            if status:
+                raise fish_bot.ModelError("Your prepayment credits are depleted, account 1234", status=status)
+            return {}
+        model._send = send
+        with contextlib.suppress(fish_bot.ModelError):
+            model._post({})
+    return bot, clock, call
+
+
+def _outages(caplog):
+    return [record.getMessage() for record in caplog.records if "model failing for over an hour" in record.getMessage()]
+
+
+def test_a_model_that_only_fails_for_an_hour_is_reported_once_a_day(tmp_path, monkeypatch, caplog):
+    bot, clock, call = outage_bot(tmp_path, monkeypatch)
+    for minutes in (0, 20, 41):
+        clock["now"] += minutes * 60_000
+        call(402)
+        bot.report_outages()
+    assert len(_outages(caplog)) == 1
+    assert "3 calls: HTTP 402" in _outages(caplog)[0] and "1234" not in _outages(caplog)[0]
+    clock["now"] += 3_600_000
+    bot.report_outages()
+    assert len(_outages(caplog)) == 1
+    clock["now"] += 86_400_000
+    bot.report_outages()
+    assert len(_outages(caplog)) == 2
+
+
+def test_an_outage_outlasts_a_restart_and_ends_with_an_answer(tmp_path, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    _, clock, call = outage_bot(tmp_path, monkeypatch)
+    for _ in range(3):
+        call(402)
+    since = clock["now"]
+    bot, clock, call = outage_bot(tmp_path, monkeypatch)
+    clock["now"] = since + 3_700_000
+    bot.report_outages()
+    assert len(_outages(caplog)) == 1
+    call()
+    assert "model answers again" in caplog.text
+    clock["now"] += 90_000_000
+    bot.report_outages()
+    assert len(_outages(caplog)) == 1
+
+
+@pytest.mark.parametrize("statuses", [(503,), (503, 503, None, 503)])
+def test_a_few_failures_are_no_outage(tmp_path, monkeypatch, caplog, statuses):
+    bot, clock, call = outage_bot(tmp_path, monkeypatch)
+    for status in statuses:
+        call(status)
+    clock["now"] += 7_200_000
+    bot.report_outages()
+    assert _outages(caplog) == []
+
+
+def test_a_burst_of_failures_before_a_quiet_night_is_no_outage(tmp_path, monkeypatch, caplog):
+    bot, clock, call = outage_bot(tmp_path, monkeypatch)
+    for status in (503, 503, 503):
+        call(status)
+    clock["now"] += 7_200_000
+    bot.report_outages()
+    assert _outages(caplog) == []
+    # Asked again after the hour, and failing still.
+    call(503)
+    bot.report_outages()
+    assert len(_outages(caplog)) == 1
+
+
+BOOKS_ASKED = "大肥魚，把這三本挂上路线图：抱經樓本甲、抱經樓本乙、抱經樓本丙"
+
+
+class Shelf:
+    """The parts of a lookup a turn with writes uses, saving to a list."""
+
+    model_label = ""
+
+    def __init__(self, books, broken=0):
+        self.books, self.broken, self.saved, self.ran = books, broken, [], []
+
+    def specs(self):
+        return [{"name": "submit_roadmap_iiif", "description": "Submit", "parameters": {"type": "object", "properties": {}}}]
+
+    def rounds(self):
+        return 4
+
+    def run(self, name, arguments):
+        try:
+            args = fish_bot._parse_tool_arguments(arguments)
+        except ValueError as error:
+            return {"error": str(error)}
+        self.books.append(args["title"])
+        self.saved.append(args["title"])
+        return {"ok": True}
+
+
+def _step(content="", calls=(), stop="stop"):
+    return {"choices": [{"finish_reason": stop, "message": {"role": "assistant", "content": content, "tool_calls": [
+        {"id": f"c{number}", "type": "function", "function": {"name": "submit_roadmap_iiif", "arguments": arguments}}
+        for number, arguments in enumerate(calls)]}}]}
+
+
+def _shelve(steps, shelf):
+    ds = fish_bot.DeepSeek("key")
+    ds.purse = OpenPurse()
+    sent = []
+
+    def post(payload, **_):
+        sent.append({**payload, "messages": list(payload["messages"])})
+        return steps[min(len(sent), len(steps)) - 1]
+
+    ds._post = post
+    return sent, lambda: ds.act("中文", "", [message_row(BOOKS_ASKED, ts=1)], {}, task="called", trigger=0,
+                                bot_user_id=USER, lookup=shelf)
+
+
+def test_a_write_cut_off_at_the_token_limit_is_asked_again_with_more_room(caplog):
+    shelf = Shelf([])
+    sent, act = _shelve([_step(calls=['{"title": "抱經樓本'], stop="length"),
+                         _step(calls=['{"title": "抱經樓本甲"}'], stop="tool_calls"),
+                         _step('{"say": "挂好了"}')], shelf)
+    assert act().say == ("挂好了",)
+    assert shelf.books == ["抱經樓本甲"]
+    assert sent[1]["max_tokens"] > sent[0]["max_tokens"] and sent[1]["thinking"] == {"type": "disabled"}
+    assert not any(message.get("tool_calls") for message in sent[1]["messages"][:2]) and len(sent[1]["messages"]) == len(sent[0]["messages"])
+    assert "stopped at its limit" in caplog.text
+
+
+def test_steps_that_can_save_have_the_most_room():
+    sent, act = _shelve([_step(calls=['{"title": "甲"}']), _step('{"say": "挂好了"}')], Shelf([]))
+    act()
+    assert sent[0]["max_tokens"] == fish_bot.DEEPSEEK_STEP_TOKENS
+    assert sent[1]["max_tokens"] == fish_bot.DEEPSEEK_SAVE_TOKENS > sent[0]["max_tokens"] > 4096
+
+
+def test_a_malformed_write_in_the_last_round_gets_another():
+    shelf = Shelf([])
+    good = _step(calls=['{"title": "甲"}'])
+    sent, act = _shelve([good, good, _step(calls=['{"title": "乙" "x"']), _step(calls=['{"title": "乙"}']),
+                         _step('{"say": "挂好了"}')], shelf)
+    act()
+    assert shelf.books == ["甲", "甲", "乙"]
+    assert sent[3].get("tool_choice") is None and sent[4]["tool_choice"] == "none"
+
+
+def test_a_turn_past_its_deadline_repairs_nothing(monkeypatch):
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(fish_bot.time, "monotonic", lambda: clock["now"])
+    shelf = Shelf([])
+    sent, act = _shelve([_step(calls=['{"title": "乙" "x"']), _step('{"say": "没挂成"}')], shelf)
+    run = shelf.run
+
+    def slow(name, arguments):
+        clock["now"] += fish_bot.DEEPSEEK_TURN_DEADLINE
+        return run(name, arguments)
+
+    shelf.run = slow
+    act()
+    assert not shelf.books and len(sent) == 2 and sent[1]["tool_choice"] == "none"
