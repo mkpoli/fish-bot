@@ -12332,7 +12332,7 @@ class Lookup:
         if _saves(name) and isinstance(result, dict):
             if result.get("status") == "duplicate" or "already_added" in result:
                 self.existing.append(_saved_entry(name, args, result))
-            elif not result.get("error") and result.get("ok") is not False:
+            elif not result.get("error") and result.get("ok") is not False and "not_saved" not in result:
                 self.saved.append(_saved_entry(name, args, result))
         if not (isinstance(result, dict) and "error" in result):
             self.evidence.append(json.dumps(result, ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
@@ -18476,6 +18476,13 @@ class Bot:
                 trigger = next((index for index, row in enumerate(events) if row["event_id"] == event_id), None)
                 if trigger is None:
                     raise ModelError("the request is no longer in the log")
+                # A request may go on in the person's next lines, which the turn that made the list read as well.
+                made = self.store.db.execute("SELECT created_at FROM job_lists WHERE event_id=?", (job["event_id"],)).fetchone()
+                if made is not None:
+                    read = {row["event_id"] for row in events}
+                    events = [*events, *(row for row in self.store.context(room_id, int(made["created_at"]), lines)
+                                         if row["event_id"] not in read and row["ts"] > asked_at["ts"]
+                                         and row["sender"] == events[trigger]["sender"])]
             if trigger is None and task not in ("visit", "welcome"):
                 # The line she answers is read even when many have followed it.
                 events = self.store.context(room_id, now_ms() + 60_000, CALL_CONTEXT)

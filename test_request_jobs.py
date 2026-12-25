@@ -234,6 +234,34 @@ def test_a_claimed_save_without_a_write_does_not_count(room):
     assert here.states() == ["failed"] and "1. 甲：试了 3 次都断在半路" in here.said[-1]
 
 
+def test_an_answer_that_nothing_was_saved_does_not_count(room, monkeypatch):
+    here = room(([], listed("甲", "乙")), (["甲"], SAVED), failing(), failing())
+    monkeypatch.setattr(here.bot.lookup, "_run", lambda name, args: {"not_saved": "it may be another one", "may_be": []})
+    here.call()
+    here.go_on()
+    assert here.bot.lookup.saved == [] and "done" not in here.states()
+
+
+def test_a_job_reads_what_the_person_wrote_right_after_the_request(room):
+    class Reads(Turns):
+        def act(self, *args, **kwargs):
+            self.read = [row["body"] for row in args[2]]
+            return super().act(*args, **kwargs)
+
+    here = room(model=Reads(([], listed("甲", "乙")), (["甲"], SAVED)))
+    lines = [("$ask", "大肥魚，把下面兩本加進去", "@reader:example"), ("$more", "甲和乙，頁12", "@reader:example"), ("$other", "午飯吃甚麼", "@else:example")]
+    for event_id, body, sender in lines:
+        here.clock += 1000
+        here.bot.ingest(ROOM, event(body, event_id=event_id, sender=sender, ts=here.clock), backfilled=False)
+    first = event(lines[0][1], event_id="$ask", sender="@reader:example", ts=here.clock - 2000)
+    here.bot._take(ROOM, first, fish_bot.Call(mode="chat", prompt=lines[0][1]), "@reader:example")
+    here.clock += 1000
+    here.bot.ingest(ROOM, event("以後再說", event_id="$later", sender="@reader:example", ts=here.clock), backfilled=False)
+    here.go_on()
+    assert here.model.read == ["大肥魚，把下面兩本加進去", "甲和乙，頁12"]
+    assert here.model.lines[-1] == "大肥魚，把下面兩本加進去"
+
+
 def test_an_item_that_was_there_already_is_reported_as_such(room):
     here = room(([], listed("甲")), (["甲"], said(job_state="exists")))
     here.shelf.append({"title": "甲"})
