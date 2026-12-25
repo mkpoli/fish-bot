@@ -20166,7 +20166,9 @@ class Bot:
             if may is not None:
                 self._filing[repo] = may
             else:
+                # The chat waits meanwhile, so a GitHub that does not answer is left alone for a while.
                 self._filing_due = time.monotonic() + 600
+                break
         log.info("issues can be opened in %s; not in %s", ", ".join(repo for repo, may in self._filing.items() if may) or "no repository",
                  ", ".join(repo for repo, may in self._filing.items() if not may) or "none")
 

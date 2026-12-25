@@ -14556,3 +14556,12 @@ def test_a_sign_newer_than_python_is_still_a_sign(monkeypatch):
     known = fish_bot.unicodedata.category
     monkeypatch.setattr(fish_bot.unicodedata, "category", lambda char: "Cn" if char == "㇯" else known(char))
     assert fish_bot._is_sign("㇯")
+
+
+def test_a_github_that_does_not_answer_is_asked_once(tmp_path):
+    bot, _, _ = rights_bot(tmp_path)
+    known, asked = dict(bot._filing), []
+    bot.github.may_file = lambda repo: asked.append(repo)
+    bot.refresh_filing()
+    assert len(asked) == 1 and bot._filing == known
+    assert bot._filing_due - fish_bot.time.monotonic() <= 600
