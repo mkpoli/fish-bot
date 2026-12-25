@@ -18,13 +18,22 @@ SHIPPED = {
         {"id": "row-1", "char": "冇", "ids": "⿵冂一", "sets": ["dialect_guan", "dialect_yue"], "def": "没有", "readings": [["武漢", "mau˧"]]},
         {"id": "row-2", "char": "", "ids": "⿱十八", "sets": ["dialect_wu"], "def": "姓", "readings": [["金華", "tɛ˥"]], "note": "即戴"},
     ], ensure_ascii=False),
+    "data/music.json": json.dumps({
+        "sources": [{"id": "l2-22-206", "shortLabel": "L2/22-206", "label": "陳永聰（2022）UTC L2/22-206"}],
+        "entries": [{"id": "ll-jia", "system": "lulu", "subsystem": "yuljabo", "char": "㣣", "variants": ["夾"], "reading": "hyeop",
+                     "pitch": "下倍夾鐘", "roleZh": "低兩八度", "roleEn": "Two octaves lower", "sourceId": "l2-22-206"}],
+    }, ensure_ascii=False),
+    "data/music-jianzi.json": json.dumps([{"id": "jz-1", "system": "jianzi", "subsystem": "initial", "ids": "⿱艹乚", "reading": "",
+                                           "pitch": "散", "roleZh": "", "roleEn": "", "sourceId": "l2-22-206"}], ensure_ascii=False),
+    "src/music.js": "export const MUSIC_SUBSYSTEMS = {\n  jianzi: ['initial'],\n  lulu: ['twelve-lulu', 'yuljabo'],\n}\n",
+    "messages/zh-Hant.json": json.dumps({"music.system.lulu": "律呂", "music.subsystem.yuljabo": "律字譜八度"}, ensure_ascii=False),
 }
 
 
 @pytest.fixture
 def han(tmp_path, monkeypatch):
     site = fish_bot.HanInput("https://han.example", "tok")
-    rows = {"taboo": [], "radicals": [], "dialects": []}
+    rows = {"taboo": [], "radicals": [], "dialects": [], "music": []}
     posted = []
     monkeypatch.setattr(site, "_shipped", SHIPPED.__getitem__)
 
@@ -350,3 +359,119 @@ def test_a_wrong_dialect_edit_is_not_sent(han, args):
 def test_a_claimed_dialect_edit_needs_one(han, reply, claimed):
     act = fish_bot.Act((reply,), None, "", False)
     assert any("Han Input" in fault for fault in fish_bot.reply_faults(act, han)) is claimed
+
+
+ASKED = "大肥魚，請把 ⿰南太 加到律呂，是南呂＋太簇，見《頖宮禮樂疏》卷四頁12"
+SIGN = {"system": "lulu", "subsystem": "twelve-lulu", "ids": "⿰南太", "pitch": "南呂＋太簇", "citation": "《頖宮禮樂疏》卷四頁12"}
+QUOTE = "⿰南太 加到律呂，是南呂＋太簇"
+
+
+@pytest.fixture
+def music(han):
+    han.said = [ASKED]
+    return han
+
+
+def test_a_music_sign_is_added_with_what_the_message_gives(music):
+    done = music.run("edit_han_music", {"evidence": QUOTE, "patch": SIGN})
+    assert done["ok"] is True, done
+    assert done["url"] == "https://han.example/music?q=%E2%BF%B0%E5%8D%97%E5%A4%AA"
+    path, _, body = music.posted[0]
+    assert path == "/api/wiki?topic=page:/music"
+    assert re.fullmatch(r"music-new-[0-9a-f-]{36}", body["id"]) and body["base"] == 0
+    assert body["data"] == {"kind": "music", "system": "lulu", "subsystem": "twelve-lulu", "ids": "⿰南太", "reading": "",
+                            "pitch": "南呂＋太簇", "roleZh": "", "roleEn": "", "source": "《頖宮禮樂疏》卷四頁12"}
+    assert "edit_han_music" in music.han_input_writes_succeeded
+    shown = music.run("han_input_entries", {"kind": "music", "query": "⿰南太"})["entries"]
+    assert [(entry["rev"], entry["citation"]) for entry in shown] == [(1, SIGN["citation"])]
+    assert shown[0]["id"] in music.run("edit_han_music", {"evidence": QUOTE, "patch": SIGN})["unchanged"]
+    assert len(music.posted) == 1
+
+
+def test_a_music_edit_keeps_every_field_it_does_not_name(music):
+    music.said = ["⿰彳夾不要用㣣顯示"]
+    found = music.run("han_input_entries", {"kind": "music", "query": "律字譜八度"})
+    assert (found["total"], found["entries"][0]["id"], found["sources"]) == (1, "ll-jia", {"l2-22-206": "陳永聰（2022）UTC L2/22-206"})
+    assert found["groups"]["lulu"]["subsystems"]["yuljabo"] == "律字譜八度"
+    edit = {"id": "ll-jia", "rev": 0, "evidence": "⿰彳夾不要用㣣顯示", "patch": {"char": "", "ids": "⿰彳夾"}}
+    # 俠 is one UCV step away, and what the person wrote about does not settle that by itself.
+    assert [form["char"] for form in music.run("edit_han_music", edit)["may_be"]] == ["俠"]
+    assert music.posted == []
+    done = music.run("edit_han_music", {**edit, "distinct_from": ["俠"]})
+    assert done["changed"]["char"] == {"from": "㣣", "to": ""}
+    assert music.posted[0][2]["data"] == {
+        "kind": "music", "system": "lulu", "subsystem": "yuljabo", "ids": "⿰彳夾", "variants": ["夾"], "reading": "hyeop",
+        "pitch": "下倍夾鐘", "roleZh": "低兩八度", "roleEn": "Two octaves lower", "sourceId": "l2-22-206", "source": "陳永聰（2022）UTC L2/22-206"}
+    assert "look it up again" in music.run("edit_han_music", {**edit, "distinct_from": ["俠"]})["error"]
+    # A removed edit shows the shipped entry again.
+    music.rows["music"].append({**music.rows["music"][0], "rev": 7, "action": "remove"})
+    entry = music.han_input.music()[0]["ll-jia"]
+    assert (entry["rev"], entry["char"]) == (7, "㣣")
+
+
+@pytest.mark.parametrize("quoted", ["", "加到律呂，是黃鐘", "南呂"])
+def test_a_music_edit_needs_words_someone_wrote(music, quoted):
+    assert "error" in music.run("edit_han_music", {"evidence": quoted, "patch": SIGN})
+    # What the bot wrote, remembers or looked up by itself is no evidence.
+    music.said, music.shown = [], ASKED
+    music.evidence.append(ASKED)
+    assert "evidence is not in" in music.run("edit_han_music", {"evidence": QUOTE, "patch": SIGN})["error"]
+    assert music.posted == []
+
+
+def test_an_opened_page_is_evidence_and_a_lookup_is_not(music, monkeypatch):
+    music.said = ["把這一頁的字加進去"]
+    monkeypatch.setattr(music, "_run", lambda name, args: {"text": ASKED})
+    music.run("ids_lookup", {"query": "⿰南太"})
+    assert music.pages == []
+    music.run("read_page", {"url": "https://example.org"})
+    assert len(music.pages) == 1
+    monkeypatch.undo()
+
+
+@pytest.mark.parametrize("patch, said", [
+    ({"ids": "⿰亻僉"}, "is encoded as 儉"),
+    ({"ids": "⿰古黃"}, "nothing in this turn showed"),
+    ({"ids": "⿰南"}, "invalid IDS"),
+    ({"char": "南", "ids": "⿰南太"}, "is ⿱十"),
+    ({"citation": "《律呂正義》"}, "律呂正義"),
+    ({"citation": "《頖宮禮樂疏》頁99"}, "99"),
+    ({"citation": ""}, "still needs"),
+    ({"sourceId": "l2-22-206"}, "not both"),
+    ({"citation": "", "sourceId": "nowhere"}, "lists no source"),
+    ({"pitch": " "}, "still needs pitch"),
+    ({"subsystem": "initial"}, "listed under groups"),
+    ({"roleZh": "瑟譜"}, "together"),
+    ({"image": "x"}, "no music field"),
+    ({"variants": "南"}, "must be a list"),
+])
+def test_a_wrong_music_edit_is_not_sent(music, patch, said):
+    music.said.append("⿰亻僉 ⿰南")
+    answer = music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, **patch}})
+    assert said in answer["error"]
+    assert music.posted == []
+
+
+def test_an_encoded_sign_must_be_the_character_itself(music):
+    music.said = ["⿰彳夾 用 㣣 代替也行吧，見《頖宮禮樂疏》卷四頁12"]
+    wrong = music.run("edit_han_music", {"evidence": "⿰彳夾 用 㣣 代替", "patch": {**SIGN, "char": "㣣", "ids": "⿰彳夾"}})
+    assert "is ⿰彳㚒" in wrong["error"]
+
+
+def test_ucv_forms_are_found_in_a_part_and_inside_a_component():
+    assert [form["char"] for form in fish_bot.unified_forms("⿰黒犬")] == ["默"]
+    assert [form["char"] for form in fish_bot.unified_forms("⿰亻兌")] == ["侻"]
+    assert fish_bot.unified_forms("⿰南太") == []
+    assert fish_bot.ids_data().folded("⿰木⿱宀子") == "⿰木字"
+
+
+def test_a_turn_tells_other_peoples_messages_from_the_bots_own(tmp_path, monkeypatch):
+    lookup = fish_bot.Lookup(None, None, fish_bot.Store(tmp_path / "said.db"), owner="mkpoli", memory=False)
+    model = fish_bot.DeepSeek("key", "deepseek-chat", "https://api.example")
+    monkeypatch.setattr(fish_bot, "_reply_check", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt))
+    row = {"event_id": "$1", "ts": 1, "sender": "@a:example", "body": "加 ⿰南太", "msgtype": "m.text", "reply_to": None}
+    monkeypatch.setattr(fish_bot, "format_chat", lambda *a, **k: "{}")
+    with pytest.raises(KeyboardInterrupt):
+        model.act("r", "", [row, {**row, "sender": "@fish:example", "body": "⿰古南"}], {}, task="called", trigger=0,
+                  bot_user_id="@fish:example", lookup=lookup, replied_thread=[{**row, "body": "舊訊息"}])
+    assert lookup.said == ["舊訊息", "加 ⿰南太"]
