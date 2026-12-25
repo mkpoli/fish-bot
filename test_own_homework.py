@@ -102,7 +102,7 @@ def test_a_search_reads_on_to_the_stretch_that_holds_the_records(tmp_path, monke
     lookup, server = compendium(tmp_path, monkeypatch, pages=[(), (), (), (), ("R+209D", "R+209C", "R+209B"), ()])
     found = lookup.run("rare_search_records", {"query": "文字改革論集"})
     assert [record["code"] for record in found["result"]["records"]] == ["R+209D", "R+209C", "R+209B"]
-    assert len(server.calls) == 5 and not lookup.searches_unfinished
+    assert len(server.calls) == 5 and lookup.searches_unfinished == ["文字改革論集"]
 
 
 def test_a_finished_search_may_say_that_nothing_is_there(tmp_path, monkeypatch):
@@ -285,3 +285,41 @@ def test_what_counts_as_settling_it(reply, settled):
                                    "刚才那张图如果是真的，本鲸替您记进 issue 了。"])
 def test_a_real_promise_is_still_a_promise(reply):
     assert fish_bot.promises_handover([reply])
+
+
+@pytest.mark.parametrize(("reply", "settled"), [
+    ("不用开issue啦，要记的话您想让殿下改哪里？", True), ("如果还没修好，就不用开 issue", False), ("如果不用开 issue 就算了", False),
+])
+def test_a_supposition_covers_only_what_follows_it(reply, settled):
+    assert fish_bot.says_no_issue(reply) is settled
+
+
+@pytest.mark.parametrize(("text", "missing"), [
+    ("⿰設十 已經找到。另一個字在珍字集覽沒有收錄。", True), ("⿰設十 查過了。珍字集覽沒有收錄。", False),
+    ("⿰設十 在珍字集覽沒有收錄。", False), ("珍字集覽沒有收錄這三個字。", True), ("⿰設十 找到了，⿰辶正 在珍字集覽沒有收錄。", True),
+])
+def test_a_looked_up_form_excuses_only_what_is_said_of_it(text, missing):
+    assert fish_bot._says_missing(fish_bot._unchecked_part(text, {"⿰設十"})) is missing
+
+
+def test_a_search_that_ends_well_the_second_time_counts(tmp_path, monkeypatch):
+    lookup, _ = compendium(tmp_path, monkeypatch, pages=[None])
+    lookup.searches_unfinished = ["易熙吾"]
+    lookup.run("rare_search_records", {"query": "文字改革論集"})
+    assert lookup.searches_unfinished == ["易熙吾", "文字改革論集"]
+    monkeypatch.setattr(lookup.compendium, "call", lambda *_: {"result": {"records": [], "next": None}})
+    lookup.run("rare_search_records", {"query": "文字改革論集"})
+    assert lookup.searches_unfinished == ["易熙吾"]
+
+
+def test_one_ids_refused_twice_is_one_and_a_callers_earlier_ids_is_theirs(tmp_path, monkeypatch):
+    lookup, _ = compendium(tmp_path, monkeypatch)
+    lookup.shown = "鱼，入珍"
+    for _ in range(2):
+        lookup.run("rare_add_record", {"ids": ["⿰刀ㄉㄨㄢ"], "sightings": [{"place": "p"}]})
+    assert lookup.own_ids_refused == ["⿰刀ㄉㄨㄢ"]
+    lookup.begin_roadmap_turn("")
+    lookup.shown = "鱼，入珍"
+    lookup.chat_found = ['{"body": "入珍 ⿰刀ㄉㄨㄢ"}']
+    lookup.run("rare_add_record", {"ids": ["⿰刀ㄉㄨㄢ"], "sightings": [{"place": "p"}]})
+    assert not lookup.own_ids_refused

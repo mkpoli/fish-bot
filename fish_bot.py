@@ -849,9 +849,10 @@ def without_promises(text: str) -> str:
 def says_no_issue(reply: str) -> bool:
     """Whether a reply settles that no issue is needed."""
     for sentence in re.split(r"(?<=[。！？!?\n])", _QUOTED_RE.sub("", reply)):
-        if _IF_RE.search(sentence):
-            continue
         for clause in _CLAUSE_RE.findall(sentence):
+            if _IF_RE.search(clause):
+                # What follows a supposition holds only under it.
+                break
             if _NO_ISSUE_RE.search(clause) and not re.search(r"[？?吗嗎]|[并並]非|不是|不代表|\bnot that\b", clause):
                 return True
     return False
@@ -1116,7 +1117,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
                       "with list_received_files, look up the issue or pull request of each file with the GitHub tools or "
                       "site_state, and name which ones you found in use and which you could not confirm.")
     unfinished = list(dict.fromkeys(getattr(lookup, "searches_unfinished", [])))
-    if unfinished and "珍" in own and _says_missing(own) and not _names_only(own, getattr(lookup, "forms_looked_up", set())):
+    if unfinished and "珍" in own and _says_missing(_unchecked_part(own, getattr(lookup, "forms_looked_up", set()))):
         faults.append("You say something is not in 珍字集覽, but the search did not cover every record or failed for: "
                       f"{', '.join(unfinished[:REPLY_FAULTS_SHOWN])}. Check `room.your_recent_compendium_writes` and call "
                       "rare_find_similar_records with the IDS of each character you call missing. If that cannot be done, "
@@ -1160,12 +1161,26 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     return faults
 
 
-def _names_only(text: str, forms: set[str]) -> bool:
-    """Whether a text names characters by IDS and every one of them is among these forms."""
-    rest = text
-    for ids in sorted(filter(None, forms), key=len, reverse=True):
-        rest = rest.replace(ids, "")
-    return rest != text and not any(char in IDS_OPERATORS for char in rest)
+_ANOTHER_RE = re.compile(r"另[外一]|其[他它餘余]|别的|別的|[兩两二三四五六七八九十幾几\d]+\s*[個个]|「[^」]{1,2}」")
+
+
+def _unchecked_part(text: str, forms: set[str]) -> str:
+    """A text without the sentences about characters whose exact form was looked up: those that name only such
+    forms, and those after them that name nothing else."""
+    kept, about_checked = [], False
+    for sentence in re.split(r"(?<=[。！？!?\n])", text):
+        rest = sentence
+        for ids in sorted(filter(None, forms), key=len, reverse=True):
+            rest = rest.replace(ids, "")
+        if any(char in IDS_OPERATORS for char in rest):
+            about_checked = False
+        elif rest != sentence:
+            about_checked = True
+        elif _ANOTHER_RE.search(sentence):
+            about_checked = False
+        if not about_checked:
+            kept.append(sentence)
+    return "".join(kept)
 
 
 def _says_missing(text: str) -> bool:
@@ -11619,6 +11634,7 @@ class Lookup:
         self.forms_looked_up: set[str] = set()
         self.own_ids_refused: list[str] = []
         self.several_callers = False
+        self.chat_found = []
         self._search_pages = 0
         self._search_seconds = 0.0
         self.on_slow: Callable[[str], None] | None = None
@@ -12142,6 +12158,8 @@ class Lookup:
                 self.saved.append(_saved_entry(name, args, result))
         if not (isinstance(result, dict) and "error" in result):
             self.evidence.append(json.dumps(result, ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
+            if name == "search_chat":
+                self.chat_found.append(re.sub(r"</?ids>", "", self.evidence[-1]))
         log.info("lookup %s", name)
         return result
 
@@ -12172,8 +12190,9 @@ class Lookup:
                 ids_error = validate_compendium_ids(args.get("ids"))
                 if ids_error is not None:
                     given = re.sub(r"</?ids>", "", self.shown.replace(PERSONA_PROMPT, ""))
+                    given += "\n".join(self.chat_found)
                     self.own_ids_refused += [ids for ids in args["ids"] or () if isinstance(ids, str) and ids not in given
-                                             and validate_ids(ids)] if isinstance(args.get("ids"), list) else []
+                                             and ids not in self.own_ids_refused and validate_ids(ids)] if isinstance(args.get("ids"), list) else []
                     return {"error": ids_error}
                 unseen = _unseen_components(args["ids"] or (), "\n".join([self.shown, *self.evidence])) if self.shown else []
                 if unseen:
@@ -12288,6 +12307,11 @@ class Lookup:
             answer = {**answer, "unfinished": (
                 "Only part of the records was searched, so this does not show that the character is missing. Call "
                 "rare_find_similar_records with its IDS, which covers every record, or search on with `after`.")}
+        elif "error" not in answer:
+            page = answer.get("result")
+            unread = bool(query and isinstance(page, dict) and page.get("next"))
+            # Records were found, and more were not read: what is among those is not known.
+            self.searches_unfinished = [one for one in self.searches_unfinished if one != query] + [query] * unread
         return answer
 
     def _library(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -13060,6 +13084,7 @@ class Lookup:
         self.searches_unfinished = []
         self.forms_looked_up = set()
         self.own_ids_refused = []
+        self.chat_found: list[str] = []
         self._search_pages = 0
         self._search_seconds = 0.0
         self.compendium_seen_codes: set[str] = set()
