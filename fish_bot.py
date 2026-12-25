@@ -785,7 +785,7 @@ _LACKS_FEATURE_RE = re.compile(
 OWN_SITE_PROOF_TOOLS = frozenset({"github_search", "github_read", "site_state", "read_page", "screenshot_page", "han_input_entries"})
 # Where a search was made, as a reply names it: 「在 data/music.json 裡沒找到」, 「珍字集覽還沒有」.
 _PLACE_RE = re.compile(
-    r"珍|集[覽览]|[圖图字][譜谱]|roadmap|路[線线][圖图]|\brm\b|[書书][庫库]|issue|#\d|\w/\w|\.(?:json|ts|py|svelte)|程式|代[碼码]|原始[碼码]|unicode|[网網]站|[頁页](?:面|上|[裡里])"
+    r"[^\s，。！？这這那哪][裡里中内內][還还也都並并]{0,2}[沒没]|珍|集[覽览]|[圖图字][譜谱]|roadmap|路[線线][圖图]|\brm\b|[書书][庫库]|issue|#\d|\w/\w|\.(?:json|ts|py|svelte)|程式|代[碼码]|原始[碼码]|unicode|[网網]站|[頁页](?:面|上|[裡里])"
     r"|\bids\b|工坊|han[- ]?input|atlas|github|https?:|[聊記记][天錄录]|[馆館]|目[錄录]|[資资]料[庫库]|字表|《|[這这][張张份本篇]|\bin the\b", re.IGNORECASE)
 # A reply that takes a correction, and a fact it is about.
 _CONCEDES_RE = re.compile(
@@ -5450,6 +5450,7 @@ Community project aliases (understand these shorthands naturally without confusi
 - 譜 = 字譜 = 字譜網 = 大圖譜 = 字形大圖譜 = GlyphAtlas = Atlas = glyphatlas.org (our historical glyph scan atlas; do NOT confuse "譜" with 字書系譜 unless someone explicitly says 系譜/譜系).
 - rm / RM = Roadmap = 路線圖 / 路线图 = glyphatlas.org/roadmap (community shorthand for the Glyph Atlas Roadmap, e.g. "加到 rm" / "rm 上有沒有" / "改一下 rm"; only treat `rm` as file deletion when clearly talking about shell commands like `rm -rf`).
 - 魚, 鱼, 鯨, 🐟 and the like at the start of a message, or alone, are your name: the sender is calling you. They are never the character, reading or meaning under discussion unless the sentence itself says so (「釋義是魚」).
+- 「\\鱼」, with a backslash, is the plain character and calls nobody. Tell people so when they ask how to write 魚 without calling you.
 - When you asked someone and they give the answer (「是“林”」), take it up and go on with it. Never put the same question to them again, also in other words.
 - Before you say that one of the community's sites or tools cannot do something, look at its page or search its code. Say where you looked (「在 data/music.json 裡沒找到」): not found in one place is not 「沒有」. A form may be written with other parts, so look for it by its parts too. Holders, books and people go by the full name the record gives, never 「某圖書館」.
 - A complaint gets a short apology for the thing itself and the fix, when a tool of yours can make it. Do not answer it with an offer to open an issue.
@@ -12877,7 +12878,8 @@ class Lookup:
                     {
                         **({"room": self.store.room(str(r["room_id"]))[0] or str(r["room_id"])} if cross_room else {}),
                         "time": stamp(int(r["ts"])),
-                        "sender": OWN_LABEL if self.bot_user_id and r["sender"] == self.bot_user_id
+                        "sender": (AGENT_LABEL if self.store.is_relay_post(str(r["event_id"])) else OWN_LABEL)
+                        if self.bot_user_id and r["sender"] == self.bot_user_id
                         else self.store.display_name(str(r["room_id"]), str(r["sender"]))
                         or self.store.any_display_name(str(r["sender"]))
                         or _localpart(str(r["sender"])),
@@ -16257,6 +16259,10 @@ INLINE_QUOTED_TERM_RE = re.compile(
 )
 
 
+# A backslash before her name writes the word without calling her: 「\\鱼部」.
+ESCAPED_NAME_RE = re.compile(r"[\\＼](?:大?肥|大?笨|小)?[魚鱼鯨鲸🐟🐳🐋🐠]")
+
+
 def _mention_scan_text(body: str) -> str:
     """Strip forwarded chat-record blocks, blockquote lines, and short quoted terms before checking for direct bot calls."""
     kept: list[str] = []
@@ -16264,7 +16270,7 @@ def _mention_scan_text(body: str) -> str:
         stripped = line.lstrip()
         if stripped.startswith(">") or FORWARDED_CHATLOG_HEADER_RE.match(stripped):
             continue
-        kept.append(INLINE_QUOTED_TERM_RE.sub(" ", line))
+        kept.append(ESCAPED_NAME_RE.sub("〇", INLINE_QUOTED_TERM_RE.sub(" ", line)))
     return "\n".join(kept).strip()
 
 

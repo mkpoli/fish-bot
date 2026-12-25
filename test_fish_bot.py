@@ -7219,7 +7219,7 @@ def test_date_milestone_seeding_announcement_and_anniversary(tmp_path, monkeypat
 def test_persona_core_distinguishes_chat_limits_from_maintainer_ingestion_and_matches_script():
     assert ".zip archive" in fish_bot.PERSONA_CORE
     assert "Simplified Chinese when the caller wrote Simplified" in fish_bot.PERSONA_CORE
-    assert "NEVER argue back" in fish_bot.PERSONA_CORE
+    assert "NEVER repeat old excuses" in fish_bot.PERSONA_CORE
     assert "Never assume the script or language of a picture from the room's language" in fish_bot.PERSONA_CORE
     assert "Never volunteer a paleography analysis" in fish_bot.CHAT_TASKS["visit"]
     assert "comment on" in fish_bot.PERSONA_PROMPT
@@ -13674,7 +13674,9 @@ def test_a_picture_that_came_is_not_called_lost(tmp_path):
 
 def test_our_own_site_is_looked_at_before_it_is_said_to_lack_something(tmp_path):
     assert any("did not look" in fault for fault in faults(checked_lookup(tmp_path), NO_CONVERTER))
-    assert not faults(checked_lookup(tmp_path, ran=("github_search",)), NO_CONVERTER)
+    looked = checked_lookup(tmp_path, ran=("github_search",))
+    assert not any("did not look" in fault for fault in faults(looked, NO_CONVERTER))
+    assert not faults(looked, "在 han-input 的轉換表裡沒找到岱儂音標，目前還沒接上")
     assert not faults(checked_lookup(tmp_path), "轉換器目前沒有岱儂的嗎？")
 
 
@@ -14292,3 +14294,11 @@ def test_teasing_names_call_the_bot():
         assert fish_bot.call_of(event(line), USER, "大肥魚", (), fish_bot.DEFAULT_ALIASES) is not None, line
     for prose in ("鯨刺し好吃嗎", "昨天吃了鯨刺し，很鮮", "今天吃了鯨魚", "我養的魚死了", "你這條魚哪裡買的"):
         assert fish_bot.call_of(event(prose), USER, "大肥魚", (), fish_bot.DEFAULT_ALIASES) is None, prose
+
+
+@pytest.mark.parametrize(("line", "calls"), [
+    ("\\鱼部的字有哪些", False), ("＼魚", False), ("\\大肥魚 是什麼字", False), ("\\🐟", False),
+    ("\\鱼部的字有哪些，大肥魚？", True), ("鱼，\\鱼部有哪些字", True), ("鱼", True),
+])
+def test_a_backslash_writes_her_name_without_calling(line, calls):
+    assert fish_bot._mentions_me(line, {}, USER, "大肥魚", ()) is calls
