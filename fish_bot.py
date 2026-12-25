@@ -785,21 +785,31 @@ _LACKS_FEATURE_RE = re.compile(
 OWN_SITE_PROOF_TOOLS = frozenset({"github_search", "github_read", "site_state", "read_page", "screenshot_page", "han_input_entries"})
 # Where a search was made, as a reply names it: 「在 data/music.json 裡沒找到」, 「珍字集覽還沒有」.
 _PLACE_RE = re.compile(
-    r"[^\s，。！？这這那哪][裡里中内內][還还也都並并]{0,2}[沒没]|珍|集[覽览]|[圖图字][譜谱]|roadmap|路[線线][圖图]|\brm\b|[書书][庫库]|issue|#\d|\w/\w|\.(?:json|ts|py|svelte)|程式|代[碼码]|原始[碼码]|unicode|[网網]站|[頁页](?:面|上|[裡里])"
-    r"|\bids\b|工坊|han[- ]?input|atlas|github|https?:|[聊記记][天錄录]|[馆館]|目[錄录]|[資资]料[庫库]|字表|《|[這这][張张份本篇]|\bin the\b", re.IGNORECASE)
+    r"[^\s，。！？这這那哪心手][裡里中内內上][^，。！？\n]{0,4}(?:[沒没未]|不在|[找查搜]不到)|珍|集[覽览]|[圖图字][譜谱]|roadmap|路[線线][圖图]|\brm\b|[書书倉仓][庫库]|issue|#\d|[a-z_][\w.-]*/[a-z_]"
+    r"|\.(?:json|ts|js|py|svelte|md|toml|csv|tsv)\b|程式|代[碼码]|原始[碼码]|unicode|[網网]站|[頁页](?:面|上|[裡里])|\bids\b|工坊|han[- ]?input|atlas|github|https?:|聊天"
+    r"|[馆館]|目[錄录]|[資资]料[庫库]|字表|[字辭辞詞词][典書书]|[漢汉]典|[維维]基|wiktionary|wikipedia|google|《|[這这][張张份本篇]|\bin the\b", re.IGNORECASE | re.ASCII)
 # A reply that takes a correction, and a fact it is about.
 _CONCEDES_RE = re.compile(
     r"(?:看|[寫写]|[記记]|[認认]|搞|弄|[說说]|答|[讀读])(?:岔|[錯错]|[漏反])了?|[嘴]瓢|[您你](?:[說说]|指)[得的][對对]|教[訓训]得是|多[謝谢][^，。]{0,8}指正"
-    r"|[謝谢]{1,2}[^，。]{0,8}指正|\byou(?:['’]re| are) right\b|\bI (?:misread|was wrong)\b", re.IGNORECASE)
-_FACT_RE = re.compile(r"[\u2ff0-\u2fff]|[UR]\+[0-9A-F]{4}|「[^」]{1,2}」|[讀读]音|版本|[刻抄稿]本|[編编][號号]|卷|[頁页]|偏旁|部首", re.IGNORECASE)
+    r"|[謝谢]{1,2}[^，。]{0,8}指正|\byou(?:['’]re| are) right\b|\bI (?:misread|was wrong)\b", re.IGNORECASE | re.ASCII)
+_NO_CONCESSION_RE = re.compile(r"[沒没未](?:有)?(?:看|[寫写]|[記记]|[認认]|搞|弄|[說说]|答|[讀读])|不是|不[會会]|如果|要是|若|[？?嗎吗]|[刻抄稿]本|原[書书]|作者|[書书][裡里]")
+# A sentence about a mistake in the book itself.
+_BOOK_ERRS_RE = re.compile(r"\s*(?:[這这那此]\S?)?(?:原[書书刻抄]|[刻抄稿]本|作者)")
+_FACT_RE = re.compile(
+    r"[\u2ff0-\u2fff]|[UR]\+[0-9A-F]{4}|「[^」]{1,2}」|[讀读]音|版本|[刻抄稿]本|[編编][號号]|卷|[頁页]|偏旁|部首"
+    r"|\b(?:reading|edition|page|volume|radical|variant|date|year|code)\b", re.IGNORECASE | re.ASCII)
 # Her own mistake put on the person who spoke to her: 「是 allen老师 22:21 交代的，本鲸刚才照搬了」.
 _BLAMES_RE = re.compile(
-    r"是[^，。！？\n]{0,16}(?:老[師师]|[您你]|殿下)[^，。！？\n]{0,12}(?:交代|教|[讓让叫]|要求|[說说]|[寫写])[^，。！？\n]{0,8}[，,][^。！？\n]{0,8}(?:照[搬抄做寫写]|才(?:[寫写]|改|[記记])[^，。]{0,4}[錯错岔])")
+    r"(?:是|因[為为])[^，。！？\n]{0,16}(?:老[師师]|[您你]|殿下)[^，。！？\n]{0,12}(?:交代|教|[讓让叫]|要求|[說说]|[寫写]|[給给]|提供)[^，。！？\n]{0,8}[，,]"
+    r"[^。！？\n]{0,8}(?:照(?:[著着])?[搬抄做寫写]|才(?:[會会])?(?:[寫写]|改|[記记])[^，。]{0,4}[錯错岔])")
+_MISTAKE_RE = re.compile(r"[錯错岔]|抱歉|[對对]不起|不好意思|更正|改回|[誤误]|照搬")
 # A document she could not read: a scan without text, or a page that did not open.
 _UNREAD_RE = re.compile(
     r"(?:[掃扫]描|\bpdf\b|文字[層层]|[書书]影|[頁页]面?)[^。！？\n]{0,60}(?:[讀读看][^，。]{0,3}不[了出清到]|[認认]不[準准出清]|不敢[^，。]{0,8}(?:猜|[認认])|[視视]力)"
     r"|(?:[細细]字|[視视]力)[^。！？\n]{0,50}(?:[掃扫]描|\bpdf\b|文字[層层]|[頁页])"
-    r"|(?:[鏈链連连][結结接]|[網网][站頁页]|[這这]篇|\bpdf\b|\.(?:com|cn|tw|org|jp))[^。！？\n]{0,30}(?:[打開开][^，。]{0,2}不[了開开]|抓不[到下]|不[給给让讓]抓|\b40[36]\b)", re.IGNORECASE)
+    r"|(?:[鏈链連连][結结接]|[網网][站頁页]|[這这]篇|\bpdf\b|\.(?:com|cn|tw|org|jp))[^。！？\n]{0,30}(?:[打開开][^，。]{0,2}不[了開开]|抓不[到下]|不[給给让讓]抓|\b40[36]\b)", re.IGNORECASE | re.ASCII)
+_READ_ANYWAY_RE = re.compile(r"[鏡镜]像|[讀读]完了|[沒没]有?打不[開开]|(?:不[過过]|但)[^。！？\n]{0,30}(?:看|[讀读]|找|查)到")
+_TYPE_IT_RE = re.compile(r"打字|打出[來来]|[貼贴]|抄[給给出]|[輸输]入|\b(?:type|paste|transcribe)\b", re.IGNORECASE)
 _NO_PICTURE_RE = re.compile(
     r"(?:[图圖]片?|[图圖]像|picture|image)[^。！？\n]{0,16}(?:空位|[没沒](?:有)?[显顯]示|[没沒]有?[传傳][过過][来來]|(?:[读讀]|看)不(?:了|到|[见見])|打不[开開])"
     r"|(?:看|[读讀])不(?:了|到|[见見])[^，。！？\n]{0,6}[图圖]|\bcan(?:no|['’])t (?:see|open|view) (?:the |that |this |your )?(?:image|picture)", re.IGNORECASE)
@@ -1068,6 +1078,13 @@ def _unnamed_holders(text: str, evidence: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def _concedes(text: str) -> bool:
+    """Whether a text takes a mistake as her own."""
+    return any(_CONCEDES_RE.search(clause) and not _NO_CONCESSION_RE.search(clause)
+               for sentence in re.split(r"(?<=[。！？!?\n])", text) if not _BOOK_ERRS_RE.match(sentence)
+               for clause in _CLAUSE_RE.findall(sentence))
+
+
 def _denies_own_feature(text: str) -> bool:
     """Whether a text says that one of our own sites or tools cannot do something."""
     for sentence in re.split(r"(?<=[。！？!?\n])", text):
@@ -1183,14 +1200,15 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if ran and not _PLACE_RE.search(text) and (_says_missing(own) or _denies_own_feature(own)):
         faults.append("You say something is missing or not supported without saying where you looked. Name the place you searched "
                       "(「在…裡沒找到」); when it could stand elsewhere or be written in another form, look there too first.")
-    if not ran and _CONCEDES_RE.search(own) and _FACT_RE.search(own):
+    if (not ran and not getattr(lookup, "pictures_shown", 0) and _FACT_RE.search(text)
+            and _concedes(own)):
         faults.append("You accept a correction of a fact and looked at nothing in this turn. Look at the source now (the record, the page, "
                       "the picture, the code). When it bears them out, say so and set it right; when it shows something else, say "
                       "that and cite it. When the source cannot be reached, say that it is unchecked.")
-    if _BLAMES_RE.search(own):
+    if _BLAMES_RE.search(own) and _MISTAKE_RE.search(own):
         faults.append("You put your own mistake on somebody else. Say what was wrong and what it is now, without naming who asked for it.")
-    if (_UNREAD_RE.search(own) and _LINK_RE.search(request) and not (act.issue or act.feedback or act.pr or _ISSUE_NUMBER_RE.search(own))
-            and not _asks(own)):
+    if (_UNREAD_RE.search(own) and not _READ_ANYWAY_RE.search(own) and _LINK_RE.search(request) and not (act.issue or act.feedback or act.pr or _ISSUE_NUMBER_RE.search(own))
+            and (not _asks(own) or _TYPE_IT_RE.search(own))):
         faults.append('You could not read a document someone linked, and nobody else will hear of it. Set "issue" to true, so that an agent '
                       "who reads scans takes it over, and say in one short line that it is passed on. Do not ask the person to type it out.")
     if _VAGUE_HOLDER_RE.search(own) and not _VAGUE_HOLDER_RE.search(request):
@@ -16260,7 +16278,7 @@ INLINE_QUOTED_TERM_RE = re.compile(
 
 
 # A backslash before her name writes the word without calling her: 「\\鱼部」.
-ESCAPED_NAME_RE = re.compile(r"[\\＼](?:大?肥|大?笨|小)?[魚鱼鯨鲸🐟🐳🐋🐠]")
+ESCAPED_NAME_RE = re.compile(r"[\\＼](?:大?肥|大?笨|大|小)?(?:[鯨鲸][魚鱼]|[魚鱼鯨鲸🐟🐳🐋🐠🐡🦈])")
 
 
 def _mention_scan_text(body: str) -> str:
@@ -16284,8 +16302,9 @@ FISH_ADDRESS = re.compile(
 # Teasing names that are food elsewhere call her when they open a line before a comma (鯨刺し，…) or follow 你
 # (怎麼不理我呢你個鯨刺し, 你這個笨魚).
 FISH_TEASE = re.compile(
-    r"^\s*(?:[鯨鲸]|[魚鱼])刺(?:し|身)?\s*[,，、:：!！?？]"
-    r"|[你您][這这]?[個个條条隻只](?:(?:大|小|[某笨傻蠢呆憨壞坏壊臭懶懒死胖饞馋乖萌肥]){1,3}[魚鱼鯨鲸]|[鯨鲸]刺し)")
+    r"^\s*(?:[鯨鲸]刺(?:し|身)?|[魚鱼]刺(?:し|身))(?:\s*[,，、:：!！?？]|\s+\S)"
+    r"|[你您][這这]?[個个條条隻只](?:(?:大|小|[某笨傻蠢呆憨壞坏壊臭懶懒死胖饞馋乖萌肥]){1,3}[魚鱼鯨鲸]"
+    rf"(?![A-Za-z0-9{NOT_ADDRESS}類类眼爛烂刺乾干頭头])|[鯨鲸魚鱼]刺(?:し|身))")
 FISH_BOT_ACTION = re.compile(
     r"^\s*(?:[沒没](?:有)?(?:回[答覆复]?|理|看[到見见]|加|記|记|入|收)|"
     r"不回[答覆复]?|不理|忘[記记了]|漏[加記记了]|又睡了|睡[著着]了|卡住了|掉[線线]了|"

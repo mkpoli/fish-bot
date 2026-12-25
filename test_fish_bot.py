@@ -14302,3 +14302,47 @@ def test_teasing_names_call_the_bot():
 ])
 def test_a_backslash_writes_her_name_without_calling(line, calls):
     assert fish_bot._mentions_me(line, {}, USER, "大肥魚", ()) is calls
+
+
+@pytest.mark.parametrize(("line", "place"), [
+    ("老師，這個字目前沒有記錄。", False), ("繁/簡轉換器目前還沒接上", False), ("心裡沒底，這個字沒有記錄", False),
+    ("本鯨查了康熙字典和漢典，都找不到這個字", True), ("在 README.md 裡找不到這個設定", True), ("在data/music.json裡沒找到", True),
+])
+def test_which_words_name_a_place(line, place):
+    assert bool(fish_bot._PLACE_RE.search(line)) is place
+
+
+@pytest.mark.parametrize(("line", "pictures", "sent_back"), [
+    ("好，本鲸前面把「战」看岔了，谢谢 allen 老师指正～", 0, True), ("You're right, I was wrong about the reading of that character.", 0, True),
+    ("抱歉，剛才看圖看岔了，頁碼是第 96 頁", 1, False), ("我沒說錯，這個字的讀音確實是ㄐㄧㄥ", 0, False),
+    ("原書抄本這裡寫錯了，把偏旁寫反了", 0, False),
+])
+def test_only_her_own_error_of_fact_needs_a_look(tmp_path, line, pictures, sent_back):
+    lookup = checked_lookup(tmp_path, ran=())
+    lookup.pictures_shown = pictures
+    assert any("accept a correction" in fault for fault in faults(lookup, line)) is sent_back
+
+
+@pytest.mark.parametrize(("line", "blames"), [
+    ("這條格式是殿下要求的，本鯨照做了", False), ("寫錯了，这个是 allen老师 22:21 给的，本鲸刚才照搬了", True),
+    ("因为 allen老师 22:21 说过，本鲸才写错的", True),
+])
+def test_doing_as_told_is_no_blame(tmp_path, line, blames):
+    assert any("somebody else" in fault for fault in faults(checked_lookup(tmp_path), line)) is blames
+
+
+@pytest.mark.parametrize(("line", "sent_back"), [
+    ("老師，這份PDF是掃描圖，讀不了", True), ("這篇一直回403不給抓", True), ("這份 a.pdf 是掃描圖看不清，能麻煩您打字貼出來嗎？", True),
+    ("這份 a.pdf 本鯨已經讀完了，沒有打不開的問題", False), ("國圖網站回 403 打不開，不過在 Wikimedia Commons 鏡像看到了", False),
+])
+def test_what_counts_as_unread(tmp_path, line, sent_back):
+    found = faults(checked_lookup(tmp_path, ran=("read_pdf",)), line, request="大肥魚，讀一下 https://example.org/a.pdf")
+    assert any("could not read a document" in fault for fault in found) is sent_back
+
+
+@pytest.mark.parametrize(("line", "calls"), [
+    ("魚刺，卡到喉嚨了！", False), ("你這條小魚乾哪裡買的", False), ("你這隻大魚頭湯真香", False), ("你這個小魚刺卡喉嚨了", False),
+    ("鯨刺し 幫我查一下", True), ("怎麼不理我呢你個鯨刺身", True), ("\\大魚", False), ("\\🐡", False), ("\\鯨魚查一下", False),
+])
+def test_fish_bones_and_dishes_do_not_call(line, calls):
+    assert fish_bot._mentions_me(line, {}, USER, "大肥魚", ()) is calls
