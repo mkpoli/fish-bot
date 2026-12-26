@@ -11634,6 +11634,54 @@ def test_edit_roadmap_entry_and_apply_overrides_in_site_state(tmp_path, monkeypa
     assert "Only use feedback/issue=true when asked to rename" not in specs["submit_roadmap_iiif"]
 
 
+def test_roadmap_editions_limited_to_one_part_keep_the_limit():
+    curated = fish_bot._parse_roadmap_js("""
+  { key: 'dictionaries', works: [
+    { title: '甲書', editions: [
+      { edition: '明刻本', part: '隸書序', pages: '3-8', holder: '', status: 'planned' },
+      { edition: '清刻本', holder: '', status: 'planned' }] }] },
+""")
+    assert [(e.get("part"), e.get("pages")) for e in curated] == [("隸書序", "3-8"), (None, None)]
+    edition = {"target_type": "edition", "work_title": "甲書"}
+    out = fish_bot._apply_roadmap_overrides(curated, [
+        {**edition, "op": "patch", "edition_match": "明刻本", "patch": {"part": "", "pages": ""}},
+        {**edition, "op": "patch", "edition_match": "清刻本", "patch": {"brief": "殘本"}},
+        {**edition, "op": "add_edition", "patch": {"edition": "抄本", "part": "隸書跋", "pages": "40"}},
+    ])
+    assert [(e["edition"], e.get("part"), e.get("pages")) for e in out] == [
+        ("明刻本", None, None), ("清刻本", None, None), ("抄本", "隸書跋", "40")]
+
+    # A part stands beside the whole book under one label, and each is edited by its own name.
+    out = fish_bot._apply_roadmap_overrides(curated, [
+        {**edition, "op": "add_edition", "patch": {"edition": "清刻本", "part": "隸書序"}},
+        {**edition, "op": "patch", "edition_match": "清刻本", "patch": {"brief": "全書"}},
+        {**edition, "op": "patch", "edition_match": "清刻本（隸書序）", "patch": {"brief": "序"}},
+    ])
+    assert [(e.get("part"), e.get("brief")) for e in out if e["edition"] == "清刻本"] == [(None, "全書"), ("隸書序", "序")]
+
+    # An exact label wins over a longer one that contains it.
+    books = [{"title": "甲書", "edition": "明刻本（內閣文庫）"}, {"title": "甲書", "edition": "明刻本", "part": "隸書序"}]
+    out = fish_bot._apply_roadmap_overrides(books, [{**edition, "op": "delete", "edition_match": "明刻本"}])
+    assert [e["edition"] for e in out] == ["明刻本（內閣文庫）"]
+
+
+def test_a_whole_book_proposal_shows_beside_a_part_of_the_same_scan(tmp_path, monkeypatch):
+    store = fish_bot.Store(tmp_path / "part.db")
+    lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", memory=False, roadmap_endpoint="https://glyphatlas.org")
+    scan = "https://a.example/scan"
+    entry = {"title": "甲書", "edition": "明刻本", "holder": "", "href": scan, "source": scan, "status": "planned"}
+    proposal = {"id": "s", "title": "甲書", "edition": "明刻本", "source_url": scan}
+    monkeypatch.setattr(lookup, "_cached_site_json", lambda url, **kw: {"items": [proposal], "overrides": [], "books": []})
+    for limit, proposals in (({"part": "隸書序"}, 1), ({}, 0)):
+        monkeypatch.setattr(lookup, "_roadmap_entries", lambda limit=limit: [{**entry, **limit}])
+        assert lookup._site_state("glyphatlas", kind="roadmap", query="甲書")["community_proposals_total"] == proposals
+
+    narrowed = {"target_type": "edition", "op": "patch", "work_title": "甲書", "edition_match": "明刻本", "patch": {"part": "隸書序"}}
+    monkeypatch.setattr(lookup, "_cached_site_json",
+                        lambda url, **kw: {"items": [proposal], "overrides": [narrowed], "books": []})
+    assert lookup._site_state("glyphatlas", kind="roadmap", query="甲書")["community_proposals_total"] == 0
+
+
 def test_search_rare_catalog_parses_rbook_and_ndl_and_prioritizes_edition(tmp_path, monkeypatch):
     landing_html = '<form><input name="__RequestVerificationToken" type="hidden" value="tok123" /></form>'
     result_html = (

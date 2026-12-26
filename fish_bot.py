@@ -9922,6 +9922,9 @@ def _parse_roadmap_js(text: str) -> list[dict[str, str]]:
                 entry["credit"] = credit_m.group(1)
             if brief_m:
                 entry["brief"] = brief_m.group(1)
+            for key in ("part", "pages"):
+                if limit_m := re.search(rf"\b{key}:\s*'([^']+)'", line):
+                    entry[key] = limit_m.group(1)
             entries.append(entry)
     return entries
 MICROLINK_URL = "https://api.microlink.io/"
@@ -10336,6 +10339,7 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                 ]
                 if not any(
                     e.get("title") == work_title
+                    and (e.get("part") or e.get("pages") or "") == str(patch.get("part") or patch.get("pages") or "")
                     and ((ed_label and e.get("edition") == ed_label) or (href and e.get("href") == href))
                     for e in out
                 ):
@@ -10350,26 +10354,41 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                         "credit": str(patch.get("credit") or default_credit),
                         "status": str(patch.get("status") or "planned"),
                         "source": href,
+                        **{k: str(patch[k]) for k in ("part", "pages") if patch.get(k)},
                     })
                 continue
             ed_match = str(ov.get("edition_match") or "").strip()
             if not ed_match:
                 continue
-            def _ed_matches(e: dict[str, str]) -> bool:
-                if e.get("title") != work_title:
-                    return False
-                if e.get("edition") == ed_match or ed_match in str(e.get("edition") or ""):
-                    return True
-                return ed_match in str(e.get("href") or "") or ed_match in str(e.get("iiif") or "")
+            # The site's order: exact label, label with part, link, then a piece of either; the whole book before a part.
+            own = [e for e in out if e.get("title") == work_title]
+
+            def _extent(e: dict[str, str]) -> str:
+                return str(e.get("part") or e.get("pages") or "")
+
+            steps = (
+                [e for e in own if e.get("edition") == ed_match],
+                [e for e in own if _extent(e) and f"{e.get('edition')}（{_extent(e)}）" == ed_match],
+                [e for e in own if ed_match in (e.get("href"), e.get("iiif"))],
+                [e for e in own if any(ed_match in str(e.get(k) or "") for k in ("edition", "href", "iiif"))],
+            )
+            hits = next((step for step in steps if step), [])
+            chosen = [e for e in hits if not _extent(e)][:1] or hits[:1]
             if op == "delete":
-                out = [e for e in out if not _ed_matches(e)]
+                out = [e for e in out if not any(e is c for c in chosen)]
             elif op == "patch":
-                for e in out:
-                    if not _ed_matches(e):
-                        continue
+                for e in chosen:
                     for k in ("edition", "holder", "href", "iiif", "brief", "credit", "status"):
                         if k in patch:
                             e[k] = str(patch[k] or "")
+                    was_whole = not _extent(e)
+                    for k in ("part", "pages"):
+                        if patch.get(k):
+                            e[k] = str(patch[k])
+                        elif k in patch:
+                            e.pop(k, None)
+                    if was_whole and _extent(e):
+                        e["narrowed"] = "yes"
                     if "href" in patch and patch["href"]:
                         e["source"] = str(patch["href"])
     return out
@@ -12718,7 +12737,7 @@ class Lookup:
                  "work_title": {"type": "string", "description": "exact title of the work on the Roadmap (check via site_state kind='roadmap' first)"},
                  "edition_match": {"type": "string", "description": "required when target_type='edition' and op is 'patch' or 'delete'; omit for op='add_edition'"},
                  "op": {"type": "string", "enum": ["patch", "delete", "merge_work", "add_work", "add_edition"], "description": "operation (default: patch)"},
-                 "patch": {"type": "object", "description": "fields to add/update: for work (title, by, volumes, desc, stage, credit, lang, or merge_into for merge_work); for edition (edition, holder, href, iiif, brief, volumes, credit, status). brief is the small text: one or two verified facts in at most 120 characters, no URLs, worded like the briefs of the work's other editions (read them with site_state kind='roadmap' first)"},
+                 "patch": {"type": "object", "description": "fields to add/update: for work (title, by, volumes, desc, stage, credit, lang, or merge_into for merge_work); for edition (edition, holder, href, iiif, brief, volumes, part, pages, credit, status). When only one part of a book is wanted, such as its 隸書 preface, use op='add_edition' even if the scan has an IIIF manifest: part names it (隸書序), pages gives its images in the linked scan, counted from 1 (3-8 or 3-8,12; leave it out until you know it). Where the whole book has the same label, edition_match names the part as 明刻本（隸書序）. brief is the small text: one or two verified facts in at most 120 characters, no URLs, worded like the briefs of the work's other editions (read them with site_state kind='roadmap' first)"},
                  "reason": {"type": "string", "description": "short audit note (e.g. 'Added planned work per Syzygy request')"}},
                 ["target_type", "work_title"],
             ))
@@ -16648,6 +16667,8 @@ class Lookup:
                 curated_urls = {
                     urllib.parse.unquote(u).rstrip("/").casefold()
                     for e in curated
+                    # A proposal is a whole book, which a part stands for only if an override narrowed it from the whole.
+                    if not (e.get("part") or e.get("pages")) or e.get("narrowed")
                     for u in (e.get("href", ""), e.get("iiif", ""), e.get("source", ""))
                     if u and u.startswith("http")
                 }
@@ -16690,7 +16711,7 @@ class Lookup:
                         if _matches_roadmap_fields(
                             e.get("title", ""), e.get("edition", ""), e.get("holder", ""),
                             e.get("href", ""), e.get("iiif", ""), e.get("source", ""),
-                            e.get("brief", ""), e.get("credit", ""),
+                            e.get("brief", ""), e.get("credit", ""), e.get("part", ""),
                         )
                     ]
                     p_hits = [
