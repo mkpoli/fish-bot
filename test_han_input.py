@@ -419,3 +419,126 @@ def test_a_row_that_is_missing_afterwards_is_not_done(han, monkeypatch):
     assert "not done" in gone["error"]
     # What the first edit did stays done.
     assert "edit_han_taboo" in han.han_input_writes_succeeded
+
+
+ROOM = "!zh:example"
+PICTURE = "mxc://example/lunheng"
+SECOND = "mxc://example/lunheng-2"
+SONG = {**ENTRY, "id": "song-xuan-xian", "char": "弦", "tabooForm": "⿰弓𤣥", "altForms": [], "formIds": {}, "dynasty": "song", "ruler": "宋始祖趙玄朗"}
+QING = {**SONG, "id": "qing-xuan-xian", "dynasty": "qing", "ruler": "清聖祖玄燁"}
+ASKED = "鱼，添加至避讳字表的书影，来源为 论衡校释 p. 1298  from IRG N3010R, ⿰弓𤣥"
+
+
+class PictureHub:
+    repo = "mkpoli/glyph-atlas"
+
+    def __init__(self, refuses=("mkpoli/han-input",), says="POST /issues answered 403: Resource not accessible"):
+        self.refuses, self.says, self.created = refuses, says, []
+
+    def create_issue(self, title, body, labels, *, repo=None):
+        repo = repo or self.repo
+        if repo in self.refuses:
+            raise fish_bot.GitHubError(self.says)
+        self.created.append((repo, title, body))
+        number = 3499 + len(self.created)
+        return fish_bot.IssueRef(number=number, title=title, labels=(), url=f"https://github.com/{repo}/issues/{number}")
+
+
+@pytest.fixture
+def desk(han, monkeypatch):
+    """The turn of 13:43 on 26 December: a picture and the line that gives its source."""
+    monkeypatch.setitem(SHIPPED, "data/taboo.json", json.dumps({"entries": [ENTRY, SONG, QING]}, ensure_ascii=False))
+    png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + (92).to_bytes(4, "big") + (88).to_bytes(4, "big") + b"\x08\x02\x00\x00\x00"
+    asked = []
+
+    def download(mxc, limit=0, *, allow_thumbnail=True):
+        asked.append((mxc, allow_thumbnail))
+        return png
+
+    han.github, han.matrix = PictureHub(), type("Homeserver", (), {"download": staticmethod(download)})()
+    han.here, han.bot_user_id, han.asked, han.sourced = ROOM, "@fish:example", ASKED, ASKED
+    for number, (sender, mxc) in enumerate((("@roy:example", PICTURE), ("@roy:example", SECOND), ("@idsbot:example", "mxc://example/ids"))):
+        han.store.add_event(f"$p{number}", ROOM, sender, 1_798_260_225_000 + number, "[image] a.png", "m.image", backfilled=False, media=mxc)
+    han.downloads = asked
+    return han
+
+
+def lunheng(**more):
+    return {"picture": PICTURE, "entries": ["song-xuan-xian"], "book": "论衡校释", "page": "p. 1298", "via": "IRG N3010R",
+            "kind": "modern type", "form": "⿰弓𤣥", **more}
+
+
+def test_a_picture_for_the_taboo_table_is_filed_with_its_file_and_its_source(desk):
+    done = desk.run("file_taboo_picture", lunheng())
+    assert "error" not in done, done
+    assert (done["ok"], done["issue"], done["repo"]) == (True, 3500, "mkpoli/glyph-atlas")
+    (repo, title, body), = desk.github.created
+    assert title == "[han-input] Taboo picture: ⿰弓𤣥 in 论衡校释, p. 1298"
+    assert body.startswith("> Target repository: `mkpoli/han-input`")
+    for line in ("- `song-xuan-xian`: 弦 ⿰弓𤣥 宋始祖趙玄朗", f"- Original file: `{PICTURE}`", "- Size: 92 × 88 px", "- Page: p. 1298",
+                 "- Taken from: IRG N3010R", "- What it shows: modern type", "- Place on the page: not given", "- Rights: not given"):
+        assert line in body, line
+    assert "2026-12-26 " in body and "$p0" in body.replace("%24", "$") and "qing-xuan-xian" not in body
+    assert desk.downloads == [(PICTURE, False)], "the original is read, and no thumbnail"
+    assert desk.bookget_issues_created == [3500], "the reply may speak of an issue, and the issue desk opens no other"
+    assert not desk.han_input_writes_succeeded, "nothing on the page has changed"
+
+
+def test_a_picture_she_cannot_read_is_filed_without_a_guess(desk):
+    assert desk.run("file_taboo_picture", {"picture": SECOND, "book": "论衡校释", "page": "p. 1298", "kind": "unknown"})["ok"]
+    (_, title, body), = desk.github.created
+    assert "Taboo picture: ? in" in title
+    assert "- Character: not read" in body and "Not known." in body and "- What it shows: not known" in body
+
+
+def test_the_same_picture_is_filed_once(desk):
+    first = desk.run("file_taboo_picture", lunheng())
+    desk.begin_roadmap_turn("")
+    desk.here = ROOM
+    again = desk.run("file_taboo_picture", lunheng())
+    assert (again["status"], again["issue"]) == ("duplicate", first["issue"])
+    assert len(desk.github.created) == 1 and desk.picture_issues[0]["url"] == first["url"]
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"picture": "mxc://example/elsewhere"}, "not posted in this room"),
+    ({"picture": "mxc://example/ids"}, "a bot posted"),
+    ({"entries": ["song-made-up"]}, "no entry has the id"),
+    ({"kind": "stone"}, "kind must be"),
+    ({"form": "⿰弓"}, ""),
+    ({"book": ""}, "book"),
+])
+def test_a_picture_is_not_filed_with_what_cannot_be_right(desk, change, why):
+    answer = desk.run("file_taboo_picture", lunheng(**change))
+    assert why in answer["error"] and not desk.github.created
+
+
+def test_a_page_nobody_gave_is_not_put_on_record(desk):
+    assert "leave it out" in desk.run("file_taboo_picture", lunheng(page="p. 2077"))["error"]
+    assert not desk.github.created
+
+
+def test_a_picture_goes_to_han_input_when_the_token_may_file_there(desk):
+    desk.github = PictureHub(refuses=())
+    assert desk.run("file_taboo_picture", lunheng())["repo"] == "mkpoli/han-input"
+    assert desk.github.created[0][1].startswith("Taboo picture:")
+    desk.github = PictureHub(says="POST /issues answered 502: Bad Gateway")
+    assert "502" in desk.run("file_taboo_picture", lunheng(picture=SECOND))["error"], "a passing fault moves no issue"
+
+
+def test_a_picture_is_filed_only_when_someone_asks(desk):
+    desk.nothing_asked = "silent"
+    assert "not written" in desk.run("file_taboo_picture", lunheng())["error"]
+    desk.nothing_asked, desk.allow_roadmap_submit = "", False
+    assert "file_taboo_picture" not in {tool["name"] for tool in desk.specs()}
+    assert "error" in desk.run("file_taboo_picture", lunheng())
+    assert not desk.github.created
+
+
+def test_the_reply_carries_the_link_of_a_filed_picture_once():
+    issue = {"issue": 3500, "url": "https://github.com/mkpoli/glyph-atlas/issues/3500", "repo": "mkpoli/glyph-atlas"}
+    act = fish_bot.Act(say=("书影交给负责的伙伴核对了。",), react_to=None, react="", issue=False, sticker="", interest=0)
+    linked = fish_bot._with_links(act, [issue, issue])
+    assert linked.say == (f"书影交给负责的伙伴核对了。\n#3500: {issue['url']}",)
+    assert fish_bot._with_links(linked, [issue]) is linked
+    assert fish_bot._with_links(act, []) is act

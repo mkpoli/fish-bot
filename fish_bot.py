@@ -1430,6 +1430,17 @@ def _reports_search(text: str) -> bool:
                for clause in _CLAUSE_RE.findall(text))
 
 
+def _with_links(act: Act, issues: Iterable[dict[str, Any]]) -> Act:
+    """The reply with the number and link of each issue it leaves out."""
+    said = "\n".join(act.say)
+    left = [f"#{one['issue']}: {one['url']}" for one in {one["url"]: one for one in issues}.values()
+            if one["url"] not in said]
+    if not left:
+        return act
+    lines = "\n".join(left)
+    return dataclasses.replace(act, say=(*act.say[:-1], f"{act.say[-1]}\n{lines}") if act.say else (lines,))
+
+
 def reply_correction(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> str:
     """The note that sends a reply back to the model, or an empty string for a reply that may be posted."""
     try:
@@ -1538,7 +1549,7 @@ def _asks(text: str) -> bool:
 
 
 _SAVE_TOOLS = frozenset({"submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission",
-                         "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail", "lib_check_wanted"})
+                         "edit_han_taboo", "set_han_radical", "edit_han_dialect", "file_taboo_picture", "queue_bookget", "submit_writing_fail", "lib_check_wanted"})
 _SAVE_VERBS = ("add_", "edit_", "create_", "update_", "merge_", "link_", "remove_", "restore_", "unmerge_",
                "set_", "redact_", "resolve_", "import_")
 
@@ -1881,7 +1892,7 @@ BROKE = {lang: lines[0] for lang, lines in BROKE_LINES.items()}
 SLOW_ACK_TOOLS = frozenset({
     "web_search", "read_page", "search_rare_catalog", "search_wikimedia", "chat_overview",
     "github_search", "github_read", "github_item",
-    "screenshot_page", "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
+    "screenshot_page", "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "file_taboo_picture", "queue_bookget", "submit_writing_fail", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
 })
 WORKING_ACK_COOLDOWN = 120.0
 WORKING_ACK_DELAY = 15.0
@@ -2017,6 +2028,7 @@ IMAGE_ATTACH_SECONDS = 600
 # back when the original exceeds MAX_IMAGE_BYTES.
 IMAGE_BOXES = ((1280, 1280), (640, 480), (320, 240))
 MAX_IMAGE_BYTES = 3_000_000
+TABOO_PICTURE_BYTES = 20_000_000
 IMAGE_TIMEOUT = 15.0
 # Pictures kept in memory, by total size of their data URLs.
 IMAGE_CACHE_BYTES = 24_000_000
@@ -4547,6 +4559,11 @@ class Store:
         ).fetchone()
         return row is not None
 
+    def picture_event(self, room_id: str, mxc: str) -> sqlite3.Row | None:
+        """The message a picture was first posted with in a room."""
+        return self.db.execute("SELECT event_id, sender, ts FROM events WHERE room_id=? AND media=? AND msgtype='m.image' ORDER BY ts LIMIT 1",
+                               (room_id, mxc)).fetchone()
+
     def room_media_filename(self, room_id: str, mxc: str) -> str:
         """Return the logged filename (body) for an m.file mxc:// URI in this room, if any."""
         row = self.db.execute(
@@ -5742,7 +5759,7 @@ Community project aliases (understand these shorthands naturally without confusi
 - Before you say that something has no plan or nobody works on it, search the open issues and pull requests with github_search. Work under way stands in pull requests.
 - A complaint gets a short apology for the thing itself and the fix, when a tool of yours can make it. Do not answer it with an offer to open an issue.
 - The Roadmap and 文獻學書庫 are two different things. The Roadmap (路線圖, rm, glyphatlas.org/roadmap) lists the dictionaries and editions Glyph Atlas plans to cut into glyph images, with their scans and credits; change it with the roadmap tools, and a scan uploaded for one of its books goes to that book's GitHub issue ("issue": true). 文獻學書庫 (Philology Library, library.glyphatlas.org, the lib_ tools) is the private catalogue of reference literature on languages and scripts: papers, monographs and their PDFs. A message about a Roadmap book, edition, scan or upload is Roadmap work and never goes into 文獻學書庫 unless the person names 文獻學書庫. When it is unclear which one someone means, ask.
-- When edit_han_taboo, set_han_radical or edit_han_dialect is offered, you can change the taboo table (避諱字表), split radicals (拆分部首, 「X部從Y部獨立」) and dialect characters (方言字) on han.mkpo.li yourself, live at once. Do it when asked and give the link; open an issue only for what these tools cannot do. Never say you have no way to change them. When a book photo leaves the character, its reading or its meaning unclear, ask the person to confirm what you read before you add it.
+- When edit_han_taboo, set_han_radical or edit_han_dialect is offered, you can change the taboo table (避諱字表), split radicals (拆分部首, 「X部從Y部獨立」) and dialect characters (方言字) on han.mkpo.li yourself, live at once. Do it when asked and give the link; open an issue only for what these tools cannot do. Never say you have no way to change them. A picture (書影) for an entry of the taboo table goes through file_taboo_picture, one call per picture: it opens the issue at once, and the 避諱 agent checks the picture and adds it. When you cannot read the character in it, say so and name no guess. When a book photo leaves the character, its reading or its meaning unclear, ask the person to confirm what you read before you add it.
 - Roadmap categories follow the 部類 of 《中國古籍總目》 (史部: 史書, 地理, 地方志, 政書). When someone says a work sits in the wrong category, move it yourself with edit_roadmap_entry (target_type='work', patch={'stage': ...}) and say where it now sits; only when no listed category fits, say so and set "issue": true.
 - 珍 = 珍字 = 珍字集覽 = 集覽 = RCC = compendium = unencoded-db = rare.glyphatlas.org (our Rare Character Compendium).
 - 工坊 = IDS工坊 = IDS Workshop = ids.mkpo.li (our IDS editor and visualizer); 組字器 = han-compose = han.mkpo.li; 切圖器 = 切割器 = 切字工具 = glyph-cutter, which cuts scanned pages into single characters; it is open source (MIT) at https://github.com/mkpoli/glyph-cutter/ , so give that link to whoever looks for the tool, asks whether it is open, or wants to run or improve it; 西夏/契丹/女真輸入法 = tangut.mkpo.li / khitan.mkpo.li / jurchen.mkpo.li.
@@ -7364,7 +7381,7 @@ class Model:
 DEEPSEEK_FREE_TOOLS = frozenset({
     "characters", "unicode", "ids_lookup", "component_variants", "item_place", "search_chat", "chat_overview", "recall", "site_state", "screenshot_page", "show_glyph_images", "show_rare_evidence",
     "rooms", "room_info", "members", "web_search", "read_page", "github_search", "github_read", "github_item",
-    "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "queue_bookget", "submit_writing_fail", "user_identity", "learn_memory", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
+    "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "file_taboo_picture", "queue_bookget", "submit_writing_fail", "user_identity", "learn_memory", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram",
     "search_rare_catalog", "search_wikimedia",
 })
 DEEPSEEK_THINKING_TASKS = frozenset({"called", "follow", "catchup"})
@@ -12125,6 +12142,9 @@ HAN_TABOO_PLACES = ("last", "last2", "first", "middle", "inner", "lower")
 HAN_TABOO_FIELDS = ("char", "tabooForm", "altForms", "ids", "formIds", "category", "evidence", "script", "wording", "dynasty",
                     "ruler", "rulerEn", "kind", "change", "avoids", "omissionZh", "omissionEn", "citation")
 # Fields the site keeps by itself when a record is edited. Any other field must be one its wiki stores, or it would be lost.
+# What a picture for the taboo table can show, as the issue about it says.
+TABOO_PICTURE_KINDS = {"old print": "an old print", "manuscript": "a manuscript", "modern type": "modern type",
+                       "unknown": "not known"}
 HAN_TABOO_KEPT = frozenset({"id", "rev", "witnessImg", "sourceId"})
 # The varieties the dialect characters are filed under, by the label the page shows.
 HAN_DIALECTS = {
@@ -12403,6 +12423,8 @@ class Lookup:
         self._roadmap_request = ""
         self._roadmap_reply = ""
         self.bookget_issues_created: list[int] = []
+        # The issues opened for taboo pictures: the reply carries their numbers.
+        self.picture_issues: list[dict[str, Any]] = []
         self.compendium_writes_succeeded: set[str] = set()
         self.compendium_seen_codes: set[str] = set()
         self.chat_codes: set[str] = set()
@@ -12760,6 +12782,26 @@ class Lookup:
                                                             "def (meaning), note (such as the branch, 西南官話), "
                                                             "source (the published source with its page, never the chat)"}},
                 ["patch"],
+            ))
+        if self.han_input is not None and self.allow_roadmap_submit and self.github is not None and self.matrix is not None:
+            tools.append(_tool(
+                "file_taboo_picture",
+                "File a picture someone sent for the taboo table (避諱字表) on han.mkpo.li. You cannot put a picture on that page: this opens an "
+                "issue with the original picture and its source, and an agent checks it and adds it. Use it whenever someone sends or points to a "
+                "picture (書影) for an entry. One call per picture. Look the entries up with han_input_entries first. Give only what the person, the "
+                "picture or a page you opened says; leave a field out when nobody said it.",
+                {"picture": {"type": "string", "description": "mxc:// URI of the picture as posted in this room"},
+                 "entries": {"type": "array", "items": {"type": "string"}, "description": "ids from han_input_entries that it belongs to; one form can belong to "
+                                                                                           "two rulers. Leave it empty when you are not sure which"},
+                 "book": {"type": "string", "description": "the book the picture shows, with its edition when known"},
+                 "page": {"type": "string", "description": "page, leaf or volume in that book"},
+                 "via": {"type": "string", "description": "the document or site it was taken from, such as IRG N3010R"},
+                 "kind": {"type": "string", "enum": list(TABOO_PICTURE_KINDS), "description": "what the picture shows"},
+                 "place": {"type": "string", "description": "where on the page the character stands, such as line 5"},
+                 "form": {"type": "string", "description": "the character or IDS the person named, or the one you read with certainty. Never a guess: leave it out "
+                                                          "when the strokes are too small to read, and say so in the chat"},
+                 "rights": {"type": "string", "description": "only what the person said about the rights in the picture"}},
+                ["picture", "book", "kind"],
             ))
         if self.allow_roadmap_submit and self.github is not None:
             tools.append(_tool(
@@ -13822,6 +13864,12 @@ class Lookup:
                 full_page=args.get("full_page") is True,
                 dark=args.get("dark") is True,
             )
+        if name == "file_taboo_picture":
+            entries = args.get("entries")
+            return self._file_taboo_picture(
+                picture=text("picture", limit=300), entries=[str(one).strip() for one in entries if str(one).strip()] if isinstance(entries, list) else [],
+                kind=text("kind", limit=40),
+                said={field: " ".join(text(field, limit=300, required=field == "book").split()) for field in ("book", "page", "via", "place", "form", "rights")})
         if name == "queue_bookget":
             extra = args.get("extra_urls")
             extra_urls = [str(u).strip() for u in extra if isinstance(u, str) and u.strip()] if isinstance(extra, list) else []
@@ -13999,6 +14047,97 @@ class Lookup:
             "note": "Queued for the local bookget download worker; files will be fetched automatically into the maintainer's incoming folder.",
         }
 
+    def _file_taboo_picture(self, *, picture: str, entries: list[str], kind: str, said: dict[str, str]) -> dict[str, Any]:
+        """Open the issue about one picture for the taboo table. Who sent it, when, and what the file is come from the room's log and
+        the file itself; the rest is what the model was told."""
+        if self.github is None or self.matrix is None:
+            raise ValueError("file_taboo_picture needs GitHub and the homeserver")
+        site = self._han_input_turn()
+        if kind not in TABOO_PICTURE_KINDS:
+            raise ValueError(f"kind must be one of {', '.join(TABOO_PICTURE_KINDS)}")
+        row = self.store.picture_event(self.here, picture) if self.here else None
+        if row is None:
+            raise ValueError("this picture was not posted in this room; take the mxc:// URI from the message's media field or from search_chat")
+        sender = str(row["sender"])
+        name = self.store.canonical_name(self.store.display_name(self.here, sender) or _localpart(sender), sender)
+        if sender == self.bot_user_id or _looks_like_bot(sender, name):
+            raise ValueError("a bot posted this picture; file the one the person sent")
+        filed = self._taboo_pictures().get(picture)
+        if filed:
+            self.picture_issues.append(filed)
+            self.bookget_issues_created.append(int(filed["issue"]))
+            return {"ok": True, "status": "duplicate", **filed, "note": "this picture has its issue already; give its link"}
+        table = site.taboo()
+        unknown = [one for one in entries if one not in table]
+        if unknown:
+            raise ValueError(f"no entry has the id {', '.join(unknown[:4])}; look it up with han_input_entries")
+        if said["form"] and any(char in IDS_OPERATORS for char in said["form"]):
+            error = validate_ids(said["form"])
+            if error is not None:
+                raise ValueError(error)
+        missing = unsourced_facts([said[field] for field in ("book", "page", "via", "place")], "\n".join([self.sourced, *self.sources, self.asked]),
+                                  pictures=bool(self.pictures_shown)) if self.sourced else []
+        if missing:
+            raise ValueError(f"nothing in the chat or in what you opened says {', '.join(missing[:REPLY_FAULTS_SHOWN])}; leave it out")
+        data = self.matrix.download(picture, limit=TABOO_PICTURE_BYTES, allow_thumbnail=False)
+        size = _image_dimensions(data)
+        if size is None:
+            raise ValueError("this file is no picture that can be read")
+        rows = [f"- `{one}`: {table[one].get('char', '')} {table[one].get('tabooForm', '')} {table[one].get('ruler', '')}" for one in dict.fromkeys(entries)]
+        unsaid = "not given"
+        body = "\n".join([
+            "A picture for the taboo table, sent in the chat. The bot cannot add pictures: `witnessImg` and the file in `app/public/taboo/` come by pull request.",
+            "", "## Entry", "", *(rows or ["Not known. The person or the picture has to settle it."]),
+            "", "## Picture", "",
+            f"- Original file: `{picture}` (download it with the bot's Matrix account)",
+            f"- SHA-256: `{hashlib.sha256(data).hexdigest()}`",
+            f"- Size: {size[0]} × {size[1]} px, {len(data)} bytes",
+            f"- Sent by: {name}, {stamp(int(row['ts']))} (Japan time), [message]({_room_link(self.here)}/{urllib.parse.quote(str(row['event_id']))})",
+            "", "## Source", "",
+            f"- Book and edition: {said['book']}",
+            f"- Page: {said['page'] or unsaid}",
+            f"- Taken from: {said['via'] or unsaid}",
+            f"- What it shows: {TABOO_PICTURE_KINDS[kind]}",
+            f"- Place on the page: {said['place'] or unsaid}",
+            f"- Character: {said['form'] or 'not read'}",
+            f"- Rights: {said['rights'] or unsaid}",
+            "", "## Before it is shown", "",
+            "- [ ] The character is read against the source page",
+            "- [ ] The entry is right; one form can belong to two rulers",
+            "- [ ] The strokes agree with the entry's IDS",
+            "- [ ] The citation says what kind of picture it is",
+            "- [ ] Nothing of the character is cut off, and the crop box is recorded",
+            "- [ ] The rights are settled",
+        ])
+        title = f"Taboo picture: {said['form'] or '?'} in {said['book']}{', ' + said['page'] if said['page'] else ''}"
+        repo = HAN_INPUT_REPO
+        issue = None
+        if repo not in self.no_filing:
+            try:
+                issue = self.github.create_issue(title[:MAX_TITLE], body[:MAX_BODY], (), repo=repo)
+            except GitHubError as error:
+                if not _refused(error):
+                    raise
+        if issue is None:
+            repo = self.github.repo
+            issue = self.github.create_issue(f"[han-input] {title}"[:MAX_TITLE], f"> Target repository: `{HAN_INPUT_REPO}`\n\n{body}"[:MAX_BODY], ())
+        filed = {"issue": issue.number, "url": issue.url, "repo": repo}
+        self.picture_issues.append(filed)
+        self.bookget_issues_created.append(issue.number)
+        self._han_input_edits.append((time.monotonic(), self.caller))
+        self.store.set_setting("taboo-pictures", json.dumps(dict([*self._taboo_pictures().items(), (picture, filed)][-200:])))
+        log.info("filed #%s for a taboo picture of %s", issue.number, self.caller)
+        return {"ok": True, **filed, "note": "The picture is not on the page yet: an agent checks it and adds it. Say that, with this link, and do not set "
+                                             "\"issue\" for the same picture."}
+
+    def _taboo_pictures(self) -> dict[str, dict[str, Any]]:
+        """The issue each picture was filed under."""
+        try:
+            kept = json.loads(self.store.setting("taboo-pictures") or "{}")
+        except ValueError:
+            return {}
+        return kept if isinstance(kept, dict) else {}
+
     def _submit_writing_fail(
         self,
         *,
@@ -14070,6 +14209,8 @@ class Lookup:
         self._roadmap_request = request
         self._roadmap_reply = reply
         self.bookget_issues_created: list[int] = []
+        # The issues opened for taboo pictures: the reply carries their numbers.
+        self.picture_issues: list[dict[str, Any]] = []
         self.library_writes_succeeded = set()
         self.roadmap_writes_succeeded = set()
         self.han_input_writes_succeeded = set()
@@ -19815,6 +19956,8 @@ class Bot:
             saved = self.lookup is not None and bool(self.lookup.local_writes_succeeded)
             if act.sticker == "note" and not (saved or act.issue or act.pr or act.feedback or act.jobs or self._direct_write_handled(act)):
                 act = dataclasses.replace(act, sticker="")
+            if job is None and self.lookup is not None:
+                act = _with_links(act, getattr(self.lookup, "picture_issues", ()))
             if any(vows(line) for line in act.say) and _admits_mistake("\n".join(act.say)):
                 act = dataclasses.replace(act, say=without_vows(act.say))
             if act.remember:
