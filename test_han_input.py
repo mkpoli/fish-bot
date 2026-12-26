@@ -507,7 +507,7 @@ def test_the_same_picture_is_filed_once(desk):
     ({"kind": "stone"}, "kind must be"),
     ({"form": "⿰弓"}, "IDS"),
     ({"entries": ["song-xuan-xian"] * 7}, "at most 6"),
-    ({"rights": "public domain"}, "own words"),
+    ({"rights": "public domain"}, "did not write this"),
     ({"book": ""}, "book"),
 ])
 def test_a_picture_is_not_filed_with_what_cannot_be_right(desk, change, why):
@@ -518,14 +518,41 @@ def test_a_picture_is_not_filed_with_what_cannot_be_right(desk, change, why):
 def test_what_she_read_off_the_picture_is_marked_as_her_own_reading(desk):
     desk.pictures_shown = 1
     assert desk.run("file_taboo_picture", lunheng(page="p. 2077", place="line 5", rights=None, form="𤑻"))["ok"]
-    body = desk.github.created[0][2]
+    (_, title, body), = desk.github.created
+    assert title == "[han-input] Taboo picture: ? in 论衡校释"
     for line in ("- Page: p. 2077 (the bot's own", "- Place on the page: line 5 (the bot's own", "- Character: 𤑻 (the bot's own"):
         assert line in body, line
     assert "- Book and edition: 论衡校释\n" in body and "- Taken from: IRG N3010R\n" in body
 
 
+def test_the_rights_are_the_whole_line_of_the_person(desk):
+    desk.sources.append('{"text": "public domain"}')
+    assert "did not write" in desk.run("file_taboo_picture", lunheng(rights="public domain"))["error"]
+    desk.asked += "\nThis is not public domain"
+    assert desk.run("file_taboo_picture", lunheng(rights="public domain"))["ok"]
+    assert '- Rights: "This is not public domain"' in desk.github.created[0][2]
+
+
+def test_a_picture_from_a_forgotten_time_is_not_filed(desk):
+    desk.store.forget_person("@roy:example")
+    desk.store.add_event("$old", ROOM, "@roy:example", 1_798_260_225_000, "[image]", "m.image", backfilled=False, media=PICTURE)
+    desk.store.db.execute("UPDATE forgotten SET until=1798260226000")
+    assert "asked to be left out" in desk.run("file_taboo_picture", lunheng())["error"]
+    desk.store.db.execute("UPDATE forgotten SET until=1798260224000")
+    assert desk.run("file_taboo_picture", lunheng())["ok"]
+
+
+def test_an_entry_without_a_form_is_named_by_its_structure(desk, monkeypatch):
+    bare = {**SONG, "ids": "⿰弓𤣥"}
+    del bare["tabooForm"]
+    monkeypatch.setitem(SHIPPED, "data/taboo.json", json.dumps({"entries": [bare]}, ensure_ascii=False))
+    assert desk.run("file_taboo_picture", lunheng())["ok"]
+    assert "弦 ⿰弓𤣥 宋始祖" in desk.github.created[0][2]
+
+
 def test_a_page_nobody_gave_is_not_put_on_record(desk):
-    assert "leave it out" in desk.run("file_taboo_picture", lunheng(page="p. 2077"))["error"]
+    for change in ({"page": "p. 2077"}, {"page": "p. 129, line 3"}, {"form": "𤑻"}):
+        assert "leave it out" in desk.run("file_taboo_picture", lunheng(**change))["error"], "no picture was shown to her"
     assert not desk.github.created
 
 

@@ -5165,6 +5165,10 @@ class Store:
         """The people who asked to be forgotten and have not asked to be remembered since."""
         return {str(row["user_id"]) for row in self.db.execute("SELECT user_id FROM forgotten WHERE until IS NULL")}
 
+    def forgot(self, user_id: str, ts: int) -> bool:
+        """Whether a person asked to be forgotten for the time a message was written in."""
+        return self.db.execute("SELECT 1 FROM forgotten WHERE user_id=? AND (until IS NULL OR ? < until)", (user_id, ts)).fetchone() is not None
+
     def forget_person(self, user_id: str) -> None:
         """Delete what is remembered about someone and every episode they took part in, and keep no
         new notes about them."""
@@ -14065,7 +14069,7 @@ class Lookup:
         name = self.store.canonical_name(self.store.display_name(self.here, sender) or _localpart(sender), sender)
         if sender == self.bot_user_id or _looks_like_bot(sender, name):
             raise ValueError("a bot posted this picture; file the one the person sent")
-        if sender in self.store.forgotten():
+        if self.store.forgot(sender, int(row["ts"])):
             raise ValueError("the person who posted this picture asked to be left out; do not file it")
         table = site.taboo()
         unknown = [one for one in entries if one not in table]
@@ -14081,15 +14085,24 @@ class Lookup:
             raise ValueError(f"nothing in the chat or in what you opened says {', '.join(missing[:REPLY_FAULTS_SHOWN])}; leave it out")
         plain = "".join(_fold_cjk(heard).split())
 
+        def folded(value: str) -> str:
+            return "".join(_fold_cjk(value).split())
+
+        read = {field for field in ("book", "page", "via", "place", "form") if said[field] and folded(said[field]) not in plain}
+        if read and not self.pictures_shown:
+            raise ValueError(f"you have not seen the picture, and nobody wrote {', '.join(said[field] for field in sorted(read))}; use the words "
+                             "of the chat or of a page you opened, or leave it out")
+        if said["rights"]:
+            # The whole line, so that a "not" before the words stays with them.
+            line = next((one for one in self.asked.splitlines() if folded(said["rights"]) in folded(one)), "")
+            if not line:
+                raise ValueError("rights holds only what the person who asks wrote about them, and they did not write this; leave it out")
+            said["rights"] = f"\"{' '.join(line.split())[:300]}\""
+
         def told(field: str) -> str:
             """A field as the issue shows it, marked when nobody wrote it."""
-            value = said[field]
-            if not value:
-                return "not read" if field == "form" else "not given"
-            return value if "".join(_fold_cjk(value).split()) in plain else f"{value} (the bot's own reading or wording)"
+            return (said[field] or ("not read" if field == "form" else "not given")) + (" (the bot's own reading or wording)" if field in read else "")
 
-        if said["rights"] and told("rights") != said["rights"]:
-            raise ValueError("rights holds only the person's own words, and they did not write this; leave it out")
         data = self.matrix.download(picture, limit=TABOO_PICTURE_BYTES, allow_thumbnail=False)
         size = _image_dimensions(data)
         if size is None:
@@ -14100,7 +14113,7 @@ class Lookup:
             self.picture_issues.append(filed)
             self.bookget_issues_created.append(int(filed["issue"]))
             return {"ok": True, "status": "duplicate", **filed, "note": "this picture has its issue already; give its link"}
-        rows = [f"- `{one}`: {table[one].get('char', '')} {table[one].get('tabooForm', '')} {table[one].get('ruler', '')}" for one in dict.fromkeys(entries)]
+        rows = [f"- `{one}`: {table[one].get('char', '')} {table[one].get('tabooForm') or table[one].get('ids') or 'no form'} {table[one].get('ruler', '')}" for one in dict.fromkeys(entries)]
         body = "\n".join([
             "A picture for the taboo table, sent in the chat. The bot cannot add pictures: `witnessImg` and the file in `app/public/taboo/` come by pull request.",
             "", "## Entry", "", *(rows or ["Not known. The person or the picture has to settle it."]),
@@ -14108,7 +14121,7 @@ class Lookup:
             f"- Original file: `{picture}` (download it with the bot's Matrix account)",
             f"- SHA-256: `{digest}`",
             f"- Size: {size[0]} × {size[1]} px, {len(data)} bytes",
-            f"- Sent by: `{name.replace('`', '')}`, {stamp(int(row['ts']))} (Japan time), [message]({_room_link(self.here)}/{urllib.parse.quote(str(row['event_id']))})",
+            f"- Sent by: `{name.replace('`', '')}`, {stamp(int(row['ts']))} (Japan time), [message]({_room_link(self.here)}/{urllib.parse.quote(str(row['event_id']), safe='')})",
             "", "## Source", "",
             f"- Book and edition: {told('book')}",
             f"- Page: {told('page')}",
@@ -14125,7 +14138,8 @@ class Lookup:
             "- [ ] Nothing of the character is cut off, and the crop box is recorded",
             "- [ ] The rights are settled",
         ])
-        title = f"Taboo picture: {said['form'] or '?'} in {said['book']}{', ' + said['page'] if said['page'] else ''}"
+        form, page = ("" if field in read else said[field] for field in ("form", "page"))
+        title = f"Taboo picture: {form or '?'} in {said['book']}{', ' + page if page else ''}"
         repo = HAN_INPUT_REPO
         issue = None
         if repo not in self.no_filing:
