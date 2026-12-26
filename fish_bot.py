@@ -730,6 +730,23 @@ _HANDOVER_RE = re.compile(
     r"|(?<![类類条條些種种]\s)(?<![类類条條些種种])issue\s?(?:只能先|[这這]就)[^，。！？\n]{0,4}[开開][在到]"
     r"|\b(?:filed|opened|logged|reported)\b[^.!?\n]{0,30}\b(?:issue|maintainers?)\b",
     re.IGNORECASE)
+# The same said of the agents who work on the sites: 「這張表請負責 #46 的夥伴來更新」, 「本鯨先整理給他」.
+_AGENTS = r"(?:[夥伙]伴|(?<![A-Za-z0-9_])agents?(?![A-Za-z0-9_-]))"
+_TO_AGENT_RE = re.compile(
+    rf"(?:(?<![邀申])[请請](?![教问問客求您你])|麻[烦煩](?![您你])|交由|[让讓叫])[^，。！？\n]{{0,36}}{_AGENTS}[^，。！？\n]{{0,10}}"
+    r"(?:更新|[处處]理|[补補]|改|核[对對]|接手|跟[进進]|[录錄]入|[挂掛]|搬|[确確][认認]|[检檢]查|修正|[审審]核|看一下|整理)"
+    r"|(?:[转轉]告|[转轉][达達]給?|通知|告[诉訴知]|提醒|(?:[转轉]交?|交|整理|[传傳發发]|[报報]|[记記])(?:好|一下|[来來]|[过過]去)?[给給])"
+    rf"[^，。！？\n]{{0,36}}{_AGENTS}"
+    r"|本[鲸鯨][^，。！？\n]{0,20}(?:整理|[转轉]交?|交|[传傳發发])好?[给給][他她]"
+    r"|\b(?:passed|handed|forwarded|sent|told|asked)\b[^.!?\n]{0,40}\bagents?\b"
+    r"|(?:仲間|エージェント|agent)に[^。！？\n]{0,12}(?:伝え|渡し|お願い|頼ん)|(?:동료|에이전트)(?:에게|한테)[^.!?\n]{0,12}(?:전했|전해|전달|넘겼|넘길)", re.IGNORECASE)
+# Here a 請 asks the agent. A question, a condition, advice, a habit or a refusal keeps the clause from being a promise.
+_NOT_TO_AGENT_RE = re.compile(
+    r"[？?吗嗎]|可以|能不能|要不要|如果|要是|(?<![说說])的[话話]|怎[么麼]|哪些|通常|平[时時]|一般|一向|[这這]類|建[议議]|最好|就好|直接|各位|新[夥伙]伴|之前|上次|昨天|前天"
+    r"|(?:不|(?<![区區特分错錯识識类類个個级級])[别別]|勿|[無无]|[没沒]有?|未)[^，。！？\n]{0,4}(?:[请請]|麻[烦煩]|[转轉]|交|通知|告|提醒|整理|[传傳發发]|[让讓叫])"
+    r"|(?:[请請]|麻[烦煩])?[您你][^，。！？\n]{0,4}(?:[转轉]|交|通知|告|提醒|[请請])|\b(?:if|can|could|would|should|not|never)\b|n['’]t", re.IGNORECASE)
+# 「這張表請負責的夥伴來更新，可以嗎？」 offers in its first clause what it asks in its last.
+_OFFERS_RE = re.compile(r"[，,]\s*(?:(?:[这這][样樣])?(?:可以|行|好)(?:[吗嗎]|不[可行好]以?)?|[还還]是[^，,]*|[您你]看[^，,]*)[？?]\s*$")
 _SUPPOSED_RE = re.compile(r"如果|要是|倘若|(?<![你您])的[话話](?=[，,；;～~]|$)|[说說叫喊]一?[声聲]")
 _NO_ISSUE_RE = re.compile(
     r"(?:不用|不必|不需要?|[無无][需须須]|用不[着著]|[没沒](?:有)?必要)[^。！!?？\n]{0,12}"
@@ -860,13 +877,15 @@ def _claims(pattern: re.Pattern[str], text: str) -> bool:
 
 
 def promises_handover(say: Sequence[str]) -> bool:
-    """Whether a reply tells the room that something was, or is being, passed to 殿下 or put in an issue."""
+    """Whether a reply tells the room that something was, or is being, passed to 殿下 or an agent, or put in an issue."""
     for sentence in re.split(r"(?<=[。！？!?\n])", _QUOTED_RE.sub("", "\n".join(say))):
         supposed = False
+        offers = bool(_OFFERS_RE.search(sentence))
         # What follows a colon says what is recorded: 「掛到 #3342：書裡的字還沒補全」.
         for clause in (part for clause in _CLAUSE_RE.findall(sentence) for part in clause.split("：")):
             # 「要是還缺，跟本鯨說一聲，本鯨記給殿下」 offers; nothing is passed on yet.
-            if _claims(_HANDOVER_RE, clause) and not (supposed and not re.search(r"已|先|[這这]就|(?<![好行為为除])了|好了\s*issue", clause)):
+            if (_claims(_HANDOVER_RE, clause) or not offers
+                    and _TO_AGENT_RE.search(clause) and not _NOT_TO_AGENT_RE.search(clause)) and not (supposed and not re.search(r"已|先|[這这]就|(?<![好行為为除])了|好了\s*issue", clause)):
                 return True
             supposed = supposed or bool(_SUPPOSED_RE.search(clause))
     return False
@@ -1299,7 +1318,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             or (says_noted(own) and (not getattr(lookup, "local_writes_succeeded", None)
                                      or _NOTED_THING_RE.search(own)
                                      or (_NOTED_THING_RE.search(asked) and not _TEACHES_RE.search(asked))))):
-        faults.append('You say something was noted, filed or passed to 殿下, but nothing is recorded. For a picture, a correction, a '
+        faults.append('You say something was noted, filed or passed to 殿下 or an agent, but nothing is recorded, and no agent reads this chat for it. For a picture, a correction, a '
                       'missing entry or a fault, set "issue" to true: the reply then goes out with the number of the issue. '
                       "learn_memory keeps only what someone taught you, and nobody works from it. Otherwise drop the claim.")
     if vows(own) and (not getattr(lookup, "local_writes_succeeded", None) or _admits_mistake(text)):

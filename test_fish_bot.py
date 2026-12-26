@@ -14973,3 +14973,39 @@ def test_everyday_words_are_no_talk_of_code(asked):
 ])
 def test_which_questions_ask_for_leave(line, asks):
     assert fish_bot._asks_leave(line) is asks
+
+
+HANDED_OVER = ("好的，Misura 老師。那 17 條裡兩家一致的 7 條留在主表，其餘 10 條說法互相出入的，另外單列一張「諸說歧異」表。"
+               "這張表請負責 jurchen-input #46 的夥伴來更新，本鯨這邊先把分歧點和音讀註記整理給他。🐳")
+
+
+def test_a_request_is_not_said_to_be_with_an_agent_when_nothing_is_recorded(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    assert any("passed to" in one for one in faults(lookup, HANDED_OVER, request="把爭議比較多的單列"))
+    assert not any("passed to" in one for one in faults(lookup, HANDED_OVER, request="把爭議比較多的單列", issue=True))
+
+
+@pytest.mark.parametrize("line", [
+    "這張表請負責 #46 的夥伴來更新。", "這張表請負責 mkpoli/jurchen-input #46 的夥伴來更新。", "本鯨這邊先把分歧點整理給他。", "已经转告负责这件事的伙伴啦～",
+    "已轉告負責 jurchen-input #46 的夥伴啦～", "本鲸交给负责的 agent 了。", "这件已经交给agent处理了。", "麻煩agent補上。", "麻煩負責的夥伴確認一下。",
+    "這張表本鯨會讓負責的夥伴來更新。", "未編碼字的表請負責的夥伴來更新。", "把有區別的幾條請夥伴核對一下。", "已經轉告夥伴了，這條要單列嗎？",
+    "I've passed this on to the agent to update.", "担当の仲間に伝えておいたよ。", "담당 동료에게 전해 뒀어요.",
+])
+def test_what_hands_a_request_to_an_agent(line):
+    assert fish_bot.promises_handover([line])
+
+
+@pytest.mark.parametrize("line", [
+    "要不要請負責的夥伴來更新？", "這張表請負責的夥伴來更新，可以嗎？", "這張表請夥伴更新，還是您自己來？", "如果要單列，本鯨再請負責的夥伴來更新。",
+    "您可以請負責的夥伴來更新。", "請您轉告負責的夥伴。", "麻煩您交給夥伴核對。", "這張表由負責的夥伴更新。", "檔案會被記下來讓維護者或 agent 下載，不會白費。",
+    "新夥伴 parenbot 上線了，請大家多指教。", "王莽把玉璽交給他。", "我把書影傳給他了。", "這張表還沒有請夥伴更新。", "不要交給夥伴處理。", "無法轉告夥伴。",
+    "這個問題我想請教夥伴怎麼加註。", "請問各位夥伴這個字怎麼改。", "我們邀請新夥伴來參加討論。", "請先看一下 agent-browser 的設定再改。", "這類問題通常交由夥伴去處理。",
+    "最好交給夥伴核對。", "本鲸哪有什么 subagent，就一条小鲸鱼自己查来查去罢了。",
+])
+def test_what_hands_nothing_to_an_agent(line):
+    assert not fish_bot.promises_handover([line])
+
+
+def test_a_promise_to_an_agent_is_cut_when_no_issue_comes_of_it():
+    kept = fish_bot.without_promises(HANDED_OVER)
+    assert "夥伴" not in kept and "整理給他" not in kept and "7 條留在主表" in kept
