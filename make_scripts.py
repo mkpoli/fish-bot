@@ -12,7 +12,7 @@ What differs from OpenCC, because the text converted here is often mixed and is 
   what a reply talks about.
 - Traditional follows the usual forms of Taiwan (裡, 著, 眾, 為) without the choices in LEFT_ALONE; 台 stays 台.
 - "either" lists the characters that are also correct in Traditional text (后, 里, 只), which are
-  converted alone only in a text that is Simplified as a whole.
+  converted alone only in a text that is Simplified as a whole; "variants" lists other Traditional forms.
 - 著 outside phrases is left to the bot, since it is 着 after a verb and stays when it means "written by".
 """
 
@@ -87,6 +87,8 @@ def build(version: str, texts: dict[str, str]) -> dict[str, object]:
             traditional[word] = traditional[word].replace(wrong, right)
 
     to_simplified = {key: values[0] for key, values in tables["TSCharacters"].items()}
+    to_simplified = {key: value for key, value in to_simplified.items()
+                     if key != value and key != "著" and key not in ONLY_IN_WORDS and usual(key) and usual(value)}
     simplified = {key: values[0] for key, values in tables["TSPhrases"].items()}
     kept = {}
     for key, values in tables["TWVariantsRevPhrases"].items():
@@ -97,13 +99,11 @@ def build(version: str, texts: dict[str, str]) -> dict[str, object]:
     for key in with_zhe:
         for form in (key, traditional[key]):
             kept.setdefault(form.replace("着", "著"), key)
-    simplified = {**kept, **simplified, **SIMPLIFIED_PHRASES, **{word: longest(word, {}, to_simplified) for word in WORDS}}
-    to_simplified = {key: value for key, value in to_simplified.items()
-                     if key != value and key != "著" and key not in ONLY_IN_WORDS and usual(key) and usual(value)}
+    simplified = {**kept, **simplified, **SIMPLIFIED_PHRASES, **{word: longest(word, {}, {**to_simplified, "乾": "干", "徵": "征", "昇": "升"}) for word in WORDS}}
     return {
         "source": f"OpenCC {version.removeprefix('ver.')}, https://github.com/BYVoid/OpenCC, Apache-2.0",
         "zh-Hans": {"chars": to_simplified, "phrases": simplified},
-        "zh-Hant": {"chars": to_traditional, "phrases": traditional, "either": either},
+        "zh-Hant": {"chars": to_traditional, "phrases": traditional, "either": either, "variants": "".join(sorted(taiwan))},
     }
 
 
