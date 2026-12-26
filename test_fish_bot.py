@@ -13042,7 +13042,7 @@ def test_should_notice_skips_ref_id_when_received_files_inspected():
 
     bot = fish_bot.Bot.__new__(fish_bot.Bot)
     bot.store = SimpleNamespace(recent_room_issue=lambda *_a, **_k: None)
-    bot.lookup = SimpleNamespace(received_files_inspected=False)
+    bot.lookup = types.SimpleNamespace(received_files_inspected=False)
     act = fish_bot.Act(say=["看了下文件列表"], react_to=None, react=None, issue=False, feedback=False)
     prompt = "大肥鱼检查这个 f8147423-4786-4551-ba4a-602685dcda59-Files"
 
@@ -13313,6 +13313,109 @@ def test_a_promise_to_pass_something_on_needs_a_record(tmp_path):
     lookup.local_writes_succeeded.add("learn_memory")
     assert not faults(lookup, "收到，本鲸记下了 🐳")
     assert faults(lookup, "本鯨轉給殿下了")
+
+
+NOTED_PICTURE = "这张书影（论衡是宋椠本，所以挂宋那条）本鲸已记下，issue 只能先开在 mkpoli/glyph-atlas，由负责的伙伴转到 han-input。"
+
+
+def test_a_note_in_her_memory_is_no_issue(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    lookup.local_writes_succeeded.add("learn_memory")
+    assert any("number of the issue" in fault for fault in faults(lookup, NOTED_PICTURE))
+    assert any("number of the issue" in fault for fault in faults(lookup, "收到，本鲸记下了", request="鱼，添加这张书影"))
+    assert not faults(lookup, NOTED_PICTURE, issue=True)
+
+
+def test_a_note_in_her_memory_does_not_keep_the_issue_from_being_opened(tmp_path):
+    noted = act("收到，本鲸记下了。", issue=True)
+    bot, _, _, _ = issue_room(tmp_path, desk=decision(), act_value=noted)
+    bot.lookup = types.SimpleNamespace(local_writes_succeeded={"learn_memory"})
+    assert not bot._direct_write_handled(noted) and bot._waits_for_link(noted)
+    assert bot._direct_write_handled(act("收到，本鲸记下了。"))
+
+
+def test_what_was_noted_is_said_with_the_number_of_its_issue(tmp_path):
+    say = "这张书影本鲸记下了。"
+    bot, matrix, _, github = issue_room(tmp_path, desk=decision(), act_value=act(say, issue=True, sticker="note"))
+    before = []
+    create = github.create_issue
+    github.create_issue = lambda *a, **k: (before.append(sent_texts(matrix)), create(*a, **k))[1]
+    talk_to(bot, "大肥魚，添加这张书影", "$f")
+    assert before == [[]] and sent_texts(matrix)[0].startswith(say) and "/issues/42" in sent_texts(matrix)[0]
+
+
+def test_nothing_is_said_to_be_noted_when_no_issue_came_of_it(tmp_path):
+    bot, matrix, _, github = issue_room(tmp_path, desk=decision(open=False, reply=""), act_value=act(
+        "这张书影挂不上表。本鲸先记下了。", feedback=True))
+    talk_to(bot, "大肥魚，添加这张书影", "$f")
+    assert not github.created and not any("记下" in text for text in sent_texts(matrix))
+    assert sent_texts(matrix)[0] == "这张书影挂不上表。"
+
+
+@pytest.mark.parametrize(("say", "left"), [
+    ("老师，是本鲸的错：刚才写成了「夥伴」，混着用了。以后在这个房间里本鲸只用简体，书名也照简体写。", "老师，是本鲸的错：刚才写成了「夥伴」，混着用了。"),
+    ("是本鲸的错，说好的全简体却又混进了繁体。这个房间里本鲸从这条起整段只用简体，书名也一样。", "是本鲸的错，说好的全简体却又混进了繁体。"),
+    ("应该是「伙伴」。这是本鲸自己的疏忽，不是喜欢哪个写法；在这个房间只用简体，书名也一样。", "应该是「伙伴」。这是本鲸自己的疏忽，不是喜欢哪个写法。"),
+    ("抱歉，以後不會再把「驚」寫成鯨了。", "抱歉。"),
+    ("我以后会注意的。", "我以后会注意的。"),
+    ("抱歉。您说「以后本鲸只用简体」，这次却混了，以后本鲸只用简体。", "抱歉。您说「以后本鲸只用简体」，这次却混了。"),
+    ("Sorry, I got that wrong. From now on I will use Traditional Chinese.", "Sorry, I got that wrong."),
+])
+def test_a_promise_of_better_behaviour_is_left_out(tmp_path, say, left):
+    assert fish_bot.vows(say) and fish_bot.without_vows([say]) == (left,)
+    lookup = checked_lookup(tmp_path)
+    assert any("promise" in fault for fault in faults(lookup, say))
+
+
+@pytest.mark.parametrize("say", [
+    "以后您要加直接说一声就行。", "下次维护以后页面会快一些。", "要是以后这类多了，再加标签也不迟。", "倒不一定说明快要出版。",
+    "混在一起以后筛起来会难受。", "以后要不要都用简体？", "页面以后会按真实笔画去掉。", "已经改成 ⿰亻电 了。",
+    "抱歉，刚才记错了：这个字从汉代以后不再使用。", "宋代以后统一写作「……」", "从这版起不再支持 IE。", "我不能保证这个读音完全准确。",
+    "本鲸不会改这个条目。", "改好之后就不会再混用了。", "今後はこのページでも表示されます。", "今後はその予定。", "今後は統一された表記になります。",
+    "这个读音我保证不了完全准确。", "我上次看到这个字以后一直统一按宋刻算。", "现在新版不会再混用简繁了。", "I'll check the scan again.", "已经修正，不会再把您带到别的页面。",
+])
+def test_what_is_no_promise(say):
+    assert not fish_bot.vows(say)
+
+
+@pytest.mark.parametrize(("say", "noted"), [
+    ("本鲸已记下，之后再看。", True), ("收到，记下了～", True), ("这条已经记录在 R+1234 里了。", False), ("先秦记录里已有这个字。", False),
+    ("苑先生记录过这个异体。", False), ("您先记录一下页码。", False), ("本鲸已经在记录里查到了。", False), ("我先把这条记录贴过来。", False), ("我已经把记录改好了。", False),
+])
+def test_what_says_that_something_is_noted(say, noted):
+    assert fish_bot.says_noted(say) is noted
+    assert not fish_bot.promises_handover(["那条 issue 现在开在 mkpoli/glyph-atlas。"])
+    assert not fish_bot.promises_handover(["这类 issue 只能先开在 mkpoli/glyph-atlas，由负责的伙伴搬过去。"])
+    assert fish_bot.promises_handover([NOTED_PICTURE])
+
+
+def test_a_lesson_may_be_called_noted(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    lookup.local_writes_succeeded.add("learn_memory")
+    assert not faults(lookup, "记下了。", request="记住：国图指中国国家图书馆，条目里也这样写")
+    assert not faults(lookup, "记下了，以后称呼殿下。", request="记住：叫她殿下")
+
+
+def test_only_the_claim_is_left_out():
+    assert fish_bot.without_promises("《论衡》这条书影是宋椠本，本鲸已记下。") == "《论衡》这条书影是宋椠本。"
+    assert fish_bot.without_promises("「这是宋椠本。」本鲸先记下了。") == "「这是宋椠本。」"
+    assert not fish_bot._admits_mistake("记下了，以后遇到错字都按原书照录，这个报错也一样。")
+    assert fish_bot.without_vows(["是本鲸的错。", "以后本鲸只用简体。"]) == ("是本鲸的错。",)
+
+
+def test_a_reply_about_a_saved_change_does_not_wait(tmp_path):
+    bot, _, _, _ = issue_room(tmp_path, desk=decision(), act_value=act())
+    bot.lookup = types.SimpleNamespace(bookget_issues_created=[], compendium_writes_succeeded={"R+1234"}, roadmap_writes_succeeded=set(),
+                                 library_writes_succeeded=set(), han_input_writes_succeeded=set(), local_writes_succeeded=set())
+    assert not bot._waits_for_link(act("改好了，本鲸也记下了。", feedback=True))
+
+
+def test_a_promise_is_taken_out_of_an_apology_before_it_is_sent(tmp_path):
+    bot, matrix, _ = make_bot(tmp_path, act=act("是本鲸的错，又混进了繁体。以后本鲸只用简体。"))
+    trigger = event("大肥魚，你又简繁混用", event_id="$mix")
+    bot.ingest(ROOM, trigger, backfilled=False)
+    bot.answer(ROOM, trigger)
+    assert sent_texts(matrix) == ["是本鲸的错，又混进了繁体。"]
 
 
 def test_a_claimed_roadmap_or_library_change_needs_a_write(tmp_path):
