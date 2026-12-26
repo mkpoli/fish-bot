@@ -14577,7 +14577,7 @@ NING_REPLIES = (
 
 @pytest.mark.parametrize("line", NING_REPLIES)
 def test_a_member_who_asks_about_an_entry_hears_no_field_names(tmp_path, line):
-    lookup = checked_lookup(tmp_path, ran=("han_input_entries",), evidence=('{"entries": [{"id": "qing-ning-ref"}]}',))
+    lookup = checked_lookup(tmp_path, ran=("han_input_entries",), evidence=('{"entries": [{"id": "qing-ning-ref", "page_shows": {"避諱方式": ["缺筆"]}}]}',))
     lookup.asked = "鱼，这个经历了缺笔和改作两个步骤，如何处理"
     assert any("out of the code" in fault for fault in faults(lookup, line))
     lookup.asked = "鱼，这一栏的代码是怎么写的"
@@ -14587,6 +14587,7 @@ def test_a_member_who_asks_about_an_entry_hears_no_field_names(tmp_path, line):
 @pytest.mark.parametrize(("line", "names"), [
     ("諧聲域頁面在 han-input 原始碼的 src/role-source.js 裡", ["src/role-source.js"]), ("這條是 qing-ning-ref", ["qing-ning-ref"]),
     ("這條qing-ning-ref已經處理好了", ["qing-ning-ref"]), ("Use qing-ning-ref for it.", ["qing-ning-ref"]),
+    ("This entry for 寧 avoids the character in two steps, and the citation names the book.", []),
     ("寧：「心」改作「丆」，「丁」缺末筆「亅」，避諱方式是改旁和缺筆", []), ("https://glyphatlas.org/api/x_y.json 這裡看", []),
     ("㇯𡨴亅 在 ids.mkpo.li 看得到，iPhone 和 macOS 都行", []), ("glyph-atlas #3486 開好了", []), ("@hima_nandane 說讀 ê", []),
     ("詳見https://han.mkpo.li/taboo，欄位叫tabooForm。", ["tabooForm"]), ("Use alsoKinds.", ["alsoKinds"]), ("這條的 rev 是 3", ["rev"]),
@@ -14621,7 +14622,8 @@ def test_everyday_words_are_no_talk_of_code(asked):
 
 
 @pytest.mark.parametrize(("line", "asks"), [
-    ("已交給負責的人處理。掃描用這個版本可以嗎？", False), ("所以先开在那边，您看行吗？", True), ("この件、issueを立てていい？", True), ("Shall I open an issue for this? 🐳", True),
+    ("已經開了issue。您方便提供原書頁碼，這樣可以嗎？", False), ("I opened issue #12 for this. Can I go ahead and check the other scan too?", False),
+    ("已經開好了，處理您問的「要不要開 issue，可以嗎？」", False), ("已交給負責的人處理。掃描用這個版本可以嗎？", False), ("所以先开在那边，您看行吗？", True), ("この件、issueを立てていい？", True), ("Shall I open an issue for this? 🐳", True),
     ("另一個字您想排在第幾行？", False), ("这个字的俗体在书里还流行吗？", False), ("May I ask which edition that scan is from?", False),
 ])
 def test_which_questions_ask_for_leave(line, asks):

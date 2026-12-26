@@ -1135,7 +1135,7 @@ def _code_names(text: str, asked: str, evidence: Iterable[str], *, taboo: bool =
     if taboo:
         ids = {entry_id for part in evidence for entry_id in re.findall(r'"id":\s*"([a-z]+(?:-[a-z0-9]+)+)"', part)}
         found += [entry_id for entry_id in sorted(ids) if re.search(rf"(?<![\w-]){re.escape(entry_id)}(?![\w-])", text, re.ASCII)]
-        if re.search(rf"[{HAN}]", text):
+        if len(re.findall(rf"[{HAN}]", text)) > len(re.findall(r"[A-Za-z]+", text)):
             found += [match[0] for match in _TABOO_NAME_RE.finditer(text)]
     return [name for name in dict.fromkeys(found) if not re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", asked, re.ASCII)]
 
@@ -1148,8 +1148,9 @@ _MAY_I_RE = re.compile(
 
 def _asks_leave(text: str) -> bool:
     """Whether a message ends by asking if she may open or pass something on."""
-    last = re.split(r"(?<=[。！!\n])", text.strip())[-1]
-    return bool(_MAY_I_RE.search(last) and re.search(r"issue|イシュー|이슈|[开開提报報搬轉转交]|[記记]", last, re.IGNORECASE))
+    last = re.split(r"(?<=[。！!？?\n])(?=.*\w)|(?<=\.)\s+(?=.*\w)", _QUOTED_RE.sub("", text).strip())[-1]
+    return bool(_MAY_I_RE.search(last) and re.search(
+        r"issue|イシュー|이슈|[开開][在到一個个條条]|[搬轉转][到去過过給给交]|[記记][下給给到]|交[給给]|\bgo ahead\?", last, re.IGNORECASE))
 
 
 def _concedes(text: str) -> bool:
@@ -1291,7 +1292,8 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             and not getattr(lookup, "plans_searched", False)):
         faults.append("You say that nothing is planned, and you did not search the open issues and pull requests. Do it now with "
                       "github_search (kind issues, the sign itself and English words), and give the number of what you find.")
-    names = _code_names(text, getattr(lookup, "asked", "") or request, getattr(lookup, "evidence", []), taboo="han_input_entries" in ran)
+    names = _code_names(text, getattr(lookup, "asked", "") or request, getattr(lookup, "evidence", []), 
+                        taboo=any('"避諱方式"' in part for part in getattr(lookup, "evidence", [])))
     if names:
         faults.append(f"You give names out of the code or the data ({', '.join(names[:REPLY_FAULTS_SHOWN])}) to someone who reads the page. Say it in the "
                       "words the page shows, or leave it out: what the entry shows now, or that the page cannot show it yet and that you pass it on.")
@@ -1610,7 +1612,8 @@ def _sourced_part(shown: str) -> str:
 def _said_by_caller(events: Sequence[sqlite3.Row], trigger: int) -> list[str]:
     """What the caller of a message wrote in the ten minutes before it and since."""
     sender, at = events[trigger]["sender"], int(events[trigger]["ts"])
-    return [str(event["body"]) for event in events if event["sender"] == sender and at - int(event["ts"]) <= 600_000][-6:]
+    before = [str(event["body"]) for event in events[:trigger] if event["sender"] == sender and at - int(event["ts"]) <= 600_000]
+    return before[-4:] + [str(event["body"]) for event in events[trigger:] if event["sender"] == sender]
 
 
 def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None, room_name: str,
