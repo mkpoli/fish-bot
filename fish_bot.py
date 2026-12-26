@@ -835,11 +835,12 @@ _TYPE_IT_RE = re.compile(r"打字|打出[來来]|[貼贴]|抄[給给出]|[輸输
 _NO_PICTURE_RE = re.compile(
     r"(?:[图圖]片?|[图圖]像|照片|相片|picture|image|photo)[^。！？\n]{0,16}(?:空位|[没沒](?:有)?[显顯]示|[没沒]有?[传傳][过過][来來]|(?:[读讀]|看)不(?:了|到|[见見])|打不[开開])"
     r"|(?:看|[读讀])不(?:了|到|[见見])[^，。！？\n]{0,6}(?:[图圖]|照片|相片)|\bcan(?:no|['’])t (?:see|open|view) (?:the |that |this |your )?(?:image|picture|photo)", re.IGNORECASE)
-# A request about a picture the sender posted earlier: 「我發的圖片」, 「那張照片」.
-_THEIR_PICTURE_RE = re.compile(
-    r"[圖图]片|照片|相片|[書书]影|截[圖图]|[這这那上][張张幅]|[發发傳传貼贴](?:的|過的|过的|了的)?.{0,4}[圖图]"
-    r"|\b(?:pictures?|photos?|images?|scans?)\b|画像|写真|사진|그림|이미지|\b(?:ảnh|hình)\b", re.IGNORECASE)
-_PICTURE_TOOLS = frozenset({"codex_vision", "han2ids_read", "cut_glyphs", "read_file"})
+# A line about a picture its writer posted: 「我發的圖片」, "the photo I sent".
+_MY_PICTURE_RE = re.compile(
+    r"我[^，。！？\n]{0,6}[發发傳传貼贴][^，。！？\n]{0,4}(?:[圖图](?![書书])|照片|相片|[書书]影)"
+    r"|\b(?:pictures?|photos?|images?|scans?) (?:that )?I(?:['’]ve| have)? (?:just )?(?:sent|posted|shared)\b|\bmy (?:last |other )?(?:picture|photo|scan)s?\b"
+    r"|(?:送った|貼った|上げた)(?:画像|写真)|(?:보낸|올린) ?(?:사진|그림|이미지)|\b(?:ảnh|hình) (?:tôi|mình|em) (?:vừa |mới )?(?:gửi|đăng)\b", re.IGNORECASE)
+_PICTURE_TOOLS = frozenset({"codex_vision", "han2ids_read", "cut_glyphs"})
 # The simplification schemes a form may be said to come from, each with the names it goes by. The draft of a scheme
 # and its later revision differ in what they simplify, so each is looked for under its own names.
 _SCHEMES = {name: re.compile(pattern) for name, pattern in (
@@ -1266,7 +1267,7 @@ def _denies_own_feature(text: str) -> bool:
 
 def _loses_picture(text: str) -> bool:
     """Whether a text says that a picture of the chat did not arrive. One missing on a web page, or in a screenshot, is another matter."""
-    return any(_NO_PICTURE_RE.search(clause) and not re.search(r"[？?吗嗎]|如果|要是|若|[网網][页頁站]|[页頁]面|截[图圖屏]", clause)
+    return any(_NO_PICTURE_RE.search(clause) and not re.search(r"[？?吗嗎]|如果|要是|若|[网網][页頁站]|[页頁]面|截[图圖屏]|[筆笔][畫画劃]|太小|模糊|褪", clause)
                for clause in _CLAUSE_RE.findall(text))
 
 
@@ -20408,24 +20409,26 @@ class Bot:
         return found
 
     def _earlier_pictures(self, call: sqlite3.Row, reply_to: str) -> list[sqlite3.Row]:
-        """Pictures a reply to a text may be about: people's pictures further up its thread, the nearest first,
-        and, when the line speaks of a picture, the caller's own of the last hour."""
+        """Pictures of people that a reply to a text may be about, the best guess first: the caller's newest of the
+        last hour when the line speaks of it, then those further up the thread, the nearest first."""
+        here = self.store.db.execute("SELECT * FROM events WHERE event_id=?", (_column(call, "event_id"),)).fetchone()
+        if here is None:
+            return []
         pictures: list[sqlite3.Row] = []
+        if _MY_PICTURE_RE.search(str(here["body"])):
+            pictures += self.store.db.execute(
+                "SELECT * FROM events WHERE room_id=? AND sender=? AND msgtype='m.image' AND media<>'' AND ts<=? AND ts>=? "
+                "ORDER BY ts DESC LIMIT 1", (here["room_id"], here["sender"], here["ts"], int(here["ts"]) - 3_600_000)).fetchall()
         above, seen = reply_to, set()
         while above and above not in seen and len(seen) < PICTURE_THREAD:
             seen.add(above)
-            row = self.store.db.execute("SELECT * FROM events WHERE event_id=?", (above,)).fetchone()
+            row = self.store.db.execute("SELECT * FROM events WHERE event_id=? AND room_id=?", (above, here["room_id"])).fetchone()
             if row is None:
                 break
-            if row["msgtype"] == "m.image" and row["media"] and row["sender"] != self.user_id \
-                    and not _is_bot(str(row["sender"]), self.config.ignored_senders):
+            if (row["msgtype"] == "m.image" and row["media"] and row["sender"] != self.user_id
+                    and not _is_bot(str(row["sender"]), self.config.ignored_senders)):
                 pictures.append(row)
             above = str(row["reply_to"] or "")
-        here = self.store.db.execute("SELECT * FROM events WHERE event_id=?", (_column(call, "event_id"),)).fetchone()
-        if not pictures and here is not None and _THEIR_PICTURE_RE.search(str(here["body"])):
-            pictures = self.store.db.execute(
-                "SELECT * FROM events WHERE room_id=? AND sender=? AND msgtype='m.image' AND media<>'' AND ts<=? AND ts>=? "
-                "ORDER BY ts DESC LIMIT 1", (here["room_id"], here["sender"], here["ts"], int(here["ts"]) - 3_600_000)).fetchall()
         return pictures
 
     def _crop_picture_url(self, crop_id: str) -> str:

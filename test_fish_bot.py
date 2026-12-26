@@ -13972,6 +13972,18 @@ def test_she_does_not_say_that_she_cannot_see_pictures(tmp_path, line):
     assert not sent_back(checked_lookup(tmp_path, ran=("codex_vision",)))
 
 
+@pytest.mark.parametrize(("line", "mine"), [
+    ("找出我發的圖片裏的其他譯名", True), ("我刚才发的那张照片", True), ("the photo I sent", True), ("さっき送った写真", True),
+    ("我發的圖書館連結", False), ("你發的圖片", False), ("這張表裡沒有", False), ("hình như chữ này sai rồi", False), ("그림자가 길어요", False),
+])
+def test_which_lines_speak_of_the_writers_own_picture(line, mine):
+    assert bool(fish_bot._MY_PICTURE_RE.search(line)) is mine
+
+
+def test_small_strokes_are_no_lost_picture():
+    assert not fish_bot._loses_picture("這張照片太小看不到筆畫")
+
+
 def test_a_picture_further_up_the_thread_is_shown(tmp_path):
     bot, _, store = make_bot(tmp_path)
     for name in ("page", "meme", "sheet"):
@@ -14001,6 +14013,13 @@ def test_a_picture_further_up_the_thread_is_shown(tmp_path):
 
     assert shown("$names", "$hers") == ["page"], "two messages up, fifteen minutes ago"
     assert shown("$mine", "$words") == ["page"], "named in the line itself"
+    add("$funny", "@bob:example", 940_000, "好笑", "$meme")
+    add("$own", "@misura:example", 950_000, "找出我發的圖片裏的其他譯名", "$funny")
+    assert shown("$own", "$funny") == ["page"], "the writer's own picture, not the one the thread began with"
+    store.add_event("$secret", "!elsewhere:example", "@bob:example", 5_000, "[image] x.jpg", "m.image", backfilled=False, media="mxc://example/sheet")
+    store.add_event("$far", "!elsewhere:example", "@bob:example", 6_000, "看", "m.text", backfilled=False, reply_to="$secret")
+    add("$cross", "@bob:example", 960_000, "這是什麼", "$far")
+    assert shown("$cross", "$far") == [], "nothing of another room"
     assert shown("$plain", "$words") == []
     assert shown("$names", "$sheet") == ["sheet"], "the picture replied to comes first"
 
