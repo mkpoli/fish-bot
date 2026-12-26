@@ -4718,17 +4718,135 @@ def test_an_unreachable_compendium_leaves_the_other_tools(tmp_path, monkeypatch)
     (["Fish, don’t change that reading"], True, False), (["Fish, don't forget to fix the reading"], True, True),
     (["大肥魚 把讀音改成 kau3，不要動字形"], True, True),
 ])
-def test_a_call_that_speaks_of_the_compendium_or_of_adding_may_add_unless_told_not_to(tmp_path, lines, offered, adds):
+def test_a_call_that_speaks_of_the_compendium_or_of_adding_may_add_unless_told_not_to(tmp_path, monkeypatch, lines, offered, adds):
     bot, _, store = make_bot(tmp_path)
     bot.lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", memory=False,
                                  compendium=fish_bot.Compendium("https://rare.example/mcp", store))
     start = fish_bot.now_ms() - 60_000
     for number, line in enumerate(lines):
         store.add_event(f"$l{number}", ROOM, "@asker:example", start + number, line, "m.text", backfilled=False)
+    monkeypatch.setattr(bot.lookup.compendium, "call", lambda *_: {"error": "not read here"})
     bot.turn(ROOM, f"$l{len(lines) - 1}", task="called")
     assert (bot.lookup.offer_compendium, bot.lookup.may_write, bot.lookup.caller) == (offered, adds, "@asker:example")
     bot.turn(ROOM, f"$l{len(lines) - 1}", task="visit")
     assert not bot.lookup.may_write and bot.lookup.caller == ""
+
+
+def asked_bot(tmp_path, monkeypatch, lines):
+    """A bot that has read lines of (sender, text, reply_to), a minute apart, and answered the last text among them."""
+    bot, _, store = make_bot(tmp_path)
+    server = FakeCompendium()
+    monkeypatch.setattr(fish_bot.urllib.request, "urlopen", server)
+    bot.lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", memory=False,
+                                 compendium=fish_bot.Compendium("https://rare.example/mcp", store), compendium_writes=(10, 10))
+    start = fish_bot.now_ms() - 60_000 * len(lines)
+    called = ""
+    for number, (sender, line, reply_to) in enumerate(lines):
+        picture = line.startswith("[image]")
+        store.add_event(f"$e{number}", ROOM, sender, start + 60_000 * number, line, "m.image" if picture else "m.text", backfilled=False,
+                        reply_to=reply_to, **({"media": f"mxc://example/{number}"} if picture else {}))
+        if not picture:
+            called = f"$e{number}"
+    bot.turn(ROOM, called, task="called")
+    return bot, server
+
+
+MEMBER = "@member:example"
+COOKED_FISH = [
+    (MEMBER, "好的，把大笨鱼下锅，开饭", ""), (USER, "啊……本鲸这才反应过来，人家问的是怎么把本鲸做香。", ""),
+    (MEMBER, "R+2092 就按大肥鱼的做法把笨鱼放锅里", ""),
+    (USER, "等等，R+2092 本鲸记得跟锅没关系呀……怎么就按本鲸的做法下锅了，本鲸不出锅的～ 🐳", "$e2"),
+    (MEMBER, "你确定没有关系 https://rare.glyphatlas.org/zh-Hans/R+2092", ""),
+    (USER, "啊，本鲸想岔了，R+2092 真是凵里装一只鲸、下边三个火，就是「笨鱼被火烤ing」那个玩笑字。", ""),
+    (MEMBER, "笨鱼", ""), (MEMBER, "[image] FA882062.png", ""),
+]
+
+
+def test_a_picture_sent_with_a_nickname_is_not_added(tmp_path, monkeypatch):
+    bot, server = asked_bot(tmp_path, monkeypatch, COOKED_FISH)
+    assert bot.lookup.nothing_asked == "silent"
+    refused = bot.lookup.run("rare_add_sighting", {"record": "R+2092", "pictures": [{"url": "mxc://example/7"}]})
+    assert "no request" in refused["error"] and "one short question" in refused["error"]
+    assert "add_sighting" not in [params["name"] for method, params, _ in server.requests if method == "tools/call"]
+    assert "no request" in bot.lookup.run("submit_writing_fail", {})["error"]
+    # Told off for a write nobody asked for, she can take it back.
+    bot, _ = asked_bot(tmp_path / "after", monkeypatch, [*COOKED_FISH, (USER, "R+2092 又添一筆書證", ""),
+                                                         (MEMBER, "我都没说要加，笨鱼自己把它加进珍里去了[菜汪]", "")])
+    assert bot.lookup.nothing_asked == ""
+
+
+def test_a_joke_that_names_a_record_is_no_request_and_the_record_is_opened_first(tmp_path, monkeypatch):
+    bot, server = asked_bot(tmp_path, monkeypatch, COOKED_FISH[:3])
+    assert bot.lookup.nothing_asked == "unclear"
+    assert "no request" in bot.lookup.run("rare_add_sighting", {"record": "R+2092"})["error"]
+    assert ("get_record", "R+2092") in [(params["name"], params["arguments"].get("record"))
+                                        for method, params, _ in server.requests if method == "tools/call"]
+
+
+@pytest.mark.parametrize("lines", [
+    ["肥鱼，⿱⿰五分三 入珍 1866-69《羅存德英華字典》", "[image] 8FE7.png"],
+    ["https://rare.glyphatlas.org/zh-Hant/R+18F2 魚", "[image] a.jpg"], ["R+203B 大肥鱼", "[image] a.jpg"],
+    ["肥鱼 1907年《中等化学教科书》 (上卷)", "[image] a.jpg"], ["鱼 浙江日报1980年1月12日第2版", "[image] a.jpg"],
+    ["https://rare.glyphatlas.org/zh-Hant/R+1911　魚　這是⿱合安"], ["魚　R+0922和R+076F重複"], ["肥鱼，基本上是釱吧，那个金犬可能是墨渍"],
+    ["https://rare.glyphatlas.org/zh-Hant/R+2097 魚 標題漏了佬字"], ["大肥鱼R+14D1的证据没有同步更新"], ["大肥鱼，这是第二张图，接着录吧"],
+    ["把這張圖加進 R+203B", "[image] a.jpg", "魚"], ["Fish, add this one please", "[image] a.jpg"], ["魚 この字を追加して", "[image] a.jpg"],
+    ["[群聊的聊天记录]\n=== 消息 1 ===\n[发送者] 讠㐅\n這是真的可以入珍字了hh\n\n加，字是 脚 交換 月 卩 位置"],
+])
+def test_what_members_really_write_still_asks(tmp_path, monkeypatch, lines):
+    bot, _ = asked_bot(tmp_path, monkeypatch, [(MEMBER, line, "") for line in lines])
+    assert bot.lookup.nothing_asked == ""
+    assert "result" in bot.lookup.run("rare_add_sighting", {"record": "R+06C2", "pictures": [{"url": "https://a.example/1.jpg"}]})
+
+
+@pytest.mark.parametrize(("lines", "why"), [
+    ([(USER, "這張要加進 R+2092 嗎？", ""), (MEMBER, "笨鱼 好", "")], ""),
+    ([(USER, "這張要加進 R+2092 嗎？", ""), (MEMBER, "鱼 哈哈哈", "")], "silent"),
+    ([(USER, "這張很好看。", ""), (MEMBER, "笨鱼 好", "")], "unclear"),
+    ([(USER, "R+18F9 的 IDS 是 ⿰牛皆。", ""), (MEMBER, "這是松陽話訓讀用字", "$e0")], ""),
+    ([(USER, "R+18F9 的 IDS 是 ⿰牛皆。", ""), (MEMBER, "笨鱼[菜汪]", "$e0")], "silent"),
+    ([("@other:example", "⿰彳甲 入珍", ""), (MEMBER, "魚", "$e0")], ""),
+    ([(MEMBER, "魚 把⿰亻土加到珍字集覽", ""), (USER, "加好了，R+2097。", ""), (MEMBER, "笨魚", ""), (MEMBER, "[image] a.jpg", "")], "silent"),
+    ([(MEMBER, "魚 收到，加油", "")], "silent"), ([(MEMBER, "笨鱼好可爱", ""), (MEMBER, "[image] a.jpg", "")], "unclear"),
+])
+def test_a_request_may_stand_in_her_question_or_in_the_message_replied_to(tmp_path, monkeypatch, lines, why):
+    assert asked_bot(tmp_path, monkeypatch, lines)[0].lookup.nothing_asked == why
+
+
+def test_a_title_alone_may_go_to_the_roadmap(tmp_path, monkeypatch):
+    lookup, _, _ = compendium_lookup(tmp_path, monkeypatch)
+    lookup.nothing_asked = "unclear"
+    assert lookup._unasked("submit_roadmap_iiif") == "" and lookup._unasked("rare_edit_record")
+    assert lookup._unasked("rare_get_record") == lookup._unasked("web_search") == ""
+    lookup.nothing_asked = "silent"
+    assert lookup._unasked("submit_roadmap_iiif") and lookup._unasked("edit_han_taboo")
+
+
+def test_the_records_a_message_names_are_given_to_her_opened(tmp_path, monkeypatch):
+    bot, _, store = make_bot(tmp_path)
+    bot.lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", memory=False,
+                                 compendium=fish_bot.Compendium("https://rare.example/mcp", store))
+    asked = []
+
+    def call(name, args):
+        asked.append((name, args["record"]))
+        if args["record"] == "R+0002":
+            return {"error": "no such record"}
+        if args["record"] == "R+0003":
+            raise fish_bot.CompendiumError("down")
+        return {"result": {"code": "R+2092", "description": "社群玩笑", "claims": [{"kind": "meaning", "value": "笨鱼被火烤ing"}],
+                           "sightings": [{"place": "中文房聊天", "report_date": "2026-12-24"}]}}
+
+    monkeypatch.setattr(bot.lookup.compendium, "call", call)
+    store.add_event("$m", ROOM, MEMBER, fish_bot.now_ms() - 1000, "大肥鱼r+2092的释义 R+0002 R+0003 R+0004", "m.text", backfilled=False)
+    bot.turn(ROOM, "$m", task="called")
+    first, missing, down = bot.gemini.room_facts["records_named"]
+    assert (first["claims"], first["evidence_count"]) == (["meaning: 笨鱼被火烤ing"], 1) and first["description"] == "社群玩笑"
+    assert missing["error"] == "no such record" and "could not be opened" in down["error"]
+    assert asked == [("get_record", "R+2092"), ("get_record", "R+0002"), ("get_record", "R+0003")]
+    assert "R+2092" in bot.lookup.compendium_seen_codes and "笨鱼被火烤ing" in bot.lookup.evidence[0]
+    store.add_event("$n", ROOM, MEMBER, fish_bot.now_ms(), "大肥鱼 早安", "m.text", backfilled=False)
+    bot.turn(ROOM, "$n", task="called")
+    assert "records_named" not in bot.gemini.room_facts
 
 
 def test_a_yes_to_her_own_question_may_add(tmp_path):
