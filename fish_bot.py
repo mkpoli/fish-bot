@@ -833,8 +833,13 @@ _UNREAD_RE = re.compile(
 _READ_ANYWAY_RE = re.compile(r"[鏡镜]像|[讀读]完了|[沒没]有?打不[開开]|(?:不[過过]|但)[^。！？\n]{0,30}(?:看|[讀读]|找|查)到")
 _TYPE_IT_RE = re.compile(r"打字|打出[來来]|[貼贴]|抄[給给出]|[輸输]入|\b(?:type|paste|transcribe)\b", re.IGNORECASE)
 _NO_PICTURE_RE = re.compile(
-    r"(?:[图圖]片?|[图圖]像|picture|image)[^。！？\n]{0,16}(?:空位|[没沒](?:有)?[显顯]示|[没沒]有?[传傳][过過][来來]|(?:[读讀]|看)不(?:了|到|[见見])|打不[开開])"
-    r"|(?:看|[读讀])不(?:了|到|[见見])[^，。！？\n]{0,6}[图圖]|\bcan(?:no|['’])t (?:see|open|view) (?:the |that |this |your )?(?:image|picture)", re.IGNORECASE)
+    r"(?:[图圖]片?|[图圖]像|照片|相片|picture|image|photo)[^。！？\n]{0,16}(?:空位|[没沒](?:有)?[显顯]示|[没沒]有?[传傳][过過][来來]|(?:[读讀]|看)不(?:了|到|[见見])|打不[开開])"
+    r"|(?:看|[读讀])不(?:了|到|[见見])[^，。！？\n]{0,6}(?:[图圖]|照片|相片)|\bcan(?:no|['’])t (?:see|open|view) (?:the |that |this |your )?(?:image|picture|photo)", re.IGNORECASE)
+# A request about a picture the sender posted earlier: 「我發的圖片」, 「那張照片」.
+_THEIR_PICTURE_RE = re.compile(
+    r"[圖图]片|照片|相片|[書书]影|截[圖图]|[這这那上][張张幅]|[發发傳传貼贴](?:的|過的|过的|了的)?.{0,4}[圖图]"
+    r"|\b(?:pictures?|photos?|images?|scans?)\b|画像|写真|사진|그림|이미지|\b(?:ảnh|hình)\b", re.IGNORECASE)
+_PICTURE_TOOLS = frozenset({"codex_vision", "han2ids_read", "cut_glyphs", "read_file"})
 # The simplification schemes a form may be said to come from, each with the names it goes by. The draft of a scheme
 # and its later revision differ in what they simplify, so each is looked for under its own names.
 _SCHEMES = {name: re.compile(pattern) for name, pattern in (
@@ -1343,6 +1348,10 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if getattr(lookup, "pictures_shown", 0) and _loses_picture(own):
         faults.append(f"You say a picture did not arrive, but {lookup.pictures_shown} came with this turn. Look at them again; when "
                       "the strokes are too small to read, say that.")
+    elif not getattr(lookup, "pictures_refused", False) and _loses_picture(own) and not _PICTURE_TOOLS & set(ran):
+        faults.append("You say you cannot see a picture, and you did not try. You can see pictures: one that is not attached to this "
+                      "turn has its address in `media`, and codex_vision or han2ids_read reads it when it is offered. If you do not find "
+                      "it, ask the person to reply to the picture or send it again, and do not say that you cannot see pictures.")
     if _denies_own_feature(own) and not OWN_SITE_PROOF_TOOLS & set(ran):
         faults.append("You say one of our own sites or tools cannot do something, and you did not look. Search the code with "
                       "github_search, or open the page with read_page, before you answer; if you cannot look, say that you have not checked.")
@@ -1713,6 +1722,7 @@ def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None
         lookup.sent_back = False
         lookup.sourced = sourced
         lookup.pictures_shown = pictures
+        lookup.pictures_refused = False
     request = str(events[trigger]["body"]) if trigger is not None and 0 <= trigger < len(events) else ""
     if lookup is not None:
         lookup.asked = "\n".join(_said_by_caller(events, trigger)) if request else ""
@@ -2042,6 +2052,7 @@ IMAGES_MEMORY_FETCHES = 6
 IMAGE_LINES = 12
 # How long the caller's own pictures still count when they ask about them.
 IMAGE_ATTACH_SECONDS = 600
+PICTURE_THREAD = 8
 # continuwuity 26.9.1 scales a thumbnail only into fixed boxes: a request past 800x600 comes back as
 # the original (needed to read dense book scans and phonetic tables), while 640x480 and 320x240 fall
 # back when the original exceeds MAX_IMAGE_BYTES.
@@ -7940,6 +7951,7 @@ class DeepSeek(Model):
                     pictures = []
                     if lookup is not None:
                         lookup.pictures_shown = 0
+                        lookup.pictures_refused = True
                     user = format_chat(room_name, room_topic, events, names, task=task, trigger=trigger,
                                        bot_user_id=bot_user_id, stickers=stickers, sticker_mood=sticker_mood,
                                        rooms=rooms, memory=memory, room_facts=room_facts, seen=(),
@@ -8201,6 +8213,7 @@ class Gemini(Model):
                     images = []
                     if lookup is not None:
                         lookup.pictures_shown = 0
+                        lookup.pictures_refused = True
                     rounds = 0
                     body = {
                         "model": self.model,
@@ -12465,6 +12478,7 @@ class Lookup:
         # What the caller wrote lately, this message included.
         self.asked = ""
         self.pictures_shown = 0
+        self.pictures_refused = False
         self.model_label = ""
         self.reply_image_mxc: str = ""
         # The picture replied to, whoever posted it.
@@ -14272,6 +14286,7 @@ class Lookup:
         # What its tools returned, without her own lines.
         self.sources: list[str] = []
         self.pictures_shown = 0
+        self.pictures_refused = False
         self._search_pages = 0
         self._search_seconds = 0.0
         self.compendium_seen_codes: set[str] = set()
@@ -20341,6 +20356,14 @@ class Bot:
                     found.append((idx, url))
                     seen_indices.add(idx)
                     break
+            if not found and trigger is not None and self.store is not None:
+                for row in self._earlier_pictures(events[trigger], reply_to):
+                    idx = next((i for i, item in enumerate(events) if _column(item, "event_id") == row["event_id"]), trigger)
+                    url = self._picture_for_row(row, fetches_left)
+                    if url:
+                        found.append((idx, url))
+                        seen_indices.add(idx)
+                        break
         elif stop_at_bot and trigger is not None and 0 <= trigger < len(events) and count > 0:
             trig_ts = int(_column(events[trigger], "ts") or 0)
             # Walk past unrelated chatter and a bot reply to someone else: the caller's
@@ -20383,6 +20406,27 @@ class Bot:
             seen_indices.add(index)
         found.sort(key=lambda item: item[0])
         return found
+
+    def _earlier_pictures(self, call: sqlite3.Row, reply_to: str) -> list[sqlite3.Row]:
+        """Pictures a reply to a text may be about: people's pictures further up its thread, the nearest first,
+        and, when the line speaks of a picture, the caller's own of the last hour."""
+        pictures: list[sqlite3.Row] = []
+        above, seen = reply_to, set()
+        while above and above not in seen and len(seen) < PICTURE_THREAD:
+            seen.add(above)
+            row = self.store.db.execute("SELECT * FROM events WHERE event_id=?", (above,)).fetchone()
+            if row is None:
+                break
+            if row["msgtype"] == "m.image" and row["media"] and row["sender"] != self.user_id \
+                    and not _is_bot(str(row["sender"]), self.config.ignored_senders):
+                pictures.append(row)
+            above = str(row["reply_to"] or "")
+        here = self.store.db.execute("SELECT * FROM events WHERE event_id=?", (_column(call, "event_id"),)).fetchone()
+        if not pictures and here is not None and _THEIR_PICTURE_RE.search(str(here["body"])):
+            pictures = self.store.db.execute(
+                "SELECT * FROM events WHERE room_id=? AND sender=? AND msgtype='m.image' AND media<>'' AND ts<=? AND ts>=? "
+                "ORDER BY ts DESC LIMIT 1", (here["room_id"], here["sender"], here["ts"], int(here["ts"]) - 3_600_000)).fetchall()
+        return pictures
 
     def _crop_picture_url(self, crop_id: str) -> str:
         """Fetch the glyph crop image for a linked glyphatlas.org/crop/<id> page as a data URL."""
