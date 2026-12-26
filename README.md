@@ -21,6 +21,8 @@ Agents post on the same account with [fish-say](https://github.com/mkpoli/fish-s
 - With the reaction, the agent has the message. 大肥魚 says once an hour per person that it was passed on, and leaves the answer to the agent.
 - Without it, she answers as usual.
 
+A message that is no reply to such a post can still go on with it: a reply further down its thread, a picture sent soon after, or a line that points back (「根據我剛發的」) or names the same 《work》. When an agent answered that person in the room within the last half hour, 大肥魚 sends an event `io.github.mkpoli.fish_say.handover` with the IDs of the message and the post, and waits for the same reaction. If the agent then posts no answer within ten minutes, she answers after all.
+
 ## Deployment
 
 - `fish-bot.service` runs `/opt/fish-bot/fish_bot.py` with `/etc/fish-bot/config.toml` and `/var/lib/fish-bot/`.
