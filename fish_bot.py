@@ -730,6 +730,14 @@ _HANDOVER_RE = re.compile(
     r"|(?<![类類条條些種种]\s)(?<![类類条條些種种])issue\s?(?:只能先|[这這]就)[^，。！？\n]{0,4}[开開][在到]"
     r"|\b(?:filed|opened|logged|reported)\b[^.!?\n]{0,30}\b(?:issue|maintainers?)\b",
     re.IGNORECASE)
+# The same said of the agents who work on the sites: 「這張表請負責 #46 的夥伴來更新」, 「本鯨先整理給他」.
+_AGENTS = r"(?:[夥伙]伴|\bagents?\b)"
+_TO_AGENT_RE = re.compile(
+    rf"(?:[请請][^，。！？\n]{{0,24}}|麻[烦煩][^，。！？\n]{{0,24}}|交由[^，。！？\n]{{0,16}}){_AGENTS}[^，。！？\n]{{0,8}}(?:[来來]|去|更新|[处處]理|[补補]|改|核[对對]|接手|跟[进進]|[录錄]|[挂掛]|加|搬)"
+    rf"|(?:[转轉](?:告|[达達])|通知|(?:[转轉]交?|交|整理|[传傳]|[报報]|[记記])(?:好|[来來]|[过過]去)?[给給])[^，。！？\n]{{0,16}}{_AGENTS}"
+    r"|(?:本[鲸鯨]|我)[^，。！？\n]{0,20}(?:整理|[转轉]|交|[传傳])好?[给給][他她]", re.IGNORECASE)
+# Here a 請 asks the agent, and only a question, a condition or an offer keeps the clause from being a promise.
+_NOT_TO_AGENT_RE = re.compile(r"[？?吗嗎]|可以|能不能|要不要|需要|如果|要是|若|的[话話]|[没沒未]|别|別|不[会會能用必]|之前|上次|昨天|[您你](?:可|把|自己|直接|去|[请請])")
 _SUPPOSED_RE = re.compile(r"如果|要是|倘若|(?<![你您])的[话話](?=[，,；;～~]|$)|[说說叫喊]一?[声聲]")
 _NO_ISSUE_RE = re.compile(
     r"(?:不用|不必|不需要?|[無无][需须須]|用不[着著]|[没沒](?:有)?必要)[^。！!?？\n]{0,12}"
@@ -860,13 +868,13 @@ def _claims(pattern: re.Pattern[str], text: str) -> bool:
 
 
 def promises_handover(say: Sequence[str]) -> bool:
-    """Whether a reply tells the room that something was, or is being, passed to 殿下 or put in an issue."""
+    """Whether a reply tells the room that something was, or is being, passed to 殿下 or an agent, or put in an issue."""
     for sentence in re.split(r"(?<=[。！？!?\n])", _QUOTED_RE.sub("", "\n".join(say))):
         supposed = False
         # What follows a colon says what is recorded: 「掛到 #3342：書裡的字還沒補全」.
         for clause in (part for clause in _CLAUSE_RE.findall(sentence) for part in clause.split("：")):
             # 「要是還缺，跟本鯨說一聲，本鯨記給殿下」 offers; nothing is passed on yet.
-            if _claims(_HANDOVER_RE, clause) and not (supposed and not re.search(r"已|先|[這这]就|(?<![好行為为除])了|好了\s*issue", clause)):
+            if (_claims(_HANDOVER_RE, clause) or _TO_AGENT_RE.search(clause) and not _NOT_TO_AGENT_RE.search(clause)) and not (supposed and not re.search(r"已|先|[這这]就|(?<![好行為为除])了|好了\s*issue", clause)):
                 return True
             supposed = supposed or bool(_SUPPOSED_RE.search(clause))
     return False
@@ -1299,7 +1307,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             or (says_noted(own) and (not getattr(lookup, "local_writes_succeeded", None)
                                      or _NOTED_THING_RE.search(own)
                                      or (_NOTED_THING_RE.search(asked) and not _TEACHES_RE.search(asked))))):
-        faults.append('You say something was noted, filed or passed to 殿下, but nothing is recorded. For a picture, a correction, a '
+        faults.append('You say something was noted, filed or passed to 殿下 or an agent, but nothing is recorded, and no agent reads this chat for it. For a picture, a correction, a '
                       'missing entry or a fault, set "issue" to true: the reply then goes out with the number of the issue. '
                       "learn_memory keeps only what someone taught you, and nobody works from it. Otherwise drop the claim.")
     if vows(own) and (not getattr(lookup, "local_writes_succeeded", None) or _admits_mistake(text)):

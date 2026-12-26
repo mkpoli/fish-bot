@@ -14973,3 +14973,25 @@ def test_everyday_words_are_no_talk_of_code(asked):
 ])
 def test_which_questions_ask_for_leave(line, asks):
     assert fish_bot._asks_leave(line) is asks
+
+
+HANDED_OVER = ("好的，Misura 老師。那 17 條裡兩家一致的 7 條留在主表，其餘 10 條說法互相出入的，另外單列一張「諸說歧異」表。"
+               "這張表請負責 jurchen-input #46 的夥伴來更新，本鯨這邊先把分歧點和音讀註記整理給他。🐳")
+
+
+def test_a_request_is_not_said_to_be_with_an_agent_when_nothing_is_recorded(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    assert any("passed to" in one for one in faults(lookup, HANDED_OVER, request="把爭議比較多的單列"))
+    assert not any("passed to" in one for one in faults(lookup, HANDED_OVER, request="把爭議比較多的單列", issue=True))
+    for line in ("這張表請負責 #46 的夥伴來更新。", "本鯨這邊先把分歧點整理給他。", "已经转告负责这件事的伙伴啦～", "本鲸交给负责的 agent 了。",
+                 "麻煩負責的夥伴補上。"):
+        assert fish_bot.promises_handover([line]), line
+    for line in ("要不要請負責的夥伴來更新？", "如果要單列，本鯨再請負責的夥伴來更新。", "您可以請負責的夥伴來更新。", "這張表由負責的夥伴更新。",
+                 "檔案會被記下來讓維護者或 agent 下載，不會白費。", "新夥伴 parenbot 上線了，請大家多指教。", "王莽把玉璽交給他。",
+                 "這張表還沒有請夥伴更新。", "請您看一下，夥伴們都在。"):
+        assert not fish_bot.promises_handover([line]), line
+
+
+def test_a_promise_to_an_agent_is_cut_when_no_issue_comes_of_it():
+    kept = fish_bot.without_promises(HANDED_OVER)
+    assert "夥伴" not in kept and "整理給他" not in kept and "7 條留在主表" in kept
