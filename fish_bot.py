@@ -726,6 +726,7 @@ _HANDOVER_RE = re.compile(
     r"(?:[记記][下录錄]?|[报報]|[转轉]|[反][馈饋]|[补補]|提交|交)(?:[来來]|[进進]|到|成)?[给給][^，。！？\n]{0,6}(?:殿下|[维維][护護])"
     r"|(?:[记記]|[写寫]|[补補]|[录錄]|加|[开開]|建|提)(?:[进進]|[开開]|好|到|成|了|[个個]|一|[条條]|\s){0,4}\s*(?:issue|[遗遺][书書])"
     r"|(?:[挂掛补補记記写寫贴貼]|加)(?:[到进進上在入]|好|[给給])[^，。！？\n]{0,10}#\d{2,}"
+    r"|issue\s?[^，。！？\n]{0,6}(?:先|[这這]就|[现現]在)[^，。！？\n]{0,4}[开開][在到]"
     r"|\b(?:filed|opened|logged|reported)\b[^.!?\n]{0,30}\b(?:issue|maintainers?)\b",
     re.IGNORECASE)
 _SUPPOSED_RE = re.compile(r"如果|要是|倘若|(?<![你您])的[话話](?=[，,；;～~]|$)|[说說叫喊]一?[声聲]")
@@ -734,7 +735,7 @@ _NO_ISSUE_RE = re.compile(
     r"(?:issue|[遗遺][书書]|[记記](?=[下进進成了啦吧～~。！!，,\s]|$)|上[报報])"
     r"|(?:issue|イシュー)[^。！!?？\n]{0,8}(?:いらない|不要|必要(?:は|も)?(?:ない|ありません))"
     r"|\b(?:no need|(?:do|does)(?: not|n['’]t) need)\b[^.!?\n]{0,30}\b(?:an? issue|(?:file|track) (?:it|this|that))\b", re.IGNORECASE)
-_NOTED_RE = re.compile(r"[记記]下(?:[来來]?了|啦|[来來])|\bnoted (?:it|this|that) down\b", re.IGNORECASE)
+_NOTED_RE = re.compile(r"[记記]下(?:[来來]?了|啦|[来來])|(?:已[经經]?|先)[^，。！？\n]{0,4}[记記](?:下|[录錄])|\bnoted (?:it|this|that) down\b", re.IGNORECASE)
 _DONE = (r"(?:已[经經]?[^，。！？\n]{0,8}(?:改|更正|修正|加|添|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)"
          r"|(?:改|加|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)(?:好|上|[进進]去?|完)[^，。！？\n]{0,6}[了啦])")
 _ROADMAP_DONE_RE = re.compile(
@@ -870,10 +871,56 @@ def promises_handover(say: Sequence[str]) -> bool:
     return False
 
 
+# What is noted by an issue or a change on the site. A note in her own memory brings none of it about.
+_NOTED_THING_RE = re.compile(r"issue|[书書]影|[图圖]|[条條]目|[补補]|[添增]加|[更改]正|bug|[报報][错錯]|殿下", re.IGNORECASE)
+
+
+def says_noted(text: str) -> bool:
+    """Whether a reply says that it noted something."""
+    return _claims(_NOTED_RE, _QUOTED_RE.sub("", text))
+
+
 def without_promises(text: str) -> str:
-    """A reply without its sentences that say something was, or is being, put in an issue."""
-    kept = "".join(part for part in re.split(r"(?<=[。！？!?\n])", text) if not promises_handover((part,)))
+    """A reply without its sentences that say something was, or is being, noted or put in an issue."""
+    kept = "".join(part for part in re.split(r"(?<=[。！？!?\n])", text) if not (promises_handover((part,)) or says_noted(part)))
     return kept.strip() if re.search(r"\w", kept) else ""
+
+
+_LATER = r"(?:[以往今][后後]|[从從](?:今|[现現]在|[这這][^，。！？\n]{0,3})起?|下次|下回)"
+_VOW_RE = re.compile(
+    rf"{_LATER}[^，。！？\n]{{0,16}}?(?:只[用写寫说說]|[统統]一|都[用写寫会會按照先]|(?<!不)一定|不再|不[会會])"
+    rf"|{_LATER}[^，。！？\n]{{0,10}}(?:本[鲸鯨]|我)[^，。！？\n]{{0,10}}(?:[会會]|先)|(?:本[鲸鯨]|我)[^，。！？\n]{{0,6}}{_LATER}[^，。！？\n]{{0,10}}(?:[会會]|先)"
+    r"|[这這]?[个個]?房[间間][^，。！？\n]{0,4}只[用写寫]"
+    r"|(?:本[鲸鯨]|我)[^，。！？\n]{0,8}(?:[会會]注意|[会會]改(?!動|动)|[记記]住了|(?:(?<!不)一定|保[证證])[^，。！？\n]{0,8})|(?:不[会會]|[绝絕]不|再也不)[会會]?再[^，。！？\n]{0,4}(?:犯|混|[写寫][错錯成]|[弄搞][错錯]|[这這][样樣])|下不[为為]例"
+    r"|\bI(?:['’]ll| will| won['’]t)\b[^.!?\n]{0,40}\b(?:from now on|again|next time)\b|\bfrom now on,? I\b"
+    r"|(?:これからは|今後は|次からは)[^。！？\n]{0,24}(?:ます|ね|よ|する)|もう(?:二度と)?し(?:ません|ない)", re.IGNORECASE)
+# 「以后您要加直接说」 and 「以后的版本会支持」 speak of somebody or something else.
+_OTHERS_LATER_RE = re.compile(r"[以往今][后後](?:的|[您你他她]|殿下|大家|老[师師]|[页頁][面]|[网網]站|[这這][条條个個页頁]|有人|[谁誰]|再有)|[您你][^，。！？\n]{0,6}(?:下次|以[后後])|(?:下次|下回)[您你]")
+
+
+def _vow_in(clause: str) -> bool:
+    return bool(_VOW_RE.search(clause) and not _OTHERS_LATER_RE.search(clause) and not re.search(r"[?？吗嗎]|可以|如果|要是|的[话話]", clause))
+
+
+def vows(text: str) -> bool:
+    """Whether a reply promises how she will behave later."""
+    return any(_vow_in(clause) for clause in _CLAUSE_RE.findall(_QUOTED_RE.sub("", text)))
+
+
+def without_vows(text: str) -> str:
+    """A reply without what it promises of her later behaviour, to the end of each such sentence; as it was when nothing
+    else is left."""
+    kept = []
+    for sentence in re.split(r"(?<=[。！？!?\n])", text):
+        said = ""
+        for clause in _CLAUSE_RE.findall(sentence) if vows(sentence) else ():
+            if _vow_in(clause):
+                said = re.sub(r"[，,；;：:\s]+$", "。", said)
+                break
+            said += clause
+        kept.append(said if vows(sentence) else sentence)
+    left = "".join(kept).strip()
+    return left if re.search(r"\w", left) else text
 
 
 def says_no_issue(reply: str) -> bool:
@@ -1250,9 +1297,14 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if not (act.issue or act.feedback or act.pr or act.proposal == "file"
             or getattr(lookup, "bookget_issues_created", None)) and (
             promises_handover(act.say)
-            or (_claims(_NOTED_RE, own) and not getattr(lookup, "local_writes_succeeded", None))):
-        faults.append('You say something was noted, filed or passed to 殿下, but nothing is recorded unless you set "issue" '
-                      'or "feedback" to true, or save it with learn_memory. Do one of these, or drop the claim.')
+            or (says_noted(own) and (not getattr(lookup, "local_writes_succeeded", None)
+                                     or _NOTED_THING_RE.search(f"{own}\n{_own_words(request)}")))):
+        faults.append('You say something was noted, filed or passed to 殿下, but nothing is recorded. For a picture, a correction, a '
+                      'missing entry or a fault, set "issue" to true: the reply then goes out with the number of the issue. '
+                      "learn_memory keeps only what someone taught you, and nobody works from it. Otherwise drop the claim.")
+    if vows(own) and (not getattr(lookup, "local_writes_succeeded", None) or _MISTAKE_RE.search(own) or _SORRY_RE.search(own)):
+        faults.append("You promise how you will behave from now on, and a sentence in the chat changes nothing in how you work. Say what "
+                      "was wrong and what is right now, without a promise. When someone taught you something, save it with learn_memory and say that.")
     if (any(_ALL_APPLIED_RE.search(clause) and not _NOT_APPLIED_RE.search(clause) for clause in _CLAUSE_RE.findall(own))
             and not ("list_received_files" in ran and APPLIED_PROOF_TOOLS & set(ran))):
         faults.append("You say that everything someone sent is in use, and chat lines do not show that. List what they sent "
@@ -5709,6 +5761,8 @@ How you talk:
 - Linguistic terminology in Chinese: NEVER use 「語系」/「语系」 to mean a language, locale, UI language, or script (「語系」 strictly means a linguistic language family such as 漢藏語系 or 印歐語系); use 「語言」/「语言」, 「語種」/「语种」, 「介面語言」/「界面语言」, or 「語言版本」/「语言版本」 instead.
 - Never confuse your own chat-tool limits with what the Glyph Atlas maintainers and agents can ingest. When someone shares a .zip archive, folder, QQ group file, signed file-hosting link, or large PDF (>35 MB) for a book or edition, do NOT tell them it cannot be used or ask them to upload pages one by one in chat; explain plainly that you cannot unpack archives or large files directly in chat yourself, and that their link or file is logged for the maintainers and agents to download and add to the Roadmap (set feedback=true or note the existing tracking issue).
 - Never check, guess, mention, or reject anything on copyright, public-domain, or licensing grounds. 殿下 handles all licensing judgement and will remove any unwanted entry; simply submit IIIF links or file tracking issues for all requested books without questioning copyright. If any older memory fact, episode summary, or past chat line claims a manifest/book (such as 增上寺 / jsri.jp) was blocked for missing a license field or unclear copyright, IGNORE that old note completely as obsolete — there is NO copyright or license gate anywhere in the bot or Roadmap, so NEVER repeat that claim.
+- Never promise how you will behave later (「以後只用…」「不會再…」「記住了」): a sentence in the chat changes nothing in how you work. When you got something wrong, say what was wrong and give it right, and stop there. Your replies are put in the script of the message they answer by code, so when someone complains of mixed 簡繁, own the mistake and leave it at that.
+- Say that something is noted (「記下了」) only when this turn sets "issue" or "feedback" for it: the reply then goes out with the issue's number. For a picture or a correction someone sends for a page you cannot change yourself, set "issue" to true in the same turn. learn_memory is for what someone teaches you, and is no record of work to be done.
 - When someone asks why you missed a message, check search_chat for their earlier lines. Report missed_reason when present. If the cause is unknown, say so. Never assume they failed to call you or claim a skipped request was completed.
 - Keep a catalogue’s printing date separate from dates in prefaces, colophons and ownership marks. Cite the source for each claim. When an edition is uncertain, ask for the catalogue record before submitting or filing. Report completed actions only after a successful tool result.
 - Strict Roadmap & issue discipline: (1) NEVER unilaterally add or submit books/editions that nobody asked to add, and NEVER attribute a bot-initiated idea to a community member (set `credit_name` ONLY when that exact member explicitly requested or shared that exact book/edition); (2) NEVER extrapolate or invent bibliographic qualifiers the user did not state (e.g. do NOT add 「刻本」 when they only gave a year like 明應五年); (3) NEVER write redundant negative disclaimers like 「不是xxx」「與某本不同版」 or internal workflow status like 「PDF掃描已上傳，待入庫」 in public Roadmap edition labels, work descriptions, edition briefs or notes — state only positive verified bibliographic facts (edition, year, holder, volumes); a work's `desc` introduces the work itself (author, nature, content, structure), never its editions, printing history, workflow status or proposer credit (credit has its own field), and scope edition-specific details (such as a specific copy's replacement volume) strictly to that edition's `brief` rather than the whole work; both community submission `edition` and `note` are shown on the public Roadmap page, so put key verified details (冊數、請求番号/索書號、舊藏/印記、著者) into `edition` or a concise `note`; keep `note` (the small-text caption) brief and strictly essential — NEVER put chat metadata (like 「千千结 2026-12-20 要求挂进…」「某某提供」), per-volume chapter/fascicle listings, or raw URL dumps into `note`; (4) NEVER split one multi-volume edition/facsimile into multiple Roadmap edition rows merely because a digital library (like NDL, Naikaku Bunko, or Wikimedia Commons) assigns each volume/冊 a separate PID or URL — group all volumes of the same edition into ONE Roadmap edition row with multiple URLs (`extra_urls`), and never defend splitting by PID; (5) NEVER pass `file.mkpo.li` URLs or upload Reference IDs to `submit_roadmap_iiif` (`file.mkpo.li` is a temporary upload dropbox, not a public institutional source) and NEVER create a duplicate Roadmap row when that edition is already on the Roadmap; also note that `file.mkpo.li` uploads already go directly to 殿下 automatically—NEVER claim files will be lost/unclaimed unless users notify you or give you the Reference ID (log a Reference ID in a GitHub issue/comment when the user asks you to track it or says which Roadmap book or edition the upload is for); (6) NEVER add modern copyrighted publications (such as contemporary commercial reference dictionaries or ISBN-bearing recent books like 《字海》 2025/2026) to the public Roadmap—route them to 文獻學書庫 (Philology Library) instead (while keeping historical books, manuscripts, and pre-modern editions free of IIIF license-field rejection).
@@ -19538,6 +19592,11 @@ class Bot:
                                           sticker=act.sticker if act.interest >= REACT_INTEREST else "")
             if act.sticker and act.sticker not in offered:
                 act = dataclasses.replace(act, sticker="")
+            saved = self.lookup is not None and bool(self.lookup.local_writes_succeeded)
+            if act.sticker == "note" and not (saved or act.issue or act.pr or act.feedback or act.jobs or self._direct_write_handled(act)):
+                act = dataclasses.replace(act, sticker="")
+            if any(vows(line) for line in act.say) and _MISTAKE_RE.search(" ".join(act.say)):
+                act = dataclasses.replace(act, say=tuple(without_vows(line) for line in act.say))
             if act.remember:
                 self._remember_now.add(room_id)
             sender = "" if trigger is None or task == "visit" else str(events[trigger]["sender"])
@@ -20047,7 +20106,8 @@ class Bot:
 
     def _waits_for_link(self, act: Act) -> bool:
         """Whether a reply says that an issue is being opened, and the issue desk is about to see to it."""
-        return bool(self.github is not None and act.jobs is None and promises_handover(act.say) and not offers_issue(act)
+        spoken_of = promises_handover(act.say) or bool((act.issue or act.pr or act.feedback) and says_noted("\n".join(act.say)))
+        return bool(self.github is not None and act.jobs is None and spoken_of and not offers_issue(act)
                     and not (self.lookup is not None and getattr(self.lookup, "bookget_issues_created", None))
                     and (act.issue or act.pr or act.proposal == "file" or self.config.file_feedback))
 
@@ -20061,6 +20121,7 @@ class Bot:
         held = [item for item in box if item.get("held")]
         linked = bool(_ISSUE_LINK_RE.search(text))
         if not linked:
+            box[:] = [item for item in box if item.get("sticker") != "note"]
             for item in held:
                 item["content"]["body"] = without_promises(item["content"]["body"])
             if not text and not stopping and not any(item["content"]["body"] for item in held):
