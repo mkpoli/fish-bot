@@ -494,8 +494,8 @@ def test_a_picture_she_cannot_read_is_filed_without_a_guess(desk):
 def test_the_same_picture_is_filed_once(desk):
     first = desk.run("file_taboo_picture", lunheng())
     desk.begin_roadmap_turn("")
-    desk.here = ROOM
-    again = desk.run("file_taboo_picture", lunheng())
+    desk.asked = ASKED
+    again = desk.run("file_taboo_picture", lunheng(picture=SECOND))  # The same file, posted again.
     assert (again["status"], again["issue"]) == ("duplicate", first["issue"])
     assert len(desk.github.created) == 1 and desk.picture_issues[0]["url"] == first["url"]
 
@@ -505,12 +505,23 @@ def test_the_same_picture_is_filed_once(desk):
     ({"picture": "mxc://example/ids"}, "a bot posted"),
     ({"entries": ["song-made-up"]}, "no entry has the id"),
     ({"kind": "stone"}, "kind must be"),
-    ({"form": "⿰弓"}, ""),
+    ({"form": "⿰弓"}, "IDS"),
+    ({"entries": ["song-xuan-xian"] * 7}, "at most 6"),
+    ({"rights": "public domain"}, "own words"),
     ({"book": ""}, "book"),
 ])
 def test_a_picture_is_not_filed_with_what_cannot_be_right(desk, change, why):
     answer = desk.run("file_taboo_picture", lunheng(**change))
     assert why in answer["error"] and not desk.github.created
+
+
+def test_what_she_read_off_the_picture_is_marked_as_her_own_reading(desk):
+    desk.pictures_shown = 1
+    assert desk.run("file_taboo_picture", lunheng(page="p. 2077", place="line 5", rights=None, form="𤑻"))["ok"]
+    body = desk.github.created[0][2]
+    for line in ("- Page: p. 2077 (the bot's own", "- Place on the page: line 5 (the bot's own", "- Character: 𤑻 (the bot's own"):
+        assert line in body, line
+    assert "- Book and edition: 论衡校释\n" in body and "- Taken from: IRG N3010R\n" in body
 
 
 def test_a_page_nobody_gave_is_not_put_on_record(desk):
@@ -522,6 +533,7 @@ def test_a_picture_goes_to_han_input_when_the_token_may_file_there(desk):
     desk.github = PictureHub(refuses=())
     assert desk.run("file_taboo_picture", lunheng())["repo"] == "mkpoli/han-input"
     assert desk.github.created[0][1].startswith("Taboo picture:")
+    desk.store.set_setting("taboo-pictures", "")
     desk.github = PictureHub(says="POST /issues answered 502: Bad Gateway")
     assert "502" in desk.run("file_taboo_picture", lunheng(picture=SECOND))["error"], "a passing fault moves no issue"
 
@@ -542,3 +554,7 @@ def test_the_reply_carries_the_link_of_a_filed_picture_once():
     assert linked.say == (f"书影交给负责的伙伴核对了。\n#3500: {issue['url']}",)
     assert fish_bot._with_links(linked, [issue]) is linked
     assert fish_bot._with_links(act, []) is act
+    short = {**issue, "issue": 350, "url": issue["url"][:-1]}
+    assert fish_bot._with_links(linked, [short]).say[-1].endswith(f"#350: {short['url']}")
+    silent = fish_bot.Act(say=(), react_to=None, react="", issue=False, sticker="", interest=0)
+    assert fish_bot._with_links(silent, [issue]).say == (f"#3500: {issue['url']}",)

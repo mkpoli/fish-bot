@@ -1434,7 +1434,7 @@ def _with_links(act: Act, issues: Iterable[dict[str, Any]]) -> Act:
     """The reply with the number and link of each issue it leaves out."""
     said = "\n".join(act.say)
     left = [f"#{one['issue']}: {one['url']}" for one in {one["url"]: one for one in issues}.values()
-            if one["url"] not in said]
+            if not re.search(rf"{re.escape(one['url'])}(?!\d)", said)]
     if not left:
         return act
     lines = "\n".join(left)
@@ -13865,10 +13865,13 @@ class Lookup:
                 dark=args.get("dark") is True,
             )
         if name == "file_taboo_picture":
-            entries = args.get("entries")
+            args = {key: value for key, value in args.items() if value is not None}
+            entries = args.get("entries") or []
+            entries = [entries] if isinstance(entries, str) else entries
+            if not isinstance(entries, list) or len(entries) > 6 or not all(isinstance(one, str) for one in entries):
+                raise ValueError("entries must be a list of at most 6 ids from han_input_entries")
             return self._file_taboo_picture(
-                picture=text("picture", limit=300), entries=[str(one).strip() for one in entries if str(one).strip()] if isinstance(entries, list) else [],
-                kind=text("kind", limit=40),
+                picture=text("picture", limit=300), entries=[one.strip() for one in entries if one.strip()], kind=text("kind", limit=40),
                 said={field: " ".join(text(field, limit=300, required=field == "book").split()) for field in ("book", "page", "via", "place", "form", "rights")})
         if name == "queue_bookget":
             extra = args.get("extra_urls")
@@ -14062,11 +14065,8 @@ class Lookup:
         name = self.store.canonical_name(self.store.display_name(self.here, sender) or _localpart(sender), sender)
         if sender == self.bot_user_id or _looks_like_bot(sender, name):
             raise ValueError("a bot posted this picture; file the one the person sent")
-        filed = self._taboo_pictures().get(picture)
-        if filed:
-            self.picture_issues.append(filed)
-            self.bookget_issues_created.append(int(filed["issue"]))
-            return {"ok": True, "status": "duplicate", **filed, "note": "this picture has its issue already; give its link"}
+        if sender in self.store.forgotten():
+            raise ValueError("the person who posted this picture asked to be left out; do not file it")
         table = site.taboo()
         unknown = [one for one in entries if one not in table]
         if unknown:
@@ -14075,32 +14075,48 @@ class Lookup:
             error = validate_ids(said["form"])
             if error is not None:
                 raise ValueError(error)
-        missing = unsourced_facts([said[field] for field in ("book", "page", "via", "place")], "\n".join([self.sourced, *self.sources, self.asked]),
-                                  pictures=bool(self.pictures_shown)) if self.sourced else []
+        heard = "\n".join([self.sourced, *self.sources, self.asked])
+        missing = unsourced_facts([said[field] for field in ("book", "page", "via", "place")], heard, pictures=bool(self.pictures_shown))
         if missing:
             raise ValueError(f"nothing in the chat or in what you opened says {', '.join(missing[:REPLY_FAULTS_SHOWN])}; leave it out")
+        plain = "".join(_fold_cjk(heard).split())
+
+        def told(field: str) -> str:
+            """A field as the issue shows it, marked when nobody wrote it."""
+            value = said[field]
+            if not value:
+                return "not read" if field == "form" else "not given"
+            return value if "".join(_fold_cjk(value).split()) in plain else f"{value} (the bot's own reading or wording)"
+
+        if said["rights"] and told("rights") != said["rights"]:
+            raise ValueError("rights holds only the person's own words, and they did not write this; leave it out")
         data = self.matrix.download(picture, limit=TABOO_PICTURE_BYTES, allow_thumbnail=False)
         size = _image_dimensions(data)
         if size is None:
             raise ValueError("this file is no picture that can be read")
+        digest = hashlib.sha256(data).hexdigest()
+        filed = self._taboo_pictures().get(digest)
+        if filed:
+            self.picture_issues.append(filed)
+            self.bookget_issues_created.append(int(filed["issue"]))
+            return {"ok": True, "status": "duplicate", **filed, "note": "this picture has its issue already; give its link"}
         rows = [f"- `{one}`: {table[one].get('char', '')} {table[one].get('tabooForm', '')} {table[one].get('ruler', '')}" for one in dict.fromkeys(entries)]
-        unsaid = "not given"
         body = "\n".join([
             "A picture for the taboo table, sent in the chat. The bot cannot add pictures: `witnessImg` and the file in `app/public/taboo/` come by pull request.",
             "", "## Entry", "", *(rows or ["Not known. The person or the picture has to settle it."]),
             "", "## Picture", "",
             f"- Original file: `{picture}` (download it with the bot's Matrix account)",
-            f"- SHA-256: `{hashlib.sha256(data).hexdigest()}`",
+            f"- SHA-256: `{digest}`",
             f"- Size: {size[0]} × {size[1]} px, {len(data)} bytes",
-            f"- Sent by: {name}, {stamp(int(row['ts']))} (Japan time), [message]({_room_link(self.here)}/{urllib.parse.quote(str(row['event_id']))})",
+            f"- Sent by: `{name.replace('`', '')}`, {stamp(int(row['ts']))} (Japan time), [message]({_room_link(self.here)}/{urllib.parse.quote(str(row['event_id']))})",
             "", "## Source", "",
-            f"- Book and edition: {said['book']}",
-            f"- Page: {said['page'] or unsaid}",
-            f"- Taken from: {said['via'] or unsaid}",
+            f"- Book and edition: {told('book')}",
+            f"- Page: {told('page')}",
+            f"- Taken from: {told('via')}",
             f"- What it shows: {TABOO_PICTURE_KINDS[kind]}",
-            f"- Place on the page: {said['place'] or unsaid}",
-            f"- Character: {said['form'] or 'not read'}",
-            f"- Rights: {said['rights'] or unsaid}",
+            f"- Place on the page: {told('place')}",
+            f"- Character: {told('form')}",
+            f"- Rights: {told('rights')}",
             "", "## Before it is shown", "",
             "- [ ] The character is read against the source page",
             "- [ ] The entry is right; one form can belong to two rulers",
@@ -14125,13 +14141,13 @@ class Lookup:
         self.picture_issues.append(filed)
         self.bookget_issues_created.append(issue.number)
         self._han_input_edits.append((time.monotonic(), self.caller))
-        self.store.set_setting("taboo-pictures", json.dumps(dict([*self._taboo_pictures().items(), (picture, filed)][-200:])))
+        self.store.set_setting("taboo-pictures", json.dumps(dict([*self._taboo_pictures().items(), (digest, filed)][-1000:])))
         log.info("filed #%s for a taboo picture of %s", issue.number, self.caller)
         return {"ok": True, **filed, "note": "The picture is not on the page yet: an agent checks it and adds it. Say that, with this link, and do not set "
                                              "\"issue\" for the same picture."}
 
     def _taboo_pictures(self) -> dict[str, dict[str, Any]]:
-        """The issue each picture was filed under."""
+        """The issue each picture was filed under, by the SHA-256 of its file."""
         try:
             kept = json.loads(self.store.setting("taboo-pictures") or "{}")
         except ValueError:
@@ -19927,6 +19943,8 @@ class Bot:
                     if is_write_claim and act.jobs is None and getattr(self.lookup, "write_asked", False):
                         owed = f"{', '.join(fabricated)} was claimed, and no write returned it"
             act = self._take_jobs(room_id, event_id, act, events, trigger, task=task, room_name=room_name, owed=owed)
+            if self.lookup is not None:
+                act = _with_links(act, getattr(self.lookup, "picture_issues", ()))
             empty_reply = not act.say and not act.recap and act.proposal != "file" and not (self.lookup is not None and self.lookup.pending_images)
             if empty_reply and not act.react and not act.sticker and (ack_sent or task == "called"):
                 if addressed_other_only and not ack_sent:
@@ -19956,8 +19974,6 @@ class Bot:
             saved = self.lookup is not None and bool(self.lookup.local_writes_succeeded)
             if act.sticker == "note" and not (saved or act.issue or act.pr or act.feedback or act.jobs or self._direct_write_handled(act)):
                 act = dataclasses.replace(act, sticker="")
-            if job is None and self.lookup is not None:
-                act = _with_links(act, getattr(self.lookup, "picture_issues", ()))
             if any(vows(line) for line in act.say) and _admits_mistake("\n".join(act.say)):
                 act = dataclasses.replace(act, say=without_vows(act.say))
             if act.remember:
