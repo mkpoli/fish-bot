@@ -1,0 +1,224 @@
+"""Messages that go on with what an agent answered: passed to that agent, and answered by her when it stays silent."""
+
+import pytest
+
+import fish_bot
+from test_fish_bot import ROOM, USER, event, make_bot, reading_bot
+from test_relay_replies import called, receipt, sync
+
+MEMBER = "@reader:example"
+MINUTE = 60_000
+
+
+class Talk:
+    """A room in which an agent and she both write, with the clock of the messages kept beside the bot's."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        self.bot, self.matrix, self.store, self.clock = reading_bot(tmp_path, monkeypatch, aliases=("魚", "大肥魚"))
+        self.bot.active_rooms = {ROOM}
+        monkeypatch.setattr(self.bot, "visit", lambda: None)
+        self.now = 1_798_000_000_000
+        monkeypatch.setattr(fish_bot, "now_ms", lambda: self.now)
+
+    def hear(self, *events, after=0.0):
+        self.now += int(after * 1000)
+        for item in events:
+            item["origin_server_ts"] = self.now
+        sync(self.bot, self.clock, *events, after=after)
+
+    def wait(self, seconds):
+        self.hear(after=seconds)
+
+    def member(self, body, event_id, to="", after=20.0, **content):
+        if to:
+            content["m.relates_to"] = {"m.in_reply_to": {"event_id": to}}
+        self.hear(event(body, event_id=event_id, **content), after=after)
+
+    def picture(self, event_id, after=15.0, **more):
+        self.member("image.jpg", event_id, after=after, msgtype="m.image", url=f"mxc://example/{event_id[1:]}", **more)
+
+    def agent(self, body, event_id, to, after=20.0):
+        self.hear(event(body, sender=USER, event_id=event_id, **{
+            fish_bot.RELAY_KEY: True, "m.relates_to": {"m.in_reply_to": {"event_id": to}}}), after=after)
+
+    def fish(self, body, event_id, to, after=20.0):
+        self.hear(event(body, sender=USER, event_id=event_id, **{"m.relates_to": {"m.in_reply_to": {"event_id": to}}}), after=after)
+
+    def take(self, event_id):
+        self.hear(receipt(event_id), after=1)
+
+    @property
+    def passed(self):
+        return [(content["event_id"], content["post_id"]) for _, kind, content in self.matrix.events
+                if kind == fish_bot.HANDOVER_TYPE]
+
+    @property
+    def said(self):
+        return [content["body"] for _, content, _ in self.matrix.sent]
+
+
+@pytest.fixture
+def room(tmp_path, monkeypatch):
+    talk = Talk(tmp_path, monkeypatch)
+    talk.member("這本《如西記》的字表", "$ask")
+    talk.agent("@Alice老師，《如西記》的兩張表都照改了", "$table", "$ask")
+    return talk
+
+
+def test_the_evening_of_26_december(room):
+    """The thread of 23:09 to 23:42: one voice answers, and she says once that it was passed on."""
+    room.picture("$photo", after=60)
+    room.take("$photo")
+    room.member("魚 研究一下這張", "$study", to="$photo")
+    room.take("$study")
+    room.agent("看過了，這是首頁", "$first", "$study")
+    room.fish("這張是抄本的第一頁", "$hers", "$study")
+    room.member("找出我發的圖片裏的其他譯名 比如樞姚國", "$names", to="$hers", after=900)
+    room.take("$names")
+    room.agent("譯名都找了一遍", "$found", "$names", after=70)
+    room.picture("$p1", after=200, **{"m.relates_to": {"m.in_reply_to": {"event_id": "$found"}}})
+    room.take("$p1")
+    for number in range(2, 6):
+        room.picture(f"$p{number}")
+        room.take(f"$p{number}")
+    room.member("魚 根據我剛發的更正錯字", "$fix", after=38)
+    room.take("$fix")
+    room.wait(340)
+    room.agent("照新發的幾頁更正好了", "$done", "$fix")
+    room.wait(3000)
+    assert called(room.bot) == [] and room.bot._handed == {}
+    assert room.said == [fish_bot.RELAY_LINES["zh-Hant"]]
+    assert [event_id for event_id, _ in room.passed] == ["$photo", "$study", "$names", "$p2", "$p3", "$p4", "$p5", "$fix"]
+    assert dict(room.passed)["$names"] == "$first" and dict(room.passed)["$fix"] == "$found"
+    assert {room.store.outcome(key)[0] for key in ("$study", "$names", "$p1", "$p5", "$fix")} == {"relayed"}
+
+
+def test_the_afternoon_of_26_december(room):
+    """Three answers to her own reply went on with what an agent had answered above it."""
+    room.member("三十姓與金史比較", "$clans", after=4000)
+    room.member("魚", "$call", after=112)
+    room.fish("三十姓前人已經比對過", "$hers", "$call")
+    room.agent("對照表列好了，請您過目", "$list", "$clans", after=600)
+    room.member("把爭議比較多的單列", "$split", to="$hers", after=400)
+    assert room.passed[-1] == ("$split", "$list")
+
+
+def test_she_answers_when_nobody_takes_it(room):
+    room.member("魚 再看看《如西記》的地名", "$more")
+    assert called(room.bot) == [] and room.passed == [("$more", "$table")]
+    room.wait(16)
+    assert called(room.bot) == ["called"] and room.store.outcome("$more")[0] == "chatted"
+    room.member("魚 根據我剛發的更正", "$again")
+    assert called(room.bot) == ["called", "called"], "the agent is not there, so the next one does not wait"
+
+
+def test_she_answers_when_the_agent_stays_silent(room):
+    room.member("魚 再看看《如西記》的地名", "$more")
+    room.take("$more")
+    room.wait(fish_bot.HANDOVER_WAIT - 30)
+    assert called(room.bot) == []
+    room.wait(60)
+    assert called(room.bot) == ["called"] and room.store.outcome("$more")[0] == "chatted"
+    room.member("魚 根據我剛發的更正", "$again")
+    assert called(room.bot) == ["called", "called"]
+    room.agent("地名也看過了", "$late", "$more")
+    room.member("魚 根據我剛發的更正", "$third")
+    assert room.passed[-1] == ("$third", "$late"), "the agent is back"
+
+
+def test_pictures_the_agent_leaves_are_looked_at_by_her(room):
+    room.picture("$photo")
+    room.take("$photo")
+    room.wait(fish_bot.HANDOVER_WAIT + 5)
+    room.wait(60)
+    assert called(room.bot) == ["follow"] and len(room.passed) == 1
+
+
+def test_an_answer_to_something_older_does_not_settle_a_question(room):
+    room.member("魚 再看看《如西記》的地名", "$more")
+    room.take("$more")
+    room.agent("更正上一則", "$fixed", "$ask")
+    room.wait(fish_bot.HANDOVER_WAIT + 5)
+    assert called(room.bot) == ["called"]
+
+
+@pytest.mark.parametrize("body", ["大肥魚 吳語裡有音無字的詞有哪些", "魚 幫母字讀ph的有哪些", "大肥魚 你怎麼這麼聰明"])
+def test_a_new_question_is_hers_at_once(room, body):
+    room.member(body, "$new")
+    assert called(room.bot) == ["called"] and room.passed == []
+
+
+def test_a_question_long_after_the_agent_is_hers(room):
+    room.member("鱼，是否合并这两项", "$merge", after=29 * 60)
+    room.member("魚 看看我剛發的", "$old", after=2 * 60)
+    assert called(room.bot) == ["called", "called"] and room.passed == []
+
+
+def test_another_person_and_a_room_without_agents_are_hers(room):
+    room.hear(event("魚 看看我剛發的", event_id="$other", sender="@other:example"), after=5)
+    assert called(room.bot) == ["called"] and room.passed == []
+
+
+def test_a_day_without_agents(tmp_path, monkeypatch):
+    room = Talk(tmp_path, monkeypatch)
+    room.member("魚 看看《如西記》", "$a")
+    room.fish("看過了", "$b", "$a")
+    room.member("魚 根據我剛發的更正", "$c")
+    room.member("這裡也改", "$d", to="$b")
+    assert called(room.bot) == ["called"] * 3 and room.matrix.events == []
+
+
+def test_after_her_own_answer_a_loose_line_is_hers(room):
+    room.fish("這頁本鯨也看過了", "$hers", "$ask")
+    room.member("魚 看看我剛發的", "$next")
+    assert called(room.bot) == ["called"] and room.passed == []
+
+
+def test_a_direct_reply_whose_receipt_was_late_is_named_once_more(room):
+    room.member("地名呢", "$a", to="$table")
+    room.take("$a")
+    room.member("兩張表生成excel發我", "$b", to="$table")
+    room.wait(16)
+    assert called(room.bot) == [] and room.passed == [("$b", "$table")]
+    room.take("$b")
+    room.agent("Excel 做好了", "$xlsx", "$b")
+    room.wait(1000)
+    assert called(room.bot) == []
+
+
+def test_a_message_taken_back_or_waved_off_is_dropped(room):
+    room.member("魚 看看我剛發的", "$a")
+    room.hear({"type": "m.room.redaction", "redacts": "$a"})
+    room.member("魚 看看我剛發的", "$b")
+    room.take("$b")
+    room.member("閉嘴！", "$stop", **{"m.mentions": {"user_ids": [USER]}})
+    room.wait(1000)
+    assert called(room.bot) == [] and room.bot._handed == {} and room.store.outcome("$b")[0] == "withdrawn"
+
+
+def test_a_failed_send_leaves_it_with_her(room, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise fish_bot.MatrixError("no", 403)
+    send = room.matrix.send
+    monkeypatch.setattr(room.matrix, "send", lambda room_id, content, key, kind="m.room.message": (
+        refuse() if kind == fish_bot.HANDOVER_TYPE else send(room_id, content, key, kind)))
+    room.member("魚 看看我剛發的", "$a")
+    assert called(room.bot) == ["called"]
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_a_restart_goes_on_waiting(room, tmp_path, answered):
+    room.member("魚 看看我剛發的", "$a")
+    room.take("$a")
+    if answered:
+        room.bot._handed.clear()
+        room.agent("看過了", "$seen", "$a")
+    room.store.db.close()
+    bot, _, store = make_bot(tmp_path)
+    bot.active_rooms = {ROOM}
+    bot.restore_held(bot.active_rooms)
+    room.bot, room.store = bot, store
+    assert list(bot._handed) == ([] if answered else ["$a"])
+    room.wait(fish_bot.HANDOVER_WAIT + 5)
+    assert called(bot) == ([] if answered else ["called"])
+    assert store.outcome("$a")[0] == ("relayed" if answered else "chatted")
