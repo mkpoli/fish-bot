@@ -14028,7 +14028,6 @@ class Lookup:
         answer = site.publish(page, record, base, data)
         log.info("Han Input %s %s for %s: %s", name, record, self.caller, "done" if answer.get("ok") else answer.get("error"))
         if answer.get("ok"):
-            self.han_input_writes_succeeded.add(name)
             answer["url"] = url
         return answer
 
@@ -14038,17 +14037,19 @@ class Lookup:
             return answer
         try:
             row = read()
-        except (ModelError, OSError, ValueError, KeyError) as error:
+        except Exception as error:
+            # The edit is saved whatever goes wrong here.
             log.info("Han Input %s not read back: %s", name, error)
+            self.han_input_writes_succeeded.add(name)
             return {**answer, "unchecked": "saved, but the page could not be read afterwards; say that you have not seen it there yet"}
         def plain(value: Any) -> Any:
             return (value.strip() if isinstance(value, str) else value) or None
 
         differs = {field: {"wanted": value, "page_shows": (row or {}).get(field)} for field, value in wanted.items()
-                   if plain((row or {}).get(field)) != plain(value)}
+                   if row is None or plain(row.get(field)) != plain(value)}
         if not differs:
+            self.han_input_writes_succeeded.add(name)
             return answer
-        self.han_input_writes_succeeded.discard(name)
         log.warning("Han Input %s: the page does not show %s", name, ", ".join(differs))
         return {"error": "the edit was saved, but the page does not show it, so it is not done. An empty field can fall back to the value the site "
                          "ships: give the right value instead (look the entry up again for its new rev), or set \"issue\" to true and say that the "
@@ -14179,7 +14180,7 @@ class Lookup:
         if current and current.get("note"):
             data["note"] = current["note"]
         answer = self._han_input_saved(site, "set_han_radical", "radicals", record, base, data, url)
-        return self._han_input_seen("set_han_radical", answer, lambda: site.radicals().get(f"{parent}.{glyph}"), {"split": split})
+        return self._han_input_seen("set_han_radical", answer, lambda: site.radicals().get(f"{parent}.{glyph}") or {"split": False}, {"split": split})
 
     def _delete_roadmap_submission(self, submission_id: str) -> dict[str, Any]:
         """Delete a duplicate/obsolete community Roadmap submission by UUID."""

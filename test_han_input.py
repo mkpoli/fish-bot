@@ -407,3 +407,15 @@ def test_an_edit_that_cannot_be_read_back_says_so(han, monkeypatch):
     monkeypatch.setattr(han.han_input, "publish", publish)
     done = han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {"kind": "substitution"}})
     assert done["ok"] is True and "not seen it" in done["unchecked"]
+
+
+def test_a_row_that_is_missing_afterwards_is_not_done(han, monkeypatch):
+    whole = han.han_input.taboo
+    first = han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {"kind": "substitution"}})
+    assert first["ok"] is True
+    reads = iter((whole(), {}))
+    monkeypatch.setattr(han.han_input, "taboo", lambda: next(reads))
+    gone = han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 1, "patch": {"omissionZh": "", "omissionEn": ""}})
+    assert "not done" in gone["error"]
+    # What the first edit did stays done.
+    assert "edit_han_taboo" in han.han_input_writes_succeeded
