@@ -13959,6 +13959,71 @@ def test_a_picture_that_came_is_not_called_lost(tmp_path):
     assert not any("picture did not arrive" in fault for fault in faults(lookup, LOST_PICTURE))
 
 
+@pytest.mark.parametrize("line", [
+    "Misura老師，本鯨這邊看不了照片，只讀了您發的那個網頁文字版", "本鯨看不了圖，只能靠轉寫", "Sorry, I can't see photos here.", LOST_PICTURE])
+def test_she_does_not_say_that_she_cannot_see_pictures(tmp_path, line):
+    """The first two are of 26 December, 23:30: the picture was two messages up, and nothing had been tried."""
+    def sent_back(lookup):
+        return any("you did not try" in fault for fault in faults(lookup, line))
+    lookup = checked_lookup(tmp_path)
+    assert sent_back(lookup)
+    lookup.pictures_refused = True
+    assert not sent_back(lookup), "the model was given the picture and refused it"
+    assert not sent_back(checked_lookup(tmp_path, ran=("codex_vision",)))
+
+
+@pytest.mark.parametrize(("line", "mine"), [
+    ("找出我發的圖片裏的其他譯名", True), ("我刚才发的那张照片", True), ("the photo I sent", True), ("さっき送った写真", True),
+    ("我發的圖書館連結", False), ("你發的圖片", False), ("這張表裡沒有", False), ("hình như chữ này sai rồi", False), ("그림자가 길어요", False),
+])
+def test_which_lines_speak_of_the_writers_own_picture(line, mine):
+    assert bool(fish_bot._MY_PICTURE_RE.search(line)) is mine
+
+
+def test_small_strokes_are_no_lost_picture():
+    assert not fish_bot._loses_picture("這張照片太小看不到筆畫")
+
+
+def test_a_picture_further_up_the_thread_is_shown(tmp_path):
+    bot, _, store = make_bot(tmp_path)
+    for name in ("page", "meme", "sheet"):
+        bot._images[f"mxc://example/{name}"] = f"data:image/png;base64,{name}"
+
+    def add(event_id, sender, ts, body, reply_to="", picture=""):
+        store.add_event(event_id, ROOM, sender, ts, body, "m.image" if picture else "m.text", backfilled=False,
+                        media=f"mxc://example/{picture}" if picture else "", reply_to=reply_to)
+
+    add("$page", "@misura:example", 1_000, "[image] image.jpg", picture="page")
+    add("$study", "@misura:example", 2_000, "魚 研究一下這張", "$page")
+    add("$hers", USER, 3_000, "這張是抄本的第一頁", "$study")
+    add("$sheet", USER, 3_500, "[image] sheet.png", "$study", "sheet")
+    add("$meme", "@other:example", 4_000, "[image] meme.jpg", picture="meme")
+    add("$names", "@misura:example", 900_000, "找出我發的圖片裏的其他譯名 比如樞姚國", "$hers")
+    add("$words", "@misura:example", 910_000, "這個詞是什麼意思")
+    add("$plain", "@misura:example", 920_000, "這個詞是什麼意思", "$words")
+    add("$mine", "@misura:example", 930_000, "我發的照片裡還有別的嗎", "$words")
+
+    def shown(event_id, reply_to):
+        events = store.context(ROOM, 1_000_000, 3)
+        trigger = next((i for i, row in enumerate(events) if row["event_id"] == event_id), None)
+        if trigger is None:
+            events = store.db.execute("SELECT * FROM events WHERE event_id=?", (event_id,)).fetchall()
+            trigger = 0
+        return [url.rsplit(",", 1)[1] for _, url in bot.pictures(events, 4, reply_to=reply_to, trigger=trigger)]
+
+    assert shown("$names", "$hers") == ["page"], "two messages up, fifteen minutes ago"
+    assert shown("$mine", "$words") == ["page"], "named in the line itself"
+    add("$funny", "@bob:example", 940_000, "好笑", "$meme")
+    add("$own", "@misura:example", 950_000, "找出我發的圖片裏的其他譯名", "$funny")
+    assert shown("$own", "$funny") == ["page"], "the writer's own picture, not the one the thread began with"
+    store.add_event("$secret", "!elsewhere:example", "@bob:example", 5_000, "[image] x.jpg", "m.image", backfilled=False, media="mxc://example/sheet")
+    store.add_event("$far", "!elsewhere:example", "@bob:example", 6_000, "看", "m.text", backfilled=False, reply_to="$secret")
+    add("$cross", "@bob:example", 960_000, "這是什麼", "$far")
+    assert shown("$cross", "$far") == [], "nothing of another room"
+    assert shown("$plain", "$words") == []
+    assert shown("$names", "$sheet") == ["sheet"], "the picture replied to comes first"
+
+
 def test_our_own_site_is_looked_at_before_it_is_said_to_lack_something(tmp_path):
     assert any("did not look" in fault for fault in faults(checked_lookup(tmp_path), NO_CONVERTER))
     looked = checked_lookup(tmp_path, ran=("github_search",))
