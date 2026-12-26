@@ -358,6 +358,8 @@ def test_a_claimed_dialect_edit_needs_one(han, reply, claimed):
     ({"kind": "component-omission", "change": [{"part": "心", "to": "丆"}, {"lost": "丁"}]}, ["改旁", "省旁"], "「心」改作「丆」，省「丁」"),
     ({"kind": "stroke-omission", "change": [{"part": "襄", "lost": "丿乀", "at": "last2"}]}, ["缺筆"], "「襄」缺末兩筆「丿」「乀」"),
     ({"kind": "stroke-omission", "alsoKinds": ["substitution"]}, ["缺筆", "改字"], ""),
+    ({"kind": "substitution", "tabooForm": "甯", "altForms": ["寗"]}, ["改字"], "改作「甯」「寗」"),
+    ({"kind": "decomposition", "wording": "從木從勻"}, ["拆字"], "拆作「從木從勻」"),
 ])
 def test_an_entry_comes_with_the_words_of_its_page(entry, labels, line):
     assert fish_bot._han_taboo_shown(entry) == {"避諱方式": labels, "改動": line}

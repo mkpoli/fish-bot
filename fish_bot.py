@@ -11946,6 +11946,11 @@ def _han_taboo_shown(entry: dict[str, Any]) -> dict[str, Any]:
         part = f"「{step['part']}」" if step.get("part") else ""
         lines.append(f"{part}改作「{step['to']}」" if step.get("to") else
                      f"{part}{'省' if step_kind == 'component-omission' else '缺'}{_HAN_TABOO_AT.get(step.get('at', ''), '')}{quoted(step.get('lost', ''))}")
+    if not lines and kind == "substitution":
+        forms = list(dict.fromkeys(filter(None, [entry.get("tabooForm"), *(entry.get("altForms") or [])])))
+        lines = [f"改作{''.join(f'「{form}」' for form in forms)}"] if forms else []
+    elif not lines and kind == "decomposition" and entry.get("wording"):
+        lines = [f"拆作「{entry['wording']}」"]
     return {"避諱方式": list(dict.fromkeys(HAN_TABOO_LABELS.get(name, name) for name in labels if name)), "改動": "，".join(lines)}
 
 
