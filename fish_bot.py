@@ -1942,6 +1942,8 @@ RELAY_WAIT = 15.0
 # agent within HANDOVER_WAIT seconds means that she answers after all.
 HANDOVER_TYPE = "io.github.mkpoli.fish_say.handover"
 HANDOVER_WAIT = 600.0
+# Agents post nothing between midnight and this hour of the rooms' day, so nothing is passed on to wait for them.
+AGENTS_FROM_HOUR = 8
 # How long after its last answer a matter is still the agent's, how close to it a message without a reply mark
 # must come unless it names the same work, and how close one message must follow another to go on with it.
 MATTER_MS = 1_800_000
@@ -1963,6 +1965,12 @@ _POINTS_BACK_RE = re.compile(
     r"|\b(?:just (?:sent|posted)|(?:the )?(?:pictures?|photos?|pages?) above|these (?:pictures?|photos?|pages?))\b"
     r"|さっき|先ほど|続き|この(?:画像|写真)|방금|아까|이 (?:사진|그림)|vừa gửi|ở trên", re.IGNORECASE)
 _TITLE_RE = re.compile(r"[《〈]([^《》〈〉\n]{2,30})[》〉]")
+
+
+def agents_may_answer(at_ms: int) -> bool:
+    """Whether an agent may post now and through the wait that a handover would begin."""
+    now = datetime.datetime.fromtimestamp(at_ms / 1000, JST)
+    return now.hour >= AGENTS_FROM_HOUR and (now + datetime.timedelta(seconds=HANDOVER_WAIT)).date() == now.date()
 
 
 def _names_same_work(text: str, posts: Sequence[str]) -> bool:
@@ -18097,6 +18105,8 @@ class Bot:
         event_id = str(event["event_id"])
         if event_id in self._handed:
             return True
+        if not agents_may_answer(now_ms()):
+            return False
         post = self.store.agent_matter(room_id, event_id, self.user_id)
         if not post:
             return False

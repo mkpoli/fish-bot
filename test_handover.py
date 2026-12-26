@@ -305,3 +305,17 @@ def test_a_long_stop_loses_no_question(room, tmp_path):
     room.bot.restore_held(room.bot.active_rooms)
     room.wait(1)
     assert called(room.bot) == ["called"]
+
+
+@pytest.mark.parametrize(("clock", "passed"), [
+    ("23:42", True), ("23:52", False), ("00:10", False), ("04:00", False), ("07:58", False), ("08:05", True)])
+def test_nothing_waits_for_agents_at_night(tmp_path, monkeypatch, clock, passed):
+    """Agents may not post from midnight to eight, so she answers at once, and so in the ten minutes before."""
+    room = Talk(tmp_path, monkeypatch)
+    hour, minute = map(int, clock.split(":"))
+    at = fish_bot.datetime.datetime(2026, 12, 27, hour, minute, tzinfo=fish_bot.JST)
+    room.now = int(at.timestamp() * 1000) - 5 * MINUTE
+    room.member("這本《如西記》的字表", "$ask", after=0)
+    room.agent("兩張表都照改了", "$table", "$ask", after=60)
+    room.member("魚 看看我剛發的", "$a", after=240)
+    assert bool(room.passed) is passed and called(room.bot) == ([] if passed else ["called"])
