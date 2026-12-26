@@ -726,7 +726,7 @@ _HANDOVER_RE = re.compile(
     r"(?:[记記][下录錄]?|[报報]|[转轉]|[反][馈饋]|[补補]|提交|交)(?:[来來]|[进進]|到|成)?[给給][^，。！？\n]{0,6}(?:殿下|[维維][护護])"
     r"|(?:[记記]|[写寫]|[补補]|[录錄]|加|[开開]|建|提)(?:[进進]|[开開]|好|到|成|了|[个個]|一|[条條]|\s){0,4}\s*(?:issue|[遗遺][书書])"
     r"|(?:[挂掛补補记記写寫贴貼]|加)(?:[到进進上在入]|好|[给給])[^，。！？\n]{0,10}#\d{2,}"
-    r"|issue\s?[^，。！？\n]{0,6}(?:只能先|[这這]就)[^，。！？\n]{0,4}[开開][在到]"
+    r"|(?<![类類条條些種种]\s)(?<![类類条條些種种])issue\s?(?:只能先|[这這]就)[^，。！？\n]{0,4}[开開][在到]"
     r"|\b(?:filed|opened|logged|reported)\b[^.!?\n]{0,30}\b(?:issue|maintainers?)\b",
     re.IGNORECASE)
 _SUPPOSED_RE = re.compile(r"如果|要是|倘若|(?<![你您])的[话話](?=[，,；;～~]|$)|[说說叫喊]一?[声聲]")
@@ -735,7 +735,7 @@ _NO_ISSUE_RE = re.compile(
     r"(?:issue|[遗遺][书書]|[记記](?=[下进進成了啦吧～~。！!，,\s]|$)|上[报報])"
     r"|(?:issue|イシュー)[^。！!?？\n]{0,8}(?:いらない|不要|必要(?:は|も)?(?:ない|ありません))"
     r"|\b(?:no need|(?:do|does)(?: not|n['’]t) need)\b[^.!?\n]{0,30}\b(?:an? issue|(?:file|track) (?:it|this|that))\b", re.IGNORECASE)
-_NOTED_RE = re.compile(r"[记記]下(?:[来來]?了|啦|[来來])|(?:本[鲸鯨]|我)[^，。！？\n]{0,6}(?:已[经經]?|先)[^，。！？\n]{0,4}[记記](?:下|[录錄])|\bnoted (?:it|this|that) down\b", re.IGNORECASE)
+_NOTED_RE = re.compile(r"[记記]下(?:[来來]?了|啦|[来來])|(?:本[鲸鯨]|我)[^，。！？\n]{0,6}(?:已[经經]?|先)(?:把[^，。！？\n]{0,8})?(?:[记記]下|[记記][录錄][了在到])|\bnoted (?:it|this|that) down\b", re.IGNORECASE)
 _DONE = (r"(?:已[经經]?[^，。！？\n]{0,8}(?:改|更正|修正|加|添|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)"
          r"|(?:改|加|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)(?:好|上|[进進]去?|完)[^，。！？\n]{0,6}[了啦])")
 _ROADMAP_DONE_RE = re.compile(
@@ -883,7 +883,8 @@ def says_noted(text: str) -> bool:
 
 def _cut(text: str, wrong: Callable[[str], bool]) -> str:
     """A text without the clauses that are wrong, each cut to the end of its sentence. Quotations are not looked at."""
-    bare = _QUOTED_RE.sub(lambda match: "□" * len(match[0]), text)
+    # A quotation that ends with a full stop ends the sentence too.
+    bare = _QUOTED_RE.sub(lambda match: "□" * (len(match[0]) - 1) + ("。" if match[0][-2] in "。！？" else "□"), text)
     kept, at = [], 0
     for sentence in re.split(r"(?<=[。！？!?\n])|(?<=\.)(?=\s)", bare):
         end, start = at + len(sentence), at
@@ -911,12 +912,12 @@ _WILL = r"(?:只[用写寫说說]|[统統]一|都[用写寫会會按照先]|(?<!
 _VOW_RE = re.compile(
     rf"{_LATER}[^，。！？\n]{{0,12}}{_SELF}[^，。！？\n]{{0,10}}{_WILL}|{_SELF}[^，。！？\n]{{0,8}}{_LATER}[^，。！？\n]{{0,10}}{_WILL}"
     r"|(?:在[这這][个個]?|[这這][个個])房[间間](?:[里裡])?[^，。！？\n]{0,4}只[用写寫][簡简繁]"
-    rf"|{_SELF}[^，。！？\n]{{0,8}}(?:(?<!不)[会會]注意(?!到)|(?<![不能敢法])保[证證]|(?<!不)一定[会會]?(?:改|注意|[记記]))"
+    rf"|{_SELF}[^，。！？\n]{{0,8}}(?:(?<!不)[会會]注意(?!到)|(?<![不能敢法没沒])保[证證](?!不|[过過])|(?<!不)一定[会會]?(?:改|注意|[记記]))"
     r"|(?:不[会會]|[绝絕]不|再也不)[会會]?再[^，。！？\n]{0,4}(?:犯|混|[写寫][错錯成]|[弄搞][错錯]|[这這][样樣]|把[^，。！？\n]{0,8}[写寫][错錯成])|下不[为為]例"
-    r"|\bI(?:['’]ll| will| won['’]t)\b[^.!?\n]{0,40}\b(?:from now on|again|next time)\b|\bfrom now on,? I\b"
-    r"|(?:これからは|今後は|次からは)[^。！？\n]{0,20}(?:気をつけ|(?<!表示)(?<!対応)します|統一)|もう二度と", re.IGNORECASE)
+    r"|\bI(?:['’]ll| will)\b[^.!?\n]{0,40}\b(?:from now on|next time)\b|\bI (?:won['’]t|will not|will never)\b[^.!?\n]{0,40}\bagain\b|\bfrom now on,? I\b"
+    r"|(?:これからは|今後は|次からは)[^。！？\n]{0,20}(?:気をつけ|(?<!表示)(?<!対応)します|統一(?!され))|もう二度と", re.IGNORECASE)
 # 「改好之后就不会再混用了」 speaks of a repair, 「以后您要加直接说」 of somebody else.
-_OTHERS_LATER_RE = re.compile(r"[改修][好了复復]|[以往今][后後][您你他她]|[您你][^，。！？\n]{0,6}(?:下次|以[后後])|(?:下次|下回)[您你]"
+_OTHERS_LATER_RE = re.compile(r"[改修][好了复復完过過]|新版|一直|上次|[以往今][后後][您你他她]|[您你][^，。！？\n]{0,6}(?:下次|以[后後])|(?:下次|下回)[您你]"
                               r"|[?？吗嗎]|可以|如果|要是|的[话話]")
 
 
@@ -936,7 +937,7 @@ def without_vows(say: Sequence[str]) -> tuple[str, ...]:
 
 
 def _admits_mistake(text: str) -> bool:
-    own = _QUOTED_RE.sub("", text)
+    own = re.sub(r"[错錯別别誤误][字别別]|[报報][错錯]", "", _QUOTED_RE.sub("", text))
     return bool(_MISTAKE_RE.search(own) or _SORRY_RE.search(own))
 
 
@@ -18888,6 +18889,10 @@ class Bot:
         if self.lookup is not None and getattr(self.lookup, "bookget_issues_created", None):
             return True
         if act is not None and promises_handover(act.say):
+            return False
+        site = any(getattr(self.lookup, f"{name}_writes_succeeded", None) for name in ("library", "roadmap", "han_input", "compendium"))
+        if act is not None and (act.issue or act.pr or act.feedback) and says_noted("\n".join(act.say)) and not site:
+            # Only her own memory was written, and nobody works from that.
             return False
         return bool(
             self.lookup is not None
