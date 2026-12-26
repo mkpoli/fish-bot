@@ -515,6 +515,7 @@ COMPENDIUM_ADD = re.compile(r"[加添補补收錄录登改刪删]|寫入|写入|
 COMPENDIUM_REPEAT_HOURS = 24
 # The records a message names that are opened before she answers it.
 RECORDS_OPENED = 3
+RECORDS_SECONDS = 10.0
 COMPENDIUM_DEDUPE_TOOLS = frozenset({"add_record", "add_sighting", "add_comment"})
 COMPENDIUM_MODERATOR_TOOLS = frozenset({"set_hidden", "list_reports", "resolve_report", "set_comment_hidden", "redact_revision"})
 _RCC_WRITE_CLAIM_RE = re.compile(
@@ -1639,8 +1640,10 @@ def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None
         lines = newer() if newer is not None else []
         if lines:
             lookup.asked += "\n" + "\n".join(lines)
-            if any(_asks_write(line) for line in lines):
-                lookup.nothing_asked = ""
+            if any(COMPENDIUM_NOT.search(line) for line in lines):
+                lookup.may_write = False
+            elif getattr(lookup, "nothing_asked", "") and lookup.unasked_with is not None:
+                lookup.nothing_asked = lookup.unasked_with(lines)
         note = reply_correction(act, lookup, request=request, room_name=room_name, shown=shown)
         if not lines:
             return note
@@ -2202,23 +2205,28 @@ def validate_ids(text: str) -> str | None:
 
 # Whether a member asked for a write. The words that count are the member's own, with the bot's names, laughter,
 # stickers and a "please" taken out: a picture sent with a nickname asks for nothing.
-_FISH_NAME_RE = re.compile(r"(?:大肥|[大小老死臭笨肥胖蠢傻呆乖])*[魚鱼鲸鯨](?:老[師师]|基米|[醬酱寶宝])?|\bbig fat fish\b|\bfish\b|대비어|딥식[이아]", re.IGNORECASE)
+_FISH_NAME_RE = re.compile(r"@?[大小老死臭笨肥胖蠢傻呆乖]{0,6}[魚鱼鲸鯨]+(?:老[師师]|基米|[醬酱寶宝])?|\bbig fat fish\b|\bfish\b|대비어|딥식[이아]", re.IGNORECASE)
 _NO_WORDS_RE = re.compile(
-    r"^\[(?:image|sticker|file|video|audio)\][^\n]*|\[[^\[\]\n]{1,8}\]|@\S+|<https?://matrix\.to/\S+>"
+    r"^\[sticker\][^\n]*|^\[(?:image|video|audio)\](?:[\w()（） .-]*\.(?:jpe?g|png|gif|webp|bmp|heic|avif|tiff?|mp4|webm|mov|ogg|mp3|m4a)[ \t]*$)?|^\[file\]|\[(?![入補补見见誤误])[^\[\]\n]{1,8}\]"
+    r"|@[^\s，。、！？：,!?:]+(?::[\w.-]+)?"
     r"|哈{2,}|[嘿呵嘻]{2,}|笑死(?:我了)?|草{1,3}(?=$|[\s，。！!])|\b(?:lol|www+|xs|orz|please|pls)\b|[请請]|麻[烦煩]|[啊呀哦喔噢欸诶哎唉嗷喵嘛呢啦哇]"
-    r"|收到|加油|更加|改天|改日|收工", re.IGNORECASE | re.MULTILINE)
+    r"|收到|加油|加[点點]|更加|改天|改日|收工|珍珠|不[错錯]|是不是|[這这那][個个]?是什[么麼]|什[么麼]", re.IGNORECASE | re.MULTILINE)
 # What asks for a change by itself: a verb of writing, a correction, an identification, or the source of a picture.
 _ASKS_WRITE_RE = re.compile(
     COMPENDIUM_ADD.pattern +
-    r"|珍|集[覽览]|compendium|入(?!口|[門门])|[標标][籤签記记注註为為]|別名|别名|[舉举檢检][報报舉举]|放(?:上|[進进到入](?:去|珍|R\+|⿰))|[補补]"
-    r"|[應应][該该]?[是為为作]|[這这那此](?:[個个條条張张]|[個个]?字)?[是為为作即]|(?:^|[\s，。、,])[是即]\S|\S是\S+字|[是即][\u3400-\u9fff]吧|不[是對对圓圆]|誤|误|[錯错漏缺]|忘|重[複复]|同步|[異异][體体]|俗字|同形|[訛讹]"
+    r"|珍|集[覽览]|compendium|入(?!口|[門门])|[記记](?!得|者|[憶忆])|保存|附上|上[傳传]|[標标][籤签記记注註為为]|別名|别名|[舉举檢检][報报舉举]"
+    r"|放(?:上|[進进到入](?:去|珍|R\+|⿰))|[寫写][進进]"
+    r"|[應应][该該]?[是為为作]|[是即](?:[\u3400-\u9fff][吧字]?(?=$|[\s，。、,(（])|第)|是\S+字|不[是對对圓圆]|誤|误|[錯错漏缺]|忘|重[複复]|同步|[異异][體体]|俗字|同形|[併并](?!且)|[偏形聲声新]旁|[訛讹]"
     r"|《|〈|【|[來来]源|出[處处自典]|[見见][於于]|[證证][據据]|[書书][證证]|\d{3,4}\s*年|[卷冊册頁页葉叶版刊](?=$|[\s，。、）)\d])|第.{1,4}[卷冊册頁页葉叶版期]|[日晚][報报]|字典|[辭辞]典|[廣广集]韻|[广廣集]韵"
-    r"|[\u2ff0-\u2fff\u31ef\U00020000-\U0003ffff]|https?://"
-    r"|追加|登録|入れて|直して|추가|수정|\b(?:source|from|wrong|should be|this is|vol|page)\b", re.IGNORECASE)
-_AGREES_RE = re.compile(r"^(?:好|可以|行|[對对]|嗯|恩|是|要|[當当]然|[沒没]問[題题]|[沒没]问题|[繼继][續续]|ok|yes|yep|sure|はい|うん|お願い|네|응)", re.IGNORECASE)
+    r"|[\u2ff0-\u2fff\u31ef\u303e\U00020000-\U0003ffff]|https?://"
+    r"|登録|入れて|直して|載せ|足して|消して|マージ|추가|수정|넣어|삭제|병합|\b(?:put|save|attach|tag|correct|source|wrong|should be|vol|page)\b", re.IGNORECASE)
+_AGREES_RE = re.compile(r"(?:好|可以|行|[對对]|嗯|恩|是|要|[當当]然|[沒没](?:問題|问题)|[繼继][續续]|ok(?:ay)?|yes|yep|sure|go ahead|thing|thanks|はい|うん|お願いします|お願い"
+                        r"|네|응|[謝谢]|[您你]|[吧的了]|老[師师]|[\s，。、,.!！~～])+", re.IGNORECASE)
 # A record's number as people type it: in small letters too, and with Chinese right beside it.
-_RECORD_NUMBER_RE = re.compile(r"(?<![0-9A-Za-z])R\+[0-9A-F]{4}(?![0-9A-Za-z])", re.IGNORECASE)
-_RARE_LINK_RE = re.compile(r"https?://rare\.glyphatlas\.org/\S*?(R\+[0-9A-F]{4})[A-Za-z0-9#_-]*", re.IGNORECASE)
+_RECORD_NUMBER_RE = re.compile(r"(?<![0-9A-Za-z])R\+[0-9A-F]{4,6}(?![0-9A-Za-z])", re.IGNORECASE)
+_RARE_LINK_RE = re.compile(r"https?://rare\.glyphatlas\.org/[^\s\u2e80-\uffff]*?(R\+[0-9A-F]{4,6})[^\s\u2e80-\uffff]*", re.IGNORECASE)
+# What may stand beside a record's number without saying more than where the picture goes.
+_POINTS_RE = re.compile(r"[這这那此][張张個个條条]?|原?[圖图]|\btoo\b|[\s，。、,和與与]")
 
 
 def _own_words(line: str) -> str:
@@ -2226,37 +2234,40 @@ def _own_words(line: str) -> str:
     line = re.sub(r"^\s*>.*$", "", line, flags=re.MULTILINE)
     line = re.sub(r"^\s*\[[^\]\n]{0,40}聊天[记記][录錄]\]", "", line)
     line = _RARE_LINK_RE.sub(r" \1 ", line)
-    line = _FISH_NAME_RE.sub(" ", _NO_WORDS_RE.sub(" ", line))
-    line = "".join(" " if unicodedata.category(char) in ("So", "Sk", "Cf") and char not in IDC_CHARS else char for char in line)
+    line = _NO_WORDS_RE.sub(" ", _FISH_NAME_RE.sub(" ", line))
+    line = "".join(" " if unicodedata.category(char) in ("So", "Sk", "Cf") and char not in IDS_OPERATORS else char for char in line)
     return re.sub(r"\s+", " ", line).strip(" \t\n，。！？、,.!?~～…·；;：:()（）「」'\"")
 
 
 def _asks_write(line: str) -> bool:
+    if COMPENDIUM_NOT.search(line):
+        return False
     words = _own_words(line)
     # A record's number alone says where a picture goes; beside other words, those must ask.
-    return bool(words) and (bool(_ASKS_WRITE_RE.search(words)) or not _RECORD_NUMBER_RE.sub("", words).strip(" ，。、,和與与"))
+    return bool(words) and (bool(_ASKS_WRITE_RE.search(words)) or (
+        _RECORD_NUMBER_RE.search(words) is not None and not _POINTS_RE.sub("", _RECORD_NUMBER_RE.sub("", words))))
 
 
-def nothing_asked(lines: Sequence[str], *, earlier: Sequence[str] = (), unanswered: Sequence[str] = (), quoted: str = "",
+def nothing_asked(lines: Sequence[str], *, unanswered: Sequence[str] = (), still_open: Sequence[str] = (), quoted: str = "",
                   her_line: str = "", quoted_hers: bool = False) -> str:
     """Why a member's lines ask for no write: "silent" when they hold no words, "unclear" when the words do not
-    ask for one, "" when they do. `earlier` is what the member wrote in the ten minutes before, `unanswered` the part
-    of it after her last line; `her_line` is her last line before the call."""
-    if any(_asks_write(line) for line in lines):
+    ask for one, "" when they do. `unanswered` is what the member wrote shortly before and she has not answered,
+    `still_open` what they wrote shortly before with nothing saved for them since; `her_line` is her last line before the call."""
+    if any(_asks_write(line) for line in (*lines, *unanswered)) or (quoted and not quoted_hers and _asks_write(quoted)):
         return ""
     words = [said for said in map(_own_words, lines) if said]
-    if any(_asks_write(line) for line in unanswered):
-        return ""
-    if quoted and not quoted_hers and _asks_write(quoted):
-        return ""
-    if not words:
-        return "silent"
     asked = quoted if quoted_hers else her_line
-    if re.search(r"[?？嗎吗]", asked) and any(len(said) <= 6 and _AGREES_RE.match(said) for said in words):
+    waits = any(_asks_write(line) for line in still_open)
+    if not words:
+        # The picture she asked for, sent without a word.
+        return "" if waits and re.search(r"[?？嗎吗圖图]", asked) else "silent"
+    agrees = [_AGREES_RE.fullmatch(said) is not None for said in words]
+    if re.search(r"[?？嗎吗]", asked) and _ASKS_WRITE_RE.search(_own_words(asked)) and any(agrees):
         return ""
-    if quoted_hers and (_RECORD_NUMBER_RE.search(quoted) or any(char in IDC_CHARS for char in quoted)):
+    # A remark in answer to her line about a record or a form may correct it; she judges that herself.
+    if quoted_hers and not all(agrees) and (_RECORD_NUMBER_RE.search(quoted) or any(char in IDC_CHARS for char in quoted)):
         return ""
-    return "" if any(_asks_write(line) for line in earlier) else "unclear"
+    return "" if waits else "unclear"
 
 
 def validate_compendium_ids(ids: Any) -> str | None:
@@ -4812,6 +4823,12 @@ class Store:
             "SELECT at, caller, tool, arguments, outcome FROM compendium_writes "
             "WHERE room_id=? AND at>=? AND outcome LIKE '{\"result\"%' ORDER BY at DESC, id DESC LIMIT ?",
             (room_id, since, limit)).fetchall()
+
+    def last_compendium_write(self, room_id: str, caller: str) -> int:
+        """When 珍字集覽 last took a write for this caller in this room, 0 when it never did."""
+        row = self.db.execute("SELECT MAX(at) AS at FROM compendium_writes WHERE room_id=? AND caller=? "
+                              "AND outcome LIKE '{\"result\"%'", (room_id, caller)).fetchone()
+        return int(row["at"] or 0)
 
     def compendium_writes(self, since: int, caller: str = "") -> int:
         """How many additions to 珍字集覽 were made since a time, by anyone's asking or one person's."""
@@ -12121,6 +12138,7 @@ class Lookup:
         self.write_asked = False
         # Why the caller's lines ask for no write, as nothing_asked() says it.
         self.nothing_asked = ""
+        self.unasked_with = None
         self.caller = ""
         self.told = False
         self._library_told = False
@@ -12668,6 +12686,10 @@ class Lookup:
         the hourly budget."""
         try:
             args = _parse_tool_arguments(arguments)
+            unasked = self._unasked(name)
+            if unasked:
+                log.info("not written, unasked: %s (%s)", name, self.nothing_asked)
+                return {"error": unasked}
             if self.per_hour is not None and name not in ("characters", "unicode", "ids_lookup", "component_variants", "search_chat", "chat_overview", "rooms", "room_info", "members", "user_identity", "learn_memory"):
                 now = time.monotonic()
                 self._used = [at for at in self._used if now - at < 3600]
@@ -12676,10 +12698,6 @@ class Lookup:
                 self._used.append(now)
             if self.on_slow is not None and (name in SLOW_ACK_TOOLS or name.startswith(("rare_", "lib_"))):
                 self.on_slow(name)
-            unasked = self._unasked(name)
-            if unasked:
-                log.info("not written, unasked: %s (%s)", name, self.nothing_asked)
-                return {"error": unasked}
             unsourced = self._unsourced(name, args)
             if unsourced:
                 return {"error": (
@@ -12724,10 +12742,12 @@ class Lookup:
         rare = name.startswith("rare_")
         if not self.nothing_asked or (self.nothing_asked == "unclear" and not rare):
             return ""
-        if rare and self.compendium is not None:
+        if not _saves(name):
+            if not rare or self.compendium is None:
+                return ""
             self.compendium.tools()  # Which of them write is known once they are listed.
-        if not _saves(name) and not (rare and self.compendium is not None and self.compendium.writes(name.removeprefix("rare_"))):
-            return ""
+            if not self.compendium.writes(name.removeprefix("rare_")):
+                return ""
         what = ("the member's message is only a name for you, a laugh or a picture" if self.nothing_asked == "silent"
                 else "nothing in the member's words asks for something to be added or changed")
         return (f"not written: {what}, and a picture, a remark or a joke is no request. Do not try again in this turn and do not say that "
@@ -12738,14 +12758,22 @@ class Lookup:
         """The records of 珍字集覽 whose numbers a message gives, read before anything is said about them."""
         opened: list[dict[str, Any]] = []
         failed = False
+        patience = getattr(self.compendium, "timeout", None)
+        started = time.monotonic()
         for code in codes[:RECORDS_OPENED]:
             answer: dict[str, Any] = {}
-            if self.compendium is not None and not failed:
+            if self.compendium is not None and not failed and time.monotonic() - started < RECORDS_SECONDS:
                 try:
+                    if patience is not None:
+                        self.compendium.timeout = min(patience, RECORDS_SECONDS)
+                    self.compendium.tools()  # Opens the session the first time.
                     answer = self.compendium.call("get_record", {"record": code})
                 except CompendiumError as error:
                     log.info("opening %s: %s", code, error)
                     failed = True
+                finally:
+                    if patience is not None:
+                        self.compendium.timeout = patience
             record = answer.get("result")
             if not isinstance(record, dict):
                 opened.append({"record": code, "error": str(answer.get("error") or "it could not be opened just now")[:200]})
@@ -13816,6 +13844,8 @@ class Lookup:
         # What the caller wrote lately, this message included.
         self.asked = ""
         self.nothing_asked = ""
+        # The same question asked again with lines that came in meanwhile.
+        self.unasked_with: Callable[[Sequence[str]], str] | None = None
         self.reply_image_mxc = ""
         self.reply_picture = ""
         # Whether open issues and pull requests were searched in this turn.
@@ -17712,28 +17742,41 @@ class Bot:
             self._outbox.pop(room_id, None)
             self.matrix.typing(room_id, self.user_id, timeout_ms=0)
 
-    def _nothing_asked(self, events: Sequence[sqlite3.Row], trigger: int, callers: set[str], lines: Sequence[str]) -> str:
+    def _nothing_asked(self, room_id: str, events: Sequence[sqlite3.Row], trigger: int, callers: set[str], lines: Sequence[str]) -> str:
         """Why the lines she answers ask for no write, read with what was written just before them."""
         call = events[trigger]
         at = int(call["ts"])
         lately = [(index, row) for index, row in enumerate(events[:trigger]) if at - int(row["ts"]) <= 600_000]
         hers = [index for index, row in lately if row["sender"] == self.user_id and str(_column(row, "msgtype") or "") != "m.sticker"]
-        earlier = [(index, str(row["body"])) for index, row in lately if row["sender"] in callers]
+        since = hers[-1] if hers else -1
+        theirs = [(index, row) for index, row in lately if row["sender"] in callers]
+        still_open: list[str] = []
+        for _, row in theirs:
+            if COMPENDIUM_NOT.search(str(row["body"])):
+                still_open.clear()
+            elif int(row["ts"]) > self.store.last_compendium_write(room_id, str(row["sender"])):
+                still_open.append(str(row["body"]))
         return nothing_asked(
-            lines, earlier=[line for _, line in earlier],
-            unanswered=[line for index, line in earlier if not hers or index > hers[-1]],
+            lines, still_open=still_open, unanswered=[str(row["body"]) for index, row in theirs if index > since],
             quoted=str(_column(call, "reply_body") or ""), quoted_hers=_column(call, "reply_sender") == self.user_id,
             her_line=str(events[hers[-1]]["body"]) if hers else "")
 
-    def _records_named(self, events: Sequence[sqlite3.Row], trigger: int | None, *, whole: bool) -> list[str]:
-        """The record numbers in the message she answers, in the one it replies to and in the sender's next lines;
-        in anyone's next lines when she reads the whole stretch."""
+    def _records_named(self, events: Sequence[sqlite3.Row], trigger: int | None, *, called: Sequence[str] = (), whole: bool) -> list[str]:
+        """The record numbers in the lines she answers, in the one replied to and in what the sender wrote just before
+        and after; in everyone's lines when she reads the whole stretch."""
         if trigger is None or not 0 <= trigger < len(events):
             return []
         call = events[trigger]
+        at = int(call["ts"])
+        before: list[str] = []
+        for row in reversed(events[:trigger]):
+            if row["sender"] == self.user_id or at - int(row["ts"]) > 600_000:
+                break
+            if row["sender"] == call["sender"]:
+                before.append(str(row["body"]))
         lines = [str(row["body"]) for row in events[trigger:]
                  if row["sender"] == call["sender"] or (whole and row["sender"] != self.user_id)]
-        found = _RECORD_NUMBER_RE.findall("\n".join([*lines, str(_column(call, "reply_body") or "")]))
+        found = _RECORD_NUMBER_RE.findall("\n".join([*called, *lines, str(_column(call, "reply_body") or ""), *before]))
         return list(dict.fromkeys(code.upper() for code in found))
 
     def _newer_lines(self, room_id: str, events: list[sqlite3.Row], trigger: int, joined: list[str]) -> list[str]:
@@ -19240,8 +19283,11 @@ class Bot:
                     roadmap_req_text,
                     str(_column(request, "reply_body") or "") if request and _column(request, "reply_sender") != self.user_id else "",
                 )
-                if direct:
-                    self.lookup.nothing_asked = self._nothing_asked(events, trigger, callers, [*called_lines, *(line for _, line in after)])
+                # A job was asked for in the turn that listed it.
+                if direct and job is None:
+                    answered = [*called_lines, *(line for _, line in after)]
+                    self.lookup.unasked_with = lambda lines: self._nothing_asked(room_id, events, trigger, callers, [*answered, *lines])
+                    self.lookup.nothing_asked = self.lookup.unasked_with(())
                 self.lookup.pending_images.clear()
                 joined: list[str] = []
                 if task in ("called", "follow") and trigger is not None and job is None:
@@ -19367,7 +19413,7 @@ class Bot:
             offered = self._stickers_now(room_id)
             mood = self._random() < STICKER_MOOD
             mem = self.recall(room_id, events, names)
-            named = self._records_named(events, trigger, whole=task in ("visit", "catchup"))
+            named = self._records_named(events, trigger, called=[line for _, line in asked or ()] if task == "catchup" else (), whole=task == "visit")
             if named and self.lookup is not None and self.lookup.compendium is not None:
                 facts = {**facts, "records_named": self.lookup.open_records(named)}
             thread_kw = {"replied_thread": replied_thread} if replied_thread else {}
@@ -19554,7 +19600,11 @@ class Bot:
         sender, line = str(events[trigger]["sender"]), str(events[trigger]["body"])
         lang = _reply_language(line, room_name=room_name, aliases=self.config.aliases)
         text = JOB_LINES.get(lang, JOB_LINES["en"])
-        jobs = act.jobs
+        # A message with nothing but a name or a picture lists no jobs, and none is made up for what was refused.
+        jobs = None if self.lookup.nothing_asked == "silent" else act.jobs
+        if jobs and self.lookup.nothing_asked:
+            # A job runs without the question whether it was asked for, so one for 珍字集覽 is not taken on unclear words.
+            jobs = tuple(job for job in jobs if not isinstance(job, Job) or not COMPENDIUM_EXPLICIT.search(f"{job.name} {job.task}")) or None
         kept = self.store.job_list(sender, room_id)
         if jobs is not None and self.lookup.several_callers:
             # Nobody can tell whose list was meant, so nothing on it is changed or called off; new jobs are taken.
@@ -19563,13 +19613,13 @@ class Bot:
                 return dataclasses.replace(act, jobs=None)
             jobs = (*(int(row["number"]) for row in (self.store.jobs(str(kept["event_id"])) if kept is not None else ())
                       if row["state"] == "waiting"), *(dataclasses.replace(job, number=0) for job in new))
-        if jobs is None and self.lookup.may_write and (owed or (self.lookup.ran and _asks_to_be_called(act.say))):
+        if jobs is None and self.lookup.may_write and not self.lookup.nothing_asked and (owed or (self.lookup.ran and _asks_to_be_called(act.say))):
             jobs = (Job(text["rest"], f"{owed or ' '.join(act.say)[:400]}. Do what this message asks for and is not saved yet: {line[:300]}"),)
             if kept is not None:
                 # It joins what is waiting already.
                 jobs = (*(int(row["number"]) for row in self.store.jobs(str(kept["event_id"])) if row["state"] == "waiting"), *jobs)
         if jobs is None:
-            return act
+            return act if act.jobs is None else dataclasses.replace(act, jobs=None)
         desk = "draft" if act.pr else "issue" if act.issue else "notice" if self._should_notice(
             room_id, line, act, allow_followup=True) else ""
         if kept is not None:

@@ -4726,6 +4726,7 @@ def test_a_call_that_speaks_of_the_compendium_or_of_adding_may_add_unless_told_n
     for number, line in enumerate(lines):
         store.add_event(f"$l{number}", ROOM, "@asker:example", start + number, line, "m.text", backfilled=False)
     monkeypatch.setattr(bot.lookup.compendium, "call", lambda *_: {"error": "not read here"})
+    monkeypatch.setattr(bot.lookup.compendium, "tools", lambda: [])
     bot.turn(ROOM, f"$l{len(lines) - 1}", task="called")
     assert (bot.lookup.offer_compendium, bot.lookup.may_write, bot.lookup.caller) == (offered, adds, "@asker:example")
     bot.turn(ROOM, f"$l{len(lines) - 1}", task="visit")
@@ -4789,7 +4790,10 @@ def test_a_joke_that_names_a_record_is_no_request_and_the_record_is_opened_first
     ["肥鱼 1907年《中等化学教科书》 (上卷)", "[image] a.jpg"], ["鱼 浙江日报1980年1月12日第2版", "[image] a.jpg"],
     ["https://rare.glyphatlas.org/zh-Hant/R+1911　魚　這是⿱合安"], ["魚　R+0922和R+076F重複"], ["肥鱼，基本上是釱吧，那个金犬可能是墨渍"],
     ["https://rare.glyphatlas.org/zh-Hant/R+2097 魚 標題漏了佬字"], ["大肥鱼R+14D1的证据没有同步更新"], ["大肥鱼，这是第二张图，接着录吧"],
-    ["把這張圖加進 R+203B", "[image] a.jpg", "魚"], ["Fish, add this one please", "[image] a.jpg"], ["魚 この字を追加して", "[image] a.jpg"],
+    ["@bigfatfish，入珍", "[image] a.jpg"], ["魚", "[image] 肥鱼，入珍 1866-69《羅存德英華字典》"], ["魚 R+203B 這張", "[image] a.jpg"],
+    ["https://rare.glyphatlas.org/zh-Hans/R+2092?tab=sightings 魚", "[image] a.jpg"], ["Fish, put this in R+203B", "[image] a.jpg"],
+    ["肥鱼 记一下", "[image] a.jpg"], ["@大肥魚加進R+2092", "[image] a.jpg"], ["魚", "[image] 幫我加進 R+2092 https://example.com/a.png"],
+    ["是二部亖字", "[image] a.jpg", "鱼"], ["把這張圖加進 R+203B", "[image] a.jpg", "魚"], ["Fish, add this one please", "[image] a.jpg"], ["魚 この字を追加して", "[image] a.jpg"],
     ["[群聊的聊天记录]\n=== 消息 1 ===\n[发送者] 讠㐅\n這是真的可以入珍字了hh\n\n加，字是 脚 交換 月 卩 位置"],
 ])
 def test_what_members_really_write_still_asks(tmp_path, monkeypatch, lines):
@@ -4800,9 +4804,21 @@ def test_what_members_really_write_still_asks(tmp_path, monkeypatch, lines):
 
 @pytest.mark.parametrize(("lines", "why"), [
     ([(USER, "這張要加進 R+2092 嗎？", ""), (MEMBER, "笨鱼 好", "")], ""),
+    ([(USER, "R+2092 已有文字了，要我只補圖不要改描述嗎？", ""), (MEMBER, "魚 好", "")], ""),
+    ([(MEMBER, "大肥魚 幫我加進 R+2092", ""), (USER, "圖呢？發一下", ""), (MEMBER, "魚", ""), (MEMBER, "[image] scan.png", "")], ""),
+    ([(MEMBER, "大肥魚 幫我加進 R+2092", ""), (USER, "圖呢？發一下", ""), (MEMBER, "算了不要加了", ""), (USER, "好。", ""),
+      (MEMBER, "大肥魚 這個好笑", "")], "unclear"),
+    ([(USER, "Shall I add this to R+2092?", ""), (MEMBER, "Fish, yes go ahead", "")], ""),
+    ([(USER, "這張要加進 R+2092 嗎？", ""), (MEMBER, "笨鱼 好笑", "")], "unclear"),
+    ([(USER, "笨魚今天吃什麼？", ""), (MEMBER, "笨鱼 好", "")], "unclear"),
+    ([(MEMBER, "R+2092 给大肥鱼加点孜然", ""), (MEMBER, "[image] a.jpg", "")], "unclear"),
+    ([(MEMBER, "肥鱼 这张不错", ""), (MEMBER, "[image] a.jpg", "")], "unclear"), ([(MEMBER, "笨鱼 这是什么呀", "")], "silent"),
+    ([(MEMBER, "笨鱼 是真笨", "")], "unclear"), ([(MEMBER, "大肥魚 不要加進珍字集覽", "")], "unclear"),
     ([(USER, "這張要加進 R+2092 嗎？", ""), (MEMBER, "鱼 哈哈哈", "")], "silent"),
     ([(USER, "這張很好看。", ""), (MEMBER, "笨鱼 好", "")], "unclear"),
     ([(USER, "R+18F9 的 IDS 是 ⿰牛皆。", ""), (MEMBER, "這是松陽話訓讀用字", "$e0")], ""),
+    ([(USER, "R+18F9 的 IDS 是 ⿰牛皆。", ""), (MEMBER, "只字後面一個字", "$e0")], ""),
+    ([(USER, "R+18F9 的 IDS 是 ⿰牛皆。", ""), (MEMBER, "谢谢大肥鱼", "$e0")], "unclear"),
     ([(USER, "R+18F9 的 IDS 是 ⿰牛皆。", ""), (MEMBER, "笨鱼[菜汪]", "$e0")], "silent"),
     ([("@other:example", "⿰彳甲 入珍", ""), (MEMBER, "魚", "$e0")], ""),
     ([(MEMBER, "魚 把⿰亻土加到珍字集覽", ""), (USER, "加好了，R+2097。", ""), (MEMBER, "笨魚", ""), (MEMBER, "[image] a.jpg", "")], "silent"),
@@ -4810,6 +4826,53 @@ def test_what_members_really_write_still_asks(tmp_path, monkeypatch, lines):
 ])
 def test_a_request_may_stand_in_her_question_or_in_the_message_replied_to(tmp_path, monkeypatch, lines, why):
     assert asked_bot(tmp_path, monkeypatch, lines)[0].lookup.nothing_asked == why
+
+
+def test_a_request_stays_open_until_something_is_saved(tmp_path, monkeypatch):
+    lines = [(MEMBER, "大肥鱼，把这张图片加入到珍字的⿰飠旋的证据中", ""), (USER, "本鯨沒看到圖。", ""), (MEMBER, "[image] a.jpg", ""), (MEMBER, "大肥鱼，是这张图", "")]
+    bot, _ = asked_bot(tmp_path, monkeypatch, lines)
+    assert bot.lookup.nothing_asked == ""
+    assert "result" in bot.lookup.run("rare_add_sighting", {"record": "R+2028"})
+    bot.turn(ROOM, "$e3", task="called")
+    assert bot.lookup.nothing_asked == "unclear"
+
+
+def test_a_line_written_meanwhile_can_ask_or_forbid(tmp_path, monkeypatch):
+    for number, (line, asked, writes) in enumerate([("加進 R+2092", "", True), ("好", "", True), ("不要加進珍字集覽", "silent", False),
+                                                    ("哈哈", "silent", True)]):
+        bot, _ = asked_bot(tmp_path / str(number), monkeypatch, [(USER, "這張要加進 R+2092 嗎？", ""), (MEMBER, "笨鱼", "")])
+        lookup = bot.lookup
+        assert lookup.nothing_asked == "silent"
+        check = fish_bot._reply_check(lookup, [message_row("笨鱼")], 0, "Room", "{}")
+        lookup.newer = lambda line=line: [line]
+        check(fish_bot.Act(say=("好",), react_to=None, react="", issue=False))
+        assert (lookup.nothing_asked, lookup.may_write) == (asked, writes), line
+
+
+def test_a_long_run_of_nicknames_is_read_at_once():
+    started = fish_bot.time.monotonic()
+    assert fish_bot._own_words("大肥" * 5000) and fish_bot.time.monotonic() - started < 1
+
+
+def test_a_nickname_lists_no_jobs(tmp_path, monkeypatch):
+    bot, _ = asked_bot(tmp_path, monkeypatch, COOKED_FISH)
+    row = message_row("笨鱼")
+    act = fish_bot.Act(say=("好",), react_to=None, react="", issue=False, jobs=(fish_bot.Job("a", "add it"), fish_bot.Job("b", "add it")))
+    assert bot._take_jobs(ROOM, "$e6", act, [row], 0, task="called", room_name="中文").say == ("好",)
+    assert bot.store.job_list(str(row["sender"]), ROOM) is None
+    bot.lookup.nothing_asked = "unclear"
+    rare = fish_bot.dataclasses.replace(act, jobs=(fish_bot.Job("新字", "add to 珍字集覽"),))
+    assert bot._take_jobs(ROOM, "$e6", rare, [row], 0, task="called", room_name="中文").jobs is None
+
+
+def test_the_records_of_lines_before_the_call_and_of_every_missed_call_are_named(tmp_path):
+    bot, _, store = make_bot(tmp_path)
+    start = fish_bot.now_ms() - 60_000
+    for number, (sender, line) in enumerate([(MEMBER, "R+0001"), (USER, "看到了"), (MEMBER, "R+2092"), (MEMBER, "大肥鱼 这个字怎么读")]):
+        store.add_event(f"$b{number}", ROOM, sender, start + number, line, "m.text", backfilled=False)
+    events = store.context(ROOM, fish_bot.now_ms(), 20)
+    assert bot._records_named(events, 3, whole=False) == ["R+2092"]
+    assert bot._records_named(events, 3, called=["大肥鱼 R+0005 是什么字", "早安"], whole=False) == ["R+0005", "R+2092"]
 
 
 def test_a_title_alone_may_go_to_the_roadmap(tmp_path, monkeypatch):
@@ -4836,6 +4899,7 @@ def test_the_records_a_message_names_are_given_to_her_opened(tmp_path, monkeypat
         return {"result": {"code": "R+2092", "description": "社群玩笑", "claims": [{"kind": "meaning", "value": "笨鱼被火烤ing"}],
                            "sightings": [{"place": "中文房聊天", "report_date": "2026-12-24"}]}}
 
+    monkeypatch.setattr(bot.lookup.compendium, "tools", lambda: [])
     monkeypatch.setattr(bot.lookup.compendium, "call", call)
     store.add_event("$m", ROOM, MEMBER, fish_bot.now_ms() - 1000, "大肥鱼r+2092的释义 R+0002 R+0003 R+0004", "m.text", backfilled=False)
     bot.turn(ROOM, "$m", task="called")
@@ -4844,7 +4908,7 @@ def test_the_records_a_message_names_are_given_to_her_opened(tmp_path, monkeypat
     assert missing["error"] == "no such record" and "could not be opened" in down["error"]
     assert asked == [("get_record", "R+2092"), ("get_record", "R+0002"), ("get_record", "R+0003")]
     assert "R+2092" in bot.lookup.compendium_seen_codes and "笨鱼被火烤ing" in bot.lookup.evidence[0]
-    store.add_event("$n", ROOM, MEMBER, fish_bot.now_ms(), "大肥鱼 早安", "m.text", backfilled=False)
+    store.add_event("$n", ROOM, "@other:example", fish_bot.now_ms(), "大肥鱼 早安", "m.text", backfilled=False)
     bot.turn(ROOM, "$n", task="called")
     assert "records_named" not in bot.gemini.room_facts
 
