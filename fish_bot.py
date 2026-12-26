@@ -12156,6 +12156,19 @@ HAN_INPUT_EDITS_PER_PERSON_PER_HOUR = 8
 HAN_INPUT_WRITE_TOOLS = frozenset({"edit_han_taboo", "set_han_radical", "edit_han_dialect"})
 # Tools that open a source itself, and words of a request that is about the source.
 _OWN_PAGE_RE = re.compile(r"//(?!file\.)(?:[\w-]+\.)*(?:mkpo\.li|glyphatlas\.org)(?:[/:?#]|$)|//(?:raw\.)?github(?:usercontent)?\.com/mkpoli/", re.IGNORECASE)
+# Lookups of the open web, logged with the words searched for or the address read.
+LOGGED_LOOKUPS = frozenset({"web_search", "read_page"})
+LOGGED_CHARS = 300
+
+
+def _without_secrets(address: str) -> str:
+    """An address as it may stand in the log: without a login or the value of a key."""
+    if not re.match(r"https?://", address, re.IGNORECASE):
+        return address
+    address = re.sub(r"(?<=://)[^/@?#]*@", "", address)
+    return re.sub(r"([?&;][^=&;#]*(?:key|token|sig|secret|auth|pass|code|credential)[^=&;#]*=)[^&;#]*", r"\1…", address, flags=re.IGNORECASE)
+
+
 SOURCE_READERS = frozenset({"read_page", "read_pdf", "read_file", "lib_read_page"})
 _NAMES_SOURCE_RE = re.compile(r"出[處处処]|引文|[來来]源|典[據据拠]|[書书][證证証]|出典|《|第\s*[\d〇一二三四五六七八九十百]+\s*[頁页葉叶]|\bpp?\.?\s*\d|\bpage \d|\b(?:citation|cited|the source)\b(?! code)", re.IGNORECASE)
 HAN_TABOO_KINDS = ("stroke-omission", "component-omission", "component-substitution", "substitution", "decomposition", "blank")
@@ -13050,7 +13063,9 @@ class Lookup:
             self.evidence.append(json.dumps(result, ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
             if name not in ("chat_overview", "recall"):
                 self.sources.append(json.dumps(_without_own_lines(result), ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
-        log.info("lookup %s", name)
+        # Which page a statement of hers came from is asked days later, when nothing else tells.
+        sought = " ".join(str(args.get("query" if name == "web_search" else "url") or "").split()) if name in LOGGED_LOOKUPS else ""
+        log.info("lookup %s%s", name, f": {_without_secrets(sought)[:LOGGED_CHARS]}" if sought else "")
         return result
 
     def _unasked(self, name: str) -> str:

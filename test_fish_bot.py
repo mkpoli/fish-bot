@@ -15009,3 +15009,14 @@ def test_what_hands_nothing_to_an_agent(line):
 def test_a_promise_to_an_agent_is_cut_when_no_issue_comes_of_it():
     kept = fish_bot.without_promises(HANDED_OVER)
     assert "夥伴" not in kept and "整理給他" not in kept and "7 條留在主表" in kept
+
+
+def test_the_log_names_what_was_searched_and_read(tmp_path, monkeypatch, caplog):
+    lookup = checked_lookup(tmp_path)
+    monkeypatch.setattr(lookup, "_run", lambda name, args: {"ok": True})
+    with caplog.at_level("INFO"):
+        lookup.run("web_search", {"query": "《遼金元姓譜》\n 納蘭"})
+        lookup.run("read_page", {"url": "https://me:pw@example.org/a?page=3&access_token=abc#x"})
+        lookup.run("search_chat", {"query": "private words"})
+    assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("lookup")] == [
+        "lookup web_search: 《遼金元姓譜》 納蘭", "lookup read_page: https://example.org/a?page=3&access_token=…#x", "lookup search_chat"]
