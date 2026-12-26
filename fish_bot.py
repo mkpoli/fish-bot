@@ -2208,25 +2208,27 @@ def validate_ids(text: str) -> str | None:
 _FISH_NAME_RE = re.compile(r"@?[大小老死臭笨肥胖蠢傻呆乖]{0,6}[魚鱼鲸鯨]+(?:老[師师]|基米|[醬酱寶宝])?|\bbig fat fish\b|\bfish\b|대비어|딥식[이아]", re.IGNORECASE)
 _NO_WORDS_RE = re.compile(
     r"^\[sticker\][^\n]*|^\[(?:image|video|audio)\](?:[\w()（） .-]*\.(?:jpe?g|png|gif|webp|bmp|heic|avif|tiff?|mp4|webm|mov|ogg|mp3|m4a)[ \t]*$)?|^\[file\]|\[(?![入補补見见誤误])[^\[\]\n]{1,8}\]"
-    r"|@[^\s，。、！？：,!?:]+(?::[\w.-]+)?"
+    r"|@(?:[A-Za-z0-9_.-]+(?::[A-Za-z0-9.-]+)?|[^\s，。、！？：,!?:把加改入補补刪删]+)"
     r"|哈{2,}|[嘿呵嘻]{2,}|笑死(?:我了)?|草{1,3}(?=$|[\s，。！!])|\b(?:lol|www+|xs|orz|please|pls)\b|[请請]|麻[烦煩]|[啊呀哦喔噢欸诶哎唉嗷喵嘛呢啦哇]"
     r"|收到|加油|加[点點]|更加|改天|改日|收工|珍珠|不[错錯]|是不是|[這这那][個个]?是什[么麼]|什[么麼]", re.IGNORECASE | re.MULTILINE)
 # What asks for a change by itself: a verb of writing, a correction, an identification, or the source of a picture.
 _ASKS_WRITE_RE = re.compile(
     COMPENDIUM_ADD.pattern +
     r"|珍|集[覽览]|compendium|入(?!口|[門门])|[記记](?!得|者|[憶忆])|保存|附上|上[傳传]|[標标][籤签記记注註為为]|別名|别名|[舉举檢检][報报舉举]"
-    r"|放(?:上|[進进到入](?:去|珍|R\+|⿰))|[寫写][進进]"
+    r"|放(?:上|[進进到入]\s*(?:去|珍|R\+|[⿰-⿿]))|[寫写][進进]|更新"
     r"|[應应][该該]?[是為为作]|[是即](?:[\u3400-\u9fff][吧字]?(?=$|[\s，。、,(（])|第)|是\S+字|不[是對对圓圆]|誤|误|[錯错漏缺]|忘|重[複复]|同步|[異异][體体]|俗字|同形|[併并](?!且)|[偏形聲声新]旁|[訛讹]"
     r"|《|〈|【|[來来]源|出[處处自典]|[見见][於于]|[證证][據据]|[書书][證证]|\d{3,4}\s*年|[卷冊册頁页葉叶版刊](?=$|[\s，。、）)\d])|第.{1,4}[卷冊册頁页葉叶版期]|[日晚][報报]|字典|[辭辞]典|[廣广集]韻|[广廣集]韵"
     r"|[\u2ff0-\u2fff\u31ef\u303e\U00020000-\U0003ffff]|https?://"
-    r"|登録|入れて|直して|載せ|足して|消して|マージ|추가|수정|넣어|삭제|병합|\b(?:put|save|attach|tag|correct|source|wrong|should be|vol|page)\b", re.IGNORECASE)
+    r"|登録|入れて|直して|削除|変更|編集|載せ|足して|消して|マージ|추가|수정|넣어|삭제|병합|고쳐|바꿔|\b(?:put|save|attach|replace|append|insert|tag|correct|source|wrong|should be|vol|page)\b", re.IGNORECASE)
 _AGREES_RE = re.compile(r"(?:好|可以|行|[對对]|嗯|恩|是|要|[當当]然|[沒没](?:問題|问题)|[繼继][續续]|ok(?:ay)?|yes|yep|sure|go ahead|thing|thanks|はい|うん|お願いします|お願い"
                         r"|네|응|[謝谢]|[您你]|[吧的了]|老[師师]|[\s，。、,.!！~～])+", re.IGNORECASE)
 # A record's number as people type it: in small letters too, and with Chinese right beside it.
 _RECORD_NUMBER_RE = re.compile(r"(?<![0-9A-Za-z])R\+[0-9A-F]{4,6}(?![0-9A-Za-z])", re.IGNORECASE)
 _RARE_LINK_RE = re.compile(r"https?://rare\.glyphatlas\.org/[^\s\u2e80-\uffff]*?(R\+[0-9A-F]{4,6})[^\s\u2e80-\uffff]*", re.IGNORECASE)
+# Her own request for a picture.
+_WANTS_PICTURE_RE = re.compile(r"(?:再|[補补發发傳传貼贴給给]).{0,8}[圖图]|[圖图].{0,4}[呢發发傳传]")
 # What may stand beside a record's number without saying more than where the picture goes.
-_POINTS_RE = re.compile(r"[這这那此][張张個个條条]?|原?[圖图]|\btoo\b|[\s，。、,和與与]")
+_POINTS_RE = re.compile(r"[這这那此][張张個个條条]?|[是的]|原?[圖图]|\btoo\b|[\s，。、,和與与]")
 
 
 def _own_words(line: str) -> str:
@@ -2260,7 +2262,8 @@ def nothing_asked(lines: Sequence[str], *, unanswered: Sequence[str] = (), still
     waits = any(_asks_write(line) for line in still_open)
     if not words:
         # The picture she asked for, sent without a word.
-        return "" if waits and re.search(r"[?？嗎吗圖图]", asked) else "silent"
+        wanted = _WANTS_PICTURE_RE.search(asked) and any(line.startswith("[image]") for line in lines)
+        return "" if wanted or (waits and re.search(r"[?？嗎吗圖图]", asked)) else "silent"
     agrees = [_AGREES_RE.fullmatch(said) is not None for said in words]
     if re.search(r"[?？嗎吗]", asked) and _ASKS_WRITE_RE.search(_own_words(asked)) and any(agrees):
         return ""

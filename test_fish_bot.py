@@ -4793,7 +4793,8 @@ def test_a_joke_that_names_a_record_is_no_request_and_the_record_is_opened_first
     ["@bigfatfish，入珍", "[image] a.jpg"], ["魚", "[image] 肥鱼，入珍 1866-69《羅存德英華字典》"], ["魚 R+203B 這張", "[image] a.jpg"],
     ["https://rare.glyphatlas.org/zh-Hans/R+2092?tab=sightings 魚", "[image] a.jpg"], ["Fish, put this in R+203B", "[image] a.jpg"],
     ["肥鱼 记一下", "[image] a.jpg"], ["@大肥魚加進R+2092", "[image] a.jpg"], ["魚", "[image] 幫我加進 R+2092 https://example.com/a.png"],
-    ["是二部亖字", "[image] a.jpg", "鱼"], ["把這張圖加進 R+203B", "[image] a.jpg", "魚"], ["Fish, add this one please", "[image] a.jpg"], ["魚 この字を追加して", "[image] a.jpg"],
+    ["是二部亖字", "[image] a.jpg", "鱼"], ["@大肥魚 把這張放到 R+2092", "[image] a.jpg"], ["大肥魚 這是 R+2092 的原圖", "[image] a.jpg"],
+    ["大肥魚 更新一下 R+2092 的描述"], ["魚 R+2092 を削除して"], ["@alice把這張加進珍字集覽，魚", "[image] a.jpg"], ["把這張圖加進 R+203B", "[image] a.jpg", "魚"], ["Fish, add this one please", "[image] a.jpg"], ["魚 この字を追加して", "[image] a.jpg"],
     ["[群聊的聊天记录]\n=== 消息 1 ===\n[发送者] 讠㐅\n這是真的可以入珍字了hh\n\n加，字是 脚 交換 月 卩 位置"],
 ])
 def test_what_members_really_write_still_asks(tmp_path, monkeypatch, lines):
@@ -4808,6 +4809,7 @@ def test_what_members_really_write_still_asks(tmp_path, monkeypatch, lines):
     ([(MEMBER, "大肥魚 幫我加進 R+2092", ""), (USER, "圖呢？發一下", ""), (MEMBER, "魚", ""), (MEMBER, "[image] scan.png", "")], ""),
     ([(MEMBER, "大肥魚 幫我加進 R+2092", ""), (USER, "圖呢？發一下", ""), (MEMBER, "算了不要加了", ""), (USER, "好。", ""),
       (MEMBER, "大肥魚 這個好笑", "")], "unclear"),
+    ([(USER, "原圖沒傳對，可以再補一張原圖嗎？", ""), (MEMBER, "魚", ""), (MEMBER, "[image] scan.png", "")], ""),
     ([(USER, "Shall I add this to R+2092?", ""), (MEMBER, "Fish, yes go ahead", "")], ""),
     ([(USER, "這張要加進 R+2092 嗎？", ""), (MEMBER, "笨鱼 好笑", "")], "unclear"),
     ([(USER, "笨魚今天吃什麼？", ""), (MEMBER, "笨鱼 好", "")], "unclear"),
