@@ -1632,13 +1632,14 @@ def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None
     def check(act: Act) -> str:
         newer = getattr(lookup, "newer", None)
         lines = newer() if newer is not None else []
+        if lines:
+            lookup.asked += "\n" + "\n".join(lines)
         note = reply_correction(act, lookup, request=request, room_name=room_name, shown=shown)
         if not lines:
             return note
         told = "\n".join(f"- {line[:500]}" for line in lines)
         lookup.shown += f"\n{told}"
         lookup.sourced += f"\n{told}"
-        lookup.asked += f"\n{told}"
         return (f"Your reply was not posted yet: while you worked, the same person wrote:\n{told}\n"
                 "Answer everything together in one reply; where it changes what they asked for, the newest line counts. Do what it asks "
                 "with your tools first, and take what an entry says from the result of the write or from a fresh look, never from the chat. "
