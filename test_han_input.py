@@ -350,3 +350,14 @@ def test_a_wrong_dialect_edit_is_not_sent(han, args):
 def test_a_claimed_dialect_edit_needs_one(han, reply, claimed):
     act = fish_bot.Act((reply,), None, "", False)
     assert any("Han Input" in fault for fault in fish_bot.reply_faults(act, han)) is claimed
+
+
+@pytest.mark.parametrize(("entry", "labels", "line"), [
+    ({"kind": "stroke-omission", "change": [{"part": "心", "to": "丆"}, {"part": "丁", "lost": "亅", "at": "last"}]}, ["改旁", "缺筆"],
+     "「心」改作「丆」，「丁」缺末筆「亅」"),
+    ({"kind": "component-omission", "change": [{"part": "心", "to": "丆"}, {"lost": "丁"}]}, ["改旁", "省旁"], "「心」改作「丆」，省「丁」"),
+    ({"kind": "stroke-omission", "change": [{"part": "襄", "lost": "丿乀", "at": "last2"}]}, ["缺筆"], "「襄」缺末兩筆「丿」「乀」"),
+    ({"kind": "stroke-omission", "alsoKinds": ["substitution"]}, ["缺筆", "改字"], ""),
+])
+def test_an_entry_comes_with_the_words_of_its_page(entry, labels, line):
+    assert fish_bot._han_taboo_shown(entry) == {"避諱方式": labels, "改動": line}

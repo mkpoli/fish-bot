@@ -14565,3 +14565,46 @@ def test_a_github_that_does_not_answer_is_asked_once(tmp_path):
     bot.refresh_filing()
     assert len(asked) == 1 and bot._filing == known
     assert bot._filing_due - fish_bot.time.monotonic() <= 600
+
+
+NING_REPLIES = (
+    "@Roysama 老师，这条在 han.mkpo.li/taboo 里现在是 qing-ning-ref（寧，清宣宗旻宁讳），记作两步。看代码，数据里每一步就是一个 change，"
+    "改作写成 {part, to}、缺笔写成 {part, lost, at}，另用 alsoKinds 记没给字形的其它方式。",
+    "图上那条已经有对应记录了（qing-ning-ding）。避讳方式现在写的是「改旁」（kind: component-omission）。",
+    "这两条要补的其实是 kind 标签。页面上的「避讳方式」一栏在 app/pages/Taboo.svelte 里合在一起列（entryKinds）。",
+)
+
+
+@pytest.mark.parametrize("line", NING_REPLIES)
+def test_a_member_who_asks_about_an_entry_hears_no_field_names(tmp_path, line):
+    lookup = checked_lookup(tmp_path, ran=("han_input_entries",), evidence=('{"entries": [{"id": "qing-ning-ref"}]}',))
+    lookup.asked = "鱼，这个经历了缺笔和改作两个步骤，如何处理"
+    assert any("out of the code" in fault for fault in faults(lookup, line))
+    lookup.asked = "鱼，这一栏的代码是怎么写的"
+    assert not any("out of the code" in fault for fault in faults(lookup, line))
+
+
+@pytest.mark.parametrize(("line", "names"), [
+    ("諧聲域頁面在 han-input 原始碼的 src/role-source.js 裡", ["src/role-source.js"]), ("這條是 qing-ning-ref", ["qing-ning-ref"]),
+    ("寧：「心」改作「丆」，「丁」缺末筆「亅」，避諱方式是改旁和缺筆", []), ("https://glyphatlas.org/api/x_y.json 這裡看", []),
+    ("㇯𡨴亅 在 ids.mkpo.li 看得到，iPhone 和 macOS 都行", []), ("glyph-atlas #3486 開好了", []), ("@hima_nandane 說讀 ê", []),
+])
+def test_which_words_come_out_of_the_code(line, names):
+    evidence = ['{"entries": [{"id": "qing-ning-ref"}]}']
+    assert fish_bot._code_names(line, "怎麼看聲符一覽", evidence, taboo=True) == names
+    assert fish_bot._code_names(line, f"{' '.join(names)} 是什麼", evidence, taboo=True) == []
+
+
+@pytest.mark.parametrize(("line", "issue", "sent_back"), [
+    ("所以把 issue 开在 glyph-atlas，再由负责的伙伴搬去 han-input，您看可以吗？", True, True),
+    ("页面还不能同时显示两种避讳方式，已经交给负责的伙伴了", True, False), ("要不要本鲸把这几部也挂进路线图？", False, False),
+])
+def test_an_issue_that_is_opened_is_not_asked_about(tmp_path, line, issue, sent_back):
+    assert any("whether you may" in fault for fault in faults(checked_lookup(tmp_path), line, issue=issue)) is sent_back
+
+
+def test_the_turn_knows_what_the_caller_wrote_before(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    rows = [{"sender": "@r:x", "body": "这个字段是什么"}, {"sender": "@b:x", "body": "別的"}, {"sender": "@r:x", "body": "鱼，直接更改"}]
+    fish_bot._reply_check(lookup, rows, 2, "中文", "{}")
+    assert lookup.asked == "这个字段是什么\n鱼，直接更改"
