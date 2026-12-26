@@ -11781,6 +11781,10 @@ HAN_INPUT_REPO = "mkpoli/han-input"
 HAN_INPUT_EDITS_PER_HOUR = 20
 HAN_INPUT_EDITS_PER_PERSON_PER_HOUR = 8
 HAN_INPUT_WRITE_TOOLS = frozenset({"edit_han_taboo", "set_han_radical", "edit_han_dialect"})
+# Tools that open a source itself, and words of a request that is about the source.
+_OWN_PAGE_RE = re.compile(r"//(?!file\.)(?:[\w-]+\.)*(?:mkpo\.li|glyphatlas\.org)(?:[/:?#]|$)|//(?:raw\.)?github(?:usercontent)?\.com/mkpoli/", re.IGNORECASE)
+SOURCE_READERS = frozenset({"read_page", "read_pdf", "read_file", "lib_read_page"})
+_NAMES_SOURCE_RE = re.compile(r"出[處处処]|引文|[來来]源|典[據据拠]|[書书][證证証]|出典|《|第\s*[\d〇一二三四五六七八九十百]+\s*[頁页葉叶]|\bpp?\.?\s*\d|\bpage \d|\b(?:citation|cited|the source)\b(?! code)", re.IGNORECASE)
 HAN_TABOO_KINDS = ("stroke-omission", "component-omission", "component-substitution", "substitution", "decomposition", "blank")
 # Where a taken-out stroke or component sat, in a step of a taboo method.
 HAN_TABOO_PLACES = ("last", "last2", "first", "middle", "inner", "lower")
@@ -12074,6 +12078,8 @@ class Lookup:
         self.shown = ""
         # The same without her own earlier lines: what a write may take its details from.
         self.sourced = ""
+        # Whether a source outside the community's own sites was opened in this turn.
+        self.source_opened = False
         # What the caller wrote lately, this message included.
         self.asked = ""
         self.pictures_shown = 0
@@ -12390,7 +12396,8 @@ class Lookup:
                                                             f"the whole character; at is {', '.join(HAN_TABOO_PLACES)}, or left out), "
                                                             "avoids (the one character avoided, when char is avoided along with it, such as 玄 "
                                                             "for 絃; \"\" for none), omissionZh and omissionEn (optional remarks beyond the method), "
-                                                            "citation (the published source, never the chat)"}},
+                                                            "citation (the published source, never the chat, and what it says itself: change it only after you opened the source, or "
+                                                            "when someone corrects the source; our own reading goes into change or the remarks)"}},
                 ["id", "patch"],
             ))
             tools.append(_tool(
@@ -12632,6 +12639,8 @@ class Lookup:
             elif not result.get("error") and result.get("ok") is not False:
                 self.saved.append(_saved_entry(name, args, result))
         if not (isinstance(result, dict) and "error" in result):
+            if name in SOURCE_READERS and not _OWN_PAGE_RE.search(str(args.get("url") or args.get("source") or "")):
+                self.source_opened = True
             self.evidence.append(json.dumps(result, ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
             if name not in ("chat_overview", "recall"):
                 self.sources.append(json.dumps(_without_own_lines(result), ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
@@ -13684,6 +13693,8 @@ class Lookup:
         self.shown = ""
         # The same without her own earlier lines: what a write may take its details from.
         self.sourced = ""
+        # Whether a source outside the community's own sites was opened in this turn.
+        self.source_opened = False
         # What the caller wrote lately, this message included.
         self.asked = ""
         self.reply_image_mxc = ""
@@ -14049,6 +14060,10 @@ class Lookup:
             raise ValueError(f"an edit here would lose this entry's {', '.join(lost)}; open an issue for the change instead")
         before = dict(entry or {"id": entry_id})
         patch = dict(patch)
+        if (before.get("citation") and patch.get("citation", before["citation"]) != before["citation"]
+                and not self.source_opened and not _NAMES_SOURCE_RE.search(self.asked)):
+            raise ValueError("citation gives what the source says, and you have not opened it in this turn, nor did anyone ask for a change of the source. "
+                             "Leave citation out; what the picture shows goes into change, ids, or omissionZh and omissionEn")
         if "change" in patch:
             patch["change"] = _han_taboo_change(patch["change"])
         if "avoids" in patch:
