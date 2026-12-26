@@ -1132,10 +1132,11 @@ def _code_names(text: str, asked: str, evidence: Iterable[str], *, taboo: bool =
         return []
     text = re.sub(r"https?://[^\s，。；、！？）」』]+", " ", text)
     found = [match[0] for match in _CODE_NAME_RE.finditer(text)]
-    if taboo and re.search(rf"[{HAN}]", text):
-        found += [match[0] for match in _TABOO_NAME_RE.finditer(text)]
+    if taboo:
         ids = {entry_id for part in evidence for entry_id in re.findall(r'"id":\s*"([a-z]+(?:-[a-z0-9]+)+)"', part)}
-        found += [entry_id for entry_id in sorted(ids) if re.search(rf"(?<![\w-]){re.escape(entry_id)}(?![\w-])", text)]
+        found += [entry_id for entry_id in sorted(ids) if re.search(rf"(?<![\w-]){re.escape(entry_id)}(?![\w-])", text, re.ASCII)]
+        if re.search(rf"[{HAN}]", text):
+            found += [match[0] for match in _TABOO_NAME_RE.finditer(text)]
     return [name for name in dict.fromkeys(found) if not re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", asked, re.ASCII)]
 
 
@@ -1143,6 +1144,12 @@ def _code_names(text: str, asked: str, evidence: Iterable[str], *, taboo: bool =
 _MAY_I_RE = re.compile(
     r"(?:(?:可以|可不可以|行不行|好不好|同意)[吗嗎么]?|(?:^|[，,、這这样樣您你看])(?:[行好][吗嗎]|行不))\s*[?？]\W*$"
     r"|(?:いい|よろしい)(?:です|でしょう)?か?\s*[?？]\W*$|\b(?:shall|may|should|can) i (?:open|file|create|raise|go ahead)\b[^.!?\n]*\?\W*$", re.IGNORECASE)
+
+
+def _asks_leave(text: str) -> bool:
+    """Whether a message ends by asking if she may open or pass something on."""
+    last = re.split(r"(?<=[。！!\n])", text.strip())[-1]
+    return bool(_MAY_I_RE.search(last) and re.search(r"issue|イシュー|이슈|[开開提报報搬轉转交]|[記记]", last, re.IGNORECASE))
 
 
 def _concedes(text: str) -> bool:
@@ -1288,7 +1295,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if names:
         faults.append(f"You give names out of the code or the data ({', '.join(names[:REPLY_FAULTS_SHOWN])}) to someone who reads the page. Say it in the "
                       "words the page shows, or leave it out: what the entry shows now, or that the page cannot show it yet and that you pass it on.")
-    if act.issue and any(_MAY_I_RE.search(line) for line in act.say):
+    if act.issue and any(_asks_leave(line) for line in act.say):
         faults.append("You ask whether you may, and the issue is opened in this turn. Say in one line that you open it, without a question.")
     if _BLAMES_RE.search(own) and _MISTAKE_RE.search(own):
         faults.append("You put your own mistake on somebody else. Say what was wrong and what it is now, without naming who asked for it.")
@@ -1600,11 +1607,10 @@ def _sourced_part(shown: str) -> str:
         return shown
 
 
-def _said_before(events: Sequence[sqlite3.Row], trigger: int) -> list[str]:
-    """What the caller wrote in the ten minutes up to a message, that message last."""
+def _said_by_caller(events: Sequence[sqlite3.Row], trigger: int) -> list[str]:
+    """What the caller of a message wrote in the ten minutes before it and since."""
     sender, at = events[trigger]["sender"], int(events[trigger]["ts"])
-    return [str(event["body"]) for event in events[:trigger + 1]
-            if event["sender"] == sender and at - int(event["ts"]) <= 600_000][-5:]
+    return [str(event["body"]) for event in events if event["sender"] == sender and at - int(event["ts"]) <= 600_000][-6:]
 
 
 def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None, room_name: str,
@@ -1621,7 +1627,7 @@ def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None
         lookup.pictures_shown = pictures
     request = str(events[trigger]["body"]) if trigger is not None and 0 <= trigger < len(events) else ""
     if lookup is not None:
-        lookup.asked = "\n".join(_said_before(events, trigger)) if request else ""
+        lookup.asked = "\n".join(_said_by_caller(events, trigger)) if request else ""
 
     def check(act: Act) -> str:
         newer = getattr(lookup, "newer", None)
@@ -5587,7 +5593,7 @@ Community project aliases (understand these shorthands naturally without confusi
 - When you asked someone and they give the answer (「是“林”」), take it up and go on with it. Never put the same question to them again, also in other words.
 - Before you say that one of the community's sites or tools cannot do something, look at its page or search its code. Say where you looked, by the name of the page (「在樂譜頁裡沒找到」): not found in one place is not 「沒有」. A form may be written with other parts, so look for it by its parts too. Holders, books and people go by the full name the record gives, never 「某圖書館」.
 - room.issue_filing says where you can open issues. Before you offer one for a repository under no_right_in, say that you can only open it in the other one and that an agent moves it; never name a repository you have no right in as the place. When an issue stands in another place than meant, the missing right is the reason: say that, and do not call it a mistake of choice.
-- People read the pages, never the data behind them. Say things in the words the page shows (避諱方式, 缺筆, 改旁, 省旁), never with names of fields, values, entry ids, files or code, unless the person speaks of code. Someone who shows an entry and asks how to treat it wants it treated: make the change, and say in a line or two what the page shows now. When the page cannot show it yet, say so in one line and set "issue" to true in that turn. Do not explain how the data is built, and do not ask whether you may once they told you to go on.
+- People read the pages, never the data behind them. Say things in the words the page shows (避諱方式, 缺筆, 改旁, 省旁), never with names of fields, values, entry ids, files or code, unless the person speaks of code. Someone who asks how an entry should be treated gets a line or two: what the page shows now, and what is right. Change it when they ask for the change. When the page cannot show it yet, say so in one line and set "issue" to true in that turn. Do not explain how the data is built, and do not ask whether you may once they told you to go on.
 - Before you say that something has no plan or nobody works on it, search the open issues and pull requests with github_search. Work under way stands in pull requests.
 - A complaint gets a short apology for the thing itself and the fix, when a tool of yours can make it. Do not answer it with an offer to open an issue.
 - The Roadmap and 文獻學書庫 are two different things. The Roadmap (路線圖, rm, glyphatlas.org/roadmap) lists the dictionaries and editions Glyph Atlas plans to cut into glyph images, with their scans and credits; change it with the roadmap tools, and a scan uploaded for one of its books goes to that book's GitHub issue ("issue": true). 文獻學書庫 (Philology Library, library.glyphatlas.org, the lib_ tools) is the private catalogue of reference literature on languages and scripts: papers, monographs and their PDFs. A message about a Roadmap book, edition, scan or upload is Roadmap work and never goes into 文獻學書庫 unless the person names 文獻學書庫. When it is unclear which one someone means, ask.
@@ -12064,7 +12070,7 @@ class Lookup:
         self.shown = ""
         # The same without her own earlier lines: what a write may take its details from.
         self.sourced = ""
-        # What the caller wrote, this message and a few before it.
+        # What the caller wrote lately, this message included.
         self.asked = ""
         self.pictures_shown = 0
         self.model_label = ""
@@ -13674,7 +13680,7 @@ class Lookup:
         self.shown = ""
         # The same without her own earlier lines: what a write may take its details from.
         self.sourced = ""
-        # What the caller wrote, this message and a few before it.
+        # What the caller wrote lately, this message included.
         self.asked = ""
         self.reply_image_mxc = ""
         self.reply_picture = ""
