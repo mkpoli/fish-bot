@@ -1188,23 +1188,6 @@ _PUN_RE = re.compile(r"[虛虚]驚?[鯨鲸]|[吃受]了?一?[鯨鲸]|[鯨鲸](?:
 
 # Her names, which people write in one script whatever they write in themselves.
 _FISH_NAME_RE = re.compile(r"(?:大?肥|大笨?|本)?[魚鱼鯨鲸](?:姐姐|妹妹|基米)?")
-_WANTS_SCRIPT_RE = re.compile(r"[簡简繁正][體体]字?|[簡简]化|翻[譯译]|[譯译][成為为]|[日英韓韩法德越][語语文]|[粵粤][語语]")
-
-
-def _other_script(request: str, own: str) -> str:
-    """The Chinese script the caller writes in when most of a reply's own words are in the other one."""
-    if _WANTS_SCRIPT_RE.search(request):
-        return ""
-    hint = _reply_script_hint(_QUOTED_RE.sub("", "\n".join(line for line in request.splitlines() if not line.lstrip().startswith(">"))))
-    if not hint:
-        return ""
-    own = _FISH_NAME_RE.sub("", _HOLDER_RE.sub("", re.sub(r"[（(][^）)]*[）)]", "", _URL_RE.sub("", own))))
-    simplified, traditional = len(SIMPLIFIED.findall(own)), len(TRADITIONAL.findall(own))
-    if hint.startswith("zh-Hans") and traditional >= 4 and traditional > 2 * simplified:
-        return "Simplified Chinese"
-    if hint.startswith("zh-Hant") and simplified >= 4 and simplified > 2 * traditional:
-        return "Traditional Chinese"
-    return ""
 
 
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
@@ -1224,9 +1207,6 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             and _reply_language(asked, room_name=room_name).startswith("zh") and language_of(own) == "ja"
             and not re.search(r"日[语語文本]|翻[译譯]|[译譯]", request)):
         faults.append("The caller wrote Chinese and only quoted Japanese. Answer in the caller's language.")
-    wrong_script = _other_script(request, own)
-    if wrong_script:
-        faults.append(f"The caller writes {wrong_script}. Write your own words in it too; quotations and titles stay as they are.")
     if _SORRY_RE.search(own) and _PUN_RE.search(own):
         faults.append("You apologise and joke in one reply. Say plainly what was wrong and what it is now, without puns.")
     if lookup is None:
@@ -1990,6 +1970,9 @@ REPO = re.compile(r"(?!\.{1,2}/)[A-Za-z0-9_.-]+/(?!\.{1,2}$)[A-Za-z0-9_.-]+")
 # the server's Python: 3.12 knows 15.0.
 UNICODE_FILE = Path(__file__).resolve().parent / "unicode-18.0.0.json.gz"
 IDS_FILE = Path(__file__).resolve().parent / "ids-corpus.tsv.gz"
+# Simplified and Traditional Chinese, built by make_scripts.py from OpenCC's dictionaries
+# (https://github.com/BYVoid/OpenCC, Apache License 2.0).
+SCRIPTS_FILE = Path(__file__).resolve().parent / "chinese-scripts.json.gz"
 VARIANTS_FILE = Path(__file__).resolve().parent / "component-variants.json"
 IDS_TAGS = re.compile(r"\([^)]*\)|\[[^\]]*\]|\s+")
 IDC_CHARS = frozenset(chr(cp) for cp in (*range(0x2FF0, 0x3000), 0x31EF))
@@ -2408,6 +2391,8 @@ def _annotate_ids(text: str) -> tuple[str, list[str]]:
 SURROGATES = re.compile(r"\\u(d[89ab][0-9a-f]{2})\\u(d[c-f][0-9a-f]{2})", re.IGNORECASE)
 CODE_POINT = re.compile(r"(?:U\+|\\u\{?|0x)([0-9A-F]{4,6})(?![0-9A-F])", re.IGNORECASE)
 UNICODE_BLOCKS = 40
+# How many earlier lines of a caller tell their script when the line that is answered does not.
+SCRIPT_LINES = 10
 # Asking to be forgotten, or remembered again: a call that is the request and nothing else.
 FORGET = re.compile(r"(?:please\s+)?(?:forget\s+(?:about\s+)?me|(?:請|请)?忘[記记掉]我(?:吧|好了)?|(?:請|请)?把我忘[了掉](?:吧)?"
                     r"|私のこと(?:を)?忘れて(?:ください|ね)?|나를\s?잊어\s?(?:줘|주세요)?)[\s.!?。！？~～]*",
@@ -8616,6 +8601,164 @@ class Unicode:
 @functools.cache
 def unicode_data() -> Unicode:
     return Unicode()
+
+
+# 著 as the particle, which Simplified writes 着: between a verb and what follows it, or after a verb that often
+# takes it. 「王力著《…》」, 「名著」 and 「著者」 stay.
+_ZHE_RE = re.compile(
+    rf"(?<=[{HAN}])(?<![所原編编撰合名專专論论顯显巨遺遗新舊旧譯译卓昭校輯辑主自雜杂])著(?=[{HAN}])(?![者作錄录述書书名稱称論论類类有於于])"
+    r"|(?<=[看寫写拿帶带跟隨随接順顺沿照按聽听說说想等坐站走放掛挂留存藏穿抱睡用開开記记連连對对向朝憑凭試试忙笑活附標标印刻畫画夾夹擺摆抓盯守陪圍围繞绕空醒指有混])著")
+
+
+class ChineseScripts:
+    """Writes a text in Simplified or in Traditional Chinese."""
+
+    def __init__(self, path: Path = SCRIPTS_FILE):
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            data = json.load(handle)
+        self.chars: dict[str, dict[str, str]] = {script: data[script]["chars"] for script in ("zh-Hans", "zh-Hant")}
+        self.phrases: dict[str, dict[str, str]] = {script: data[script]["phrases"] for script in ("zh-Hans", "zh-Hant")}
+        self.either = frozenset(data["zh-Hant"]["either"])
+        self.reach = {script: max(map(len, phrases)) for script, phrases in self.phrases.items()}
+        self._simplified = frozenset(self.chars["zh-Hant"]) - self.either - frozenset("著着")
+        self._traditional = frozenset(self.chars["zh-Hans"]) - frozenset(self.chars["zh-Hant"])
+
+    def count(self, text: str) -> tuple[int, int]:
+        """How many characters of a text are written only in Simplified, and how many only in Traditional."""
+        return sum(char in self._simplified for char in text), sum(char in self._traditional for char in text)
+
+    def script(self, text: str) -> str:
+        """The script most of a text is in, or an empty string when its characters are the same in both."""
+        simplified, traditional = self.count(text)
+        return "" if simplified == traditional else "zh-Hans" if simplified > traditional else "zh-Hant"
+
+    def write(self, text: str, script: str, *, whole: bool = False) -> str:
+        """A text in one script. `whole` says that it comes from a text in the other script, so that 后 and 里,
+        which both scripts have, are converted outside phrases too."""
+        phrases, chars = self.phrases[script], self.chars[script]
+        out: list[str] = []
+        at = 0
+        while at < len(text):
+            for size in range(min(self.reach[script], len(text) - at), 1, -1):
+                found = phrases.get(text[at:at + size])
+                if found is not None:
+                    out.append(found)
+                    at += size
+                    break
+            else:
+                char = text[at]
+                if script == "zh-Hans" and char == "著":
+                    char = "着" if _ZHE_RE.match(text, at) else char
+                elif whole or script == "zh-Hans" or char not in self.either:
+                    char = chars.get(char, char)
+                out.append(char)
+                at += 1
+        return "".join(out)
+
+
+@functools.cache
+def chinese_scripts() -> ChineseScripts:
+    return ChineseScripts()
+
+
+_SCRIPT_NAME = r"(?:[簡简繁正][體体]|[簡简]化)"
+_ASKED_SCRIPT_RE = re.compile(rf"(?:用|[写寫改换換翻][成為为]?|[轉转][成為为換换]?|[译譯][成為为]?){_SCRIPT_NAME}")
+_TRANSLATE_RE = re.compile(r"翻[譯译]|[譯译][成為为]|[粵粤][語语]"
+                           r"|(?:用|以|拿)[日韓韩越][語语文]|[日韓韩越][語语文][^，。！？]{0,4}(?:怎|[說说]|[寫写]|叫)")
+_LONE = rf"[{HAN}]"
+# What a reply talks about or repeats, and what therefore keeps its own characters.
+_AS_WRITTEN_RE = re.compile(
+    r"https?://[^\s<>「」『』（），。、！？；]+"
+    r"|[@#][^\s:@#]+:[A-Za-z0-9.-]+"
+    r"|`[^`]*`|「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|\"[^\"\n]*\""
+    # A Japanese title.
+    r"|《[^》]*[\u3040-\u30fa\u30fc-\u30ff][^》]*》"
+    r"|(?m:^[ \t]*>.*$)"
+    rf"|{_LONE}(?=[」』”]?\s?[（(]?\s?U\+[0-9A-Fa-f])"
+    rf"|U\+[0-9A-Fa-f]{{4,6}}[）)]?\s?[（(]?\s?{_LONE}(?!{_LONE})"
+    rf"|(?<!{_LONE}){_LONE}(?:\s?[、/／=→←]\s?{_LONE})+(?!{_LONE})"
+    rf"|[（(]{_LONE}[）)]"
+    rf"|(?<=[ \t]){_LONE}(?=[ \t]|$)"
+    rf"|(?<=的){_LONE}(?=字(?!{_LONE}))",
+)
+
+
+def _as_written(text: str, words: Iterable[str]) -> list[tuple[int, int]]:
+    """The parts of a text that keep their characters: links, quotations, IDS, characters that are talked about, and
+    the given words."""
+    spans = [match.span() for match in _AS_WRITTEN_RE.finditer(text)]
+    known = sorted({word for word in words if word}, key=len, reverse=True)
+    if known:
+        spans += [match.span() for match in re.finditer("|".join(map(re.escape, known)), text)]
+    at = 0
+    while at < len(text):
+        end = _parse_ids_at(text, at) if text[at] in IDC_ARITY else None
+        if end is not None:
+            spans.append((at, end))
+        at = end or at + 1
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _own_part(text: str, names: Iterable[str] = ()) -> str:
+    """A text without what it quotes, names or talks about."""
+    out, at = [], 0
+    for start, end in _as_written(text, names):
+        out.append(text[at:start])
+        at = end
+    return _FISH_NAME_RE.sub(" ", " ".join([*out, text[at:]]))
+
+
+def _words_talked_about(request: str) -> list[str]:
+    """The words a message sets apart in the other script than its own: 「看来鱼很喜欢 夥伴 不喜欢 伙伴」."""
+    scripts = chinese_scripts()
+    script = scripts.script(_own_part(request))
+    if not script:
+        return []
+    lines = "\n".join(line for line in request.splitlines() if not line.lstrip().startswith(">"))
+    apart = re.findall(rf"(?:(?<=[ \t「『“])|^)[{HAN}]{{1,4}}(?=[ \t」』”]|$)", lines, re.MULTILINE)
+    return [word for word in apart if scripts.script(word) not in ("", script)]
+
+
+def in_one_script(texts: Sequence[str], request: str = "", *, earlier: Iterable[str] = (), names: Iterable[str] = ()) -> list[str]:
+    """The Chinese texts of one reply in one script: that of the message they answer, else of what its writer wrote
+    before, else the one most of the reply is in."""
+    names = [name for name in names if len(name) > 1 and re.search(f"[{HAN}]", name)]
+    lines = "\n".join(line for line in request.splitlines() if not line.lstrip().startswith(">"))
+    if _TRANSLATE_RE.search(lines):
+        return list(texts)
+    scripts = chinese_scripts()
+    own = [_own_part(text, names) for text in texts]
+    chinese = [bool(re.search(f"[{HAN}]", part)) and language_of(part).startswith("zh") for part in own]
+    if not any(chinese):
+        return list(texts)
+    script = next(filter(None, (scripts.script(_own_part(line, names)) for line in (lines, *earlier))), "")
+    asked = {"zh-Hans" if re.search("[簡简]", found) else "zh-Hant" for found in _ASKED_SCRIPT_RE.findall(lines)}
+    if len(asked) == 1 and asked != {script}:
+        # 「转成繁体」 asks for a text, which the reply may give without quotation marks.
+        return list(texts)
+    said = "".join(part for part, is_chinese in zip(own, chinese) if is_chinese)
+    script = script or scripts.script(said)
+    if not script:
+        return list(texts)
+    whole = scripts.script(said) != script
+    words = [*names, *_words_talked_about(request)]
+    out = []
+    for text, is_chinese in zip(texts, chinese):
+        if not is_chinese:
+            out.append(text)
+            continue
+        parts, at = [], 0
+        for start, end in _as_written(text, words):
+            parts += [scripts.write(text[at:start], script, whole=whole), text[start:end]]
+            at = end
+        out.append("".join([*parts, scripts.write(text[at:], script, whole=whole)]))
+    return out
 
 
 class IDSData:
@@ -18702,6 +18845,21 @@ class Bot:
                 break
         return mentioned
 
+    def _in_one_script(self, room_id: str, event_id: str, texts: Sequence[str]) -> list[str]:
+        """The texts of a reply to an event, in the script its writer uses."""
+        try:
+            row = self.store.db.execute("SELECT sender, ts, body FROM events WHERE event_id=?", (event_id,)).fetchone()
+            earlier = [] if row is None else [str(line["body"]) for line in self.store.db.execute(
+                "SELECT body FROM events WHERE room_id=? AND sender=? AND ts<? ORDER BY ts DESC LIMIT ?",
+                (room_id, row["sender"], row["ts"], SCRIPT_LINES))]
+            names = [str(person["display_name"]) for person in self.store.db.execute(
+                "SELECT display_name FROM people WHERE room_id=? AND user_id<>?", (room_id, self.user_id))]
+            return in_one_script(texts, str(row["body"]) if row else "", earlier=earlier, names=names)
+        except Exception:
+            # A mixed reply is better than none.
+            log.exception("writing a reply in one script")
+            return list(texts)
+
     def _post(
         self,
         room_id: str,
@@ -18710,10 +18868,13 @@ class Bot:
         *,
         reply_to: str | None = None,
         extra_content: dict[str, Any] | None = None,
+        answers: str = "",
     ) -> None:
-        """Send a text in parts Discord accepts, the first as the reply when there is one. Only a
+        """Send a text in parts Discord accepts, the first as the reply when there is one. `answers` names the
+        message it answers when it is not sent as a reply. Only a
         failure of the first part raises: once the text has started, a retry would post it twice,
         so a later part that fails is logged and the rest is dropped."""
+        text = self._in_one_script(room_id, answers or reply_to or "", [text])[0]
         text = _apply_whale_puns(_replace_idc_table_headers(text))
         for number, part in enumerate(split_message(text)):
             content: dict[str, Any] = {**(extra_content or {}), "msgtype": "m.text", "body": part}
@@ -19960,6 +20121,7 @@ class Bot:
         """Post a turn: the emoji first, as a person reacts before typing, then the bubbles one by one
         as they get typed. `typed` is how long the room has seen her type already."""
         key = hashlib.sha256(f"{task} {event_id}".encode()).hexdigest()[:40]
+        act = dataclasses.replace(act, say=tuple(self._in_one_script(room_id, event_id, act.say)))
         if act.react and act.react_to is not None and act.react_to < len(events):
             target = str(events[act.react_to]["event_id"])
             content = {"m.relates_to": {"rel_type": "m.annotation", "event_id": target, "key": act.react}}
@@ -20057,6 +20219,8 @@ class Bot:
         event_id = self._awaiting.pop(room_id, None)
         if event_id is None:
             return
+        if text:
+            text = self._in_one_script(room_id, event_id, [text])[0]
         box = self._outbox.get(room_id, [])
         held = [item for item in box if item.get("held")]
         linked = bool(_ISSUE_LINK_RE.search(text))
@@ -20656,7 +20820,7 @@ class Bot:
         seed = f"{tag}:{event_id}" if tag else event_id
         transaction = "fish-" + hashlib.sha256(seed.encode()).hexdigest()[:48]
         try:
-            self._post(room_id, text[:MAX_REPLY], transaction, reply_to=event_id if reply else None)
+            self._post(room_id, text[:MAX_REPLY], transaction, reply_to=event_id if reply else None, answers=event_id)
         except MatrixError as error:
             log.warning("reply in %s: %s", room_id, error)
 
@@ -20991,6 +21155,7 @@ def main(argv: list[str] | None = None) -> None:
         translate_token = (_secret(config.translate_token_file)
                            if config.translate_listen and config.translate_token_file is not None else "")
         unicode_data()
+        chinese_scripts()
     except (OSError, ValueError, KeyError) as error:
         raise SystemExit(str(error)) from None
     if args.check:
