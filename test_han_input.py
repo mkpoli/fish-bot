@@ -376,5 +376,9 @@ def test_the_words_credited_to_a_source_stay_until_it_is_opened(han):
     han.asked = ""
     again = {"id": "qing-xuan-old", "rev": 1, "patch": {"citation": "張惟驤《歷代諱字譜》"}}
     assert "error" in han.run("edit_han_taboo", again)
-    han.ran.append("lib_read_page")
+    han._run, run = (lambda name, args: {"text": "…"}), han._run
+    han.run("read_page", {"url": "https://han.mkpo.li/taboo"})
+    assert not han.source_opened
+    han.run("read_page", {"url": "https://archive.org/details/x"})
+    han._run = run
     assert han.run("edit_han_taboo", again)["page_shows"]["避諱方式"] == ["改旁"]
