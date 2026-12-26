@@ -8605,11 +8605,11 @@ def unicode_data() -> Unicode:
     return Unicode()
 
 
-# 著 as the particle, which Simplified writes 着: between a verb and what follows it, or after a verb that often
-# takes it. 「王力著《…》」, 「名著」 and 「著者」 stay.
+# 著 as the particle, which Simplified writes 着, after a verb that takes it. 「段玉裁著說文解字注」, 「名著」 and 「著者」 stay.
 _ZHE_RE = re.compile(
-    rf"(?<=[{HAN}])(?<![所原編编撰合名專专論论顯显巨遺遗新舊旧譯译卓昭校輯辑主自雜杂])著(?=[{HAN}])(?![者作錄录述書书名稱称論论類类有於于的了並并])"
-    r"|(?<=[看寫写拿帶带跟隨随接順顺沿照按聽听說说想等坐站走放掛挂留存藏穿抱睡用開开記记連连對对向朝憑凭試试忙笑活附標标印刻畫画夾夹擺摆抓盯守陪圍围繞绕空醒指有混])著(?![者作錄录述書书名稱称論论])")
+    r"(?<=[看寫写拿帶带跟隨随接順顺沿照按聽听說说想等坐站走放掛挂留存藏穿抱睡用開开記记連连對对向朝憑凭試试忙笑活附標标印刻畫画夾夹擺摆抓盯守陪圍围"
+    r"繞绕空醒指有混隔候貼贴堆擠挤亮閃闪飄飘流轉转動动躺靠倚睜睁閉闭含扶舉举背抬望盼哭喊叫吃喝讀读查做講讲談谈應应急趁當当意仗映罩蓋盖壓压擋挡拖拉推牽牵"
+    r"懸悬吊挨閒闲缺差欠續续衝冲跑列排隱隐埋聊藉借圖图])著(?![者作錄录述書书名稱称論论])")
 
 
 class ChineseScripts:
@@ -8666,10 +8666,11 @@ def chinese_scripts() -> ChineseScripts:
 
 _SCRIPT_NAME = r"(?:[簡简繁正][體体]|[簡简]化)"
 _REFUSED_SCRIPT_RE = re.compile(
-    rf"(?:[别別老总總]|不要|不[許许准想])(?:再|又|老|[总總]是?)?(?:用|[寫写]|[發发]|[說说]){_SCRIPT_NAME}")
-_ASKED_SCRIPT_RE = re.compile(rf"(?i:\b(?:in|into|to)\s+(?:simplified|traditional)\b)|(?:用|[写寫改换換翻][成為为]?|[轉转][成為为換换]?|[译譯][成為为]?){_SCRIPT_NAME}")
+    rf"(?:[别別]|不要|不[許许准想]|[你您魚鱼鯨鲸][^，。！？\n]{{0,6}}(?:老|[總总]|又|一直))(?:再|又|老|[總总]是?)?(?:用|[寫写]|[發发]|[說说]){_SCRIPT_NAME}")
+_ASKED_SCRIPT_RE = re.compile(rf"(?i:\b(?:in|into|to)\s+(?:simplified|traditional)\b)|[寫写改換换翻轉转譯译][成為为換换]{_SCRIPT_NAME}"
+                              rf"|用{_SCRIPT_NAME}字?(?:中文)?(?:回|答|[寫写說说講讲重]|再|[來来])")
 _TRANSLATE_RE = re.compile(
-    r"翻(?!不)[譯译]?(?:成|[為为]|一?下|[這这])|(?<!不用)(?<!不要)(?:[幫帮請请]|麻[煩烦])[^，。！？\n]{0,8}翻[譯译]|[譯译][成為为]"
+    r"翻[譯译](?:成|[為为]|一?下|[這这])|翻成|(?<!不用)(?<!不要)(?:[幫帮請请]|麻[煩烦][你您]?)(?:我|忙)?翻[譯译]|[譯译][成為为]"
     r"|(?:用|以|拿)[日韓韩越粵粤][語语文]|[日韓韩越][語语文][^，。！？]{0,4}(?:怎|[說说]|[寫写]|叫)")
 _LONE = rf"[{HAN}]"
 # What a reply talks about or repeats, and what therefore keeps its own characters.
@@ -8742,20 +8743,28 @@ def _words_talked_about(request: str) -> list[str]:
     if not script:
         return []
     lines = "\n".join(line for line in request.splitlines() if not line.lstrip().startswith(">"))
-    apart = re.findall(rf"(?:(?<=[ \t「『“])|^)[{HAN}]{{1,4}}(?=[ \t」』”]|$)", lines, re.MULTILINE)
+    apart = re.findall(rf"(?:(?<=[ \t])|^)[{HAN}]{{1,4}}(?=[ \t]|$)|(?<=[「『“])[{HAN}](?=[」』”])", lines, re.MULTILINE)
     return [word for word in apart if scripts.script(word) not in ("", script)]
+
+
+def _in_chinese(text: str) -> bool:
+    """Whether a text is Chinese, also when it names a word of another language."""
+    han, others = len(re.findall(f"[{HAN}]", text)), len(re.findall("[\u30a0-\u30ff\uac00-\ud7af]", text))
+    if not han or han < len(re.findall(r"[^\W\d_\u3040-\U0003ffff]{2,}", text)):
+        return False
+    return language_of(text).startswith("zh") or (not re.search("[\u3040-\u309f]", text) and han >= 6 and han >= 3 * others)
 
 
 def in_one_script(texts: Sequence[str], request: str = "", *, earlier: Iterable[str] = (), names: Iterable[str] = ()) -> list[str]:
     """The Chinese texts of one reply in one script: that of the message they answer, else of what its writer wrote
     before, else the one most of the reply is in."""
-    names = [name for name in names if re.search(f"[{HAN}]", name)]
+    names = [name for name in names if name.strip()]
     lines = "\n".join(line for line in request.splitlines() if not line.lstrip().startswith(">"))
     if _TRANSLATE_RE.search(lines):
         return list(texts)
     scripts = chinese_scripts()
     own = [_own_part(text, names) for text in texts]
-    chinese = [language_of(part).startswith("zh") and len(re.findall(f"[{HAN}]", part)) >= len(re.findall("[A-Za-z]{2,}", part)) for part in own]
+    chinese = [_in_chinese(part) for part in own]
     if not any(chinese):
         return list(texts)
     refused = {"zh-Hant" if re.search("[簡简]", found) else "zh-Hans" for found in _REFUSED_SCRIPT_RE.findall(lines)}
