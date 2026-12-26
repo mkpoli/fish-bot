@@ -1115,13 +1115,14 @@ def _files_where_it_cannot(text: str, repos: Iterable[str]) -> str:
 
 # Names out of the code: fieldName, field_name, {part, to}, page.svelte. Product names such as iPhone are none.
 _CODE_NAME_RE = re.compile(
-    r"(?<![\w@/.])(?!i[A-Z]|e[A-Z]|mac[A-Z]|wiki[A-Z]|web[A-Z])[a-z]{2,}[A-Z][A-Za-z]+(?![\w./])|(?<![\w@/.-])[a-z]+(?:_[a-z0-9]+)+(?![\w./-])"
-    r"|(?<![\w\\$])\{[^{}\n]{0,60}\b[a-z]\w*[^{}\n]{0,60}\}|(?<![\w@./-])[\w./-]*\w\.(?:svelte|js|ts|py|json|toml|sql|css)\b", re.ASCII)
+    r"(?<![\w@/.])(?!i[A-Z]|e[A-Z]|mac[A-Z]|wiki[A-Z]|web[A-Z]|arXiv|laTeX|gitHub|wiFi)[a-z]{2,}[A-Z][A-Za-z]+(?![\w/]|\.\w)"
+    r"|(?<![\w@/.-])[a-z]+(?:_[a-z0-9]+)+(?![\w/-]|\.\w)|(?<![\w\\$])\{\s*\"?[a-z]\w*\"?\s*[,:}][^{}\n]{0,60}\}?"
+    r"|(?<![\w@./-])[\w./-]*\w\.(?:svelte|js|ts|py|json|toml|sql|css)\b", re.ASCII)
 # The taboo table's own names, which are everyday words in English.
 _TABOO_NAME_RE = re.compile(r"(?<![\w-])(?:kind|change|citation|evidence|wording|avoids|ids|rev|(?:stroke|component)-(?:omission|substitution))(?![\w-]|\.\w)", re.ASCII)
 _SPEAKS_CODE_RE = re.compile(
-    r"代[码碼]|源[码碼]|程式|程序|[编編]程|字段|[欄栏]位|コード|実装|스크립트|코드|[仓倉][库庫]|脚本|腳本|正[则則]|算法|演算法|渲染|接口"
-    r"|\b(?:json|api|code|repo|repository|PR|css|html|sql|regex|script|function|commit|rust|python|javascript|d1|worker|field)s?\b|\.(?:js|py|ts|svelte|json)\b|github\.com",
+    r"代[码碼]|源[码碼]|程式|程序|[编編]程|字段|コード|実装|스크립트|코드|[仓倉][库庫]|脚本|腳本|正[则則]|算法|演算法|接口"
+    r"|\bcode\b(?!\s*point)|\b(?:json|api|repo|repository|PR|css|html|sql|regex|commit|rust|python|javascript|d1)s?\b|\.(?:js|py|ts|svelte|json)\b|github\.com",
     re.IGNORECASE | re.ASCII)
 
 
@@ -1129,17 +1130,19 @@ def _code_names(text: str, asked: str, evidence: Iterable[str], *, taboo: bool =
     """The names of fields, files and entries a reply gives to someone who does not speak of code."""
     if _SPEAKS_CODE_RE.search(asked):
         return []
-    text = _URL_RE.sub(" ", text)
+    text = re.sub(r"https?://[^\s，。；、！？）」』]+", " ", text)
     found = [match[0] for match in _CODE_NAME_RE.finditer(text)]
     if taboo and re.search(rf"[{HAN}]", text):
         found += [match[0] for match in _TABOO_NAME_RE.finditer(text)]
-        ids = {entry_id for part in evidence for entry_id in re.findall(r'"id": "([a-z]+(?:-[a-z0-9]+)+)"', part)}
+        ids = {entry_id for part in evidence for entry_id in re.findall(r'"id":\s*"([a-z]+(?:-[a-z0-9]+)+)"', part)}
         found += [entry_id for entry_id in sorted(ids) if re.search(rf"(?<![\w-]){re.escape(entry_id)}(?![\w-])", text)]
-    return [name for name in dict.fromkeys(found) if name not in asked]
+    return [name for name in dict.fromkeys(found) if not re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", asked, re.ASCII)]
 
 
-# A question whether she may, at the end of a reply.
-_MAY_I_RE = re.compile(r"(?:可以|可不可以|行不行|好不好|好|行|同意|要不要[^。！？?\n]{0,20})[吗嗎么]?\s*[?？]\s*[^\w\s]*\s*$|(?:いい|よろしい)(?:です)?か[?？。]?\s*$|\b(?:shall|may|should) i\b[^.!?\n]*\?\s*$", re.IGNORECASE)
+# A question whether she may do it, at the end of a message.
+_MAY_I_RE = re.compile(
+    r"(?:(?:可以|可不可以|行不行|好不好|同意)[吗嗎么]?|(?:^|[，,、這这样樣您你看])(?:[行好][吗嗎]|行不))\s*[?？]\W*$"
+    r"|(?:いい|よろしい)(?:です|でしょう)?か?\s*[?？]\W*$|\b(?:shall|may|should|can) i (?:open|file|create|raise|go ahead)\b[^.!?\n]*\?\W*$", re.IGNORECASE)
 
 
 def _concedes(text: str) -> bool:
@@ -1281,11 +1284,11 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             and not getattr(lookup, "plans_searched", False)):
         faults.append("You say that nothing is planned, and you did not search the open issues and pull requests. Do it now with "
                       "github_search (kind issues, the sign itself and English words), and give the number of what you find.")
-    names = _code_names(own, getattr(lookup, "asked", "") or request, getattr(lookup, "evidence", []), taboo="han_input_entries" in ran)
+    names = _code_names(text, getattr(lookup, "asked", "") or request, getattr(lookup, "evidence", []), taboo="han_input_entries" in ran)
     if names:
         faults.append(f"You give names out of the code or the data ({', '.join(names[:REPLY_FAULTS_SHOWN])}) to someone who reads the page. Say it in the "
                       "words the page shows, or leave it out: what the entry shows now, or that the page cannot show it yet and that you pass it on.")
-    if act.issue and _MAY_I_RE.search(act.say[-1]):
+    if act.issue and any(_MAY_I_RE.search(line) for line in act.say):
         faults.append("You ask whether you may, and the issue is opened in this turn. Say in one line that you open it, without a question.")
     if _BLAMES_RE.search(own) and _MISTAKE_RE.search(own):
         faults.append("You put your own mistake on somebody else. Say what was wrong and what it is now, without naming who asked for it.")
@@ -1597,6 +1600,13 @@ def _sourced_part(shown: str) -> str:
         return shown
 
 
+def _said_before(events: Sequence[sqlite3.Row], trigger: int) -> list[str]:
+    """What the caller wrote in the ten minutes up to a message, that message last."""
+    sender, at = events[trigger]["sender"], int(events[trigger]["ts"])
+    return [str(event["body"]) for event in events[:trigger + 1]
+            if event["sender"] == sender and at - int(event["ts"]) <= 600_000][-5:]
+
+
 def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None, room_name: str,
                  shown: str, pictures: int = 0) -> Callable[[Act], str]:
     """The check for one turn's replies, holding what the turn was shown: its chat and its standing instructions."""
@@ -1611,8 +1621,8 @@ def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None
         lookup.pictures_shown = pictures
     request = str(events[trigger]["body"]) if trigger is not None and 0 <= trigger < len(events) else ""
     if lookup is not None:
-        lookup.asked = "\n".join([*(str(event["body"]) for event in events[:trigger] if event["sender"] == events[trigger]["sender"])][-4:]
-                                 + [request]) if request else ""
+        lookup.asked = "\n".join(_said_before(events, trigger)) if request else ""
+
     def check(act: Act) -> str:
         newer = getattr(lookup, "newer", None)
         lines = newer() if newer is not None else []

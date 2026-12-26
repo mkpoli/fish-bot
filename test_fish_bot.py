@@ -14588,6 +14588,8 @@ def test_a_member_who_asks_about_an_entry_hears_no_field_names(tmp_path, line):
     ("諧聲域頁面在 han-input 原始碼的 src/role-source.js 裡", ["src/role-source.js"]), ("這條是 qing-ning-ref", ["qing-ning-ref"]),
     ("寧：「心」改作「丆」，「丁」缺末筆「亅」，避諱方式是改旁和缺筆", []), ("https://glyphatlas.org/api/x_y.json 這裡看", []),
     ("㇯𡨴亅 在 ids.mkpo.li 看得到，iPhone 和 macOS 都行", []), ("glyph-atlas #3486 開好了", []), ("@hima_nandane 說讀 ê", []),
+    ("詳見https://han.mkpo.li/taboo，欄位叫tabooForm。", ["tabooForm"]), ("Use alsoKinds.", ["alsoKinds"]), ("這條的 rev 是 3", ["rev"]),
+    ("arXiv 上那篇 {see note}", []),
 ])
 def test_which_words_come_out_of_the_code(line, names):
     evidence = ['{"entries": [{"id": "qing-ning-ref"}]}']
@@ -14605,6 +14607,20 @@ def test_an_issue_that_is_opened_is_not_asked_about(tmp_path, line, issue, sent_
 
 def test_the_turn_knows_what_the_caller_wrote_before(tmp_path):
     lookup = checked_lookup(tmp_path)
-    rows = [{"sender": "@r:x", "body": "这个字段是什么"}, {"sender": "@b:x", "body": "別的"}, {"sender": "@r:x", "body": "鱼，直接更改"}]
-    fish_bot._reply_check(lookup, rows, 2, "中文", "{}")
+    rows = [{"sender": "@r:x", "ts": 0, "body": "上一件事"}, {"sender": "@r:x", "ts": 900_000, "body": "这个字段是什么"},
+            {"sender": "@b:x", "ts": 910_000, "body": "別的"}, {"sender": "@r:x", "ts": 920_000, "body": "鱼，直接更改"}]
+    fish_bot._reply_check(lookup, rows, 3, "中文", "{}")
     assert lookup.asked == "这个字段是什么\n鱼，直接更改"
+
+
+@pytest.mark.parametrize("asked", ["Can you review which script this is?", "What is the code point?", "避諱方式這個欄位怎麼填"])
+def test_everyday_words_are_no_talk_of_code(asked):
+    assert fish_bot._code_names("這條的 rev 是 3", asked, [], taboo=True) == ["rev"]
+
+
+@pytest.mark.parametrize(("line", "asks"), [
+    ("所以先开在那边，您看行吗？", True), ("この件、issueを立てていい？", True), ("Shall I open an issue for this? 🐳", True),
+    ("另一個字您想排在第幾行？", False), ("这个字的俗体在书里还流行吗？", False), ("May I ask which edition that scan is from?", False),
+])
+def test_which_questions_ask_for_leave(line, asks):
+    assert bool(fish_bot._MAY_I_RE.search(line)) is asks
