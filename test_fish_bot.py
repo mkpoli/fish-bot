@@ -13379,7 +13379,7 @@ def test_what_is_no_promise(say):
 
 
 @pytest.mark.parametrize(("say", "noted"), [
-    ("本鲸已记下，之后再看。", True), ("收到，记下了～", True), ("这条已经记录在 R+1234 里了。", False), ("先秦记录里已有这个字。", False),
+    ("本鲸已记下，之后再看。", True), ("那你這條就是字表沒收的那一筆，本鯨記下：寧波「齒」白讀不送氣", True), ("您可以記下：頁碼是第 96 頁", False), ("收到，记下了～", True), ("这条已经记录在 R+1234 里了。", False), ("先秦记录里已有这个字。", False),
     ("苑先生记录过这个异体。", False), ("您先记录一下页码。", False), ("本鲸已经在记录里查到了。", False), ("我先把这条记录贴过来。", False), ("我已经把记录改好了。", False),
 ])
 def test_what_says_that_something_is_noted(say, noted):
