@@ -142,7 +142,8 @@ def test_an_answer_to_something_older_does_not_settle_a_question(room):
     assert called(room.bot) == ["called"]
 
 
-@pytest.mark.parametrize("body", ["大肥魚 吳語裡有音無字的詞有哪些", "魚 幫母字讀ph的有哪些", "大肥魚 你怎麼這麼聰明"])
+@pytest.mark.parametrize("body", ["大肥魚 吳語裡有音無字的詞有哪些", "魚 幫母字讀ph的有哪些", "大肥魚 你怎麼這麼聰明",
+                                  "大肥魚 這些詞在吳語裡怎麼讀", "大肥魚 繼續問個無關問題：幫母字讀ph的有哪些", "魚 如西記是什麼"])
 def test_a_new_question_is_hers_at_once(room, body):
     room.member(body, "$new")
     assert called(room.bot) == ["called"] and room.passed == []
@@ -238,7 +239,8 @@ def test_a_picture_left_while_she_talks_with_somebody_else_is_kept(room):
     room.picture("$photo")
     room.take("$photo")
     room.wait(fish_bot.HANDOVER_WAIT - 5)
-    room.bot._talks[ROOM] = fish_bot.Talk(partner="@other:example", until=room.clock["now"] + 900, quiet_others=99, event_id="$x", sender="@other:example", due=room.clock["now"] + 900)
+    later = room.clock["now"] + 900
+    room.bot._talks[ROOM] = fish_bot.Talk(partner="@other:example", until=later, event_id="$x", sender="@other:example", due=later)
     room.wait(10)
     assert ROOM in room.bot._unread
 
@@ -281,3 +283,25 @@ def test_an_old_post_of_an_agent_takes_nothing(room):
     room.agent("看過了", "$fresh", "$new")
     room.member("這個呢", "$late", to="$hers")
     assert room.passed == []
+
+
+def test_a_reply_to_the_line_that_passed_it_on_goes_to_the_same_post(room):
+    room.member("魚 看看我剛發的", "$a")
+    room.take("$a")
+    room.hear(event(room.said[-1], sender=USER, event_id="$line", **{
+        fish_bot.RELAY_KEY: True, "m.relates_to": {"m.in_reply_to": {"event_id": "$a"}}}))
+    room.member("還有這個", "$more", to="$line")
+    room.wait(16)
+    assert room.passed == [("$a", "$table"), ("$more", "$table")]
+
+
+def test_a_long_stop_loses_no_question(room, tmp_path):
+    room.member("魚 看看我剛發的", "$a")
+    room.take("$a")
+    room.store.db.close()
+    room.now += 40 * MINUTE
+    room.bot, _, room.store = make_bot(tmp_path)
+    room.bot.active_rooms = {ROOM}
+    room.bot.restore_held(room.bot.active_rooms)
+    room.wait(1)
+    assert called(room.bot) == ["called"]

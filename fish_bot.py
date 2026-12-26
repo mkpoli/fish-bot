@@ -1959,15 +1959,15 @@ RELAY_LINES: dict[str, str] = {
 }
 # Words that point back at what was said or sent just before.
 _POINTS_BACK_RE = re.compile(
-    r"[剛刚](?:才|剛|刚|[發发傳传貼贴說说給给])|[上前]面(?:的|那|這|这|[說说發发])|[這这那][張张幾几兩两些份頁页]|[兩两幾几][張张份]|[繼继][續续]|接[著着]"
+    r"[剛刚](?:才|剛|刚|[發发傳传貼贴說说給给])|[上前]面(?:的|那|這|这|[說说發发])|[這这那][幾几兩两些]?[張张份頁页]|[兩两幾几][張张份]|[繼继][續续][改做查找吧]|接[著着][改做查找]"
     r"|\b(?:just (?:sent|posted)|(?:the )?(?:pictures?|photos?|pages?) above|these (?:pictures?|photos?|pages?))\b"
-    r"|さっき|先ほど|続き|この(?:画像|写真)|방금|아까|계속|이 (?:사진|그림)|vừa gửi|ở trên", re.IGNORECASE)
+    r"|さっき|先ほど|続き|この(?:画像|写真)|방금|아까|이 (?:사진|그림)|vừa gửi|ở trên", re.IGNORECASE)
 _TITLE_RE = re.compile(r"[《〈]([^《》〈〉\n]{2,30})[》〉]")
 
 
 def _names_same_work(text: str, posts: Sequence[str]) -> bool:
-    """Whether a line names a work, in 《》 or not, that one of an agent's posts names in 《》."""
-    return any(f"《{title}》" in text or (len(title) > 2 and title in text) for post in posts for title in _TITLE_RE.findall(post))
+    """Whether a line names in 《》 a work that one of an agent's posts names so."""
+    return bool(set(_TITLE_RE.findall(text)) & {title for post in posts for title in _TITLE_RE.findall(post)})
 
 
 FAILED_LINES: dict[str, dict[str, str]] = {
@@ -4477,7 +4477,7 @@ class Store:
                     return answered[target]
                 above = self.db.execute("SELECT *, rowid AS place FROM events WHERE event_id=? AND room_id=?",
                                         (target, room_id)).fetchone()
-                if above is not None and self.is_relay_post(target):
+                if above is not None and self.is_relay_post(target) and str(above["body"]) not in RELAY_LINES.values():
                     return target if int(above["ts"]) >= ts - MATTER_MS else ""
                 target = str(above["reply_to"] or "") if above is not None else ""
                 if above is not None and not target and above["sender"] == sender and len(str(above["body"]).strip()) <= 4:
@@ -18140,13 +18140,16 @@ class Bot:
                 self.store.mark_handled(event_id, "passed-back")
                 if self.store.setting(f"quiet:{handed.room_id}"):
                     continue
-                talk = self._talks.get(handed.room_id)
-                if handed.taken and (talk is None or not talk.event_id):
-                    self._listen(handed.room_id, handed.sender)
-                if not handed.taken or not self._hear(
-                        handed.room_id, event_id, handed.sender, str(handed.event["content"].get("body") or "!"),
-                        addressed_elsewhere=False, media=True):
+                if not handed.taken:
                     self.notice(handed.room_id, handed.event, passed=True)
+                    continue
+                body = str(handed.event["content"].get("body") or "!")
+                talk = self._talks.get(handed.room_id)
+                if talk is None or not talk.event_id:
+                    self._listen(handed.room_id, handed.sender)
+                    self._hear(handed.room_id, event_id, handed.sender, body, addressed_elsewhere=False, media=True)
+                else:
+                    self._keep_unread(handed.room_id, event_id, body)
                 continue
             self._record_chat(handed.sender, handed.room_id)
             if not self._hold(handed.room_id, handed.event, handed.call, handed.sender):
@@ -18156,7 +18159,8 @@ class Bot:
         """Go on waiting for agents after a restart."""
         for row in self.store.db.execute(
                 "SELECT e.*, h.outcome, h.handled_at FROM handled h JOIN events e USING(event_id) "
-                "WHERE h.outcome IN ('handing', 'handing-quietly', 'handed', 'handed-quietly') AND h.handled_at>?", (now_ms() - 2 * int(HANDOVER_WAIT) * 1000,)).fetchall():
+                "WHERE h.outcome IN ('handing', 'handing-quietly', 'handed', 'handed-quietly') AND h.handled_at>?",
+                (now_ms() - max(2 * int(HANDOVER_WAIT), self.config.call_window_seconds) * 1000,)).fetchall():
             room, event_id = str(row["room_id"]), str(row["event_id"])
             if event_id in self._handed or room not in joined or room not in self.active_rooms:
                 continue
@@ -18503,6 +18507,11 @@ class Bot:
                       addressed_elsewhere=reply_target(event) is not None,
                       media=is_media or _continuation_message(body)):
             return
+        self._keep_unread(room_id, event_id, body)
+
+    def _keep_unread(self, room_id: str, event_id: str, body: str) -> None:
+        """Count a line for her next visit to the room."""
+        now = time.monotonic()
         unread = self._unread.get(room_id)
         if unread is None:
             unread = self._unread[room_id] = {"first": event_id, "count": 0, "lively": False, "due": now + self._gap(room_id)}
