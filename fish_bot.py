@@ -11782,7 +11782,7 @@ HAN_INPUT_EDITS_PER_HOUR = 20
 HAN_INPUT_EDITS_PER_PERSON_PER_HOUR = 8
 HAN_INPUT_WRITE_TOOLS = frozenset({"edit_han_taboo", "set_han_radical", "edit_han_dialect"})
 # Tools that open a source itself, and words of a request that is about the source.
-_OWN_PAGE_RE = re.compile(r"//(?!file\.)(?:[\w-]+\.)*(?:mkpo\.li|glyphatlas\.org)(?:[/:?#]|$)|//github\.com/mkpoli/", re.IGNORECASE)
+_OWN_PAGE_RE = re.compile(r"//(?!file\.)(?:[\w-]+\.)*(?:mkpo\.li|glyphatlas\.org)(?:[/:?#]|$)|//(?:raw\.)?github(?:usercontent)?\.com/mkpoli/", re.IGNORECASE)
 SOURCE_READERS = frozenset({"read_page", "read_pdf", "read_file", "lib_read_page"})
 _NAMES_SOURCE_RE = re.compile(r"出[處处処]|引文|[來来]源|典[據据拠]|[書书][證证証]|出典|《|第\s*[\d〇一二三四五六七八九十百]+\s*[頁页葉叶]|\bpp?\.?\s*\d|\bpage \d|\b(?:citation|cited|the source)\b(?! code)", re.IGNORECASE)
 HAN_TABOO_KINDS = ("stroke-omission", "component-omission", "component-substitution", "substitution", "decomposition", "blank")
@@ -12639,7 +12639,7 @@ class Lookup:
             elif not result.get("error") and result.get("ok") is not False:
                 self.saved.append(_saved_entry(name, args, result))
         if not (isinstance(result, dict) and "error" in result):
-            if name in SOURCE_READERS and not _OWN_PAGE_RE.search(str(args.get("url") or "")):
+            if name in SOURCE_READERS and not _OWN_PAGE_RE.search(str(args.get("url") or args.get("source") or "")):
                 self.source_opened = True
             self.evidence.append(json.dumps(result, ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
             if name not in ("chat_overview", "recall"):

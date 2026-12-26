@@ -378,6 +378,7 @@ def test_the_words_credited_to_a_source_stay_until_it_is_opened(han):
     assert "error" in han.run("edit_han_taboo", again)
     han._run, run = (lambda name, args: {"text": "…"}), han._run
     han.run("read_page", {"url": "https://han.mkpo.li/taboo"})
+    han.run("read_file", {"source": "https://raw.githubusercontent.com/mkpoli/han-input/main/data/taboo.json"})
     assert not han.source_opened
     han.run("read_page", {"url": "https://archive.org/details/x"})
     han._run = run
