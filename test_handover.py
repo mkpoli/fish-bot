@@ -222,3 +222,62 @@ def test_a_restart_goes_on_waiting(room, tmp_path, answered):
     room.wait(fish_bot.HANDOVER_WAIT + 5)
     assert called(bot) == ([] if answered else ["called"])
     assert store.outcome("$a")[0] == ("relayed" if answered else "chatted")
+
+
+def test_an_answer_to_the_line_that_passed_it_on_counts(room):
+    room.member("魚 看看我剛發的", "$a")
+    room.take("$a")
+    room.hear(event(room.said[-1], sender=USER, event_id="$line", **{
+        fish_bot.RELAY_KEY: True, "m.relates_to": {"m.in_reply_to": {"event_id": "$a"}}}))
+    assert "$a" in room.bot._handed, "the line itself is no answer"
+    room.agent("看過了", "$seen", "$line")
+    assert room.bot._handed == {} and room.store.outcome("$a")[0] == "relayed"
+
+
+def test_a_picture_left_while_she_talks_with_somebody_else_is_kept(room):
+    room.picture("$photo")
+    room.take("$photo")
+    room.wait(fish_bot.HANDOVER_WAIT - 5)
+    room.bot._talks[ROOM] = fish_bot.Talk(partner="@other:example", until=room.clock["now"] + 900, quiet_others=99, event_id="$x", sender="@other:example", due=room.clock["now"] + 900)
+    room.wait(10)
+    assert ROOM in room.bot._unread
+
+
+@pytest.mark.parametrize("picture", [True, False])
+def test_a_restart_before_the_receipt_still_reads_it(room, tmp_path, picture):
+    if picture:
+        room.picture("$a")
+    else:
+        room.member("魚 看看我剛發的", "$a")
+    room.store.db.close()
+    room.bot, _, room.store = make_bot(tmp_path)
+    room.bot.active_rooms = {ROOM}
+    room.bot.restore_held(room.bot.active_rooms)
+    room.take("$a")
+    room.agent("看過了", "$seen", "$a")
+    room.wait(1000)
+    assert called(room.bot) == [] and room.store.outcome("$a")[0] == "relayed"
+
+
+def test_her_newer_answer_makes_a_loose_line_hers(room):
+    room.member("收到", "$ok", to="$table")
+    room.take("$ok")
+    room.hear(event("這個字讀 nal", sender=USER, event_id="$hers"))
+    room.member("魚 剛才說的那個字怎麼讀", "$next")
+    assert called(room.bot) == ["called"] and room.passed == []
+
+
+def test_a_common_word_in_a_title_is_no_same_work(room):
+    room.agent("《方言》裡也有", "$book", "$ask")
+    room.member("魚 吳語裡有這個方言詞嗎", "$new")
+    assert called(room.bot) == ["called"] and room.passed == []
+    room.member("魚 《方言》裡還有哪些", "$same", after=20)
+    assert room.passed == [("$same", "$book")]
+
+
+def test_an_old_post_of_an_agent_takes_nothing(room):
+    room.fish("還有這個", "$hers", "$table", after=60)
+    room.member("新的問題", "$new", after=2 * 3600)
+    room.agent("看過了", "$fresh", "$new")
+    room.member("這個呢", "$late", to="$hers")
+    assert room.passed == []

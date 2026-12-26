@@ -1967,7 +1967,7 @@ _TITLE_RE = re.compile(r"[《〈]([^《》〈〉\n]{2,30})[》〉]")
 
 def _names_same_work(text: str, posts: Sequence[str]) -> bool:
     """Whether a line names a work, in 《》 or not, that one of an agent's posts names in 《》."""
-    return any(title in text for post in posts for title in _TITLE_RE.findall(post))
+    return any(f"《{title}》" in text or (len(title) > 2 and title in text) for post in posts for title in _TITLE_RE.findall(post))
 
 
 FAILED_LINES: dict[str, dict[str, str]] = {
@@ -4447,13 +4447,16 @@ class Store:
             "SELECT 1 FROM relay_posts WHERE event_id=?", (event_id,)).fetchone() is not None
 
     def agent_answers(self, room_id: str, sender: str, since_ts: int, until_ts: int) -> list[sqlite3.Row]:
-        """What agents answered one person in a room, the newest first, without the lines that only pass a message on."""
+        """What agents answered one person in a room, the newest first, without the lines that only pass a message on.
+        A reply to such a line answers the message it passed on."""
         lines = tuple(RELAY_LINES.values())
+        marks = ",".join("?" * len(lines))
         return self.db.execute(
-            "SELECT e.event_id, e.ts, e.body, e.reply_to, r.ts AS asked_ts FROM events e "
-            "JOIN relay_posts p ON p.event_id=e.event_id JOIN events r ON r.event_id=e.reply_to "
-            f"WHERE e.room_id=? AND r.sender=? AND e.ts>=? AND e.ts<=? AND e.body NOT IN ({','.join('?' * len(lines))}) "
-            "ORDER BY e.ts DESC", (room_id, sender, since_ts, until_ts, *lines)).fetchall()
+            "SELECT e.event_id, e.ts, e.body, r.event_id AS reply_to, r.ts AS asked_ts FROM events e "
+            "JOIN relay_posts p ON p.event_id=e.event_id JOIN events t ON t.event_id=e.reply_to "
+            f"JOIN events r ON r.event_id=CASE WHEN t.body IN ({marks}) AND t.sender=e.sender THEN t.reply_to ELSE t.event_id END "
+            f"WHERE e.room_id=? AND r.sender=? AND e.ts>=? AND e.ts<=? AND e.body NOT IN ({marks}) "
+            "ORDER BY e.ts DESC", (*lines, room_id, sender, since_ts, until_ts, *lines)).fetchall()
 
     def agent_matter(self, room_id: str, event_id: str, own: str, *, depth: int = MATTER_DEPTH) -> str:
         """The agent's post that a person's message goes on with, or nothing. The agent must have answered that
@@ -4470,12 +4473,12 @@ class Store:
         target = str(row["reply_to"] or "")
         if target:
             for _ in range(MATTER_DEPTH):
-                if self.is_relay_post(target):
-                    return target
                 if target in answered:
                     return answered[target]
                 above = self.db.execute("SELECT *, rowid AS place FROM events WHERE event_id=? AND room_id=?",
                                         (target, room_id)).fetchone()
+                if above is not None and self.is_relay_post(target):
+                    return target if int(above["ts"]) >= ts - MATTER_MS else ""
                 target = str(above["reply_to"] or "") if above is not None else ""
                 if above is not None and not target and above["sender"] == sender and len(str(above["body"]).strip()) <= 4:
                     # Nothing but a call: what it is about was said just before.
@@ -4491,17 +4494,20 @@ class Store:
         same_work = _names_same_work(text, [str(answer["body"]) for answer in answers])
         if not same_work and str(row["msgtype"]) != "m.image" and not _POINTS_BACK_RE.search(text):
             return ""
+        # The newest answer this person got here has to be the agent's. She does not always mark hers as a reply:
+        # one without a mark is for whoever wrote last.
+        last = self.db.execute(
+            "SELECT e.event_id, e.ts FROM events e LEFT JOIN events r ON r.event_id=e.reply_to WHERE e.room_id=? AND e.sender=? "
+            "AND e.ts<=? AND e.ts>=? AND e.msgtype='m.text' AND (r.sender=? OR (e.reply_to='' AND ?=(SELECT w.sender FROM events w "
+            "WHERE w.room_id=e.room_id AND w.sender<>e.sender AND w.ts<=e.ts ORDER BY w.ts DESC, w.rowid DESC LIMIT 1))) "
+            "ORDER BY e.ts DESC, e.rowid DESC LIMIT 1", (room_id, own, ts, ts - MATTER_MS, sender, sender)).fetchone()
+        if last is None or not self.is_relay_post(str(last["event_id"])):
+            return ""
         before = self._said_before(row)
         if before is not None:
             matter = self.agent_matter(room_id, str(before["event_id"]), own, depth=depth - 1)
             if matter:
                 return matter
-        # Otherwise the newest answer this person got here has to be the agent's.
-        last = self.db.execute(
-            "SELECT e.event_id FROM events e JOIN events r ON r.event_id=e.reply_to WHERE e.room_id=? AND e.sender=? "
-            "AND r.sender=? AND e.ts<=? ORDER BY e.ts DESC, e.rowid DESC LIMIT 1", (room_id, own, sender, ts)).fetchone()
-        if last is None or not self.is_relay_post(str(last["event_id"])):
-            return ""
         if not same_work and ts - int(answers[0]["ts"]) > MATTER_LOOSE_MS:
             return ""
         return str(answers[0]["event_id"])
@@ -18104,8 +18110,7 @@ class Bot:
         except MatrixError as error:
             log.warning("passing a message on in %s: %s", room_id, error)
             return False
-        if call is not None:
-            self.store.mark_handled(event_id, "held")
+        self.store.mark_handled(event_id, "handing" if call is not None else "handing-quietly")
         ts = event.get("origin_server_ts")
         self._handed[event_id] = Handover(room_id, event, call, sender, ts if isinstance(ts, int) else now_ms(),
                                           time.monotonic() + RELAY_WAIT)
@@ -18132,16 +18137,16 @@ class Bot:
             self._left_alone[handed.room_id, handed.sender] = now_ms()
             log.info("no agent %s %s in %s; it is hers", "answered" if handed.taken else "took", event_id, handed.room_id)
             if handed.call is None:
-                if not handed.taken:
-                    self.notice(handed.room_id, handed.event, passed=True)
-                    continue
                 self.store.mark_handled(event_id, "passed-back")
                 if self.store.setting(f"quiet:{handed.room_id}"):
                     continue
-                if handed.room_id not in self._talks:
+                talk = self._talks.get(handed.room_id)
+                if handed.taken and (talk is None or not talk.event_id):
                     self._listen(handed.room_id, handed.sender)
-                self._hear(handed.room_id, event_id, handed.sender, str(handed.event["content"].get("body") or "!"),
-                           addressed_elsewhere=False, media=True)
+                if not handed.taken or not self._hear(
+                        handed.room_id, event_id, handed.sender, str(handed.event["content"].get("body") or "!"),
+                        addressed_elsewhere=False, media=True):
+                    self.notice(handed.room_id, handed.event, passed=True)
                 continue
             self._record_chat(handed.sender, handed.room_id)
             if not self._hold(handed.room_id, handed.event, handed.call, handed.sender):
@@ -18151,7 +18156,7 @@ class Bot:
         """Go on waiting for agents after a restart."""
         for row in self.store.db.execute(
                 "SELECT e.*, h.outcome, h.handled_at FROM handled h JOIN events e USING(event_id) "
-                "WHERE h.outcome IN ('handed', 'handed-quietly') AND h.handled_at>?", (now_ms() - 2 * int(HANDOVER_WAIT) * 1000,)).fetchall():
+                "WHERE h.outcome IN ('handing', 'handing-quietly', 'handed', 'handed-quietly') AND h.handled_at>?", (now_ms() - 2 * int(HANDOVER_WAIT) * 1000,)).fetchall():
             room, event_id = str(row["room_id"]), str(row["event_id"])
             if event_id in self._handed or room not in joined or room not in self.active_rooms:
                 continue
@@ -18160,10 +18165,11 @@ class Bot:
                      "content": {"msgtype": row["msgtype"], "body": body, **({"url": row["media"]} if row["media"] else {}),
                                  **({"m.relates_to": {"m.in_reply_to": {"event_id": row["reply_to"]}}} if row["reply_to"] else {})}}
             call = (Call("chat", _prompt(body, self.user_id, self.config.display_name, self.config.aliases))
-                    if row["outcome"] == "handed" else None)
-            left = HANDOVER_WAIT - (now_ms() - int(row["handled_at"])) / 1000
+                    if not str(row["outcome"]).endswith("-quietly") else None)
+            taken = str(row["outcome"]).startswith("handed")
+            left = HANDOVER_WAIT - (now_ms() - int(row["handled_at"])) / 1000 if taken else RELAY_WAIT
             self._handed[event_id] = Handover(room, event, call, str(row["sender"]), int(row["ts"]),
-                                              time.monotonic() + max(0.0, left), taken=True)
+                                              time.monotonic() + max(0.0, left), taken=taken)
             self._agent_answered(room)
 
     def _release_relayed(self) -> None:
@@ -18173,7 +18179,7 @@ class Bot:
             room_id, held = self._relayed.pop(event_id)
             # Receipts come, only this one did not: asked for by name before two voices answer one line.
             if (held.call.mode == "chat" and self._receipt_at is not None and time.monotonic() - self._receipt_at < MATTER_MS / 1000
-                    and not _mentions_me(_mention_scan_text(str(held.event["content"].get("body") or "")), {}, self.user_id,
+                    and not _mentions_me(_mention_scan_text(str(held.event["content"].get("body") or "")), held.event["content"], self.user_id,
                                          self.config.display_name, self.config.aliases)
                     and self._hand_over(room_id, held.event, held.call, held.sender, again=True)):
                 continue
