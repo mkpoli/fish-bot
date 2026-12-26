@@ -14565,3 +14565,66 @@ def test_a_github_that_does_not_answer_is_asked_once(tmp_path):
     bot.refresh_filing()
     assert len(asked) == 1 and bot._filing == known
     assert bot._filing_due - fish_bot.time.monotonic() <= 600
+
+
+NING_REPLIES = (
+    "@Roysama 老师，这条在 han.mkpo.li/taboo 里现在是 qing-ning-ref（寧，清宣宗旻宁讳），记作两步。看代码，数据里每一步就是一个 change，"
+    "改作写成 {part, to}、缺笔写成 {part, lost, at}，另用 alsoKinds 记没给字形的其它方式。",
+    "图上那条已经有对应记录了（qing-ning-ding）。避讳方式现在写的是「改旁」（kind: component-omission）。",
+    "这两条要补的其实是 kind 标签。页面上的「避讳方式」一栏在 app/pages/Taboo.svelte 里合在一起列（entryKinds）。",
+)
+
+
+@pytest.mark.parametrize("line", NING_REPLIES)
+def test_a_member_who_asks_about_an_entry_hears_no_field_names(tmp_path, line):
+    lookup = checked_lookup(tmp_path, ran=("han_input_entries",), evidence=('{"entries": [{"id": "qing-ning-ref", "page_shows": {"避諱方式": ["缺筆"]}}]}',))
+    lookup.asked = "鱼，这个经历了缺笔和改作两个步骤，如何处理"
+    assert any("out of the code" in fault for fault in faults(lookup, line))
+    lookup.asked = "鱼，这一栏的代码是怎么写的"
+    assert not any("out of the code" in fault for fault in faults(lookup, line))
+
+
+@pytest.mark.parametrize(("line", "names"), [
+    ("諧聲域頁面在 han-input 原始碼的 src/role-source.js 裡", ["src/role-source.js"]), ("這條是 qing-ning-ref", ["qing-ning-ref"]),
+    ("這條qing-ning-ref已經處理好了", ["qing-ning-ref"]), ("Use qing-ning-ref for it.", ["qing-ning-ref"]),
+    ("This entry for 寧 avoids the character in two steps, and the citation names the book.", []),
+    ("寧：「心」改作「丆」，「丁」缺末筆「亅」，避諱方式是改旁和缺筆", []), ("https://glyphatlas.org/api/x_y.json 這裡看", []),
+    ("㇯𡨴亅 在 ids.mkpo.li 看得到，iPhone 和 macOS 都行", []), ("glyph-atlas #3486 開好了", []), ("@hima_nandane 說讀 ê", []),
+    ("詳見https://han.mkpo.li/taboo，欄位叫tabooForm。", ["tabooForm"]), ("Use alsoKinds.", ["alsoKinds"]), ("這條的 rev 是 3", ["rev"]),
+    ("arXiv 上那篇 {see note}", []),
+])
+def test_which_words_come_out_of_the_code(line, names):
+    evidence = ['{"entries": [{"id": "qing-ning-ref"}]}']
+    assert fish_bot._code_names(line, "怎麼看聲符一覽", evidence, taboo=True) == names
+    assert fish_bot._code_names(line, f"{' '.join(names)} 是什麼", evidence, taboo=True) == []
+
+
+@pytest.mark.parametrize(("line", "issue", "sent_back"), [
+    ("所以把 issue 开在 glyph-atlas，再由负责的伙伴搬去 han-input，您看可以吗？", True, True),
+    ("页面还不能同时显示两种避讳方式，已经交给负责的伙伴了", True, False), ("要不要本鲸把这几部也挂进路线图？", False, False),
+])
+def test_an_issue_that_is_opened_is_not_asked_about(tmp_path, line, issue, sent_back):
+    assert any("whether you may" in fault for fault in faults(checked_lookup(tmp_path), line, issue=issue)) is sent_back
+
+
+def test_the_turn_knows_what_the_caller_wrote_before(tmp_path):
+    lookup = checked_lookup(tmp_path)
+    rows = [{"sender": "@r:x", "ts": 0, "body": "上一件事"}, {"sender": "@r:x", "ts": 900_000, "body": "这个字段是什么"},
+            {"sender": "@b:x", "ts": 910_000, "body": "別的"}, {"sender": "@r:x", "ts": 920_000, "body": "鱼，直接更改"},
+            {"sender": "@r:x", "ts": 930_000, "body": "两条都改"}]
+    fish_bot._reply_check(lookup, rows, 3, "中文", "{}")
+    assert lookup.asked == "这个字段是什么\n鱼，直接更改\n两条都改"
+
+
+@pytest.mark.parametrize("asked", ["Can you review which script this is?", "What is the code point?", "避諱方式這個欄位怎麼填"])
+def test_everyday_words_are_no_talk_of_code(asked):
+    assert fish_bot._code_names("這條的 rev 是 3", asked, [], taboo=True) == ["rev"]
+
+
+@pytest.mark.parametrize(("line", "asks"), [
+    ("已經開了issue。您方便提供原書頁碼，這樣可以嗎？", False), ("I opened issue #12 for this. Can I go ahead and check the other scan too?", False),
+    ("已經開好了，處理您問的「要不要開 issue，可以嗎？」", False), ("已交給負責的人處理。掃描用這個版本可以嗎？", False), ("所以先开在那边，您看行吗？", True), ("この件、issueを立てていい？", True), ("Shall I open an issue for this? 🐳", True),
+    ("另一個字您想排在第幾行？", False), ("这个字的俗体在书里还流行吗？", False), ("May I ask which edition that scan is from?", False),
+])
+def test_which_questions_ask_for_leave(line, asks):
+    assert fish_bot._asks_leave(line) is asks

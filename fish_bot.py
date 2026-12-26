@@ -783,7 +783,7 @@ _LACKS_FEATURE_RE = re.compile(
     r"|(?:[没沒]有|不支[持援]|缺少?|(?<![至不多很太])少)[^，。！？\n]{0,8}(?:功能|[转轉][换換]器?|按[钮鈕]|入口|[选選][项項]|工具(?!次))"
     r"|\b(?:does not|doesn['’]t|not yet) support(?:ed)?\b", re.IGNORECASE)
 OWN_SITE_PROOF_TOOLS = frozenset({"github_search", "github_read", "site_state", "read_page", "screenshot_page", "han_input_entries"})
-# Where a search was made, as a reply names it: 「在 data/music.json 裡沒找到」, 「珍字集覽還沒有」.
+# Where a search was made, as a reply names it: 「在樂譜頁裡沒找到」, 「珍字集覽還沒有」.
 _PLACE_RE = re.compile(
     r"[^\s，。！？这這那哪心手][裡里中内內上][^，。！？\n]{0,4}(?:[沒没未]|不在|[找查搜]不到)|珍|集[覽览]|[圖图字][譜谱]|roadmap|路[線线][圖图]|\brm\b|[書书倉仓][庫库]|issue|#\d|[a-z_][\w.-]*/[a-z_]"
     r"|\.(?:json|ts|js|py|svelte|md|toml|csv|tsv)\b|程式|代[碼码]|原始[碼码]|unicode|[網网]站|[頁页](?:面|上|[裡里])|\bids\b|工坊|han[- ]?input|atlas|github|https?:|聊天"
@@ -1113,6 +1113,46 @@ def _files_where_it_cannot(text: str, repos: Iterable[str]) -> str:
     return ""
 
 
+# Names out of the code: fieldName, field_name, {part, to}, page.svelte. Product names such as iPhone are none.
+_CODE_NAME_RE = re.compile(
+    r"(?<![\w@/.])(?!i[A-Z]|e[A-Z]|mac[A-Z]|wiki[A-Z]|web[A-Z]|arXiv|laTeX|gitHub|wiFi)[a-z]{2,}[A-Z][A-Za-z]+(?![\w/]|\.\w)"
+    r"|(?<![\w@/.-])[a-z]+(?:_[a-z0-9]+)+(?![\w/-]|\.\w)|(?<![\w\\$])\{\s*\"?[a-z]\w*\"?\s*[,:}][^{}\n]{0,60}\}?"
+    r"|(?<![\w@./-])[\w./-]*\w\.(?:svelte|js|ts|py|json|toml|sql|css)\b", re.ASCII)
+# The taboo table's own names, which are everyday words in English.
+_TABOO_NAME_RE = re.compile(r"(?<![\w-])(?:kind|change|citation|evidence|wording|avoids|ids|rev|(?:stroke|component)-(?:omission|substitution))(?![\w-]|\.\w)", re.ASCII)
+_SPEAKS_CODE_RE = re.compile(
+    r"代[码碼]|源[码碼]|程式|程序|[编編]程|字段|コード|実装|스크립트|코드|[仓倉][库庫]|脚本|腳本|正[则則]|算法|演算法|接口"
+    r"|\bcode\b(?!\s*point)|\b(?:json|api|repo|repository|PR|css|html|sql|regex|commit|rust|python|javascript|d1)s?\b|\.(?:js|py|ts|svelte|json)\b|github\.com",
+    re.IGNORECASE | re.ASCII)
+
+
+def _code_names(text: str, asked: str, evidence: Iterable[str], *, taboo: bool = False) -> list[str]:
+    """The names of fields, files and entries a reply gives to someone who does not speak of code."""
+    if _SPEAKS_CODE_RE.search(asked):
+        return []
+    text = re.sub(r"https?://[^\s，。；、！？）」』]+", " ", text)
+    found = [match[0] for match in _CODE_NAME_RE.finditer(text)]
+    if taboo:
+        ids = {entry_id for part in evidence for entry_id in re.findall(r'"id":\s*"([a-z]+(?:-[a-z0-9]+)+)"', part)}
+        found += [entry_id for entry_id in sorted(ids) if re.search(rf"(?<![\w-]){re.escape(entry_id)}(?![\w-])", text, re.ASCII)]
+        if len(re.findall(rf"[{HAN}]", text)) > len(re.findall(r"[A-Za-z]+", text)):
+            found += [match[0] for match in _TABOO_NAME_RE.finditer(text)]
+    return [name for name in dict.fromkeys(found) if not re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", asked, re.ASCII)]
+
+
+# A question whether she may do it, at the end of a message.
+_MAY_I_RE = re.compile(
+    r"(?:(?:可以|可不可以|行不行|好不好|同意)[吗嗎么]?|(?:^|[，,、這这样樣您你看])(?:[行好][吗嗎]|行不))\s*[?？]\W*$"
+    r"|(?:いい|よろしい)(?:です|でしょう)?か?\s*[?？]\W*$|\b(?:shall|may|should|can) i (?:open|file|create|raise|go ahead)\b[^.!?\n]*\?\W*$", re.IGNORECASE)
+
+
+def _asks_leave(text: str) -> bool:
+    """Whether a message ends by asking if she may open or pass something on."""
+    last = re.split(r"(?<=[。！!？?\n])(?=.*\w)|(?<=\.)\s+(?=.*\w)", _QUOTED_RE.sub("", text).strip())[-1]
+    return bool(_MAY_I_RE.search(last) and re.search(
+        r"issue|イシュー|이슈|[开開][在到一個个條条]|[搬轉转][到去過过給给交]|[記记][下給给到]|交[給给]|\bgo ahead\?", last, re.IGNORECASE))
+
+
 def _concedes(text: str) -> bool:
     """Whether a text takes a mistake as her own."""
     return any(_CONCEDES_RE.search(clause) and not _NO_CONCESSION_RE.search(clause)
@@ -1252,6 +1292,13 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             and not getattr(lookup, "plans_searched", False)):
         faults.append("You say that nothing is planned, and you did not search the open issues and pull requests. Do it now with "
                       "github_search (kind issues, the sign itself and English words), and give the number of what you find.")
+    names = _code_names(text, getattr(lookup, "asked", "") or request, getattr(lookup, "evidence", []), 
+                        taboo=any('"避諱方式"' in part for part in getattr(lookup, "evidence", [])))
+    if names:
+        faults.append(f"You give names out of the code or the data ({', '.join(names[:REPLY_FAULTS_SHOWN])}) to someone who reads the page. Say it in the "
+                      "words the page shows, or leave it out: what the entry shows now, or that the page cannot show it yet and that you pass it on.")
+    if act.issue and any(_asks_leave(line) for line in act.say):
+        faults.append("You ask whether you may, and the issue is opened in this turn. Say in one line that you open it, without a question.")
     if _BLAMES_RE.search(own) and _MISTAKE_RE.search(own):
         faults.append("You put your own mistake on somebody else. Say what was wrong and what it is now, without naming who asked for it.")
     if (_UNREAD_RE.search(own) and not _READ_ANYWAY_RE.search(own) and _LINK_RE.search(request) and not (act.issue or act.feedback or act.pr or _ISSUE_NUMBER_RE.search(own))
@@ -1562,6 +1609,13 @@ def _sourced_part(shown: str) -> str:
         return shown
 
 
+def _said_by_caller(events: Sequence[sqlite3.Row], trigger: int) -> list[str]:
+    """What the caller of a message wrote in the ten minutes before it and since."""
+    sender, at = events[trigger]["sender"], int(events[trigger]["ts"])
+    before = [str(event["body"]) for event in events[:trigger] if event["sender"] == sender and at - int(event["ts"]) <= 600_000]
+    return before[-4:] + [str(event["body"]) for event in events[trigger:] if event["sender"] == sender]
+
+
 def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None, room_name: str,
                  shown: str, pictures: int = 0) -> Callable[[Act], str]:
     """The check for one turn's replies, holding what the turn was shown: its chat and its standing instructions."""
@@ -1575,9 +1629,14 @@ def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None
         lookup.sourced = sourced
         lookup.pictures_shown = pictures
     request = str(events[trigger]["body"]) if trigger is not None and 0 <= trigger < len(events) else ""
+    if lookup is not None:
+        lookup.asked = "\n".join(_said_by_caller(events, trigger)) if request else ""
+
     def check(act: Act) -> str:
         newer = getattr(lookup, "newer", None)
         lines = newer() if newer is not None else []
+        if lines:
+            lookup.asked += "\n" + "\n".join(lines)
         note = reply_correction(act, lookup, request=request, room_name=room_name, shown=shown)
         if not lines:
             return note
@@ -5536,8 +5595,9 @@ Community project aliases (understand these shorthands naturally without confusi
 - 魚, 鱼, 鯨, 🐟 and the like at the start of a message, or alone, are your name: the sender is calling you. They are never the character, reading or meaning under discussion unless the sentence itself says so (「釋義是魚」).
 - 「\\鱼」, with a backslash, is the plain character and calls nobody. Tell people so when they ask how to write 魚 without calling you.
 - When you asked someone and they give the answer (「是“林”」), take it up and go on with it. Never put the same question to them again, also in other words.
-- Before you say that one of the community's sites or tools cannot do something, look at its page or search its code. Say where you looked (「在 data/music.json 裡沒找到」): not found in one place is not 「沒有」. A form may be written with other parts, so look for it by its parts too. Holders, books and people go by the full name the record gives, never 「某圖書館」.
+- Before you say that one of the community's sites or tools cannot do something, look at its page or search its code. Say where you looked, by the name of the page (「在樂譜頁裡沒找到」): not found in one place is not 「沒有」. A form may be written with other parts, so look for it by its parts too. Holders, books and people go by the full name the record gives, never 「某圖書館」.
 - room.issue_filing says where you can open issues. Before you offer one for a repository under no_right_in, say that you can only open it in the other one and that an agent moves it; never name a repository you have no right in as the place. When an issue stands in another place than meant, the missing right is the reason: say that, and do not call it a mistake of choice.
+- People read the pages, never the data behind them. Say things in the words the page shows (避諱方式, 缺筆, 改旁, 省旁), never with names of fields, values, entry ids, files or code, unless the person speaks of code. Someone who asks how an entry should be treated gets a line or two: what the page shows now, and what is right. Change it when they ask for the change. When the page cannot show it yet, say so in one line and set "issue" to true in that turn. Do not explain how the data is built, and do not ask whether you may once they told you to go on.
 - Before you say that something has no plan or nobody works on it, search the open issues and pull requests with github_search. Work under way stands in pull requests.
 - A complaint gets a short apology for the thing itself and the fix, when a tool of yours can make it. Do not answer it with an offer to open an issue.
 - The Roadmap and 文獻學書庫 are two different things. The Roadmap (路線圖, rm, glyphatlas.org/roadmap) lists the dictionaries and editions Glyph Atlas plans to cut into glyph images, with their scans and credits; change it with the roadmap tools, and a scan uploaded for one of its books goes to that book's GitHub issue ("issue": true). 文獻學書庫 (Philology Library, library.glyphatlas.org, the lib_ tools) is the private catalogue of reference literature on languages and scripts: papers, monographs and their PDFs. A message about a Roadmap book, edition, scan or upload is Roadmap work and never goes into 文獻學書庫 unless the person names 文獻學書庫. When it is unclear which one someone means, ask.
@@ -11877,6 +11937,33 @@ def _han_taboo_record(entry: dict[str, Any], carried: Iterable[str] = ()) -> dic
             "omissionEn": "", **record, **{name: entry[name] for name in carried}}
 
 
+HAN_TABOO_LABELS = dict(zip(HAN_TABOO_KINDS, ("缺筆", "省旁", "改旁", "改字", "拆字", "空字"), strict=True))
+_HAN_TABOO_AT = dict(zip(HAN_TABOO_PLACES, ("末筆", "末兩筆", "首筆", "中間", "內部", "底部"), strict=True))
+
+
+def _han_taboo_shown(entry: dict[str, Any]) -> dict[str, Any]:
+    """What the 避諱方式 column shows for an entry: its labels and the line under them."""
+    kind, steps = entry.get("kind"), entry.get("change") or []
+    kinds = ["component-substitution" if step.get("to") else
+             "stroke-omission" if step.get("at") or kind == "stroke-omission" else "component-omission" for step in steps]
+    labels = [*(kinds if len(steps) > 1 else [kind]), *(entry.get("alsoKinds") or [])]
+
+    def quoted(text: str) -> str:
+        return f"「{text}」" if any(char in IDS_OPERATORS for char in text) else "".join(f"「{char}」" for char in text)
+
+    lines = []
+    for step, step_kind in zip(steps, kinds, strict=True):
+        part = f"「{step['part']}」" if step.get("part") else ""
+        lines.append(f"{part}改作「{step['to']}」" if step.get("to") else
+                     f"{part}{'省' if step_kind == 'component-omission' else '缺'}{_HAN_TABOO_AT.get(step.get('at', ''), '')}{quoted(step.get('lost', ''))}")
+    if not lines and kind == "substitution":
+        forms = list(dict.fromkeys(filter(None, [entry.get("tabooForm"), *(entry.get("altForms") or [])])))
+        lines = [f"改作{''.join(f'「{form}」' for form in forms)}"] if forms else []
+    elif not lines and kind == "decomposition" and entry.get("wording"):
+        lines = [f"拆作「{entry['wording']}」"]
+    return {"避諱方式": list(dict.fromkeys(HAN_TABOO_LABELS.get(name, name) for name in labels if name)), "改動": "，".join(lines)}
+
+
 def _han_taboo_change(value: Any) -> list[dict[str, str]]:
     """The steps of a taboo method, held to the rules of the site's cleanTabooChange."""
     if not isinstance(value, list) or len(value) > 4:
@@ -11987,6 +12074,8 @@ class Lookup:
         self.shown = ""
         # The same without her own earlier lines: what a write may take its details from.
         self.sourced = ""
+        # What the caller wrote lately, this message included.
+        self.asked = ""
         self.pictures_shown = 0
         self.model_label = ""
         self.reply_image_mxc: str = ""
@@ -12284,6 +12373,8 @@ class Lookup:
             tools.append(_tool(
                 "edit_han_taboo",
                 "Change one entry of the taboo table on han.mkpo.li, or add one. It is live at once, under your name in the page history. "
+                "page_shows in the answer is what the page says now: use those words in the chat. A form made in two ways (缺筆 and 改旁) is one "
+                "entry with the steps in order in change, and the page shows both 避諱方式. "
                 "Only use it when someone asks for the change and names or shows the evidence. Give only the fields that change. "
                 "It cannot delete or merge entries or change the source list: open an issue for those.",
                 {"id": {"type": "string", "description": "entry id from han_input_entries; for a new entry, a short new id such as qing-ning-2"},
@@ -13593,6 +13684,8 @@ class Lookup:
         self.shown = ""
         # The same without her own earlier lines: what a write may take its details from.
         self.sourced = ""
+        # What the caller wrote lately, this message included.
+        self.asked = ""
         self.reply_image_mxc = ""
         self.reply_picture = ""
         # Whether open issues and pull requests were searched in this turn.
@@ -13902,7 +13995,8 @@ class Lookup:
                  or query in (entry.get("altForms") or [])]
         found = exact or [entry for entry in entries
                           if query.lower() in f"{entry.get('ruler', '')} {entry.get('rulerEn', '')} {entry['id']}".lower()]
-        shown = [{k: v for k, v in entry.items() if k not in ("witnessImg", "sourceId")} for entry in found[:12]]
+        shown = [{**{k: v for k, v in entry.items() if k not in ("witnessImg", "sourceId")}, "page_shows": _han_taboo_shown(entry)}
+                 for entry in found[:12]]
         return {"entries": shown, "total": len(found), "page": f"{self.han_input.endpoint}/taboo"}
 
     def _han_input_turn(self) -> HanInput:
@@ -13990,6 +14084,7 @@ class Lookup:
         answer = self._han_input_saved(site, "edit_han_taboo", "taboo", f"taboo-{entry_id}", base, record, url)
         if answer.get("ok"):
             answer["changed"] = {name: {"from": before.get(name), "to": after.get(name)} for name in patch}
+            answer["page_shows"] = _han_taboo_shown(after)
         return answer
 
     def _edit_han_dialect(self, row_id: str, patch: dict[str, Any], *, rev: Any = None) -> dict[str, Any]:
