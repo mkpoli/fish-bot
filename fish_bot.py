@@ -9874,6 +9874,7 @@ def _parse_roadmap_js(text: str) -> list[dict[str, str]]:
     entries: list[dict[str, str]] = []
     cur_stage = ""
     cur_title = ""
+    cur_other_titles = ""
     for line in text.splitlines():
         st_m = re.search(r"\{\s*key:\s*'([a-z]+)'", line)
         if st_m and "works:" in line:
@@ -9881,6 +9882,9 @@ def _parse_roadmap_js(text: str) -> list[dict[str, str]]:
         tm = re.search(r"title:\s*'([^']+)'", line)
         if tm and "editions:" in line:
             cur_title = tm.group(1)
+            # An edition's own `aliases` are links; only those ahead of `editions:` are titles of the work.
+            am = re.search(r"\baliases:\s*\[([^\]]*)\]", line.split("editions:", 1)[0])
+            cur_other_titles = "、".join(re.findall(r"'([^']+)'", am.group(1))) if am else ""
             if re.search(r"editions:\s*\[\s*\]", line):
                 cm = re.search(r"credit:\s*'([^']+)'", line)
                 entries.append({
@@ -9892,6 +9896,7 @@ def _parse_roadmap_js(text: str) -> list[dict[str, str]]:
                     "source": "",
                     "status": "proposed",
                     **({"credit": cm.group(1)} if cm else {}),
+                    **({"other_titles": cur_other_titles} if cur_other_titles else {}),
                 })
         em = re.search(r"edition:\s*'([^']+)'", line)
         if em:
@@ -9922,6 +9927,8 @@ def _parse_roadmap_js(text: str) -> list[dict[str, str]]:
                 entry["credit"] = credit_m.group(1)
             if brief_m:
                 entry["brief"] = brief_m.group(1)
+            if cur_other_titles:
+                entry["other_titles"] = cur_other_titles
             entries.append(entry)
     return entries
 MICROLINK_URL = "https://api.microlink.io/"
@@ -10277,6 +10284,16 @@ def _roadmap_delete(endpoint: str, path: str, token: str, *,
         raise ModelError(f"could not reach {url}: {err}") from None
 
 
+def _set_other_titles(entry: dict[str, str], aliases: Any) -> None:
+    """Record a work's other titles on one of its entries; an empty list removes them."""
+    others = dict.fromkeys(str(alias) for alias in aliases) if isinstance(aliases, list) else {}
+    titles = "、".join(alias for alias in others if alias != entry.get("title"))
+    if titles:
+        entry["other_titles"] = titles
+    else:
+        entry.pop("other_titles", None)
+
+
 def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict[str, Any]]) -> list[dict[str, str]]:
     """Apply live D1 roadmap_overrides to parsed curated roadmap.js entries so fish-bot sees live edits."""
     if not overrides:
@@ -10305,14 +10322,19 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                         "iiif": "",
                         "source": "",
                     })
+                    _set_other_titles(out[-1], patch.get("aliases"))
             elif op == "delete":
                 out = [e for e in out if e.get("title") != work_title]
             elif op == "merge_work":
                 dest = str(patch.get("merge_into") or "").strip()
                 if dest and dest != work_title:
-                    for e in out:
-                        if e.get("title") == work_title:
+                    merged = [e for e in out if e.get("title") == work_title]
+                    kept = [e for e in out if e.get("title") == dest]
+                    if kept:
+                        titles = [e["other_titles"] for e in (kept[0], *merged[:1]) if e.get("other_titles")]
+                        for e in (*kept, *merged):
                             e["title"] = dest
+                            _set_other_titles(e, "、".join(titles).split("、") if titles else [])
             elif op == "patch":
                 for e in out:
                     if e.get("title") != work_title:
@@ -10323,11 +10345,16 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                         e["stage"] = str(patch["stage"])
                     if "credit" in patch:
                         e["credit"] = str(patch["credit"] or "")
+                    if "aliases" in patch:
+                        _set_other_titles(e, patch["aliases"])
+                    elif e.get("other_titles"):
+                        _set_other_titles(e, e["other_titles"].split("、"))
         elif target_type == "edition":
             if op == "add_edition":
                 existing = [e for e in out if e.get("title") == work_title]
                 stage = str(existing[0].get("stage") or "") if existing else ""
                 default_credit = str(existing[0].get("credit") or "") if existing else ""
+                other_titles = str(existing[0].get("other_titles") or "") if existing else ""
                 ed_label = str(patch.get("edition") or "")
                 href = str(patch.get("href") or "")
                 out = [
@@ -10350,6 +10377,7 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                         "credit": str(patch.get("credit") or default_credit),
                         "status": str(patch.get("status") or "planned"),
                         "source": href,
+                        **({"other_titles": other_titles} if other_titles else {}),
                     })
                 continue
             ed_match = str(ov.get("edition_match") or "").strip()
@@ -12709,7 +12737,7 @@ class Lookup:
                 "edit_roadmap_entry",
                 "Directly add, edit, rename, move, merge, or delete ANY curated Roadmap work or edition on glyphatlas.org/roadmap "
                 "(live immediately via D1 overrides — no PR or deploy needed). Use target_type='work' with op='add_work' "
-                "(patch={'stage': ..., 'by': ..., 'volumes': ..., 'desc': ..., 'credit': ...}) to add a new planned work with no scan yet, "
+                "(patch={'stage': ..., 'aliases': [...], 'by': ..., 'volumes': ..., 'desc': ..., 'credit': ...}) to add a new planned work with no scan yet, "
                 "or op='patch'/'merge_work'/'delete' on an existing work. Use target_type='edition' with op='add_edition' "
                 "(patch={'edition': ..., 'holder': ..., 'href': ..., 'iiif': ..., 'brief': ..., 'volumes': ..., 'credit': ..., 'status': 'planned'}) "
                 "to add a non-IIIF, 403-manifest, or viewer-only edition directly to an existing work (no edition_match needed), or "
@@ -12718,7 +12746,7 @@ class Lookup:
                  "work_title": {"type": "string", "description": "exact title of the work on the Roadmap (check via site_state kind='roadmap' first)"},
                  "edition_match": {"type": "string", "description": "required when target_type='edition' and op is 'patch' or 'delete'; omit for op='add_edition'"},
                  "op": {"type": "string", "enum": ["patch", "delete", "merge_work", "add_work", "add_edition"], "description": "operation (default: patch)"},
-                 "patch": {"type": "object", "description": "fields to add/update: for work (title, by, volumes, desc, stage, credit, lang, or merge_into for merge_work); for edition (edition, holder, href, iiif, brief, volumes, credit, status). brief is the small text: one or two verified facts in at most 120 characters, no URLs, worded like the briefs of the work's other editions (read them with site_state kind='roadmap' first)"},
+                 "patch": {"type": "object", "description": "fields to add/update: for work (title, aliases, by, volumes, desc, stage, credit, lang, or merge_into for merge_work); for edition (edition, holder, href, iiif, brief, volumes, credit, status). brief is the small text: one or two verified facts in at most 120 characters, no URLs, worded like the briefs of the work's other editions (read them with site_state kind='roadmap' first). aliases is the full list of the work's other titles, for the search: it replaces the list shown as other_titles, so repeat the ones to keep; it does not say that two books are the same work"},
                  "reason": {"type": "string", "description": "short audit note (e.g. 'Added planned work per Syzygy request')"}},
                 ["target_type", "work_title"],
             ))
@@ -16688,18 +16716,25 @@ class Lookup:
                     c_hits = [
                         e for e in curated
                         if _matches_roadmap_fields(
-                            e.get("title", ""), e.get("edition", ""), e.get("holder", ""),
+                            e.get("title", ""), e.get("other_titles", ""), e.get("edition", ""), e.get("holder", ""),
                             e.get("href", ""), e.get("iiif", ""), e.get("source", ""),
                             e.get("brief", ""), e.get("credit", ""),
                         )
                     ]
+                    # A work known only from a submission has its other titles in the overrides alone.
+                    submitted_titles = {
+                        ov.get("work_title"): "、".join(map(str, ov["patch"]["aliases"]))
+                        for ov in overrides
+                        if ov.get("target_type") == "work" and ov.get("op") == "patch"
+                        and isinstance(ov.get("patch"), dict) and isinstance(ov["patch"].get("aliases"), list)
+                    }
                     p_hits = [
-                        {"id": p.get("id"), "title": p.get("title"), "edition": p.get("edition"),
+                        {"id": p.get("id"), "title": p.get("title"), "other_titles": submitted_titles.get(p.get("title")), "edition": p.get("edition"),
                          "holder": p.get("holder"), "source_url": p.get("source_url"), "status": p.get("status"),
                          "credit": (p.get("credit") or {}).get("name") if isinstance(p.get("credit"), dict) else None}
                         for p in proposals
                         if _matches_roadmap_fields(
-                            str(p.get("title") or ""), str(p.get("edition") or ""),
+                            str(p.get("title") or ""), submitted_titles.get(p.get("title")) or "", str(p.get("edition") or ""),
                             str(p.get("holder") or ""), str(p.get("source_url") or ""),
                             str(p.get("note") or ""),
                             str((p.get("credit") or {}).get("name") or "") if isinstance(p.get("credit"), dict) else "",
