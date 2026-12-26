@@ -726,7 +726,7 @@ _HANDOVER_RE = re.compile(
     r"(?:[记記][下录錄]?|[报報]|[转轉]|[反][馈饋]|[补補]|提交|交)(?:[来來]|[进進]|到|成)?[给給][^，。！？\n]{0,6}(?:殿下|[维維][护護])"
     r"|(?:[记記]|[写寫]|[补補]|[录錄]|加|[开開]|建|提)(?:[进進]|[开開]|好|到|成|了|[个個]|一|[条條]|\s){0,4}\s*(?:issue|[遗遺][书書])"
     r"|(?:[挂掛补補记記写寫贴貼]|加)(?:[到进進上在入]|好|[给給])[^，。！？\n]{0,10}#\d{2,}"
-    r"|issue\s?[^，。！？\n]{0,6}(?:先|[这這]就|[现現]在)[^，。！？\n]{0,4}[开開][在到]"
+    r"|issue\s?[^，。！？\n]{0,6}(?:只能先|[这這]就)[^，。！？\n]{0,4}[开開][在到]"
     r"|\b(?:filed|opened|logged|reported)\b[^.!?\n]{0,30}\b(?:issue|maintainers?)\b",
     re.IGNORECASE)
 _SUPPOSED_RE = re.compile(r"如果|要是|倘若|(?<![你您])的[话話](?=[，,；;～~]|$)|[说說叫喊]一?[声聲]")
@@ -735,7 +735,7 @@ _NO_ISSUE_RE = re.compile(
     r"(?:issue|[遗遺][书書]|[记記](?=[下进進成了啦吧～~。！!，,\s]|$)|上[报報])"
     r"|(?:issue|イシュー)[^。！!?？\n]{0,8}(?:いらない|不要|必要(?:は|も)?(?:ない|ありません))"
     r"|\b(?:no need|(?:do|does)(?: not|n['’]t) need)\b[^.!?\n]{0,30}\b(?:an? issue|(?:file|track) (?:it|this|that))\b", re.IGNORECASE)
-_NOTED_RE = re.compile(r"[记記]下(?:[来來]?了|啦|[来來])|(?:已[经經]?|先)[^，。！？\n]{0,4}[记記](?:下|[录錄])|\bnoted (?:it|this|that) down\b", re.IGNORECASE)
+_NOTED_RE = re.compile(r"[记記]下(?:[来來]?了|啦|[来來])|(?:本[鲸鯨]|我)[^，。！？\n]{0,6}(?:已[经經]?|先)[^，。！？\n]{0,4}[记記](?:下|[录錄])|\bnoted (?:it|this|that) down\b", re.IGNORECASE)
 _DONE = (r"(?:已[经經]?[^，。！？\n]{0,8}(?:改|更正|修正|加|添|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)"
          r"|(?:改|加|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)(?:好|上|[进進]去?|完)[^，。！？\n]{0,6}[了啦])")
 _ROADMAP_DONE_RE = re.compile(
@@ -872,7 +872,8 @@ def promises_handover(say: Sequence[str]) -> bool:
 
 
 # What is noted by an issue or a change on the site. A note in her own memory brings none of it about.
-_NOTED_THING_RE = re.compile(r"issue|[书書]影|[图圖]|[条條]目|[补補]|[添增]加|[更改]正|bug|[报報][错錯]|殿下", re.IGNORECASE)
+_NOTED_THING_RE = re.compile(r"issue|[书書]影|[这這][张張][图圖]|[图圖]片|[条條]目|[补補][上充录錄]|[添增]加|更正|bug|[报報][错錯]", re.IGNORECASE)
+_TEACHES_RE = re.compile(r"[记記](?:住|好|着|得)|以[后後]|教[你您]")
 
 
 def says_noted(text: str) -> bool:
@@ -880,26 +881,47 @@ def says_noted(text: str) -> bool:
     return _claims(_NOTED_RE, _QUOTED_RE.sub("", text))
 
 
+def _cut(text: str, wrong: Callable[[str], bool]) -> str:
+    """A text without the clauses that are wrong, each cut to the end of its sentence. Quotations are not looked at."""
+    bare = _QUOTED_RE.sub(lambda match: "□" * len(match[0]), text)
+    kept, at = [], 0
+    for sentence in re.split(r"(?<=[。！？!?\n])|(?<=\.)(?=\s)", bare):
+        end, start = at + len(sentence), at
+        for clause in _CLAUSE_RE.finditer(sentence):
+            if wrong(clause[0]):
+                said = re.sub(r"[，,；;：:\s]+$", "", text[start:start + clause.start()])
+                kept.append(said + ("。" if re.search(f"[{HAN}」』”》）]$", said) else "." if re.search(r"[A-Za-z0-9)]$", said) else ""))
+                break
+        else:
+            kept.append(text[start:end])
+        at = end
+    left = "".join(kept).strip()
+    return left if re.search(r"\w", left) else ""
+
+
 def without_promises(text: str) -> str:
-    """A reply without its sentences that say something was, or is being, noted or put in an issue."""
-    kept = "".join(part for part in re.split(r"(?<=[。！？!?\n])", text) if not (promises_handover((part,)) or says_noted(part)))
-    return kept.strip() if re.search(r"\w", kept) else ""
+    """A reply without what it says was, or is being, noted or put in an issue."""
+    kept = "".join(part for part in re.split(r"(?<=[。！？!?\n])", text) if not promises_handover((part,)))
+    return _cut(kept, says_noted)
 
 
 _LATER = r"(?:[以往今][后後]|[从從](?:今|[现現]在|[这這][^，。！？\n]{0,3})起?|下次|下回)"
+_SELF = r"(?:本[鲸鯨]|我)(?![们們])"
+_WILL = r"(?:只[用写寫说說]|[统統]一|都[用写寫会會按照先]|(?<!不)一定|不再|不[会會]|[会會]|先)"
 _VOW_RE = re.compile(
-    rf"{_LATER}[^，。！？\n]{{0,16}}?(?:只[用写寫说說]|[统統]一|都[用写寫会會按照先]|(?<!不)一定|不再|不[会會])"
-    rf"|{_LATER}[^，。！？\n]{{0,10}}(?:本[鲸鯨]|我)[^，。！？\n]{{0,10}}(?:[会會]|先)|(?:本[鲸鯨]|我)[^，。！？\n]{{0,6}}{_LATER}[^，。！？\n]{{0,10}}(?:[会會]|先)"
-    r"|[这這]?[个個]?房[间間][^，。！？\n]{0,4}只[用写寫]"
-    r"|(?:本[鲸鯨]|我)[^，。！？\n]{0,8}(?:[会會]注意|[会會]改(?!動|动)|[记記]住了|(?:(?<!不)一定|保[证證])[^，。！？\n]{0,8})|(?:不[会會]|[绝絕]不|再也不)[会會]?再[^，。！？\n]{0,4}(?:犯|混|[写寫][错錯成]|[弄搞][错錯]|[这這][样樣])|下不[为為]例"
+    rf"{_LATER}[^，。！？\n]{{0,12}}{_SELF}[^，。！？\n]{{0,10}}{_WILL}|{_SELF}[^，。！？\n]{{0,8}}{_LATER}[^，。！？\n]{{0,10}}{_WILL}"
+    r"|(?:在[这這][个個]?|[这這][个個])房[间間](?:[里裡])?[^，。！？\n]{0,4}只[用写寫][簡简繁]"
+    rf"|{_SELF}[^，。！？\n]{{0,8}}(?:(?<!不)[会會]注意(?!到)|(?<![不能敢法])保[证證]|(?<!不)一定[会會]?(?:改|注意|[记記]))"
+    r"|(?:不[会會]|[绝絕]不|再也不)[会會]?再[^，。！？\n]{0,4}(?:犯|混|[写寫][错錯成]|[弄搞][错錯]|[这這][样樣]|把[^，。！？\n]{0,8}[写寫][错錯成])|下不[为為]例"
     r"|\bI(?:['’]ll| will| won['’]t)\b[^.!?\n]{0,40}\b(?:from now on|again|next time)\b|\bfrom now on,? I\b"
-    r"|(?:これからは|今後は|次からは)[^。！？\n]{0,24}(?:ます|ね|よ|する)|もう(?:二度と)?し(?:ません|ない)", re.IGNORECASE)
-# 「以后您要加直接说」 and 「以后的版本会支持」 speak of somebody or something else.
-_OTHERS_LATER_RE = re.compile(r"[以往今][后後](?:的|[您你他她]|殿下|大家|老[师師]|[页頁][面]|[网網]站|[这這][条條个個页頁]|有人|[谁誰]|再有)|[您你][^，。！？\n]{0,6}(?:下次|以[后後])|(?:下次|下回)[您你]")
+    r"|(?:これからは|今後は|次からは)[^。！？\n]{0,20}(?:気をつけ|(?<!表示)(?<!対応)します|統一)|もう二度と", re.IGNORECASE)
+# 「改好之后就不会再混用了」 speaks of a repair, 「以后您要加直接说」 of somebody else.
+_OTHERS_LATER_RE = re.compile(r"[改修][好了复復]|[以往今][后後][您你他她]|[您你][^，。！？\n]{0,6}(?:下次|以[后後])|(?:下次|下回)[您你]"
+                              r"|[?？吗嗎]|可以|如果|要是|的[话話]")
 
 
 def _vow_in(clause: str) -> bool:
-    return bool(_VOW_RE.search(clause) and not _OTHERS_LATER_RE.search(clause) and not re.search(r"[?？吗嗎]|可以|如果|要是|的[话話]", clause))
+    return bool(_VOW_RE.search(clause) and not _OTHERS_LATER_RE.search(clause))
 
 
 def vows(text: str) -> bool:
@@ -907,20 +929,15 @@ def vows(text: str) -> bool:
     return any(_vow_in(clause) for clause in _CLAUSE_RE.findall(_QUOTED_RE.sub("", text)))
 
 
-def without_vows(text: str) -> str:
-    """A reply without what it promises of her later behaviour, to the end of each such sentence; as it was when nothing
-    else is left."""
-    kept = []
-    for sentence in re.split(r"(?<=[。！？!?\n])", text):
-        said = ""
-        for clause in _CLAUSE_RE.findall(sentence) if vows(sentence) else ():
-            if _vow_in(clause):
-                said = re.sub(r"[，,；;：:\s]+$", "。", said)
-                break
-            said += clause
-        kept.append(said if vows(sentence) else sentence)
-    left = "".join(kept).strip()
-    return left if re.search(r"\w", left) else text
+def without_vows(say: Sequence[str]) -> tuple[str, ...]:
+    """The lines of a reply without what they promise of her later behaviour, or as they were when nothing else is said."""
+    left = tuple(filter(None, (_cut(line, _vow_in) if vows(line) else line for line in say)))
+    return left or tuple(say)
+
+
+def _admits_mistake(text: str) -> bool:
+    own = _QUOTED_RE.sub("", text)
+    return bool(_MISTAKE_RE.search(own) or _SORRY_RE.search(own))
 
 
 def says_no_issue(reply: str) -> bool:
@@ -1298,11 +1315,12 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             or getattr(lookup, "bookget_issues_created", None)) and (
             promises_handover(act.say)
             or (says_noted(own) and (not getattr(lookup, "local_writes_succeeded", None)
-                                     or _NOTED_THING_RE.search(f"{own}\n{_own_words(request)}")))):
+                                     or _NOTED_THING_RE.search(own)
+                                     or (_NOTED_THING_RE.search(asked) and not _TEACHES_RE.search(asked))))):
         faults.append('You say something was noted, filed or passed to 殿下, but nothing is recorded. For a picture, a correction, a '
                       'missing entry or a fault, set "issue" to true: the reply then goes out with the number of the issue. '
                       "learn_memory keeps only what someone taught you, and nobody works from it. Otherwise drop the claim.")
-    if vows(own) and (not getattr(lookup, "local_writes_succeeded", None) or _MISTAKE_RE.search(own) or _SORRY_RE.search(own)):
+    if vows(own) and (not getattr(lookup, "local_writes_succeeded", None) or _admits_mistake(text)):
         faults.append("You promise how you will behave from now on, and a sentence in the chat changes nothing in how you work. Say what "
                       "was wrong and what is right now, without a promise. When someone taught you something, save it with learn_memory and say that.")
     if (any(_ALL_APPLIED_RE.search(clause) and not _NOT_APPLIED_RE.search(clause) for clause in _CLAUSE_RE.findall(own))
@@ -19595,8 +19613,8 @@ class Bot:
             saved = self.lookup is not None and bool(self.lookup.local_writes_succeeded)
             if act.sticker == "note" and not (saved or act.issue or act.pr or act.feedback or act.jobs or self._direct_write_handled(act)):
                 act = dataclasses.replace(act, sticker="")
-            if any(vows(line) for line in act.say) and _MISTAKE_RE.search(" ".join(act.say)):
-                act = dataclasses.replace(act, say=tuple(without_vows(line) for line in act.say))
+            if any(vows(line) for line in act.say) and _admits_mistake("\n".join(act.say)):
+                act = dataclasses.replace(act, say=without_vows(act.say))
             if act.remember:
                 self._remember_now.add(room_id)
             sender = "" if trigger is None or task == "visit" else str(events[trigger]["sender"])
@@ -20065,7 +20083,9 @@ class Bot:
             content = {"body": sticker.meaning, "url": mxc, "info": {
                 "w": STICKER_SIZE, "h": STICKER_SIZE, "mimetype": "image/png", "size": size}}
             box.append({"due": due + 1.0 * self._pace, "content": content, "key": f"fish-k-{key}", "type": "m.sticker",
-                        "sticker": act.sticker, "task": task})
+                        "sticker": act.sticker, "task": task,
+                        # It says that something was noted, and stays only when the issue came of it.
+                        "noted": act.sticker == "note" and self._awaiting.get(room_id) == event_id})
         if len(box) > waiting:
             box[waiting]["first"] = True
             # From here a stop still sends what is in the box, so the call is not answered anew.
@@ -20106,7 +20126,8 @@ class Bot:
 
     def _waits_for_link(self, act: Act) -> bool:
         """Whether a reply says that an issue is being opened, and the issue desk is about to see to it."""
-        spoken_of = promises_handover(act.say) or bool((act.issue or act.pr or act.feedback) and says_noted("\n".join(act.say)))
+        spoken_of = promises_handover(act.say) or bool(
+            (act.issue or act.pr or act.feedback) and says_noted("\n".join(act.say)) and not self._direct_write_handled(act))
         return bool(self.github is not None and act.jobs is None and spoken_of and not offers_issue(act)
                     and not (self.lookup is not None and getattr(self.lookup, "bookget_issues_created", None))
                     and (act.issue or act.pr or act.proposal == "file" or self.config.file_feedback))
@@ -20121,7 +20142,7 @@ class Bot:
         held = [item for item in box if item.get("held")]
         linked = bool(_ISSUE_LINK_RE.search(text))
         if not linked:
-            box[:] = [item for item in box if item.get("sticker") != "note"]
+            box[:] = [item for item in box if not item.get("noted")]
             for item in held:
                 item["content"]["body"] = without_promises(item["content"]["body"])
             if not text and not stopping and not any(item["content"]["body"] for item in held):
