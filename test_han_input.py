@@ -363,3 +363,18 @@ def test_a_claimed_dialect_edit_needs_one(han, reply, claimed):
 ])
 def test_an_entry_comes_with_the_words_of_its_page(entry, labels, line):
     assert fish_bot._han_taboo_shown(entry) == {"避諱方式": labels, "改動": line}
+
+
+def test_the_words_credited_to_a_source_stay_until_it_is_opened(han):
+    entry = han.run("han_input_entries", {"kind": "taboo", "query": "玄"})["entries"][0]
+    assert entry["page_shows"]["避諱方式"] == ["改旁"]
+    edit = {"id": "qing-xuan-old", "rev": 0, "patch": {"ids": "⿱幺丨", "citation": "張惟驤《歷代諱字譜》：缺末兩筆"}}
+    han.asked = "鱼，这个是缺了末两笔，更改IDS和避讳描述"
+    assert "have not opened it" in han.run("edit_han_taboo", edit)["error"] and not han.posted
+    han.asked = "鱼，出處應為 p. 31"
+    assert han.run("edit_han_taboo", edit)["ok"] is True
+    han.asked = ""
+    again = {"id": "qing-xuan-old", "rev": 1, "patch": {"citation": "張惟驤《歷代諱字譜》"}}
+    assert "error" in han.run("edit_han_taboo", again)
+    han.ran.append("lib_read_page")
+    assert han.run("edit_han_taboo", again)["page_shows"]["避諱方式"] == ["改旁"]
