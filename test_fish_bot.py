@@ -13719,7 +13719,7 @@ def test_a_reply_waits_for_the_link_of_the_issue_it_speaks_of(tmp_path, say):
     filed_first = []
     create = github.create_issue
     github.create_issue = lambda *a, **k: (filed_first.append(not matrix.sent), create(*a, **k))[1]
-    talk_to(bot, "大肥魚，這些避諱字補一下", "$f")
+    talk_to(bot, "大肥魚，这些避讳字补一下", "$f")
     assert filed_first == [True]
     assert len(matrix.sent) == 1 and sent_texts(matrix)[0].startswith(say) and "/issues/" in sent_texts(matrix)[0]
 
@@ -14331,17 +14331,6 @@ def test_no_character_counts_for_both_scripts():
     assert fish_bot._reply_language("這個字怎麼讀") == "zh-Hant" and fish_bot._reply_language("这个字怎么读") == "zh-Hans"
 
 
-@pytest.mark.parametrize(("request_", "say", "sent_back"), [
-    ("能把这些资料也加上吗", "老師，這些資料本鯨都補進路線圖了，還有兩條沒對上。", True),
-    ("能把这些资料也加上吗", "老师，这些资料本鲸都补进路线图了，还有「還沒對上」的两条。", False),
-    ("能把這些資料也加上嗎", "老师，这些资料本鲸都补进路线图了。", True),
-    ("再查一下", "老師，這些資料本鯨都補進路線圖了。", False),
-])
-def test_a_reply_keeps_to_the_callers_script(request_, say, sent_back):
-    faults = fish_bot.reply_faults(speak(say, feedback=True), None, request=request_, room_name="中文")
-    assert any("The caller writes" in fault for fault in faults) is sent_back
-
-
 def test_an_apology_has_no_puns():
     joked = "老師抱歉，是本鯨看錯了，虛鯨一場～"
     assert any("without puns" in fault for fault in fish_bot.reply_faults(speak(joked), None))
@@ -14396,16 +14385,85 @@ def test_an_apology_has_no_whale_puns(say, pun):
     assert bool(fish_bot._SORRY_RE.search(own) and fish_bot._PUN_RE.search(own)) is pun
 
 
-@pytest.mark.parametrize(("request_", "own", "wrong"), [
-    ("请帮我把这句话转成繁体字：我今天去图书馆看书", "我今天去圖書館看書，還會說話", ""),
-    ("怎么用日语说确认？", "確認・編輯・調整・選擇", ""),
-    ("大肥魚，再查一下", "这个还没有查到，谢谢提醒", ""),
-    ("这个在哪里", "查到了，中國國家圖書館有。", ""),
-    ("这个在哪里", "這個還沒有查到，謝謝提醒", "Simplified Chinese"),
-    ("證明測試一下", "这个还没有查到，谢谢提醒", "Traditional Chinese"),
+MIXED_COMPLAINT = "大笨鱼你能不能不要一半简体一半繁体，要么就整段全用简体，要么就整段全用繁体，笨鱼！"
+
+
+@pytest.mark.parametrize(("request_", "say", "sent"), [
+    ("鱼，添加至避讳字表的书影，来源为 论衡校释 p. 1298  from IRG N3010R, ⿰弓𤣥",
+     "Roysama 老师，⿰弓𤣥就是「弦」缺笔那条，出处里已经写着 IRG N3010R 引《論衡校釋》p. 1298，由负责的夥伴转到 han-input。",
+     "Roysama 老师，⿰弓𤣥就是「弦」缺笔那条，出处里已经写着 IRG N3010R 引《论衡校释》p. 1298，由负责的伙伴转到 han-input。"),
+    ("> 由負責的夥伴轉過去，這條還沒開\n\n加issue了吗", "還沒有，本鯨現在開。", "还没有，本鲸现在开。"),
+    ("看来鱼很喜欢 夥伴 不喜欢 伙伴，简繁混用", "刚才又写成了夥伴，應該是伙伴。", "刚才又写成了夥伴，应该是伙伴。"),
+    (MIXED_COMPLAINT, "是本鲸的错，說好的全简体卻又混進了繁體。", "是本鲸的错，说好的全简体却又混进了繁体。"),
+    ("這個字怎麼讀", "老师，以后在里面看着，头发、皇后、公里、合作伙伴、平台。", "老師，以後在裡面看著，頭髮、皇后、公里、合作夥伴、平台。"),
+    ("這個字怎麼讀", "這個字姓范、姓余，皇后的后，伙伴們看着，卷上有表。", "這個字姓范、姓余，皇后的后，夥伴們看著，卷上有表。"),
+    ("这个字呢", "乾隆本覆宋，魏徵、馮家昇，回覆說乾淨，王力著《漢語史》，看著，編著。", "乾隆本覆宋，魏徵、冯家昇，回复说干净，王力著《汉语史》，看着，编著。"),
+    ("这个字呢", "說（U+8AAA）、「說」和 說、説、話 在 https://x.org/說 裡，見《漢字の現在》和 @說:x.org。",
+     "說（U+8AAA）、「說」和 說、説、話 在 https://x.org/說 里，见《漢字の現在》和 @說:x.org。"),
+    ("这个字呢", "王力著的《漢語史》，此人著了三本書，張三著並校，寫著者，開著的，看著的。", "王力著的《汉语史》，此人著了三本书，张三著并校，写著者，开着的，看着的。"),
+    ("大家覺得這裏的衆多字形爲何不同", "不同的寫法。", "不同的寫法。"),
+    ("這個字怎麼讀", "皇后的后，姓范。", "皇后的后，姓范。"),
+    ("你为什么老用繁体回我？", "對不起，這是疏忽。", "对不起，这是疏忽。"),
+    ("不要用繁體", "對不起。", "对不起。"),
+    ("这个字的翻译报错了", "還沒修好。", "还没修好。"),
+    ("你刚才说的「說」字是什么", "說字從言，本鯨說過，支持中、英、日、韓，紅的字。", "說字从言，本鲸说过，支持中、英、日、韩，红的字。"),
+    ("这个字呢", "U+8AAA 說是說話的說，U+3940 還沒收錄 U+3940。", "U+8AAA 說是说话的说，U+3940 还没收录 U+3940。"),
+    ("这个字呢", "見 https://zh.wikipedia.org/wiki/說文解字（書籍）。", "见 https://zh.wikipedia.org/wiki/說文解字（書籍）。"),
+    ("这个字呢", "The character 說, pronounced shuo, means speak.", "The character 說, pronounced shuo, means speak."),
+    ("rewrite this in Traditional Chinese: 这个软件", "這個軟體", "這個軟體"),
+    ("別用繁體字回答，用簡體", "这样可以吗", "这样可以吗"),
+    ("这个字呢", "段玉裁著說文解字注里收了，留著當引文。", "段玉裁著说文解字注里收了，留着当引文。"),
+    ("我總用繁體查資料，怎麼搜不到", "这边已经补好了。", "這邊已經補好了。"),
+    ("在珍字集览里用繁体搜不到", "對不起，這是疏忽。", "对不起，这是疏忽。"),
+    ("你怎么又用繁体回我？", "對不起，這是疏忽。", "对不起，这是疏忽。"),
+    ("帮我翻一下之前的聊天记录", "還沒修好。", "还没修好。"),
+    ("麻烦看看这个字的翻译报错了", "還沒修好。", "还没修好。"),
+    ("「還沒」开issue吗", "還沒修好。", "还没修好。"),
+    ("这条还没开", "老师，這個字在 chữ Nôm 裡常見，韓語叫 대비어，還沒收錄。", "老师，这个字在 chữ Nôm 里常见，韩语叫 대비어，还没收录。"),
+    ("这条还没开", "国立公文書館所蔵の漢籍目録です。", "国立公文書館所蔵の漢籍目録です。"),
+    ("[file] 論衡校釋.pdf", "这个文件", "这个文件"),
+    ("请帮我把这句话转成繁体字：我今天去图书馆看书", "我今天去圖書館看書，還會說話", "我今天去圖書館看書，還會說話"),
+    ("怎么用日语说确认？", "確認・編輯・調整・選擇", "確認・編輯・調整・選擇"),
+    ("これは何と読む？", "これは說と同じだよ", "これは說と同じだよ"),
+    ("what is this", "It is 說, an old form.", "It is 說, an old form."),
+    ("ok", "这个是對的，不过这里没写", "这个是对的，不过这里没写"),
 ])
-def test_the_script_of_a_reply_follows_the_caller(request_, own, wrong):
-    assert fish_bot._other_script(request_, own) == wrong
+def test_a_reply_is_in_the_callers_script(request_, say, sent):
+    assert fish_bot.in_one_script([say], request_) == [sent]
+    assert fish_bot.in_one_script([sent], request_) == [sent]
+
+
+def test_names_and_other_languages_keep_their_characters():
+    said = fish_bot.in_one_script(["說文老師，這條還沒寫。", "この説はまだ書いていません。"], "这条呢", names=["說文", "x", "還沒"])
+    assert fish_bot.in_one_script(["まくぽり老师，這條還沒寫。"], "这条呢", names=["まくぽり"]) == ["まくぽり老师，这条还没写。"]
+    assert said == ["說文老师，这条还没写。", "この説はまだ書いていません。"]
+
+
+def test_a_line_without_a_script_takes_the_one_its_writer_uses(tmp_path):
+    bot, matrix, store = make_bot(tmp_path, act=act("這條還沒寫。"))
+    store.add_event("$before", ROOM, "@alice:example", 1_000, "这条避讳还没写", "m.text", backfilled=False)
+    trigger = event("大肥魚 ？", event_id="$now", sender="@alice:example")
+    bot.ingest(ROOM, trigger, backfilled=False)
+    bot.answer(ROOM, trigger)
+    assert sent_texts(matrix) == ["这条还没写。"]
+
+
+def test_the_line_with_an_issue_link_is_in_the_callers_script(tmp_path):
+    bot, matrix, store = make_bot(tmp_path)
+    store.add_event("$asked", ROOM, "@alice:example", 1_000, "加issue了吗", "m.text", backfilled=False)
+    store.add_event("$first", ROOM, "@alice:example", 900, "这张书影呢", "m.text", backfilled=False)
+    bot._tell(ROOM, "$asked", "由負責的夥伴搬過去～")
+    assert sent_texts(matrix) == ["由负责的伙伴搬过去～"]
+
+
+def test_a_reply_goes_out_when_the_tables_cannot_be_read(tmp_path, monkeypatch):
+    def broken():
+        raise OSError("gone")
+
+    monkeypatch.setattr(fish_bot, "chinese_scripts", broken)
+    bot, matrix, _ = make_bot(tmp_path)
+    bot._tell(ROOM, "$none", "這條還沒寫。")
+    assert sent_texts(matrix) == ["這條還沒寫。"]
 
 
 @pytest.mark.parametrize(("text", "missing"), [

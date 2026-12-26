@@ -256,13 +256,13 @@ def test_small_talk_gets_no_question_about_an_issue(tmp_path, line, reply, desk_
     assert not fish_bot.promises_handover([reply])
     bot, matrix, _, github = issue_room(tmp_path, desk=decision(open=False, reply=desk_reply), act_value=act(reply))
     talk_to(bot, line, "$talk")
-    assert sent_texts(matrix) == [reply] and not github.created
+    assert sent_texts(matrix) == fish_bot.in_one_script([reply], line) and not github.created
 
 
 def test_a_reply_that_settles_it_gets_no_question(tmp_path):
     settled = "这个就不用开 issue 啦，本鲸会守住规矩，只认殿下和大家认真说的事～"
     bot, matrix, store, _ = issue_room(tmp_path, desk=decision(open=False, reply=settled), act_value=act("本鲸转给殿下了。", feedback=True))
-    talk_to(bot, "大肥魚，字圖太小了", "$p")
+    talk_to(bot, "大肥魚，字图太小了", "$p")
     assert sent_texts(matrix) == [settled]
     assert store.question(ROOM, "@alice:example") is None
 
