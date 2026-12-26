@@ -11800,6 +11800,7 @@ HAN_DIALECTS = {
     "閩東語": "dialect_min_dong", "閩南語": "dialect_min_nan", "平話": "dialect_ping", "日本國字": "dialect_kokuji",
     "朝鮮國字": "dialect_gukja",
 }
+HAN_DIALECT_LABELS = {value: label for label, value in HAN_DIALECTS.items()}
 HAN_DIALECT_FIELDS = ("key", "varieties", "readings", "def", "note", "source")
 _HAN_DONE_RE = re.compile(
     rf"(?:han\.mkpo\.li|避[諱讳]字?表|拆分部首|部首[頁页表]|方言字[頁页表])[^，。！？\n]{{0,16}}{_DONE}"
@@ -14027,9 +14028,32 @@ class Lookup:
         answer = site.publish(page, record, base, data)
         log.info("Han Input %s %s for %s: %s", name, record, self.caller, "done" if answer.get("ok") else answer.get("error"))
         if answer.get("ok"):
-            self.han_input_writes_succeeded.add(name)
             answer["url"] = url
         return answer
+
+    def _han_input_seen(self, name: str, answer: dict[str, Any], read: Callable[[], dict[str, Any] | None], wanted: dict[str, Any]) -> dict[str, Any]:
+        """The answer to a saved edit, held against what the page shows after it."""
+        if not answer.get("ok"):
+            return answer
+        try:
+            row = read()
+        except Exception as error:
+            # The edit is saved whatever goes wrong here.
+            log.info("Han Input %s not read back: %s", name, error)
+            self.han_input_writes_succeeded.add(name)
+            return {**answer, "unchecked": "saved, but the page could not be read afterwards; say that you have not seen it there yet"}
+        def plain(value: Any) -> Any:
+            return (value.strip() if isinstance(value, str) else value) or None
+
+        differs = {field: {"wanted": value, "page_shows": (row or {}).get(field)} for field, value in wanted.items()
+                   if row is None or plain(row.get(field)) != plain(value)}
+        if not differs:
+            self.han_input_writes_succeeded.add(name)
+            return answer
+        log.warning("Han Input %s: the page does not show %s", name, ", ".join(differs))
+        return {"error": "the edit was saved, but the page does not show it, so it is not done. An empty field can fall back to the value the site "
+                         "ships: give the right value instead (look the entry up again for its new rev), or set \"issue\" to true and say that the "
+                         "page still shows the old one", "not_shown": differs, "url": answer.get("url")}
 
     def _edit_han_taboo(self, entry_id: str, patch: dict[str, Any], *, new: bool, rev: Any = None) -> dict[str, Any]:
         """Change or add a taboo entry, keeping every field the patch does not name."""
@@ -14100,7 +14124,7 @@ class Lookup:
         if answer.get("ok"):
             answer["changed"] = {name: {"from": before.get(name), "to": after.get(name)} for name in patch}
             answer["page_shows"] = _han_taboo_shown(after)
-        return answer
+        return self._han_input_seen("edit_han_taboo", answer, lambda: site.taboo().get(entry_id), {name: {**after, "formIds": record.get("formIds")}.get(name) for name in patch})
 
     def _edit_han_dialect(self, row_id: str, patch: dict[str, Any], *, rev: Any = None) -> dict[str, Any]:
         """Add a dialect character, or change a row and keep every field the patch does not name."""
@@ -14132,12 +14156,13 @@ class Lookup:
             if same and (row is not before or all(row[name] == record[name] for name in ("readings", "source"))):
                 return {"unchanged": f"row {row['id']} says this already"}
         url = f"{site.endpoint}/dialects" + (f"?c={ord(record['key']):x}" if len(record["key"]) == 1 else "")
-        answer = self._han_input_saved(site, "edit_han_dialect", "dialects", row_id or f"new-{uuid.uuid4()}",
+        saved_as = row_id or f"new-{uuid.uuid4()}"
+        answer = self._han_input_saved(site, "edit_han_dialect", "dialects", saved_as,
                                        before["rev"] if before else 0, record, url)
+        after = {**record, "varieties": [HAN_DIALECT_LABELS[value] for value in record["sets"]]}
         if answer.get("ok") and before is not None:
-            after = {**record, "varieties": [label for label, value in HAN_DIALECTS.items() if value in record["sets"]]}
             answer["changed"] = {name: {"from": before[name], "to": after[name]} for name in patch}
-        return answer
+        return self._han_input_seen("edit_han_dialect", answer, lambda: site.dialects().get(saved_as), {name: after[name] for name in patch})
 
     def _set_han_radical(self, parent: int, glyph: str, split: bool, requested_by: str) -> dict[str, Any]:
         """List a character as a radical apart from its Kangxi radical, or put it back."""
@@ -14154,7 +14179,8 @@ class Lookup:
         data = {"kind": "radical", "parent": parent, "glyph": glyph, "split": split, "source": source}
         if current and current.get("note"):
             data["note"] = current["note"]
-        return self._han_input_saved(site, "set_han_radical", "radicals", record, base, data, url)
+        answer = self._han_input_saved(site, "set_han_radical", "radicals", record, base, data, url)
+        return self._han_input_seen("set_han_radical", answer, lambda: site.radicals().get(f"{parent}.{glyph}") or {"split": False}, {"split": split})
 
     def _delete_roadmap_submission(self, submission_id: str) -> dict[str, Any]:
         """Delete a duplicate/obsolete community Roadmap submission by UUID."""

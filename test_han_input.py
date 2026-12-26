@@ -255,7 +255,7 @@ def test_a_radical_is_written_over_the_revision_it_was_read_at(han, monkeypatch)
     heads = han.han_input.heads
     monkeypatch.setattr(han.han_input, "heads", lambda page: (reads.append(page), heads(page))[1])
     han.run("set_han_radical", {"parent": 44, "glyph": "尾", "split": True, "requested_by": "A"})
-    assert reads == ["radicals"]
+    assert reads == ["radicals", "radicals"]
 
 
 def test_edits_stop_at_the_hourly_limit_for_one_person(han):
@@ -383,3 +383,39 @@ def test_the_words_credited_to_a_source_stay_until_it_is_opened(han):
     han.run("read_page", {"url": "https://archive.org/details/x"})
     han._run = run
     assert han.run("edit_han_taboo", again)["page_shows"]["避諱方式"] == ["改旁"]
+
+
+def test_an_edit_the_page_does_not_show_is_not_done(han, monkeypatch):
+    # 世: the structure was cleared, the site went on showing the one it ships, and she said it was cleared.
+    shipped = {**ENTRY, "id": "tang-shi-middle", "char": "世", "tabooForm": "", "altForms": [], "formIds": {}, "ids": "⿻世丨"}
+    monkeypatch.setitem(SHIPPED, "data/taboo.json", json.dumps({"entries": [shipped]}, ensure_ascii=False))
+    cleared = han.run("edit_han_taboo", {"id": "tang-shi-middle", "rev": 0, "patch": {"ids": ""}})
+    assert "not done" in cleared["error"] and cleared["not_shown"] == {"ids": {"wanted": "", "page_shows": "⿻世丨"}}
+    assert not han.han_input_writes_succeeded
+    done = han.run("edit_han_taboo", {"id": "tang-shi-middle", "rev": 1, "patch": {"ids": "㇯𠀍丨"}})
+    assert done["ok"] is True and "edit_han_taboo" in han.han_input_writes_succeeded
+
+
+def test_an_edit_that_cannot_be_read_back_says_so(han, monkeypatch):
+    save = han.han_input.publish
+
+    def publish(*args):
+        answer = save(*args)
+        monkeypatch.setattr(han.han_input, "taboo", lambda: (_ for _ in ()).throw(fish_bot.ModelError("down")))
+        return answer
+
+    monkeypatch.setattr(han.han_input, "publish", publish)
+    done = han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {"kind": "substitution"}})
+    assert done["ok"] is True and "not seen it" in done["unchecked"]
+
+
+def test_a_row_that_is_missing_afterwards_is_not_done(han, monkeypatch):
+    whole = han.han_input.taboo
+    first = han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {"kind": "substitution"}})
+    assert first["ok"] is True
+    reads = iter((whole(), {}))
+    monkeypatch.setattr(han.han_input, "taboo", lambda: next(reads))
+    gone = han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 1, "patch": {"omissionZh": "", "omissionEn": ""}})
+    assert "not done" in gone["error"]
+    # What the first edit did stays done.
+    assert "edit_han_taboo" in han.han_input_writes_succeeded
