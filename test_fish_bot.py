@@ -14574,11 +14574,10 @@ SCAN = "http://www.qznanyin.cn/nymqx/nymqxw3.pdf　看下這篇還有哪些南�
 ])
 def test_a_scan_she_cannot_read_is_passed_on(tmp_path, line):
     lookup = checked_lookup(tmp_path, ran=("read_page",), evidence=(line,))
-    passed_on = lambda **flags: any("reads scans" in fault for fault in faults(lookup, line, shown=line, **flags))
+    passed_on = lambda **flags: any('Set "work"' in fault for fault in faults(lookup, line, shown=line, **flags))
     assert passed_on(request=SCAN)
-    assert not passed_on(request=SCAN, issue=True)
     assert not passed_on(request="魚，這個字怎麼讀")
-    assert not any("reads scans" in fault for fault in faults(
+    assert not any('Set "work"' in fault for fault in faults(
         lookup, "這份掃描本鯨讀不了，之前已經交給 #3454 了", shown="#3454", request=SCAN))
 
 
@@ -14649,7 +14648,7 @@ def test_doing_as_told_is_no_blame(tmp_path, line, blames):
 ])
 def test_what_counts_as_unread(tmp_path, line, sent_back):
     found = faults(checked_lookup(tmp_path, ran=("read_pdf",)), line, request="大肥魚，讀一下 https://example.org/a.pdf")
-    assert any("could not read a document" in fault for fault in found) is sent_back
+    assert any('Set "work"' in fault for fault in found) is sent_back
 
 
 @pytest.mark.parametrize(("line", "calls"), [

@@ -309,3 +309,19 @@ def test_every_language_has_every_line():
 def test_a_turn_that_saved_something_is_left_as_it_is():
     lookup = types.SimpleNamespace(ran=["read_pdf"], pictures_shown=0, saved=[{"title": "x"}])
     assert not any('Set "work"' in fault for fault in fish_bot.reply_faults(act(DECLINED[0]), lookup, request=ASKED))
+
+
+def test_a_second_asking_finds_the_document_further_up(room):
+    room.bot.gemini.act_value = act("好呀")
+    room.member(ASKED, "$link")
+    room.store.db.execute("INSERT INTO events(event_id, room_id, sender, ts, msgtype, body, reply_to) VALUES('$hers', ?, ?, ?, 'm.text', '眼力有限', '$link')", (ROOM, USER, room.now))
+    room.bot.gemini.act_value = act(DECLINED[1])
+    room.member("魚 你就放膽讀吧", "$ask", to="$hers", after=30)
+    assert [one["event_id"] for one in room.wanted] == ["$ask"] and LINK in room.opened[0][1]
+
+
+def test_an_answer_that_mentions_a_closed_page_is_not_replaced(room):
+    said = "老師，這兩個書目頁打不開，題名和年代抓不到，但版本已經記下了。"
+    room.bot.gemini.act_value = act(said)
+    room.member("魚 這本可以用 https://example.org/300098835", "$ask")
+    assert room.wanted == [] and room.said == [said]
