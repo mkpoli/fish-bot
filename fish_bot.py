@@ -144,6 +144,8 @@ ISSUES_KEPT_FOR_ASKS = 2
 DRAFTS_PER_PERSON = 0
 DRAFT_CHECK_SECONDS = 600
 DRAFT_WAIT_DAYS = 7
+# A draft that is open may be worked on for this long before the one who asked is no longer answered.
+DRAFT_READY_DAYS = 60
 # A question whether to open an issue waits a day for its answer.
 PENDING_SECONDS = 86_400
 # Gemini Helium ignores sampling parameters (temperature, top_p, top_k) and uses configurable
@@ -4788,7 +4790,9 @@ class Store:
                 room_id TEXT NOT NULL,
                 sender TEXT NOT NULL,
                 asked_at INTEGER NOT NULL,
-                told TEXT NOT NULL DEFAULT ''
+                told TEXT NOT NULL DEFAULT '',
+                event_id TEXT NOT NULL DEFAULT '',
+                pull TEXT NOT NULL DEFAULT ''
             );
             DROP TABLE IF EXISTS pending;
             CREATE TABLE IF NOT EXISTS issue_questions (
@@ -4940,6 +4944,10 @@ class Store:
         for column in ("media", "reply_to"):
             if column not in columns:
                 self.db.execute(f"ALTER TABLE events ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+        draft_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(drafts)")}
+        for column in ("event_id", "pull"):
+            if column not in draft_columns:
+                self.db.execute(f"ALTER TABLE drafts ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
         usage_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(usage)")}
         for column in ("tokens_cached", "tokens_thought"):
             if column not in usage_columns:
@@ -6065,11 +6073,11 @@ class Store:
         ).fetchone()
         return int(row["n"]) if row else 0
 
-    def add_draft(self, repo: str, number: int, room_id: str, sender: str) -> None:
-        """Write down that a draft was asked for. Every asking is kept, so asking again for an issue
+    def add_draft(self, repo: str, number: int, room_id: str, sender: str, event_id: str) -> None:
+        """Write down that a draft was asked for, and in which message. Every asking is kept, so asking again for an issue
         takes nothing from what was counted."""
-        self.db.execute("INSERT INTO drafts(repo, number, room_id, sender, asked_at, told) VALUES(?,?,?,?,?,'')",
-                        (repo, number, room_id, sender, now_ms()))
+        self.db.execute("INSERT INTO drafts(repo, number, room_id, sender, asked_at, event_id) VALUES(?,?,?,?,?,?)",
+                        (repo, number, room_id, sender, now_ms(), event_id))
         self.db.commit()
 
     def drafts_since(self, since: int, sender: str = "") -> int:
@@ -6079,11 +6087,15 @@ class Store:
         return int(row["n"]) if row else 0
 
     def drafts_waiting(self) -> list[sqlite3.Row]:
-        """The drafts asked for whose outcome the room has not been told."""
-        return self.db.execute("SELECT repo, number, room_id, asked_at FROM drafts WHERE told='' ORDER BY asked_at").fetchall()
+        """The drafts asked for that are not settled yet."""
+        return self.db.execute("SELECT id, repo, number, room_id, asked_at, event_id, pull FROM drafts WHERE told='' ORDER BY asked_at").fetchall()
 
-    def draft_told(self, repo: str, number: int, outcome: str) -> None:
-        self.db.execute("UPDATE drafts SET told=? WHERE repo=? AND number=? AND told=''", (outcome, repo, number))
+    def draft_opened(self, draft: int, pull: str) -> None:
+        self.db.execute("UPDATE drafts SET pull=? WHERE id=?", (pull, draft))
+        self.db.commit()
+
+    def draft_told(self, draft: int, outcome: str) -> None:
+        self.db.execute("UPDATE drafts SET told=? WHERE id=?", (outcome, draft))
         self.db.commit()
 
     def add_issue(self, repo: str, number: int, title: str, url: str, room_id: str,
@@ -9673,6 +9685,18 @@ class GitHub:
         return {"repo": repo, "path": path, "url": answer.get("html_url"), "size": answer.get("size"),
                 "text": text[:MAX_TOOL_RESULT - 500], "cut": len(text) > MAX_TOOL_RESULT - 500}
 
+    def draft_of(self, repo: str, number: int, since: int) -> str:
+        """The address of the pull request the draft worker wrote for an issue since a time, or nothing. Anyone may
+        comment on an issue, so only a comment of the owner that says this and nothing else counts."""
+        owner = repo.split("/")[0]
+        line = re.compile(rf"Draft pull request: (https://github\.com/{re.escape(owner)}/[\w.-]+/pull/\d+)\s*")
+        start = datetime.datetime.fromtimestamp(since / 1000 - 3600, datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        comments = self._get(f"/repos/{repo}/issues/{number}/comments?per_page=100&since={start}")
+        found = [match.group(1) for comment in comments if isinstance(comment, dict)
+                 and str((comment.get("user") or {}).get("login")).casefold() == owner.casefold()
+                 and (match := line.fullmatch(str(comment.get("body"))))] if isinstance(comments, list) else []
+        return found[-1] if found else ""
+
     def item(self, repo: str, number: int) -> dict[str, Any]:
         """An issue or pull request with its latest comments."""
         issue = self._get(f"/repos/{repo}/issues/{number}")
@@ -9689,6 +9713,7 @@ class GitHub:
             pull = self._get(f"/repos/{repo}/pulls/{number}")
             if isinstance(pull, dict):
                 result["merged"] = bool(pull.get("merged"))
+                result["draft"] = bool(pull.get("draft"))
         count = issue.get("comments")
         last = max(1, math.ceil(count / 5)) if isinstance(count, int) and count > 0 else 0
         comments: list[Any] = []
@@ -22803,7 +22828,7 @@ class Bot:
                 if asker is not None and not already_queued:
                     room_name, _ = self._room(room_id)
                     lang = self._language(room_id, event_id, call.prompt)
-                    self._tell(room_id, event_id, self._queue(room_id, duplicate, asker, lang=lang))
+                    self._tell(room_id, event_id, self._queue(room_id, event_id, duplicate, asker, lang=lang))
                 else:
                     link = f"#{duplicate.number}: {url}"
                     reply = decision.reply.strip()
@@ -22824,7 +22849,7 @@ class Bot:
                 "zh-Hant": f"這個已經開過 issue 啦，看這裡：{link}",
                 "ja": f"すでに同じ issue が立っています：{link}",
             }.get(lang, f"That is already open as {link}"))
-            self._tell(room_id, event_id, self._queue(room_id, duplicate, asker, lang=lang) if asker is not None
+            self._tell(room_id, event_id, self._queue(room_id, event_id, duplicate, asker, lang=lang) if asker is not None
                        else dup_text)
             self.store.mark_handled(event_id, "duplicate")
             return
@@ -22867,7 +22892,7 @@ class Bot:
             self._ask_back(room_id, event_id, decision, "retry")
             self.store.mark_handled(event_id, "asked")
 
-    def _queue(self, room_id: str, issue: IssueRef, sender: str, *, lang: str = "en",
+    def _queue(self, room_id: str, event_id: str, issue: IssueRef, sender: str, *, lang: str = "en",
                repo: str | None = None) -> str:
         """Ask for a draft pull request for an issue by labelling it, within the day's limits, and say
         what was done. The draft itself is written elsewhere, later, and never merged by a program."""
@@ -22898,7 +22923,7 @@ class Bot:
         # Written down before the label goes on: a label whose answer is lost still counts, and its
         # outcome is still looked for.
         target_repo = repo or self.github.repo
-        self.store.add_draft(target_repo, issue.number, room_id, sender)
+        self.store.add_draft(target_repo, issue.number, room_id, sender, event_id)
         try:
             if target_repo != self.github.repo:
                 self.github.add_label(issue.number, label, repo=target_repo)
@@ -22925,46 +22950,71 @@ class Bot:
         )
 
     def drafts(self) -> None:
-        """Tell each room what became of the draft it asked for: open for review, or not made."""
+        """Answer each person who asked for a draft once its pull request can be reviewed. A draft still
+        being worked on, one that came to nothing, and the night bring no word in the room."""
         if self.github is None or not self.config.draft_label or time.monotonic() < self._drafts_due:
+            return
+        if self._clock().hour < AGENTS_FROM_HOUR:
             return
         self._drafts_due = time.monotonic() + DRAFT_CHECK_SECONDS
         label = self.config.draft_label
         for row in self.store.drafts_waiting():
-            repo, number, room_id = str(row["repo"]), int(row["number"]), str(row["room_id"])
+            draft, repo, number, room_id = int(row["id"]), str(row["repo"]), int(row["number"]), str(row["room_id"])
+            pull, event_id = str(row["pull"]), str(row["event_id"])
+            waited = (now_ms() - int(row["asked_at"])) / 86_400_000
             try:
-                item = self.github.item(repo, number)
-                labels = set(item.get("labels") or [])
+                if not event_id:
+                    self.store.draft_told(draft, "unanswerable")
+                    continue
+                if not pull:
+                    item = self.github.item(repo, number)
+                    labels = set(item.get("labels") or [])
+                    if f"{label}-opened" in labels:
+                        pull = self.github.draft_of(repo, number, int(row["asked_at"]))
+                        if pull:
+                            self.store.draft_opened(draft, pull)
+                    elif labels & {f"{label}-declined", f"{label}-failed"}:
+                        log.info("no draft came of %s#%s", repo, number)
+                        self.store.draft_told(draft, "none")
+                        continue
+                    if not pull:
+                        if waited > DRAFT_WAIT_DAYS:
+                            self.store.draft_told(draft, "expired")
+                        continue
+                target, pull_number = pull.removeprefix("https://github.com/").split("/pull/")
+                state = self.github.item(target, int(pull_number))
+                merged = state.get("merged") is True
+                if not merged and state.get("state") == "closed":
+                    self.store.draft_told(draft, "closed")
+                    continue
+                if not merged and state.get("draft") is not False:
+                    if waited > DRAFT_READY_DAYS:
+                        self.store.draft_told(draft, "expired")
+                    continue
                 room_name, _ = self._room(room_id)
                 lang = _reply_language("", room_name=room_name, aliases=self.config.aliases)
-                if f"{label}-opened" in labels:
-                    # Anyone may comment on an issue; the draft's address is taken only from the owner's.
-                    texts = " ".join(str(comment.get("body")) for comment in item.get("comments") or []
-                                     if str(comment.get("author")).casefold() == repo.split("/")[0].casefold())
-                    pulls = re.findall(rf"https://github\.com/{re.escape(repo)}/pull/\d+", texts)
-                    target_url = pulls[-1] if pulls else item.get("url")
-                    outcome = "opened"
+                if merged:
                     text = {
-                        "zh-Hans": f"#{number} 的草稿 PR 已经开好等审阅啦：{target_url}",
-                        "zh-Hant": f"#{number} 的草稿 PR 已經開好等審閱啦：{target_url}",
-                        "ja": f"#{number} のドラフト PR がレビュー待ちで開かれました：{target_url}",
-                    }.get(lang, f"#{number}: a draft pull request is up for review. {target_url}")
-                elif labels & {f"{label}-declined", f"{label}-failed"}:
-                    outcome = "none"
-                    target_url = item.get("url")
-                    text = {
-                        "zh-Hans": f"#{number} 这条暂时没出草稿 PR，原因写在 issue 里了：{target_url}",
-                        "zh-Hant": f"#{number} 這條暫時沒出草稿 PR，原因寫在 issue 裡了：{target_url}",
-                        "ja": f"#{number} のドラフト PR は作成されませんでした（理由は issue をご確認ください）：{target_url}",
-                    }.get(lang, f"#{number}: no draft came of it; the reason is on the issue. {target_url}")
-                elif now_ms() - int(row["asked_at"]) > DRAFT_WAIT_DAYS * 86_400_000:
-                    self.store.draft_told(repo, number, "expired")
-                    continue
+                        "zh-Hans": f"#{number} 的 PR 已经合并啦：{pull}",
+                        "zh-Hant": f"#{number} 的 PR 已經合併啦：{pull}",
+                        "ja": f"#{number} の PR がマージされました：{pull}",
+                        "ko": f"#{number} PR이 병합됐어요: {pull}",
+                        "vi": f"PR cho #{number} đã được merge rồi: {pull}",
+                    }.get(lang, f"#{number}: the pull request is merged. {pull}")
                 else:
-                    continue
-                key = hashlib.sha256(f"{repo}#{number}{outcome}{row['asked_at']}".encode()).hexdigest()[:36]
-                self._post(room_id, text[:MAX_REPLY], f"fish-p-{key}")
-                self.store.draft_told(repo, number, outcome)
+                    text = {
+                        "zh-Hans": f"#{number} 的 PR 写好了，可以审阅啦：{pull}",
+                        "zh-Hant": f"#{number} 的 PR 寫好了，可以審閱啦：{pull}",
+                        "ja": f"#{number} の PR ができました。レビューできます：{pull}",
+                        "ko": f"#{number} PR이 준비됐어요. 이제 리뷰할 수 있어요: {pull}",
+                        "vi": f"PR cho #{number} đã xong, có thể xem và góp ý rồi: {pull}",
+                    }.get(lang, f"#{number}: the pull request is ready for review. {pull}")
+                if self._clock().hour < AGENTS_FROM_HOUR:
+                    # Midnight came while GitHub was asked.
+                    return
+                key = hashlib.sha256(f"{repo}#{number}ready{event_id}".encode()).hexdigest()[:36]
+                self._post(room_id, text[:MAX_REPLY], f"fish-p-{key}", reply_to=event_id)
+                self.store.draft_told(draft, "merged" if merged else "ready")
             except (GitHubError, MatrixError) as error:
                 # One issue or room that cannot be reached does not hold up the others.
                 log.warning("looking at the draft of #%s: %s", number, error)
@@ -23078,7 +23128,7 @@ class Bot:
                     "zh-Hant": f"這個已經開過 issue 啦，看這裡：{link}",
                     "ja": f"すでに同じ issue が立っています：{link}",
                 }.get(lang, f"That is already open as {link}")
-                self._tell(room_id, event_id, self._queue(room_id, duplicate, asker, lang=lang) if asker is not None
+                self._tell(room_id, event_id, self._queue(room_id, event_id, duplicate, asker, lang=lang) if asker is not None
                            else dup_text)
                 self.store.mark_handled(event_id, "duplicate")
                 return
@@ -23093,7 +23143,7 @@ class Bot:
             return
         text = f"#{issue.number}: {issue.url}" if after_chat else reply_for(decision, issue)
         if asker is not None and self._target_repo(decision) == self.github.repo:
-            queued = self._queue(room_id, issue, asker)
+            queued = self._queue(room_id, event_id, issue, asker)
             text = queued if after_chat else f"{text}\n{queued}"[:MAX_REPLY]
         self._tell(room_id, event_id, text)
         self.store.mark_handled(event_id, "opened")
