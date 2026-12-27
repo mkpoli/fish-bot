@@ -97,3 +97,11 @@ def test_nothing_is_claimed_before_it_is_written(tmp_path, claim):
     bot, matrix, _, _ = issue_room(tmp_path, desk=decision(open=False, reply=claim), act_value=act(f"看过了。{claim}", issue=True))
     talk_to(bot, f"大肥魚，看看 {LINK}", "$l")
     assert sent_texts(matrix) == ["看过了。"]
+
+
+def test_the_desk_does_not_repeat_what_is_left_of_the_reply(tmp_path):
+    """27 December, 20:16: 「收到。🐳」, a sticker, and 「收到。🐳」 again."""
+    bot, matrix, _, _ = issue_room(tmp_path, desk=decision(open=False, reply="收到。🐳"), act_value=act("收到。已經轉給殿下了。", issue=True))
+    bot._awaiting[ROOM], bot._outbox[ROOM] = "$l", [{"due": 0, "content": {"msgtype": "m.text", "body": "收到。已經轉給殿下了。"}, "key": "k", "type": "m.room.message", "task": "chat", "held": True, "answers": "$l"}]
+    bot._settle_held(ROOM, "收到。🐳")
+    assert sent_texts(matrix) == ["收到。"]

@@ -38,7 +38,7 @@ def test_it_is_written_on_the_issue_that_is_linked(room, line):
     room.ask(line, reply="好的，这就写。已经记上了。")
     (asked,) = room.asked
     assert asked["repo"] == PLACE and "one phase for both" in asked["body"] and "https://matrix.to/#/" in asked["body"]
-    assert sent_texts(room.matrix) == [f"好的，这就写。\n#526: {WRITTEN}"]
+    assert sent_texts(room.matrix) == [f"#526: {WRITTEN}"]
     assert room.store.outcome("$ask")[0] == "commented" and room.bot.github.created == room.bot.github.commented == []
 
 
@@ -57,10 +57,24 @@ def test_the_answer_must_be_about_that_issue(room):
     assert room.store.elsewhere("$ask", PLACE)["state"] == ""
 
 
-def test_her_own_repository_is_written_at_once(room):
+def test_her_own_repository_goes_the_same_way(room):
+    room.answers = [{}]
     room.ask("大肥魚，把這點補充到 https://github.com/mkpoli/glyph-atlas/issues/12")
-    assert room.asked == [] and room.bot.github.commented[0][0] == 12
-    assert sent_texts(room.matrix) == ["#12: https://github.com/mkpoli/glyph-atlas/issues/12#issuecomment-1"]
+    assert room.asked[0]["repo"] == "mkpoli/glyph-atlas#12" and room.bot.github.commented == []
+
+
+def test_the_line_counts_before_the_one_above_it(room):
+    room.store.add_event("$above", ROOM, "@qq_2:example", room.now, f"看 {LINK}", "m.text", backfilled=False)
+    room.store.add_issue("mkpoli/ids-input", 527, "Other", "https://github.com/mkpoli/ids-input/issues/527", ROOM, "$old")
+    room.answers = [{}, {}]
+    room.ask("把這點補充到 #527", reply_to="$above")
+    room.ask("把這點補充進去", event_id="$b", reply_to="$above")
+    assert [asked["repo"] for asked in room.asked] == ["mkpoli/ids-input#527", PLACE]
+
+
+def test_two_issues_in_one_line_are_not_guessed(room):
+    room.ask(f"把這點補充到 {LINK} 和 #999")
+    assert not [asked for asked in room.asked if "#" in asked["repo"]]
 
 
 @pytest.mark.parametrize("line", [f"大肥魚，{LINK} 進度怎樣？", "大肥魚，把這點補充到 #526", "大肥魚，把這點補充到 https://github.com/stranger/repo/issues/3", "大肥魚，添加一個表"])

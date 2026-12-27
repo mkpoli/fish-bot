@@ -2310,6 +2310,11 @@ def without_notes(text: str) -> str:
     return "".join(part for part in re.split(r"(?<=[。！？!?\n])", text) if not _NOTE_CLAIM_RE.search(part))
 
 
+def _bare(text: str) -> str:
+    """The words of a text, without signs and emoji."""
+    return "".join(re.findall(r"\w+", text))
+
+
 def _own_lines(text: str) -> str:
     """A message without what it quotes."""
     return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
@@ -21698,31 +21703,35 @@ class Bot:
         return number
 
     def _linked_place(self, event_id: str) -> str:
-        """The issue of ours a line or its thread names, as `owner/name#number`; nothing when its repository is not sure."""
-        named = self._linked_issue(event_id)
-        found = re.fullmatch(r"#(\d+)(?:: https://github\.com/([\w.-]+/[\w.-]+)/issues/\d+)?", named)
-        if found is None or self.github is None:
-            return ""
-        repos = [found[2]] if found[2] else [str(row["repo"]) for row in self.store.db.execute("SELECT DISTINCT repo FROM issues WHERE number=?", (int(found[1]),))]
-        return f"{repos[0]}#{found[1]}" if len(repos) == 1 and repos[0] in (self.config.issue_repos or (self.github.repo,)) else ""
+        """The one issue of ours that a member's line names, or else the nearest line above it, as `owner/name#number`.
+        Nothing when a line names several or the repository is not sure."""
+        for _ in range(MATTER_DEPTH):
+            row = self.store.db.execute("SELECT body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
+            if row is None:
+                break
+            body = _own_lines(str(row["body"]))
+            places = {f"{repo}#{number}" for repo, number in re.findall(r"https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)", body)}
+            linked = {place.partition("#")[2] for place in places}
+            for named in _NAMED_ISSUE_RE.finditer(_ISSUE_LINK_RE.sub(" ", body)):
+                number = named[1] or named[2]
+                if number not in linked:
+                    known = [str(found["repo"]) for found in self.store.db.execute("SELECT DISTINCT repo FROM issues WHERE number=?", (int(number),))]
+                    places.add(f"{known[0]}#{number}" if len(known) == 1 else "")
+            if places:
+                place = places.pop()
+                return place if not places and place.partition("#")[0] in self.config.issue_repos else ""
+            event_id = str(row["reply_to"] or "")
+        return ""
 
-    def _note_on(self, room_id: str, event_id: str, place: str, decision: Decision, names: dict[str, str], *, after_chat: bool) -> None:
-        """Write what a member wants recorded on an issue that is open, and give the link of the comment once it is there."""
-        assert self.github is not None
-        repo, _, number = place.partition("#")
+    def _note_on(self, room_id: str, event_id: str, place: str, decision: Decision, names: dict[str, str]) -> None:
+        """Have what a member wants recorded written on an open issue. The room hears the link once it is there."""
         room_name, _ = self._room(room_id)
+        lang = self._language(room_id, event_id)
         body = comment_body(decision.note, room_id, room_name, local_day(now_ms()))
-        lead = "" if after_chat else without_claims(decision.reply).strip()[:MAX_REPLY - 400]
-        if repo == self.github.repo:
-            members = list(names.values())
-            text = f"#{number}: {self.github.comment_issue(int(number), nameless(body, members))}"
-        else:
-            lang = self._language(room_id, event_id)
-            row = self.elsewhere.open(room_id, event_id, place, f"Comment on #{number}", body, lang, names=names.values())
-            opened = row["state"] == "opened"
-            self.store.set_elsewhere(event_id, place, told="number" if opened else "given up" if row["state"] == "refused" else "later")
-            text = f"#{number}: {row['url']}" if opened else Elsewhere.later(row, lang)
-        self._tell(room_id, event_id, f"{lead}\n{text}".strip())
+        row = self.elsewhere.open(room_id, event_id, place, f"Comment on #{place.partition('#')[2]}", body, lang, names=names.values())
+        opened = row["state"] == "opened"
+        self.store.set_elsewhere(event_id, place, told="number" if opened else "given up" if row["state"] == "refused" else "later")
+        self._tell(room_id, event_id, f"#{row['number']}: {row['url']}" if opened else Elsewhere.later(row, lang))
         self.store.mark_handled(event_id, "commented")
 
     def _asked_lately(self, room_id: str) -> bool:
@@ -21774,7 +21783,7 @@ class Bot:
         if text and held and linked and len(split_message(f"{held[-1]['content']['body']}\n{text}")) == 1:
             held[-1]["content"]["body"] += f"\n{text}"
             held[-1]["answers"] = event_id
-        elif text:
+        elif text and not any(_bare(item["content"]["body"]) == _bare(text) for item in held):
             for number, part in enumerate(split_message(text[:MAX_REPLY])):
                 key = hashlib.sha256(f"held {event_id}".encode()).hexdigest()[:40]
                 box.append({"due": time.monotonic(), "content": {"msgtype": "m.text", "body": part},
@@ -21897,7 +21906,7 @@ class Bot:
             decision = secondary.decide(room_name, room_topic, events, names, call, open_issues, **decide_kw)
         after_chat = getattr(self, "_after_chat_event", "") == event_id
         if call.linked and decision.note:
-            self._note_on(room_id, event_id, call.linked, decision, names, after_chat=after_chat)
+            self._note_on(room_id, event_id, call.linked, decision, names)
             return
         if quiet:
             self._decide_quietly(room_id, event_id, decision, events, names, open_issues,
