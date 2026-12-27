@@ -1772,7 +1772,7 @@ _NAMED_ISSUE_RE = re.compile(r"(?<![\w/&])#(\d{2,6})\b|\b(?:issue|PR)\s*#?\s*(\d
 
 
 # An issue in words: `owner/name#12`, `name#12`, `#12`, `issue 12`.
-_PLACE_RE = re.compile(r"(?:(?<![\w./-])([A-Za-z0-9][\w.-]*(?:/[A-Za-z0-9][\w.-]*)?))?#(\d{1,6})(?!\d)|\bissue\s*(\d{1,6})(?!\d)", re.IGNORECASE | re.ASCII)
+_SPOKEN_ISSUE_RE = re.compile(r"(?:(?<![\w./-])([A-Za-z0-9][\w.-]*(?:/[A-Za-z0-9][\w.-]*)?))?#(\d{1,6})(?!\d)|\bissue\s*(\d{1,6})(?!\d)", re.IGNORECASE | re.ASCII)
 _ISSUE_OFFER_RE = re.compile(
     r"(?:[开開建提]|起票|立て|\b(?:open|file|create)\b)[^。！!?？\n]{0,16}(?:issue|[遗遺][书書]|イシュー|이슈)[^。！!\n]{0,16}[?？]"
     r"|(?:issue|イシュー|이슈)[^。！!?？\n]{0,8}(?:する|しておく|立て|作|올)[^。！!\n]{0,12}[?？]", re.IGNORECASE)
@@ -21719,7 +21719,7 @@ class Bot:
                 places = {place for place in places if place.partition("#")[2] in numbers}
             else:
                 linked = {place.partition("#")[2] for place in places}
-                for repo, hashed, spoken in _PLACE_RE.findall(_ISSUE_LINK_RE.sub(" ", body)):
+                for repo, hashed, spoken in _SPOKEN_ISSUE_RE.findall(_ISSUE_LINK_RE.sub(" ", body)):
                     ours = [name for name in self.config.issue_repos if repo and repo.casefold() in (name.casefold(), name.casefold().split("/")[1])]
                     if repo and (ours or "/" in repo):
                         places.add(f"{ours[0] if ours else repo}#{hashed}")
