@@ -17,6 +17,13 @@ ZHUANG = "byal laaux feiz，yawj caz https://han.mkpo.li/abbreviations?lang=zh-H
     ("這個字怎麼讀", "zh-Hant"),
     ("Can you check why this glyph is missing?", "en"),
     ("hello", "en"),
+    ("Hello! I'm Kariwa Maki!", "en"),
+    ("No, wrong link", "en"),
+    ("Doesn't work anymore", "en"),
+    ("[image] this one is wrong, please fix it", "en"),
+    ("[image] 這個字切錯了，幫忙開個 issue", "zh-Hant"),
+    ("[image] image", "zh-Hans"),
+    ("查「說」字", "zh-Hans"),
     ("この字は何と読みますか", "ja"),
     ("이 글자는 어떻게 읽어요?", "ko"),
     ("Chữ này đọc là gì vậy?", "vi"),
@@ -33,6 +40,18 @@ def test_a_room_for_chinese(line, language):
 ])
 def test_a_picture_shows_no_language(room_name, earlier, language):
     assert fish_bot._reply_language("[image] a.jpg", room_name=room_name, earlier=earlier) == language
+
+
+@pytest.mark.parametrize(("line", "room_name", "earlier", "language"), [
+    ("Chữ này là 說文解字", "Tiếng Việt", (), "vi"),
+    ("Chữ này đọc là gì: 說文解字卷一二", "契丹 · Khitan", (), "vi"),
+    ("修正", "日本語", ("この字は何と読みますか",), "ja"),
+    ("文字", "日本語", (), "ja"),
+    ("字", "開發 · Dev", ("这个字还在不在",), "zh-Hans"),
+    ("我也不知道这个在哪", "日本語", (), "zh-Hans"),
+])
+def test_lines_that_mix_or_share_characters(line, room_name, earlier, language):
+    assert fish_bot._reply_language(line, room_name=room_name, earlier=earlier) == language
 
 
 def test_short_english_stays_english_in_a_room_for_all():
@@ -61,6 +80,13 @@ def test_a_picture_in_a_talk_gets_no_question_about_issues(tmp_path):
     bot.ingest(ROOM, event("a.jpg", event_id="$pic", msgtype="m.image", url="mxc://example/a"), backfilled=False)
     hold(bot, "$pic")
     assert sent_texts(matrix) == [] and ROOM not in bot._outbox
+
+
+def test_words_under_a_picture_get_the_question(tmp_path):
+    bot, matrix = chinese_room(tmp_path)
+    bot.store.add_event("$cap", ROOM, "@reader:example", fish_bot.now_ms(), "[image] 这个字切错了，帮忙开个 issue", "m.image", backfilled=False)
+    hold(bot, "$cap")
+    assert sent_texts(matrix) == [fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hans"]]
 
 
 def test_a_picture_sent_as_a_reply_and_words_still_get_the_question(tmp_path):

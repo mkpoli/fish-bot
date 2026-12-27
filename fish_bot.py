@@ -2702,33 +2702,39 @@ _HAS_LETTER_RE = re.compile(rf"[A-Za-z{HAN}\u3040-\u30ff\uac00-\ud7af]")
 _ENGLISH_WORDS = frozenset("""
 about add after again all also am an and any are as at bad be because been before book but by can cannot change character characters
 check close could did do does done entry error find fix for from get give glyph go good had has have hello help her here hey hi him his
-how if in into is issue it its just know let like list look looks make many may mean means missing more my need new nice not now of
+how if in into is issue it its just know let like link list look looks make many may mean means missing more my need new nice no not now of
 off old one open or other our out page picture please put read really remove same say see she should show so some sorry still such
-sure take tell thank thanks that the their them then there these they thing think this those to try up update us use very want was
+sure take tell thank thanks that the their them then there these they thing think this those to try up update us use very wait want was
 way we well were what when where which who why will with work works would wrong yes yet you your
 """.split())
-_LATIN_WORD_RE = re.compile(r"[A-Za-z]{2,}")
+_LATIN_WORD_RE = re.compile(r"[a-z]{2,}(?:['’][a-z]+)?|i['’][a-z]+")
+# The line of an upload that has only its file name. Words under a picture come after the same mark.
+_BARE_UPLOAD_RE = re.compile(r"^\[(?:sticker\].*|(?:image|file|video|audio)\][ \t]*(?:.*\.[A-Za-z0-9]{2,5}|[!-~]*)[ \t]*)$", re.MULTILINE)
 
 
 def _is_english(text: str) -> bool:
     words = _LATIN_WORD_RE.findall(text.lower())
-    known = sum(word in _ENGLISH_WORDS for word in words)
+    known = sum(word in _ENGLISH_WORDS or bool(re.search(r"['’](?:m|s|t|d|ll|re|ve)$", word)) for word in words)
     return known > 0 and (known >= 4 or known >= 0.4 * len(words))
 
 
-def _line_language(line: str, aliases: Iterable[str] = ()) -> str:
+def _line_language(line: str, aliases: Iterable[str] = (), *, chinese: bool = False) -> str:
     """The language a line is written in, "latin" for Latin letters that are not clearly English, or nothing when it
-    does not show, as with a picture or a link."""
+    does not show, as with a picture, a link or a word or two that several languages write alike. `chinese` says that
+    the room is for Chinese."""
     cleaned = "\n".join(part for part in line.splitlines() if not part.lstrip().startswith(">"))
-    cleaned = _UPLOAD_NAME_RE.sub("", _URL_RE.sub("", _UPLOADED_RE.sub(" ", cleaned)))
+    cleaned = re.sub(r"(?m)^\[(?:image|file|video|audio)\]", "", _BARE_UPLOAD_RE.sub("", cleaned))
+    cleaned = _UPLOAD_NAME_RE.sub("", _URL_RE.sub("", cleaned))
     for alias in sorted(aliases, key=len, reverse=True):
         cleaned = cleaned.replace(alias, "")
     if not _HAS_LETTER_RE.search(cleaned) and not VIETNAMESE.search(cleaned):
         return ""
-    han = len(re.findall(f"[{HAN}]", cleaned))
-    if han > len(re.findall(r"[^\W\d_\u3040-\U0003ffff]{2,}", cleaned)) and not re.search("[\u3040-\u30ff\uac00-\ud7af]", cleaned):
-        # A Chinese sentence may name a book in another language.
-        return chinese_scripts().script(_own_part(cleaned)) or ("zh-Hans" if SIMPLIFIED.search(cleaned) else "zh")
+    han, words = len(re.findall(f"[{HAN}]", cleaned)), len(re.findall(r"[^\W\d_\u3040-\U0003ffff]{2,}", cleaned))
+    # A Chinese sentence may name a book in Vietnamese, and a Vietnamese one a book in Chinese.
+    more = han > words if chinese or not VIETNAMESE.search(cleaned) else han >= 3 * words
+    if more and not re.search("[\u3040-\u30ff\uac00-\ud7af]", cleaned):
+        own = _own_part(cleaned)
+        return chinese_scripts().script(own) or ("zh-Hans" if SIMPLIFIED.search(own) else "zh" if han > 4 else "")
     language = language_of(cleaned)
     return "latin" if language == "en" and not _is_english(cleaned) else language
 
@@ -2739,11 +2745,11 @@ def _reply_language(line: str, *, room_name: str = "", aliases: Iterable[str] = 
     aliases = tuple(aliases)
     room = "ja" if "日本語" in room_name else language_of(room_name) if _HAS_LETTER_RE.search(room_name) or VIETNAMESE.search(room_name) else ""
     chinese = room.startswith("zh") and not re.search(r"[A-Za-z]", room_name)
-    language = _line_language(line, aliases)
+    language = _line_language(line, aliases, chinese=chinese)
     if language == "latin":
         language = "" if chinese else "en"
     if not language or language == "zh":
-        before = (_line_language(one, aliases) for one in earlier)
+        before = (_line_language(one, aliases, chinese=chinese) for one in earlier)
         wanted = ("zh-Hans", "zh-Hant") if chinese or language == "zh" else tuple(BROKE_LINES)
         language = next((one for one in before if one in wanted), "") or ("zh-Hant" if language else room)
     return language or "en"
@@ -19465,7 +19471,7 @@ class Bot:
         row = self.store.db.execute("SELECT sender, ts, body FROM events WHERE event_id=?", (event_id,)).fetchone()
         line = line if line is not None else str(row["body"]) if row else ""
         earlier = self._earlier_lines(room_id, str(row["sender"]), int(row["ts"])) if row else ()
-        return _reply_language(line, room_name=self.store.room(room_id)[0], aliases=self.config.aliases, earlier=earlier)
+        return _reply_language(line, room_name=self._room(room_id)[0], aliases=self.config.aliases, earlier=earlier)
 
     def _in_one_script(self, room_id: str, event_id: str, texts: Sequence[str]) -> list[str]:
         """The texts of a reply to an event, in the script its writer uses."""
@@ -20894,9 +20900,10 @@ class Bot:
             for item in held:
                 item["content"]["body"] = without_promises(item["content"]["body"])
             if not text and not stopping and not any(item["content"]["body"] for item in held):
-                row = self.store.db.execute("SELECT body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
+                row = self.store.db.execute("SELECT sender, body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
                 # A picture alone in a running talk belongs to the talk, and nobody asked about an issue.
-                if row is None or row["reply_to"] or _UPLOADED_RE.sub("", str(row["body"])).strip():
+                if (row is None or row["reply_to"] or _BARE_UPLOAD_RE.sub("", str(row["body"])).strip()
+                        or self.store.question(room_id, str(row["sender"])) is not None):
                     text = ISSUE_QUESTIONS["detail"][self._language(room_id, event_id)]
             log.info("a reply in %s goes out without its promise of an issue", room_id)
         empty = [item for item in held if not item["content"]["body"]]
