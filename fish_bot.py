@@ -2698,16 +2698,61 @@ _UPLOAD_NAME_RE = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}-[^\n]
 _HAS_LETTER_RE = re.compile(rf"[A-Za-z{HAN}\u3040-\u30ff\uac00-\ud7af]")
 
 
-def _reply_language(line: str, *, room_name: str = "", aliases: Iterable[str] = ()) -> str:
-    """Detect reply language, ignoring bot aliases and bare URLs, falling back to room_name."""
-    cleaned = _UPLOAD_NAME_RE.sub("", _URL_RE.sub("", line))
+# Words that show a line in Latin letters to be English. Zhuang, romanised Japanese and a bare title have hardly any.
+_ENGLISH_WORDS = frozenset("""
+about add after again all also am an and any are as at bad be because been before book but by can cannot change character characters
+check close could did do does done entry error find fix for from get give glyph go good had has have hello help her here hey hi him his
+how if in into is issue it its just know let like link list look looks make many may mean means missing more my need new nice no not now of
+off old one open or other our out page picture please put read really remove same say see she should show so some sorry still such
+sure take tell thank thanks that the their them then there these they thing think this those to try up update us use very wait want was
+way we well were what when where which who why will with work works would wrong yes yet you your
+""".split())
+_LATIN_WORD_RE = re.compile(r"[a-z]{2,}(?:['’][a-z]+)?|i['’][a-z]+")
+# The line of an upload that has only its file name. Words under a picture come after the same mark.
+_BARE_UPLOAD_RE = re.compile(r"^\[(?:sticker\].*|(?:image|file|video|audio)\][ \t]*(?:.*\.[A-Za-z0-9]{2,5}|[!-~]*)[ \t]*)$", re.MULTILINE)
+
+
+def _is_english(text: str) -> bool:
+    words = _LATIN_WORD_RE.findall(text.lower())
+    known = sum(word in _ENGLISH_WORDS or bool(re.search(r"['’](?:m|s|t|d|ll|re|ve)$", word)) for word in words)
+    return known > 0 and (known >= 4 or known >= 0.4 * len(words))
+
+
+def _line_language(line: str, aliases: Iterable[str] = (), *, chinese: bool = False) -> str:
+    """The language a line is written in, "latin" for Latin letters that are not clearly English, or nothing when it
+    does not show, as with a picture, a link or a word or two that several languages write alike. `chinese` says that
+    the room is for Chinese."""
+    cleaned = "\n".join(part for part in line.splitlines() if not part.lstrip().startswith(">"))
+    cleaned = re.sub(r"(?m)^\[(?:image|file|video|audio)\]", "", _BARE_UPLOAD_RE.sub("", cleaned))
+    cleaned = _UPLOAD_NAME_RE.sub("", _URL_RE.sub("", cleaned))
     for alias in sorted(aliases, key=len, reverse=True):
         cleaned = cleaned.replace(alias, "")
-    if _HAS_LETTER_RE.search(cleaned) or VIETNAMESE.search(cleaned):
-        return language_of(cleaned)
-    if room_name and (_HAS_LETTER_RE.search(room_name) or VIETNAMESE.search(room_name)):
-        return language_of(room_name)
-    return "en"
+    if not _HAS_LETTER_RE.search(cleaned) and not VIETNAMESE.search(cleaned):
+        return ""
+    han, words = len(re.findall(f"[{HAN}]", cleaned)), len(re.findall(r"[^\W\d_\u3040-\U0003ffff]{2,}", cleaned))
+    # A Chinese sentence may name a book in Vietnamese, and a Vietnamese one a book in Chinese.
+    more = han > words if chinese or not VIETNAMESE.search(cleaned) else han >= 3 * words
+    if more and not re.search("[\u3040-\u30ff\uac00-\ud7af]", cleaned):
+        own = _own_part(cleaned)
+        return chinese_scripts().script(own) or ("zh-Hans" if SIMPLIFIED.search(own) else "zh" if han > 4 else "")
+    language = language_of(cleaned)
+    return "latin" if language == "en" and not _is_english(cleaned) else language
+
+
+def _reply_language(line: str, *, room_name: str = "", aliases: Iterable[str] = (), earlier: Iterable[str] = ()) -> str:
+    """The language of what she answers to a line: that of the line, else of what its writer wrote before, else of the
+    room. In a room for Chinese, `earlier` gives only the script, and Latin letters must be clearly English to count."""
+    aliases = tuple(aliases)
+    room = "ja" if "日本語" in room_name else language_of(room_name) if _HAS_LETTER_RE.search(room_name) or VIETNAMESE.search(room_name) else ""
+    chinese = room.startswith("zh") and not re.search(r"[A-Za-z]", room_name)
+    language = _line_language(line, aliases, chinese=chinese)
+    if language == "latin":
+        language = "" if chinese else "en"
+    if not language or language == "zh":
+        before = (_line_language(one, aliases, chinese=chinese) for one in earlier)
+        wanted = ("zh-Hans", "zh-Hant") if chinese or language == "zh" else tuple(BROKE_LINES)
+        language = next((one for one in before if one in wanted), "") or ("zh-Hant" if language else room)
+    return language or "en"
 
 
 def _finite(value: Any, default: float) -> float:
@@ -18118,8 +18163,7 @@ class Bot:
         told = self._relay_told.get(person)
         if told is not None and now - told < RELAY_LINE_SECONDS:
             return
-        room_name, _ = self.store.room(room_id)
-        lang = _reply_language(str(row["body"]), room_name=room_name, aliases=self.config.aliases)
+        lang = self._language(room_id, event_id)
         key = hashlib.sha256(f"relay {event_id}".encode()).hexdigest()[:36]
         try:
             # Marked like the post itself, so an answer to this line reaches the agent as well.
@@ -18372,8 +18416,7 @@ class Bot:
         """Tell a caller when a turn or issue-desk action failed instead of leaving them with silence."""
         with contextlib.suppress(MatrixError):
             self.matrix.typing(room_id, self.user_id, timeout_ms=0)
-        room_name, _ = self.store.room(room_id)
-        text = FAILED_LINES[kind][_reply_language(line, room_name=room_name, aliases=self.config.aliases)]
+        text = FAILED_LINES[kind][self._language(room_id, event_id, line)]
         with contextlib.suppress(MatrixError):
             self._tell(room_id, event_id, text, tag=f"failed-{kind}", reply=True)
 
@@ -18387,9 +18430,7 @@ class Bot:
             self._broke_count[room_id] = 0
         count = self._broke_count.get(room_id, 0)
         self._broke_count[room_id] = count + 1
-        for alias in sorted(self.config.aliases, key=len, reverse=True):
-            line = line.replace(alias, "")
-        lines = BROKE_LINES[language_of(line)]
+        lines = BROKE_LINES[self._language(room_id, event_id, line)]
         self._tell(room_id, event_id, lines[count % len(lines)], reply=True)
         uploaded = self.store.stickers().get(BROKE_STICKER)
         if uploaded is not None:
@@ -19419,6 +19460,19 @@ class Bot:
                 break
         return mentioned
 
+    def _earlier_lines(self, room_id: str, sender: str, before: int) -> list[str]:
+        """What somebody wrote in a room before a time, the newest first."""
+        return [str(line["body"]) for line in self.store.db.execute(
+            "SELECT body FROM (SELECT sender, body, ts FROM events WHERE room_id=? AND ts<? ORDER BY ts DESC LIMIT ?) "
+            "WHERE sender=? ORDER BY ts DESC LIMIT ?", (room_id, before, SCRIPT_EVENTS, sender, SCRIPT_LINES))]
+
+    def _language(self, room_id: str, event_id: str, line: str | None = None) -> str:
+        """The language of what she answers to a message."""
+        row = self.store.db.execute("SELECT sender, ts, body FROM events WHERE event_id=?", (event_id,)).fetchone()
+        line = line if line is not None else str(row["body"]) if row else ""
+        earlier = self._earlier_lines(room_id, str(row["sender"]), int(row["ts"])) if row else ()
+        return _reply_language(line, room_name=self._room(room_id)[0], aliases=self.config.aliases, earlier=earlier)
+
     def _in_one_script(self, room_id: str, event_id: str, texts: Sequence[str]) -> list[str]:
         """The texts of a reply to an event, in the script its writer uses."""
         if threading.current_thread() is not threading.main_thread():
@@ -19426,9 +19480,7 @@ class Bot:
             return list(texts)
         try:
             row = self.store.db.execute("SELECT sender, ts, body FROM events WHERE event_id=?", (event_id,)).fetchone()
-            earlier = () if row is None else (str(line["body"]) for line in self.store.db.execute(
-                "SELECT body FROM (SELECT sender, body, ts FROM events WHERE room_id=? AND ts<? ORDER BY ts DESC LIMIT ?) "
-                "WHERE sender=? ORDER BY ts DESC LIMIT ?", (room_id, row["ts"], SCRIPT_EVENTS, row["sender"], SCRIPT_LINES)))
+            earlier = () if row is None else self._earlier_lines(room_id, str(row["sender"]), int(row["ts"]))
             names = [str(person["display_name"]) for person in self.store.db.execute(
                 "SELECT display_name FROM people WHERE room_id=? AND user_id<>?", (room_id, self.user_id))]
             return in_one_script(texts, str(row["body"]) if row else "", earlier=earlier, names=names)
@@ -19687,16 +19739,14 @@ class Bot:
                     [{**one, "decision": dataclasses.asdict(decision)} if one["event_id"] == event_id else one for one in self._owed()],
                     ensure_ascii=False))
             raise ModelError("the issue was not opened")
-        row = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
-        room_name, _ = self._room(room_id)
         if kind == "retry":
-            lang = _reply_language(str(row["body"]) if row else "", room_name=room_name, aliases=self.config.aliases)
+            lang = self._language(room_id, event_id)
             self._owe(room_id, event_id, decision, source or event_id)
             self._tell(room_id, event_id, OWED_LINES.get(lang) or OWED_LINES["en"], tag="owed")
             return
         reply = "" if kind == "retry" else decision.reply.strip()
         if not _asks(reply):
-            lang = _reply_language(str(row["body"]) if row else "", room_name=room_name, aliases=self.config.aliases)
+            lang = self._language(room_id, event_id)
             wording = ISSUE_QUESTIONS[kind]
             question = (wording.get(lang) or wording["en"]).format(title=decision.title)
             # A reply that claims the issue is filed must not go out with the question.
@@ -19759,7 +19809,7 @@ class Bot:
             log.warning("the issue owed in %s for %s, try %d: %s", room_id, event_id, item["tries"], error)
             if last:
                 log.error("issue given up after %d tries: %s in %s: %s", item["tries"], event_id, room_id, error)
-                lang = _reply_language(str(row["body"]), room_name=self._room(room_id)[0], aliases=self.config.aliases)
+                lang = self._language(room_id, event_id)
                 self._tell(room_id, event_id, ISSUE_QUESTIONS["retry"].get(lang) or ISSUE_QUESTIONS["retry"]["en"], tag="given-up")
                 self._keep_question(room_id, item["source"], decision)
         finally:
@@ -20038,13 +20088,13 @@ class Bot:
                 if task in ("called", "follow") and trigger is not None and job is None:
                     self.lookup.newer = lambda: self._newer_lines(room_id, events, trigger, joined)
                 acked = False
+                # Read here, since the line itself goes out from a timer, which may not read the database.
+                lang = self._language(room_id, event_id) if task == "called" else ""
 
                 def ack_working(_tool: str) -> None:
                     nonlocal acked, ack_timer, ack_done
                     if task != "called":
                         return
-                    line = str(events[trigger]["body"]) if trigger is not None else ""
-                    lang = _reply_language(line, room_name=room_name, aliases=self.config.aliases)
 
                     def send_ack() -> None:
                         nonlocal ack_done, ack_sent, ack_timer
@@ -20242,7 +20292,7 @@ class Bot:
                 fabricated = _detect_unverified_rcc_write_claims(act.say, written, seen_codes=seen, context_codes=ctx_codes)
                 if fabricated:
                     line = str(events[trigger]["body"]) if trigger is not None else ""
-                    lang = _reply_language(line, room_name=room_name, aliases=self.config.aliases)
+                    lang = self._language(room_id, event_id, line)
                     honest, is_write_claim = _rcc_unverified_fallback(
                         act.say, written, fabricated, lang, asked=getattr(self.lookup, "write_asked", False))
                     log.warning(
@@ -20267,7 +20317,7 @@ class Bot:
                     # Kept like any call the model failed, so the promised second try happens.
                     raise ModelError("the answer was empty")
                 else:
-                    lang = _reply_language(called_line, room_name=room_name, aliases=self.config.aliases)
+                    lang = self._language(room_id, event_id, called_line)
                     log.warning(
                         "empty say for %s in %s (task=%s, ack_sent=%s); saying it failed",
                         event_id, room_id, task, ack_sent,
@@ -20350,7 +20400,7 @@ class Bot:
         if self.lookup is None or trigger is None or trigger >= len(events) or task not in ("called", "follow", "catchup"):
             return act
         sender, line = str(events[trigger]["sender"]), str(events[trigger]["body"])
-        lang = _reply_language(line, room_name=room_name, aliases=self.config.aliases)
+        lang = self._language(room_id, event_id, line)
         text = JOB_LINES.get(lang, JOB_LINES["en"])
         # A message with nothing but a name or a picture lists no jobs, and none is made up for what was refused.
         jobs = None if self.lookup.nothing_asked == "silent" else act.jobs
@@ -20426,7 +20476,7 @@ class Bot:
             return False
         asked = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
         body = str(asked["body"]) if asked else ""
-        lang = _reply_language(body, room_name=self.store.room(room_id)[0], aliases=self.config.aliases)
+        lang = self._language(room_id, event_id)
         list_id = event_id if kept is None else str(kept["event_id"])
         self.store.open_jobs(list_id, room_id, sender)
         for entry in self.lookup.saved:
@@ -20533,12 +20583,10 @@ class Bot:
         """Post the end of a list, and hand to the issue desk what its request left for it."""
         event_id, room_id, sender = str(kept["event_id"]), str(kept["room_id"]), str(kept["sender"])
         jobs = self.store.jobs(event_id)
-        asked = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
-        body = str(asked["body"]) if asked else ""
         report = ""
         if any(job["state"] != "cancelled" for job in jobs):
             self.deliver(room_id, everything=True)
-            lang = _reply_language(body, room_name=self._room(room_id)[0], aliases=self.config.aliases)
+            lang = self._language(room_id, event_id)
             key = hashlib.sha256(f"jobs {event_id}".encode()).hexdigest()[:40]
             # An error leaves the list open, and the next round posts it under the same key.
             report = job_report(jobs, lang)
@@ -20852,9 +20900,11 @@ class Bot:
             for item in held:
                 item["content"]["body"] = without_promises(item["content"]["body"])
             if not text and not stopping and not any(item["content"]["body"] for item in held):
-                row = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
-                lang = _reply_language(str(row["body"]) if row else "", room_name=self._room(room_id)[0], aliases=self.config.aliases)
-                text = ISSUE_QUESTIONS["detail"].get(lang) or ISSUE_QUESTIONS["detail"]["en"]
+                row = self.store.db.execute("SELECT sender, body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
+                # A picture alone in a running talk belongs to the talk, and nobody asked about an issue.
+                if (row is None or row["reply_to"] or _BARE_UPLOAD_RE.sub("", str(row["body"])).strip()
+                        or self.store.question(room_id, str(row["sender"])) is not None):
+                    text = ISSUE_QUESTIONS["detail"][self._language(room_id, event_id)]
             log.info("a reply in %s goes out without its promise of an issue", room_id)
         empty = [item for item in held if not item["content"]["body"]]
         box[:] = [item for item in box if not any(item is gone for gone in empty)]
@@ -21096,7 +21146,7 @@ class Bot:
                 already_queued = bool(label and any(name.startswith(label) for name in duplicate.labels))
                 if asker is not None and not already_queued:
                     room_name, _ = self._room(room_id)
-                    lang = _reply_language(call.prompt, room_name=room_name, aliases=self.config.aliases)
+                    lang = self._language(room_id, event_id, call.prompt)
                     self._tell(room_id, event_id, self._queue(room_id, duplicate, asker, lang=lang))
                 else:
                     link = f"#{duplicate.number}: {url}"
@@ -21108,7 +21158,7 @@ class Bot:
             link = f"#{duplicate.number}: {duplicate.url}"
             dup_reply = decision.reply.strip()
             room_name, _ = self._room(room_id)
-            lang = _reply_language(call.prompt, room_name=room_name, aliases=self.config.aliases)
+            lang = self._language(room_id, event_id, call.prompt)
             dup_text = link if after_chat else (f"{dup_reply[:MAX_REPLY - len(link) - 2]}\n\n{link}".strip() if dup_reply else {
                 "zh-Hans": f"这个已经开过 issue 啦，看这里：{link}",
                 "zh-Hant": f"這個已經開過 issue 啦，看這裡：{link}",
@@ -21318,8 +21368,7 @@ class Bot:
         """The link of a new issue, and why it stands in another repository when it does."""
         if filed == wanted:
             return f"#{issue.number}: {issue.url}" if after_chat else reply_for(decision, issue)
-        asked = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
-        lang = _reply_language(str(asked["body"]) if asked else "", room_name=self._room(room_id)[0], aliases=self.config.aliases)
+        lang = self._language(room_id, event_id)
         note = (MOVED_LINES.get(lang) or MOVED_LINES["en"]).format(wanted=wanted, repo=filed)
         moved = {"room": room_id, "ts": now_ms(), "issue": f"{filed}#{issue.number}", "meant_for": wanted}
         self.store.set_setting("moved-issues", json.dumps([*self._moved(), moved][-20:]))
@@ -21350,8 +21399,7 @@ class Bot:
                 duplicate = find_duplicate(decision.title, open_issues)
             if duplicate is not None:
                 link = f"#{duplicate.number}: {duplicate.url}"
-                last_body = str(events[-1]["body"]) if events else ""
-                lang = _reply_language(last_body, aliases=self.config.aliases)
+                lang = self._language(room_id, event_id)
                 dup_text = {
                     "zh-Hans": f"这个已经开过 issue 啦，看这里：{link}",
                     "zh-Hant": f"這個已經開過 issue 啦，看這裡：{link}",
