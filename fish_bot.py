@@ -8609,6 +8609,7 @@ class Gemini(Model):
 
     def fetch(self, url: str) -> dict[str, Any]:
         """Read a web page on Google's side through Gemini's URL context tool."""
+        _assert_open_site(url)
         body = {
             "model": self.model,
             "input": (f"Read the web page at {url} and return its title and main content concisely. "
@@ -10784,8 +10785,21 @@ def _screenshot_allowed_host(host: str) -> bool:
     return any(clean == allowed or clean.endswith(f".{allowed}") for allowed in SCREENSHOT_HOSTS)
 
 
+# Sites whose statement on use forbids download tools, whole books and passing their images on.
+CLOSED_HOSTS = frozenset({"guji.nlc.cn"})
+
+
+def _assert_open_site(url: str) -> None:
+    """Refuse a site that a program may not read, however its address is written."""
+    host = unicodedata.normalize("NFKC", urllib.parse.urlsplit(url.strip()).hostname or "").replace("。", ".").strip().lower().rstrip(".")
+    if any(host == closed or host.endswith(f".{closed}") for closed in CLOSED_HOSTS):
+        raise ModelError(f"{host} is not read by a program: its statement on use forbids download tools, whole books and passing its images on. Look for an open "
+                         "copy elsewhere (Wikimedia Commons, 国立公文書館, 臺北故宮, NDL, Harvard) and tell the member honestly that this site does not allow it")
+
+
 def _assert_public_url(url: str) -> None:
     """Reject non-HTTP(S) schemes and loopback, private, link-local, or reserved hosts."""
+    _assert_open_site(url)
     parts = urllib.parse.urlsplit(url.strip())
     if parts.scheme not in ("http", "https"):
         raise ValueError("url must be an http(s) link")
@@ -11173,18 +11187,6 @@ def _archive_org_search(query: str, limit: int = 2, *, timeout: float = 8.0) -> 
             "summary": " · ".join(meta_parts) if meta_parts else "Internet Archive item",
         })
     return results
-
-
-def _closed_host(args: dict[str, Any]) -> str:
-    """The closed site that a tool call would fetch from, or nothing."""
-    for value in args.values():
-        try:
-            host = (urllib.parse.urlsplit(value.strip()).hostname or "").rstrip(".").lower() if isinstance(value, str) else ""
-        except ValueError:
-            continue
-        if any(host == closed or host.endswith(f".{closed}") for closed in CLOSED_HOSTS):
-            return host
-    return ""
 
 
 def _extract_nlc_id(url: str) -> str | None:
@@ -12417,9 +12419,6 @@ def _without_secrets(address: str) -> str:
     return re.sub(r"([?&;][^=&;#]*(?:key|token|sig|secret|auth|pass|code|credential)[^=&;#]*=)[^&;#]*", r"\1…", address, flags=re.IGNORECASE)
 
 
-# Sites whose statement on use forbids download tools, whole books and passing their images on.
-CLOSED_HOSTS = frozenset({"guji.nlc.cn"})
-PAGE_FETCHERS = frozenset({"read_page", "read_pdf", "read_file", "screenshot_page"})
 SOURCE_READERS = frozenset({"read_page", "read_pdf", "read_file", "lib_read_page"})
 _NAMES_SOURCE_RE = re.compile(r"出[處处処]|引文|[來来]源|典[據据拠]|[書书][證证証]|出典|《|第\s*[\d〇一二三四五六七八九十百]+\s*[頁页葉叶]|\bpp?\.?\s*\d|\bpage \d|\b(?:citation|cited|the source)\b(?! code)", re.IGNORECASE)
 # The fields that say whose taboo it is, of which character and by which source: only a page that says so bears them out.
@@ -13299,11 +13298,6 @@ class Lookup:
                 if len(self._used) >= self.per_hour:
                     return {"error": "the lookup budget for this hour is used up; answer without it"}
                 self._used.append(now)
-            closed = _closed_host(args) if name in PAGE_FETCHERS else ""
-            if closed:
-                return {"error": f"{closed} is not read by a program: its statement on use forbids download tools, whole books and passing its images on. "
-                                 "Look for an open copy elsewhere (Wikimedia Commons, 国立公文書館, 臺北故宮, NDL, Harvard) and tell the member "
-                                 "honestly that this site does not allow it"}
             if self.on_slow is not None and (name in SLOW_ACK_TOOLS or name.startswith(("rare_", "lib_"))):
                 self.on_slow(name)
             unsourced = self._unsourced(name, args)

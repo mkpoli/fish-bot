@@ -10751,13 +10751,19 @@ def test_idp_landing_403_falls_back_to_iiif_manifest_and_follow_keeps_recent_ima
     assert seen_stop == [False]
 
 
-@pytest.mark.parametrize("tool, url", [
-    ("read_page", "https://guji.nlc.cn/resource/resourceDetail?id=1401372&type=ziyuan"), ("screenshot_page", "http://GUJI.nlc.cn./x"),
-])
-def test_a_site_that_forbids_download_tools_is_not_fetched(tmp_path, monkeypatch, tool, url):
-    lookup = fish_bot.Lookup(FakeWeb(), None, fish_bot.Store(tmp_path / "guji.sqlite3"), owner="mkpoli")
-    monkeypatch.setattr(lookup, "_run", lambda *_: pytest.fail("fetched"))
-    assert "Commons" in lookup.run(tool, {"url": url})["error"]
+@pytest.mark.parametrize("url", ["https://guji.nlc.cn/resource/resourceDetail?id=1401372", "http://GUJI.nlc.cn./x", "https://guji。nlc。cn/x", "https://ｇｕｊｉ.nlc.cn/x"])
+def test_a_site_that_forbids_download_tools_is_not_read(tmp_path, monkeypatch, url):
+    asked, gemini = [], fish_bot.Gemini.__new__(fish_bot.Gemini)
+    monkeypatch.setattr(fish_bot.urllib.request, "urlopen", lambda *a, **k: asked.append(a) or pytest.fail("fetched"))
+    monkeypatch.setattr(fish_bot.socket, "getaddrinfo", lambda *a, **k: asked.append(a) or pytest.fail("looked up"))
+    monkeypatch.setattr(fish_bot, "_free_web_search", lambda query, **_: [{"url": "https://commons.wikimedia.org/x"}])
+    for read in (gemini.fetch, fish_bot._fetch_page_text, fish_bot._fetch_rendered_page, fish_bot._assert_public_url):
+        with pytest.raises(fish_bot.ModelError, match="not read by a program"):
+            read(url)
+    redirect = fish_bot._PublicRedirectHandler()
+    with pytest.raises(fish_bot.ModelError):
+        redirect.redirect_request(fish_bot.urllib.request.Request("https://example.org"), None, 302, "", {}, url)
+    assert asked == []
 
 
 def test_post_populates_matrix_mentions_for_canonical_aliases_display_names_and_reply(tmp_path):
