@@ -2480,17 +2480,18 @@ _WRITTEN_RE = re.compile(
 
 
 _THANKS_RE = re.compile(
-    r"(?:[好行嗯哦噢喔哈啊呀啦了的吧]|可以|[謝谢多感辛苦]|[您你]|收到|了解|明白|知道|没事|沒事|不用|算了|不急|老[師师]|大?肥?[魚鱼]|本?[鯨鲸]|ok(?:ay)?|thanks?|thank you|ありがとう(?:ございます)?|わかりました|고마워요?|감사합니다|네|\W|_)*",
+    r"(?:[好行嗯哦噢喔哈啊呀啦了的吧]|可以|[謝谢多感辛苦]|[您你]|收到|了解|明白|知道|没事|沒事|不用|算了|不急|yes|yeah|yep|sure|はい|うん|응|vâng|dạ|老[師师]|大?肥?[魚鱼]|本?[鯨鲸]|ok(?:ay)?|thanks?|thank you|ありがとう(?:ございます)?|わかりました|고마워요?|감사합니다|네|\W|_)*",
     re.IGNORECASE)
 
 
 def _tells_something(line: str) -> bool:
     """Whether a member's line says something, and is no question, thanks, mere yes or withdrawal."""
-    return not re.search(r"算了|取消|不用|不必|不要做|[别別]做", line) and not _asks(line) and not _ASKING_RE.search(line) and not _THANKS_RE.fullmatch(line)
+    line = re.sub(r"@?[^\s，。！？!?、,謝谢]{1,24}?\s?(?:老[師师]|さん)", "", line)
+    return not re.search(r"算了|取消|不用|不必|不需要|不要(?:做|了)|不做了|[别別]做", line) and not _asks(line) and not _ASKING_RE.search(line) and not _THANKS_RE.fullmatch(line)
 
 
 # 「某某老師，」 at the head of a reply: a name with a title.
-_ADDRESS_RE = re.compile(r"\s*(@?[^\s，。！？!?、,]{1,24}?\s?(?:老[師师]|先生|さん|さま|様|님|선생님))[，,、。！!～~\s]")
+_ADDRESS_RE = re.compile(r"\s*(?![是問问找謝谢請请這这那])(@?[^\s，。！？!?、,]{1,24}?\s?(?:老[師师]|先生|さん|さま|様|님|선생님))[，,、。！!～~\s]")
 
 
 def without_claims(text: str) -> str:
@@ -22376,7 +22377,7 @@ class Bot:
             return False
         # What is left of her reply goes out as well. The words stand in the line, since a second try leaves quoted lines out.
         self._tell(room_id, event_id, decision.reply)
-        note = f"The member who asked for this added in the room: 「{said}」"
+        note = f"The member who asked for this added in the room: 「{_own_lines(str(row['body'])).strip()}」"
         self._note_on(room_id, event_id, place, dataclasses.replace(decision, note=note), names)
         return True
 

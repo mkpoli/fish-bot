@@ -32,7 +32,7 @@ def test_the_answer_goes_on_the_issue(night):
 
 
 @pytest.mark.parametrize("more", [
-    {"body": "做一下在線辭典", "sender": "@other:example"}, {"body": "什麼時候能做好？"}, {"body": "好的"}, {"body": "好的，謝謝老師"}, {"body": "什麼時候能做好"}, {"body": "算了，不用做了"},
+    {"body": "做一下在線辭典", "sender": "@other:example"}, {"body": "什麼時候能做好？"}, {"body": "好的"}, {"body": "好的，謝謝老師"}, {"body": "什麼時候能做好"}, {"body": "算了，不用做了"}, {"body": "不需要了"}, {"body": "先不做了"}, {"body": "yes"}, {"body": "好的，謝謝Misura老師"},
     {"body": "做一下在線辭典", "above": ""}, {"body": "做一下在線辭典", "reply": "古壯字的字表還在找。"}])
 def test_nothing_else_is_written(night, more):
     answer(night, **more)
@@ -106,3 +106,18 @@ def test_the_link_may_stand_under_other_numbers(night):
     night.store.add_event("$real", ROOM, night.bot.user_id, night.now, body, "m.text", backfilled=False)
     answer(night, "做一下在線辭典", above="$real")
     assert night.places == [f"{HAN}#607"]
+
+
+def test_the_lines_of_an_answer_stay_apart(night):
+    answer(night, "做一下在線辭典\n- 字形\n- 讀音")
+    assert "做一下在線辭典\n- 字形\n- 讀音" in night.asked[0]["body"]
+
+
+@pytest.mark.parametrize("bubble, left", [("是王力先生。", ["是王力先生。", "字表還在找。"]), ("Misura老師。", ["字表還在找。"])])
+def test_an_answer_that_ends_in_a_title_stays(night, bubble, left):
+    night.line("這是誰", "$more", "$link607")
+    night.bot._awaiting[ROOM] = "$more"
+    night.bot._outbox[ROOM] = [{"due": 0, "content": {"msgtype": "m.text", "body": body}, "key": body, "type": "m.room.message",
+                                "task": "chat", "held": True, "answers": "$more"} for body in (bubble, "這條記進去了。")]
+    night.bot._settle_held(ROOM, "字表還在找。")
+    assert sent_texts(night.matrix) == left
