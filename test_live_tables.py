@@ -13,7 +13,7 @@ from test_relay_replies import called
 
 ROY, MISURA = "@qq_a:example", "@telegram_b:example"
 PAGE = "第36頁 避諱欠筆是從中國傳來的。日本也有在評判記中將「吉」的最後一筆抹掉的習慣，是日本固有的習慣。"
-JI = {"char": "吉", "tabooForm": "吉", "dynasty": "edo", "ruler": "德川吉宗", "kind": "stroke-omission", "citation": "笹原宏之《日本的漢字》第36頁"}
+JI = {"char": "吉", "tabooForm": "吉", "dynasty": "japan", "ruler": "德川吉宗", "kind": "stroke-omission", "citation": "笹原宏之《日本的漢字》第36頁"}
 ADDED = "Misura老師，那本鯨補上了：「吉」缺末筆已進避諱字表，諱主記作德川吉宗（據您說的），來源引笹原宏之《日本的漢字》第36頁"
 
 

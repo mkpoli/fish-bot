@@ -2053,6 +2053,14 @@ JOB_LINES: dict[str, dict[str, str]] = {
 }
 
 
+# Why a job was not done when an agent does it from a list on GitHub.
+LEFT_TO_LIST_LINES = {
+    "zh-Hant": "夥伴正照書逐條補，進度看 {link}", "zh-Hans": "伙伴正照书逐条补，进度看 {link}",
+    "ja": "仲間が文献から順に入れているよ。進みは {link}", "ko": "동료가 책을 보고 차례로 넣고 있어요. 진행 상황: {link}",
+    "vi": "Bạn phụ trách đang bổ sung theo sách, xem tiến độ ở {link}", "en": "a partner is entering these from the books, see {link}",
+}
+
+
 def job_report(jobs: Sequence[sqlite3.Row], lang: str) -> str:
     """The end of a job list: what was saved, with its links, and what was not, with the reason."""
     text = JOB_LINES.get(lang, JOB_LINES["en"])
@@ -6815,7 +6823,7 @@ Community project aliases (understand these shorthands naturally without confusi
 - A complaint gets a short apology for the thing itself and the fix, when a tool of yours can make it. One apology is enough: when you apologised in the last hour, or people only tease, do not apologise again and do not go over the old mistake. Say something only when it is new.
 - Never ask a member again for a permission, a consent or a credit line that was given or asked for before. Do not answer it with an offer to open an issue.
 - The Roadmap and 文獻學書庫 are two different things. The Roadmap (路線圖, rm, glyphatlas.org/roadmap) lists the dictionaries and editions Glyph Atlas plans to cut into glyph images, with their scans and credits; change it with the roadmap tools, and a scan uploaded for one of its books goes to that book's GitHub issue ("issue": true). 文獻學書庫 (Philology Library, library.glyphatlas.org, the lib_ tools) is the private catalogue of reference literature on languages and scripts: papers, monographs and their PDFs. A message about a Roadmap book, edition, scan or upload is Roadmap work and never goes into 文獻學書庫 unless the person names 文獻學書庫. When it is unclear which one someone means, ask.
-- When edit_han_taboo, set_han_radical or edit_han_dialect is offered, you can change the taboo table (避諱字表), split radicals (拆分部首, 「X部從Y部獨立」) and dialect characters (方言字) on han.mkpo.li yourself, live at once. Do it when asked and give the link. The taboo table takes a new entry, or a new ruler, form or source, only from a page you opened in this turn that names the ruler; when only a member says so, enter nothing and say that the page does not name the ruler. When a page speaks of a custom of its own country, say so as it stands and add no reading of yours. Otherwise open an issue only for what these tools cannot do. Never say you have no way to change them. A picture (書影) for an entry of the taboo table goes through file_taboo_picture, one call per picture: it opens the issue at once, and the 避諱 agent checks the picture and adds it. When you cannot read the character in it, say so and name no guess. When a book photo leaves the character, its reading or its meaning unclear, ask the person to confirm what you read before you add it.
+- When edit_han_taboo, set_han_radical or edit_han_dialect is offered, you can change the taboo table (避諱字表), split radicals (拆分部首, 「X部從Y部獨立」) and dialect characters (方言字) on han.mkpo.li yourself, live at once. Do it when asked and give the link. The taboo table takes a new entry, or a new ruler, form or source, only from a page you opened in this turn that names the ruler; when only a member says so, enter nothing and say that the page does not name the ruler. When a page speaks of a custom of its own country, say so as it stands and add no reading of yours. The periods still missing from the taboo table (兩周 to 三國, 晉, 十六國, 北朝, 西夏, 元, 胡朝) are entered by a partner from the works on mkpoli/han-input#598: never write their rows, take them as jobs, or call them your to-do. A further period, or an example for one of them, goes on that issue. Every change of an entry needs the work and the exact place in it (page, leaf, volume, section, entry number or date) in its source; a correction without them goes on mkpoli/han-input#540. Otherwise open an issue only for what these tools cannot do. Never say you have no way to change them. A picture (書影) for an entry of the taboo table goes through file_taboo_picture, one call per picture: it opens the issue at once, and the 避諱 agent checks the picture and adds it. When you cannot read the character in it, say so and name no guess. When a book photo leaves the character, its reading or its meaning unclear, ask the person to confirm what you read before you add it.
 - Roadmap categories follow the 部類 of 《中國古籍總目》 (史部: 史書, 地理, 地方志, 政書). When someone says a work sits in the wrong category, move it yourself with edit_roadmap_entry (target_type='work', patch={'stage': ...}) and say where it now sits; only when no listed category fits, say so and set "issue": true.
 - 珍 = 珍字 = 珍字集覽 = 集覽 = RCC = compendium = unencoded-db = rare.glyphatlas.org (our Rare Character Compendium).
 - 工坊 = IDS工坊 = IDS Workshop = ids.mkpo.li (our IDS editor and visualizer); 組字器 = han-compose, which draws a glyph from its IDS; Han Input = han-input = han.mkpo.li, with the topic pages, tables and the converter; 切圖器 = 切割器 = 切字工具 = glyph-cutter, which cuts scanned pages into single characters; it is open source (MIT) at https://github.com/mkpoli/glyph-cutter/ , so give that link to whoever looks for the tool, asks whether it is open, or wants to run or improve it; 西夏/契丹/女真輸入法 = tangut.mkpo.li / khitan.mkpo.li / jurchen.mkpo.li.
@@ -13134,6 +13142,39 @@ SOURCE_READERS = frozenset({"read_page", "read_pdf", "read_file", "lib_read_page
 _NAMES_SOURCE_RE = re.compile(r"出[處处処]|引文|[來来]源|典[據据拠]|[書书][證证証]|出典|《|第\s*[\d〇一二三四五六七八九十百]+\s*[頁页葉叶]|\bpp?\.?\s*\d|\bpage \d|\b(?:citation|cited|the source)\b(?! code)", re.IGNORECASE)
 # The fields that say whose taboo it is, of which character and by which source: only a page that says so bears them out.
 HAN_TABOO_CLAIMS = ("char", "tabooForm", "altForms", "dynasty", "ruler", "kind", "citation")
+# Rows of a period that is not listed here are entered by the agent that keeps the table, from the works named on this
+# issue. The entries for 晉 are part of it.
+HAN_TABOO_LIST = "mkpoli/han-input#598"
+# Where all entries are gone over again: what is wrong with an entry that is there goes on this one.
+HAN_TABOO_RECHECK = "mkpoli/han-input#540"
+HAN_TABOO_OPEN = frozenset({
+    "liu-song", "tang", "five-dynasties", "song", "liao", "jurchen-jin", "ming", "qing", "taiping", "regimes", "sage", "goryeo", "joseon",
+    "vietnam-tran", "vietnam-le", "vietnam-le-trinh", "vietnam-mac", "vietnam-nguyen", "vietnam-new-nguyen",
+    "japan", "japan-edo", "japan-meiji", "japan-tokugawa", "ryukyu-sho2"})
+_COUNTED = r"[\d〇零一二三四五六七八九十百]"
+# An exact place in a work: page, leaf, volume, section, entry or item number, or the date of an entry in a chronicle.
+_PLACE_GIVEN_RE = re.compile(
+    rf"[頁页葉叶丁卷]之?\s?(?:{_COUNTED}|[上中下首末])|{_COUNTED}[上下ab]?\s?(?:[頁页葉叶丁幅卷則则條条節节章號号]|ページ|쪽|면|장|절|권|항)|\b\d+[ab]\b"
+    r"|(?![全大局内內幹干本分外細细]部)\w部(?![分份首])|[」〉』》]\s?(?:（[^）]*）)?\s?[條条]|(?:編號|编号|字號|字号|番[号號])[：:\s]?[A-Za-z]{0,3}\d|[註注]\s?\d|字[頭头]「|〈[^〉]+〉"
+    r"|(?<![A-Za-z])(?!N)[A-Z]\d{4,}|#\s?\d|§\s?\d"
+    # A year of our own time is when a page was read or printed.
+    rf"|(?<!19\d)(?<!20\d)(?:{_COUNTED}|元)(?:年[^，。；]{{0,12}}月|년[^,.;]{{0,8}}월)|\bngày\s\d|\btháng\s\d"
+    r"|\b(?:pp?|pages?|trang|tr|tờ|fols?|folios?|ff?|vols?|volumes?|quyển|mục|điều|nos?|items?|entry|chapter|section|ch|sec)\b\.?\s?[\dIVXLC]", re.IGNORECASE)
+_WORK_MARKED_RE = re.compile(r"《[^》]+》|『[^』]+』|\b[A-Z]{2,}[ /-]?N?\d{3,}|\bL2/\d")
+
+
+def names_work_and_place(citation: str) -> bool:
+    """Whether a source says in which work and where in it a thing stands. A work without title marks comes after its
+    author: 「陳垣，史諱舉例，第12頁」, "Chen Yuan, Shihui juli, p. 12"."""
+    bare = re.sub(r"《[^》]*》|『[^』]*』", lambda title: "《" + "·" * (len(title[0]) - 2) + "》", citation)
+    # A title can hold its section: 《集韻・上聲・蕩韻》.
+    place = _PLACE_GIVEN_RE.search(bare) or re.search(r"《[^》]*[・·‧][^》]*(?:[聲声韻韵卷部篇紀纪傳传志誌表序]|_COUNTED)》".replace("_COUNTED", _COUNTED), citation)
+    if place is None:
+        return False
+    before = [part for part in re.split(r"[，,、.。:：;；]\s*", bare[:place.start()]) if len(re.findall(r"[^\W\d_]", part)) > 1]
+    return bool(_WORK_MARKED_RE.search(citation)) or len(before) > 1
+
+
 HAN_TABOO_KINDS = ("stroke-omission", "component-omission", "component-substitution", "substitution", "decomposition", "blank")
 # Where a taken-out stroke or component sat, in a step of a taboo method.
 HAN_TABOO_PLACES = ("last", "last2", "first", "middle", "inner", "lower")
@@ -13372,6 +13413,7 @@ class Lookup:
     sorry_lately: bool = False
     leave_given: bool = False
     agent_has: AgentHasIt | None = None
+    left_to_list = ""
     # Whether a lesson of this turn gave a name to a thing.
     thing_named = False
 
@@ -15312,6 +15354,8 @@ class Lookup:
         self.own_ids_refused = []
         # What its tools returned, without her own lines.
         self.sources: list[str] = []
+        # The issue on which others do what was just refused.
+        self.left_to_list = ""
         self.pictures_shown = 0
         self.pictures_refused = False
         self._search_pages = 0
@@ -15710,8 +15754,20 @@ class Lookup:
                          "ships: give the right value instead (look the entry up again for its new rev), or set \"issue\" to true and say that the "
                          "page still shows the old one", "not_shown": differs, "url": answer.get("url")}
 
+    def _period_free(self, period: str) -> None:
+        """Refuse a row of a period that is entered from the list on GitHub."""
+        if not period or period in HAN_TABOO_OPEN:
+            return
+        self.left_to_list = HAN_TABOO_LIST
+        raise ValueError(f"not written: the rows of this period are entered from the works listed on {HAN_TABOO_LIST}, by the agent that keeps the "
+                         "table. Enter none yourself and make no jobs of it. Say in one line that it is done there; when the member names a period or "
+                         "an example that is new, set \"issue\" to true so that it is added to that issue")
+
     def _edit_han_taboo(self, entry_id: str, patch: dict[str, Any], *, new: bool, rev: Any = None) -> dict[str, Any]:
         """Change or add a taboo entry, keeping every field the patch does not name."""
+        period = str(patch.get("dynasty") or "")
+        if new:
+            self._period_free(period)
         site = self._han_input_turn()
         if not re.fullmatch(r"[\w-]{1,100}", entry_id, re.ASCII):
             raise ValueError("id may hold only letters, digits, - and _")
@@ -15721,10 +15777,14 @@ class Lookup:
         if "kind" in patch and patch["kind"] not in HAN_TABOO_KINDS:
             raise ValueError(f"kind must be one of {', '.join(HAN_TABOO_KINDS)}")
         entry = site.taboo().get(entry_id)
+        if new and not period:
+            raise ValueError("the entry still needs dynasty")
         if new and entry is not None:
             raise ValueError("an entry with this id exists; edit it, or choose another id")
         if not new and entry is None:
             raise ValueError("no entry has this id; look it up with han_input_entries")
+        if entry is not None and period and period != entry.get("dynasty"):
+            self._period_free(period)
         base = 0
         if entry is not None:
             base = int(entry["rev"])
@@ -15774,6 +15834,13 @@ class Lookup:
         record = _han_taboo_record(after, carried)
         if record == _han_taboo_record(before, carried) and not new:
             return {"unchanged": "the entry says this already"}
+        if not names_work_and_place(str(after["citation"])):
+            self.left_to_list = HAN_TABOO_RECHECK
+            raise ValueError("not written: citation must name the work and the exact place in it (page, leaf, volume, section, entry number or date), such as "
+                             "陳垣《史諱舉例》第12頁. Give both when you have opened the source; without them say so in one line and set \"issue\" to true, "
+                             f"so that it is added to {HAN_TABOO_RECHECK}")
+        if self.left_to_list == HAN_TABOO_RECHECK:
+            self.left_to_list = ""
         self._table_entry_free(f"taboo/taboo-{entry_id}")
         claims = [name for name in HAN_TABOO_CLAIMS if (after.get(name) or "") != (before.get(name) or "")]
         if claims:
@@ -21846,6 +21913,13 @@ class Bot:
         if not counted:
             self.store.set_job(event_id, number, due=now_ms() + JOB_MONEY_SECONDS * 1000)
             return
+        if self.lookup.left_to_list == HAN_TABOO_LIST and act is not None:
+            repo, _, on = HAN_TABOO_LIST.partition("#")
+            lang = self._language(room_id, event_id)
+            why = (LEFT_TO_LIST_LINES.get(lang) or LEFT_TO_LIST_LINES["en"]).format(link=f"https://github.com/{repo}/issues/{on}")
+            self.store.set_job(event_id, number, state="failed", reason=why)
+            log.info("job %d of %s is left to %s: %s", number, event_id, HAN_TABOO_LIST, job["name"])
+            return
         if act is not None:
             reason = act.job_reason
             if saved and act.job_state != "failed" and (act.job_state == "saved" or self.lookup.saved or not job["reason"]):
@@ -22349,8 +22423,10 @@ class Bot:
         if place and place in {f"{keeper.partition('#')[0]}{number}" for number in doubles}:
             place = keeper
         if not place and decision.open and not decision.separate:
-            if keeper.partition("#")[0] == repo:
+            if keeper.partition("#")[0] == repo and not self._left_place(event_id):
                 place = keeper
+            elif left := self._left_place(event_id):
+                place = left if left.partition("#")[0] == repo else ""
             elif repo != home:
                 place = next((place for place, title in elsewhere if place.partition("#")[0] == repo and similar_title(decision.title, title)), "")
         note, taken = "", bool(place)
@@ -22371,6 +22447,10 @@ class Bot:
             self.store.set_setting("issue-doubles", json.dumps({**told, **{f"{keeper}{number}": now_ms() for number in fresh}}))
         # A wish on another subject in the same line still gets its own issue.
         return not (decision.open and decision.separate and not taken)
+
+    def _left_place(self, event_id: str) -> str:
+        """The issue that takes what a tool has just refused to write for this message."""
+        return self.lookup.left_to_list if getattr(self, "_after_chat_event", "") == event_id else ""
 
     def _still_open(self, place: str) -> bool:
         """Whether an issue is open as far as can be told: one opened a moment ago may not be on the list yet, and a list
@@ -22576,10 +22656,13 @@ class Bot:
         if call.mode != "draft" and trigger is not None and _ASKS_NOTE_RE.search(_LINK_RE.sub(" ", _own_lines(str(trigger["body"])))):
             call = dataclasses.replace(call, linked=self._linked_place(event_id))
         if call.mode != "draft":
-            keeper = self._one_issue(room_id, event_id)[0]
+            left, elsewhere = self._left_place(event_id), self._issues_elsewhere(room_id, call.prompt, events)
+            if left and left not in dict(elsewhere):
+                elsewhere = ((left, "Taboo table: missing periods" if left == HAN_TABOO_LIST else "Taboo table: recheck of all entries"), *elsewhere)
+            keeper = left or self._one_issue(room_id, event_id)[0]
             if keeper and not self._still_open(keeper):
                 keeper = ""
-            call = dataclasses.replace(call, elsewhere=self._issues_elsewhere(room_id, call.prompt, events), one_issue=keeper)
+            call = dataclasses.replace(call, elsewhere=elsewhere, one_issue=keeper)
         try:
             decision = primary.decide(room_name, room_topic, events, names, call, open_issues, **decide_kw)
         except ModelError as error:
