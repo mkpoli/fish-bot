@@ -2299,7 +2299,10 @@ _NOTE_CLAIM_RE = re.compile(r"[补補](?:[到进進]|在)[^，。！？!?\n]{0,8
 _NO_ISSUE_YET_RE = re.compile(r"[^。！？!?\n]*(?:[还還][没沒]|尚未)[^，。！？!?\n]{0,4}[开開][^，。！？!?\n]{0,4}issue[^。！？!?\n]*[。！？!?～~]*", re.IGNORECASE)
 
 
-_WRITTEN_RE = re.compile(r"(?:[记記](?:上|好|下|[录錄])|issue[^，。！？!?\n]{0,6}[开開](?:好|出[来來]))了(?!吗|嗎|[?？])", re.IGNORECASE)
+_WRITTEN_RE = re.compile(
+    r"(?:[记記](?:上|好|下|[录錄])|issue[^，。！？!?\n]{0,6}[开開](?:好|出[来來]))了(?!吗|嗎|[?？])"
+    r"|(?<![没沒未])[补補写寫加记記](?:[到进進在上])[^，。！？!?\n]{0,14}#\d(?![^。！!\n]*[?？])"
+    r"|\b(?:writing|wrote|written|adding|added|noted|recorded|commented)\b[^.!?\n]{0,40}#\d", re.IGNORECASE)
 
 
 def without_claims(text: str) -> str:
@@ -2310,6 +2313,21 @@ def without_claims(text: str) -> str:
 def without_notes(text: str) -> str:
     """A text without the sentences that say a note was added to an issue."""
     return "".join(part for part in re.split(r"(?<=[。！？!?\n])", text) if not _NOTE_CLAIM_RE.search(part))
+
+
+def named_issues(text: str, repos: Iterable[str]) -> tuple[set[str], set[str], bool]:
+    """The issues a text names as `owner/name#number`, the numbers it gives alone, and whether it names something else that way."""
+    places = {f"{repo}#{number}" for repo, number in re.findall(r"https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)", text)}
+    linked, numbers, unsure = {place.partition("#")[2] for place in places}, set(), False
+    for prefix, hashed, spoken in _SPOKEN_ISSUE_RE.findall(re.sub(r"https?://[!-~]+", " ", text)):
+        ours = [name for name in repos if prefix.casefold() in (name.casefold(), name.casefold().split("/")[1])]
+        if ours or "/" in prefix:
+            places.add(f"{ours[0] if ours else prefix}#{hashed}")
+        elif prefix and prefix.casefold() not in ("issue", "issues"):
+            unsure = True
+        elif (hashed or spoken) not in linked:
+            numbers.add(hashed or spoken)
+    return places, numbers, unsure
 
 
 def _bare(text: str) -> str:
@@ -21713,19 +21731,13 @@ class Bot:
             if row is None:
                 break
             body = _own_lines(str(row["body"]))
-            places = {f"{repo}#{number}" for repo, number in re.findall(r"https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)", body)}
+            places, bare, unsure = named_issues(body, self.config.issue_repos)
             if numbers:
-                # A bare number below means the issue of that number the talk is about, when a line above gives its link.
+                # A bare number below means the issue of that number the talk is about, when a line above names its repository.
                 places = {place for place in places if place.partition("#")[2] in numbers}
             else:
-                linked = {place.partition("#")[2] for place in places}
-                for repo, hashed, spoken in _SPOKEN_ISSUE_RE.findall(_ISSUE_LINK_RE.sub(" ", body)):
-                    ours = [name for name in self.config.issue_repos if repo and repo.casefold() in (name.casefold(), name.casefold().split("/")[1])]
-                    if repo and (ours or "/" in repo):
-                        places.add(f"{ours[0] if ours else repo}#{hashed}")
-                    elif (hashed or spoken) not in linked:
-                        numbers.add(hashed or spoken)
-                if len(places) + len(numbers) > 1:
+                numbers = bare
+                if unsure or len(places) + len(numbers) > 1:
                     return ""
             if places:
                 place = places.pop()

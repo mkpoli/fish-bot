@@ -83,6 +83,26 @@ def test_the_repository_comes_from_the_words_or_the_talk(room, line, place):
     assert [asked["repo"] for asked in room.asked] == [place]
 
 
+def test_the_words_above_name_the_repository_too(room):
+    room.store.add_event("$above", ROOM, "@qq_2:example", room.now, "看 mkpoli/ids-input#526", "m.text", backfilled=False)
+    room.store.add_issue("mkpoli/han-input", 526, "Other", LINK, ROOM, "$old")
+    room.answers = [{}]
+    room.ask("把這點補充到 #526", reply_to="$above")
+    assert [asked["repo"] for asked in room.asked] == ["mkpoli/ids-input#526"]
+
+
+@pytest.mark.parametrize("line", ["add this to PR#526", "add this to other#526", "add this, see https://example.com/spec#526"])
+def test_another_thing_with_that_number_is_not_the_issue(room, line):
+    room.store.add_issue("mkpoli/han-input", 526, "Phases", LINK, ROOM, "$old")
+    room.ask(line)
+    assert not [asked for asked in room.asked if "#" in asked["repo"]]
+
+
+@pytest.mark.parametrize("claim, goes", [("I'm writing this on #526.", True), ("這就補到 #7 裡。", True), ("已經寫到 #7 了。", True), ("要補到 #7 嗎？", False), ("還沒寫到 #7。", False), ("#7 還開著。", False)])
+def test_words_about_writing_wait_for_the_link(claim, goes):
+    assert (fish_bot.without_claims(claim) == "") is goes
+
+
 def test_two_issues_in_one_line_are_not_guessed(room):
     room.ask(f"把這點補充到 {LINK} 和 #999")
     assert not [asked for asked in room.asked if "#" in asked["repo"]]
