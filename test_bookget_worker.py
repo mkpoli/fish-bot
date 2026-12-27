@@ -164,7 +164,19 @@ def test_worker_exception_does_not_strand_working_and_recovers_stale(tmp_path: P
     worker = bw.BookgetWorker(cfg, hub=hub, runner=crashing_runner, resolver=fake_public_dns)
     assert worker.once() == 1
     assert hub.labels_by_issue[2300] == {"bookget-failed"}
-    assert hub.labels_by_issue[2301] == {"bookget-failed"}
+    assert hub.labels_by_issue[2301] == {"bookget"}
+
+
+def test_interrupted_job_is_queued_again_until_the_retries_run_out(tmp_path: Path):
+    old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=8)).isoformat()
+    stale = {"number": 2901, "labels": [{"name": "bookget-working"}], "updatedAt": old}
+    cfg = bw.Config(out_dir=tmp_path / "out", state_dir=tmp_path / "state", min_free_gb=0, max_stall_retries=2)
+    for expected in ("bookget", "bookget", "bookget-failed"):
+        hub = FakeHub([], working=[stale])
+        worker = bw.BookgetWorker(cfg, hub=hub, resolver=fake_public_dns)
+        assert worker.recover_stale_working() == 1
+        assert hub.labels_by_issue[2901] == {expected}
+        assert len(hub.comments) == 1
 
 
 def test_worker_reports_partial_files_on_timeout_and_rejects_incomplete_exit_zero(tmp_path: Path):
