@@ -17974,12 +17974,12 @@ INBOX_SITE_REPOS: dict[str, str] = {
     "han-decompose": "mkpoli/han-decompose",
 }
 # Repositories without a site of their own: a link beside such a wish only shows where the fault was seen.
-_NO_SITE_REPOS = frozenset({"mkpoli/han-compose", "mkpoli/han2ids", "mkpoli/glyph-cutter", "mkpoli/han-decompose", "mkpoli/matrix-relay-hub"})
+_NO_SITE_REPOS = frozenset({"mkpoli/han2ids", "mkpoli/glyph-cutter", "mkpoli/han-decompose", "mkpoli/matrix-relay-hub"})
 _OUR_LINK_RE = re.compile(
-    r"(?:https?://|(?<![\w.@:/-]))(?:www\.)?(?:github\.com/(?P<repo>mkpoli/[\w.-]+)|(?P<host>(?:[\w-]+\.)*(?:glyphatlas\.org|mkpo\.li))(?P<path>/[^\s<>()\"'」』）]*)?)", re.IGNORECASE)
-# What stays with Glyph Atlas also when it names a topic: its roadmap and books, its crops and pages, and the bots.
+    r"(?:https?://|(?<![\w.@:/-]))(?:www\.)?(?:github\.com/(?P<repo>mkpoli/[\w.-]+)|(?P<host>(?:[\w-]+\.)*(?:glyphatlas\.org|mkpo\.li))(?![\w-]|\.[\w-])(?P<path>/[^\s<>()\"'」』）]*)?)", re.IGNORECASE)
+# What stays with Glyph Atlas also when it names a topic: its roadmap, books and pages, and the bots.
 _ATLAS_WORK_RE = re.compile(
-    r"\broadmap\b|路[線线][圖图]|\beditions?\b|\bcrops?\b|\bcrop boxes\b|切字|字框|\bexplore\b|\btypeset\b|\breview (?:page|image)s?\b|\bfish-bot\b|\bids[- ]bot\b", re.IGNORECASE)
+    r"\broadmap\b|路[線线][圖图]|\beditions?\b|\bbook catalogue\b|\bexplore\b|\btypeset\b|\breview (?:page|image)s?\b|\bfish-bot\b|\bids[- ]bot\b", re.IGNORECASE)
 # Which repository a wish belongs to by its subject. The first that matches decides.
 _ISSUE_TOPICS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("mkpoli/han-input", re.compile(
@@ -17992,6 +17992,7 @@ _ISSUE_TOPICS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("mkpoli/ids-input", re.compile(r"IDS ?工坊|\bIDS (?:workshop|lookup|search)\b|\bids-input\b", re.IGNORECASE)),
     ("mkpoli/han-compose", re.compile(r"[組组]字器|\bhan-compose\b|\bcomposed glyphs?\b|\bglyph compos(?:er|ition)\b", re.IGNORECASE)),
 )
+_CROP_RE = re.compile(r"\bcrops?\b|\bcrop boxes\b|切字|字框", re.IGNORECASE)
 ISSUE_LINK_MINUTES = 10
 
 
@@ -18000,10 +18001,10 @@ def linked_repos(text: str, *, pages_only: bool = False) -> set[str]:
     records and drawings are cited everywhere."""
     found: set[str] = set()
     for match in _OUR_LINK_RE.finditer(text):
-        repo, host = (match["repo"] or "").lower().removesuffix(".git"), (match["host"] or "").lower()
+        repo, host = (match["repo"] or "").lower().rstrip(".").removesuffix(".git"), (match["host"] or "").lower()
         if not repo:
             path = urllib.parse.unquote(match["path"] or "/")
-            if pages_only and (host == "ids.mkpo.li" and len(path) > 1 or re.match(r"/(?:[\w-]+/)?R\+[0-9A-F]", path)):
+            if pages_only and (host == "ids.mkpo.li" and re.match(r"/[^\x00-\x7f]", path) or re.match(r"/(?:[\w-]+/)?R\+[0-9A-F]", path)):
                 continue
             repo = INBOX_SITE_REPOS.get(host, "")
         if repo:
@@ -18027,19 +18028,23 @@ def issue_home(chosen: str, default: str, allowed: Sequence[str], *, line: str, 
 
     quoted = _leading_quote(line)
     own = "\n".join(row for row in line.splitlines() if not row.lstrip().startswith(">")) if quoted else line
-    if home := linked(own):
+    # A drawing is seen on the pages of IDS工坊, so a link there does not speak against han-compose.
+    if (home := linked(own)) and (chosen, home) != ("mkpoli/han-compose", "mkpoli/ids-input"):
         return home
     if chosen != default:
         return chosen
     if _ATLAS_WORK_RE.search(title):
         return default
-    if home := linked(title):
+    if home := linked(title) or linked(quoted):
         return home
     for text in (title, own):
+        text = re.sub(r"《[^》]*》", "", text)  # The title of a book is no subject.
         for repo, topic in _ISSUE_TOPICS:
             if repo in allowed and topic.search(text):
                 return repo
-    return (linked(own, pages_only=False) or next(filter(None, map(linked, (quoted, *earlier, body))), "")) or default
+    if _CROP_RE.search(title):
+        return default
+    return (linked(own, pages_only=False) or next(filter(None, map(linked, (*earlier, body))), "")) or default
 
 
 _INBOX_FEEDBACK_HEAD = re.compile(
@@ -21695,6 +21700,7 @@ class Bot:
         assert self.github is not None
         room_name, _ = self._room(room_id)
         today = local_day(now_ms())
+        decision = self._at_home(event_id, decision, events)
         body = issue_body(decision, room_id, room_name, events, names, today, bot_user_id=self.user_id)
         issue = self._open_issue(room_id, event_id, decision, body, names, after_chat=after_chat)
         if issue is None:
@@ -21894,7 +21900,7 @@ class Bot:
         events = self.store.context(room_id, before, self.config.context_messages)
         names = self._names(room_id, [str(row["sender"]) for row in events])
         self._file(room_id, event_id, question.decision, events, names, day=local_day(question.created_at),
-                   after_chat=True)
+                   after_chat=True, wish=question.event_id)
 
     def _target_repo(self, decision: Decision) -> str:
         assert self.github is not None
@@ -21976,9 +21982,10 @@ class Bot:
 
     def _file(self, room_id: str, event_id: str, decision: Decision,
               events: list[sqlite3.Row], names: dict[str, str], *, day: str | None = None,
-              asker: str | None = None, after_chat: bool = False) -> None:
+              asker: str | None = None, after_chat: bool = False, wish: str = "") -> None:
+        """Open an issue. `wish` is the line it came from when `event_id` only confirms it."""
         if self.github is not None:
-            decision = self._at_home(event_id, decision, events)
+            decision = self._at_home(wish or event_id, decision, events)
             open_issues = self.github.open_issues()
             duplicate = None
             if decision.duplicate_of is not None:

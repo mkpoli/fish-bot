@@ -349,7 +349,31 @@ ALLOWED = ("mkpoli/glyph-atlas", "mkpoli/han-input", "mkpoli/unencoded-db", "mkp
     ("mkpoli/han-input", "https://ids.mkpo.li/%E2%BF%B0%E5%8F%A3%E7%B6%AD 加上", "Add a form", "han-input"),
     ("mkpoli/matrix-relay-hub", "https://han.mkpo.li/taboo 在QQ裡看不到", "Bridge drops links", "matrix-relay-hub"),
     ("mkpoli/han-compose", "https://ids.mkpo.li 畫得難看", "Fix proportions", "han-compose"),
+    ("mkpoli/han-compose", "https://han.mkpo.li/convert 壞了", "Fix the converter", "han-input"),
+    ("", "https://ids.mkpo.li/?q=木 查不到", "Fix a failing search", "ids-input"),
+    ("", "魚", "Add 《歷代諱字譜》 to the library", "glyph-atlas"),
+    ("", "魚", "Fix crop boxes in 珍字集覽", "unencoded-db"),
+    ("", "魚", "Remove leftover crop boxes", "glyph-atlas"),
+    ("", "https://han.mkpo.li.example.com 這本書", "Add a book", "glyph-atlas"),
+    ("", "見 https://github.com/mkpoli/han-input.", "Fix it", "han-input"),
     ("mkpoli/not-on-the-list", "鱼", "Add 避諱", "han-input"),
 ])
 def test_the_map_of_subjects(chosen, line, title, home):
     assert fish_bot.issue_home(chosen, ALLOWED[0], ALLOWED, line=line, title=title) == f"mkpoli/{home}"
+
+
+def test_a_confirmation_keeps_the_home_of_the_wish(room):
+    ask = room.now - 11 * 60_000
+    room.store.add_event("$wish", ROOM, "@qq_1:example", ask, "https://han.mkpo.li/taboo 這個按鈕壞了", "m.text", backfilled=False)
+    room.store.add_event("$yes", ROOM, "@qq_1:example", room.now, "開吧", "m.text", backfilled=False)
+    room.answers = [{}]
+    wish = dataclasses.replace(decision(title="Fix a broken button", body="Details"), repo="")
+    room.bot._file_pending(ROOM, "$yes", fish_bot.IssueQuestion(wish, "$wish", ask, "@qq_1:example"))
+    assert [asked["repo"] for asked in room.asked] == ["mkpoli/han-input"] and room.bot.github.created == []
+
+
+def test_every_way_to_open_an_issue_asks_the_map():
+    import inspect
+    for name in ("_file", "_decide_quietly"):
+        source = inspect.getsource(getattr(fish_bot.Bot, name))
+        assert 0 < source.index("self._at_home(") < source.index("self._open_issue(")
