@@ -2340,6 +2340,20 @@ def _own_lines(text: str) -> str:
     return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
 
 
+# 「（鱼不用看这条）」: the writer wants the line left alone. Only as a note in brackets or as the whole line, since 「我说了鱼不用看这条，
+# 但鱼还是在传递」 is meant for her.
+_LEAVE = r"(?:大?[肥笨傻]?[鱼魚鯨鲸]|大肥)(?:姐姐|妹妹|们|們)?[，, ]?(?:你|您)?(?:就|都)?(?:不用|不必|不需要|[无無]需|不要|[别別]|勿)(?:再)?(?:看|[读讀]|理|管|回)[^（）()【】\[\]，。！？\n]{0,8}"
+_LEFT_OUT_RE = re.compile(rf"[（(【\[]\s*{_LEAVE}[。！!～~]*\s*[）)】\]]|\A\s*{_LEAVE}[。！!～~]*\s*\Z", re.IGNORECASE)
+# How long after such a line a picture of the same person belongs to it, and how near one that was read before the line.
+LEFT_OUT_AFTER_MS, LEFT_OUT_NEAR_MS = 60_000, 10_000
+LEFT_OUT = "left-out"
+
+
+def left_out(text: str) -> bool:
+    """Whether the writer of a message asks her not to read it."""
+    return bool(_LEFT_OUT_RE.search(_own_lines(text)))
+
+
 # 「大笨鱼在给自己的错误记录刷分」 speaks about her. A call has a pause or a verb of asking after the name.
 _ABOUT_HER_RE = re.compile(r"^\s*(?:[这這那]?(?:[条條只隻])?)(?:(?:大?[肥笨傻蠢])?[魚鱼鯨鲸]|大肥)(?:姐姐|妹妹)?(?:[现現]在)?(?:[又真太好也就都]|是|在(?!吗|嗎|不在|[，,?？])|[会會]不?[会會]|自己|[怎]?[么麼]?[老总總]是)")
 _WANTS_RE = re.compile(r"[?？吗嗎]|[请請]|[帮幫]|麻[烦煩]|[应應][该該]|[笔筆画畫页頁卷字條条註注]|[改查找加补補删刪][一个個下掉成到入上]|https?://|R\+[0-9A-F]", re.IGNORECASE)
@@ -18452,6 +18466,8 @@ class Bot:
         self._held: dict[str, Held] = {}
         self._relayed: dict[str, tuple[str, Held]] = {}
         self._relay_told: dict[tuple[str, str], float] = {}
+        # When a person last asked that a line of theirs be left alone, by room.
+        self._left_out: dict[tuple[str, str], int] = {}
         self._handed: dict[str, Handover] = {}
         self._receipt_at: float | None = None
         # When an agent last left a message of someone unanswered, so that the next one is hers at once.
@@ -18655,11 +18671,7 @@ class Bot:
             redacts = content.get("redacts")
         if isinstance(redacts, str):
             self.store.delete_event(redacts)
-            self._relayed.pop(redacts, None)
-            self._handed.pop(redacts, None)
-            for room in [room for room, held in self._held.items() if held.event.get("event_id") == redacts]:
-                del self._held[room]
-                self.matrix.typing(room, self.user_id, timeout_ms=0)
+            self._drop_waiting(redacts)
 
     def ingest(self, room_id: str, event: dict[str, Any], *, backfilled: bool) -> None:
         """Keep the readable text of one event in the room's log, with the link to its picture when
@@ -18685,6 +18697,8 @@ class Bot:
         relates = content.get("m.relates_to")
         if content.get("m.new_content") or (isinstance(relates, dict) and relates.get("rel_type") == "m.replace"):
             return
+        if sender != self.user_id and self._leave_out(room_id, event):
+            return
         if sender == self.user_id and content.get(RELAY_KEY) is True:
             self.store.add_relay_post(event_id)
         msgtype = content.get("msgtype") if isinstance(content.get("msgtype"), str) else ""
@@ -18708,6 +18722,36 @@ class Bot:
                              reply_to=reply_target(event) or "")
         if sender == self.user_id and content.get(RELAY_KEY) is True:
             self._agent_answered(room_id)
+
+    def _leave_out(self, room_id: str, event: dict[str, Any]) -> bool:
+        """Whether the writer asked her not to read a message. It is not kept, and neither are the pictures sent with it."""
+        event_id, sender, content, ts = str(event["event_id"]), str(event["sender"]), event["content"], event.get("origin_server_ts")
+        if (self.store.outcome(event_id) or ("",))[0] == LEFT_OUT:
+            return True
+        ts, person = ts if isinstance(ts, int) else now_ms(), (room_id, sender)
+        if event.get("type") == "m.sticker" or content.get("msgtype") == "m.image":
+            asked = self._left_out.get(person)
+            out = left_out(str(content["body"])) or (asked is not None and 0 <= ts - asked <= LEFT_OUT_AFTER_MS)
+        elif out := left_out(str(content["body"])):
+            self._left_out[person] = max(ts, self._left_out.get(person, 0))
+            for row in self.store.db.execute("SELECT event_id FROM events WHERE room_id=? AND sender=? AND msgtype IN ('m.image','m.sticker') "
+                                             "AND ts BETWEEN ? AND ?", (room_id, sender, ts - LEFT_OUT_NEAR_MS, ts + LEFT_OUT_NEAR_MS)).fetchall():
+                self.store.delete_event(row["event_id"])
+                self._drop_waiting(row["event_id"])
+                self.store.mark_handled(row["event_id"], LEFT_OUT)
+        elif ts >= self._left_out.get(person, ts + 1):
+            del self._left_out[person]
+        if out:
+            self.store.mark_handled(event_id, LEFT_OUT)
+        return out
+
+    def _drop_waiting(self, event_id: str) -> None:
+        """Forget a message that waits for its answer."""
+        self._relayed.pop(event_id, None)
+        self._handed.pop(event_id, None)
+        for room in [room for room, held in self._held.items() if held.event.get("event_id") == event_id]:
+            del self._held[room]
+            self.matrix.typing(room, self.user_id, timeout_ms=0)
 
     def answer(self, room_id: str, event: dict[str, Any]) -> None:
         event_id = event.get("event_id")
@@ -19380,7 +19424,7 @@ class Bot:
         """A person's message that does not call the bot: a quiet moment after it may be one to join in. One that
         goes on with an agent's matter is passed to that agent, unless it was `passed` on before."""
         event_id = event.get("event_id")
-        if not isinstance(event_id, str) or self.store.setting(f"quiet:{room_id}") or (self.store.outcome(event_id) or ("",))[0] == "joined":
+        if not isinstance(event_id, str) or self.store.setting(f"quiet:{room_id}") or (self.store.outcome(event_id) or ("",))[0] in ("joined", LEFT_OUT):
             return
         body = human_message(event, self.user_id, self.config.ignored_senders)
         is_media = False
