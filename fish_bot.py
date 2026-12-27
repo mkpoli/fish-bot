@@ -1201,11 +1201,6 @@ def _unnamed_holders(text: str, evidence: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-_CANNOT_FILE_RE = re.compile(
-    r"[權权]限|権限|권한|只能|(?:[沒没]法|不能|[無无]法)[^，。]{0,12}[開开]|[開开]不了|不[會会][開开]|[搬挪]|[移轉转][到交過过]|移[しす]|已[經经]|[開开][了著着過过]|立てた|立って"
-    r"|\bonly (?:file|open)\b|\bcan(?:['’]t|not) (?:file|open)\b|\bmoves?\b|\balready\b|\bpermission\b|\bno (?:right|access)\b", re.IGNORECASE)
-_WRONG_PLACE_RE = re.compile(
-    r"[開开][錯错]|[錯错][^，。！？\n]{0,3}[倉仓]|[選选放][錯错][^，。！？\n]{0,4}(?:[倉仓]|repo)|\bwrong repo|間違ったリポジトリ|リポジトリを間違|違うリポジトリ", re.IGNORECASE)
 _NO_RIGHT_RE = re.compile(
     r"[權权]限|権限|권한|只能[^，。]{0,4}[開开]|[開开]不了|(?:[沒没]法|不能|[無无]法)[^，。]{0,12}[開开]"
     r"|\bonly (?:file|open)\b|\bcan(?:['’]t|not) (?:file|open)\b|\bnot allowed\b|\bpermission\b|\b(?:no|lack|write) (?:right|write|access)\b", re.IGNORECASE)
@@ -1217,23 +1212,13 @@ _NO_PLAN_RE = re.compile(
 _WORK_RE = re.compile(r"issue|\bPR\b|pull request|repo|roadmap|feature|\bfix|功能|改[進进善]|修[復复正]|優化|优化|[倉仓]|機能|改善|修正|実装|기능|개선", re.IGNORECASE)
 
 
-def _files_where_it_cannot(text: str, repos: Iterable[str]) -> str:
-    """A repository a text offers or promises to open an issue in, though she may not."""
-    for sentence in re.split(r"(?<=[。！？!?\n])", text):
-        if _CANNOT_FILE_RE.search(sentence):
-            continue
-        for repo in repos:
-            owner, _, short = repo.partition("/")
-            name = rf"(?:{re.escape(owner)}/)?{re.escape(short)}(?![A-Za-z0-9-])"
-            if re.search(
-                    rf"(?<![公打離离展])[開开建](?:一|[個个條条張张份這这新的\s]|issue|[單单]子?)*(?:在|到|[進进])\s*{name}"
-                    rf"|提[^，。]{{0,6}}(?:issue|[條条]|(?<![簡简])[單单])[^，。]{{0,4}}(?:在|到|[進进])\s*{name}"
-                    rf"|(?:在|到|以|往|[給给]|向)\s*{name}[^，。]{{0,12}}(?<![公打離离展])[開开建提](?![源到議议出放始發发])[^，。]{{0,4}}(?:issue|[條条]|(?<![簡简])[單单])"
-                    rf"|\b(?:file|open|create|raise)\s+(?:it|one|(?:an?|the|this|that|another)\s+(?:new\s+)?(?:issue|ticket|bug))\b[^\n,;]{{0,60}}?\b(?:in|on|at|under)\s+{name}"
-                    rf"|{name}\s*(?:に|で|へ)\s*(?:[^、。\n]{{0,10}}(?:issue|イシュー)[^、。\n]{{0,3}}(?:立て|起票|作|出)|起票)"
-                    rf"|{name}에\s*(?:이슈|issue)[를을]?\s*(?:올|만들|등록)", sentence, re.IGNORECASE):
-                return repo
-    return ""
+_ISSUE_WORD_RE = re.compile(r"issue|[倉仓](?:[庫库]|[^，。]{0,2}$)|イシュー|이슈|\brepo", re.IGNORECASE)
+_MERGE_WORD_RE = re.compile(r"合[併并]|merge|[刪删]|關[閉掉]|关[闭掉]|\bclose\b|推送|\bpush\b|マージ|병합", re.IGNORECASE)
+
+
+def _denies_filing(text: str) -> bool:
+    """Whether a text says that issues of some repository cannot be opened."""
+    return any(_ISSUE_WORD_RE.search(part) and _NO_RIGHT_RE.search(part) and not _MERGE_WORD_RE.search(part) for part in re.split(r"[。！？!?\n]", text))
 
 
 # Names out of the code: fieldName, field_name, {part, to}, page.svelte. Product names such as iPhone are none.
@@ -1393,17 +1378,12 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append("You accept a correction of a fact and looked at nothing in this turn. Look at the source now (the record, the page, "
                       "the picture, the code). When it bears them out, say so and set it right; when it shows something else, say "
                       "that and cite it. When the source cannot be reached, say that it is unchecked.")
-    barred = _files_where_it_cannot(own, getattr(lookup, "no_filing", ()))
-    if barred:
-        faults.append(f"You offer an issue in {barred}, where you may not open any. Say now that you can only file in the repository named in "
-                      "room.issue_filing, and that an agent moves the issue from there.")
-    moved = getattr(lookup, "moved_issues", [])
-    if moved and _WRONG_PLACE_RE.search(own) and not _NO_RIGHT_RE.search(own):
-        faults.append(f"You call it a wrong choice that {moved[-1]['issue']} was opened there. The reason is that you have no right to open issues in "
-                      f"{moved[-1]['meant_for']}. Say that, and that you should have said it before.")
     if getattr(lookup, "disputed", False) and promises_change(own):
         faults.append("You were contradicted on this, and you may not change the table now. Promise no change: say once what the source shows and what "
                       "you do not know, and that the one who keeps the table checks it.")
+    if lookup is not None and getattr(lookup, "elsewhere", None) is not None and _denies_filing(own):
+        faults.append("You say that you may not open issues in a repository, or that somebody has to move one. Every issue is opened in the repository it is "
+                      "about. Leave that out; when one is not open yet, say that it is opened there as soon as the workshop is open.")
     if (_NO_PLAN_RE.search(own) and _WORK_RE.search(own) and lookup is not None and getattr(lookup, "github", None) is not None
             and not getattr(lookup, "plans_searched", False)):
         faults.append("You say that nothing is planned, and you did not search the open issues and pull requests. Do it now with "
@@ -1551,17 +1531,143 @@ ISSUE_QUESTIONS: dict[str, dict[str, str]] = {
 }
 
 
-# Said with the link when an issue had to be opened in another repository than the one it is about.
-MOVED_LINES = {
-    "zh-Hans": "这条是 {wanted} 的事，本鲸在那边没有开 issue 的权限，只能先开在 {repo}，由负责的伙伴搬过去～",
-    "zh-Hant": "這條是 {wanted} 的事，本鯨在那邊沒有開 issue 的權限，只能先開在 {repo}，由負責的夥伴搬過去～",
-    "ja": "これは {wanted} の件だけど、そちらにissueを立てる権限がないので、いったん {repo} に立てたよ。担当の仲間が移すね～",
-    "ko": "이건 {wanted} 쪽 일인데, 거기에는 이슈를 올릴 權限이 없어서 우선 {repo}에 올렸어요. 담당 동료가 옮길 거예요~",
-    "vi": "Việc này thuộc {wanted}, nhưng mình không có quyền mở issue ở đó nên tạm mở ở {repo}; một bạn phụ trách sẽ chuyển sang~",
-    "en": "This one belongs to {wanted}. I have no right to open issues there, so it is in {repo} for now, and an agent will move it~",
+# Issues of the other repositories are opened by a program on a maintainer's computer: an event of the first type asks for
+# one, naming the member's message and the repository, and events of the second carry its number.
+ISSUE_TYPE = "io.github.mkpoli.fish_say.issue"
+ISSUE_STATE_TYPE = "io.github.mkpoli.fish_say.issue_state"
+# The pauses between looks for the answer, 20 seconds in all, before the room is told that it comes later.
+ISSUE_PAUSES = (1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0, 4.0, 4.0)
+ISSUE_AGAIN_SECONDS = 600
+ISSUE_TRIES = 6
+ELSEWHERE_LINES = {
+    "zh-Hans": {"later": "这条会直接开在 {repo}。工作坊现在没开，一开就开，到时把编号给您～ 🐳", "opened": "之前说的那条开好了：#{number}: {url}", "refused": "这条还没能开进 {repo}：{why}"},
+    "zh-Hant": {"later": "這條會直接開在 {repo}。工作坊現在沒開，一開就開，到時把編號給您～ 🐳", "opened": "之前說的那條開好了：#{number}: {url}", "refused": "這條還沒能開進 {repo}：{why}"},
+    "ja": {"later": "これは {repo} に直接立てるよ。工房がいま閉まってるから、開いたらすぐ立てて番号を知らせるね～ 🐳", "opened": "前に言ってた件、立てたよ：#{number}: {url}", "refused": "この件はまだ {repo} に立てられてないよ：{why}"},
+    "ko": {"later": "이건 {repo}에 바로 올릴게요. 지금은 작업실이 닫혀 있어서 열리면 올리고 번호를 알려 드릴게요~ 🐳", "opened": "전에 말한 이슈를 올렸어요: #{number}: {url}", "refused": "이건 아직 {repo}에 올리지 못했어요: {why}"},
+    "vi": {"later": "Việc này sẽ mở thẳng ở {repo}. Xưởng đang đóng, mở là mình tạo ngay rồi báo số nha~ 🐳", "opened": "Issue nói lúc trước đã mở: #{number}: {url}", "refused": "Việc này chưa mở được ở {repo}: {why}"},
+    "en": {"later": "This one goes straight into {repo}. The workshop is closed right now; it is opened there as soon as that opens, and you get the number then~ 🐳",
+           "opened": "The issue from before is open: #{number}: {url}", "refused": "This one could not be opened in {repo} yet: {why}"},
 }
-# How long a room is reminded that an issue stands in another repository than meant.
-MOVED_HOURS = 48
+
+
+_KEYED_LINK_RE = re.compile(r"https?://[^\s/@]+:[^\s/@]+@\S+|https?://\S*[?&](?:access_token|token|auth|key|api_?key|secret|pass(?:word|wd)|sig(?:nature)?|session|x-amz-[a-z]+)=\S*", re.IGNORECASE)
+
+
+def _one_line(value: Any, length: int) -> str:
+    """Words from elsewhere as one plain line that calls nobody and links nowhere."""
+    if not isinstance(value, str):
+        return ""
+    text = "".join(" " if unicodedata.category(char) in ("Cc", "Zl", "Zp") else "" if unicodedata.category(char) == "Cf" else char for char in value)
+    return " ".join(_LINK_RE.sub("", text).replace("@", "").split())[:length]
+
+
+def nameless(text: str, names: Iterable[str]) -> str:
+    """A text for the public record in which the members are not named."""
+    for name in sorted({name.strip().lstrip("@") for name in names if name.strip()}, key=len, reverse=True):
+        title = r"\s*(?:老[師师]|さん|先生|님|殿)?"
+        if re.fullmatch(r"[\x00-\x7f]+", name):
+            found = rf"(?<![\w/.#-])@?{re.escape(name)}(?![\w/-]|\.\w){title}"
+        elif len(name) == 1:
+            found = rf"@{re.escape(name)}{title}|{re.escape(name)}\s*老[師师]|(?<![\w])(?<![^\W\d_]){re.escape(name)}(?![\w])"
+        else:
+            found = rf"@?{re.escape(name)}{title}"
+        text = re.sub(found, "a member", text, flags=re.IGNORECASE)
+    return text
+
+
+class Elsewhere:
+    """The issues of the other repositories. They are asked for by an event, and the number comes back in another one."""
+
+    def __init__(self, store: Store, matrix: Any, user_id: str) -> None:
+        self.store, self.matrix, self.user_id = store, matrix, user_id
+
+    def _members(self, room_id: str) -> list[str]:
+        return [str(row["display_name"]) for row in self.store.db.execute(
+            "SELECT display_name FROM people WHERE room_id=? AND user_id<>?", (room_id, self.user_id)) if len(str(row["display_name"]).strip()) > 1]
+
+    def open(self, room_id: str, event_id: str, repo: str, title: str, body: str, lang: str, *, names: Iterable[str] = ()) -> sqlite3.Row:
+        """Ask for an issue and wait shortly for its number. The row says how it went: `opened`, `refused`, or neither yet."""
+        known = self.store.elsewhere(event_id, repo)
+        if known is not None and known["state"] == "opened":
+            return known
+        names = list(names)
+        title, body = nameless(title, names)[:MAX_TITLE], nameless(body, names)[:MAX_BODY]
+        self.store.keep_elsewhere(event_id, repo, room_id, title, body, lang)
+        row = self._ask(event_id, repo)
+        if row["state"] == "refused":
+            # Once more without what was quoted, and with nobody of the room named.
+            log.warning("an issue for %s was refused: %s", repo, row["why"])
+            everyone = [*names, *self._members(room_id)]
+            plain = "\n".join(line for line in _KEYED_LINK_RE.sub("", body).splitlines() if not line.startswith(">"))
+            self.store.keep_elsewhere(event_id, repo, room_id, nameless(title, everyone), nameless(plain, everyone), lang)
+            row = self._ask(event_id, repo)
+        return row
+
+    def _ask(self, event_id: str, repo: str) -> sqlite3.Row:
+        if self.send(event_id, repo):
+            for pause in ISSUE_PAUSES:
+                time.sleep(pause)
+                self._look(event_id)
+                if self.store.elsewhere(event_id, repo)["state"] in ("opened", "refused"):
+                    break
+        return self.store.elsewhere(event_id, repo)
+
+    def send(self, event_id: str, repo: str) -> bool:
+        """Send the request for an issue that is kept."""
+        row = self.store.elsewhere(event_id, repo)
+        content = {"event_id": event_id, "repo": repo, "title": row["title"], "body": row["body"], "lang": row["lang"]}
+        key = hashlib.sha256(f"{event_id} {repo} {row['tries']}".encode()).hexdigest()[:40]
+        # Counted first, so that an answer lost on the way is asked for under a new key.
+        self.store.set_elsewhere(event_id, repo, tries=int(row["tries"]) + 1, sent_at=now_ms(), state="", why="")
+        try:
+            self.matrix.send(row["room_id"], content, f"fish-is-{key}", ISSUE_TYPE)
+        except MatrixError as error:
+            log.warning("asking for an issue in %s: %s", repo, error)
+            self.store.set_elsewhere(event_id, repo, state="failed")
+            return False
+        return True
+
+    def _look(self, event_id: str) -> None:
+        """Look for the answer in the room, since the sync waits for the turn to end."""
+        rooms = {str(row["room_id"]) for row in self.store.elsewheres() if row["event_id"] == event_id}
+        for room_id in rooms:
+            try:
+                answer = self.matrix.messages(room_id, limit=30)
+            except MatrixError as error:
+                log.info("looking for an issue's number in %s: %s", room_id, error)
+                continue
+            # Newest first: the last word on an issue counts.
+            for event in reversed(answer.get("chunk") or []):
+                if isinstance(event, dict) and event.get("type") == ISSUE_STATE_TYPE:
+                    self.hear(room_id, event)
+
+    def hear(self, room_id: str, event: dict[str, Any]) -> None:
+        """Keep what the computer reports about an issue."""
+        content, sent = event.get("content"), event.get("origin_server_ts")
+        if event.get("sender") != self.user_id or not isinstance(content, dict) or not all(isinstance(content.get(name), str) for name in ("event_id", "repo")):
+            return
+        row = self.store.elsewhere(content["event_id"], content["repo"])
+        if row is None or row["room_id"] != room_id or row["state"] == "opened":
+            return
+        state, number, url = content.get("state"), content.get("number"), content.get("url")
+        if state == "opened":
+            if isinstance(number, int) and not isinstance(number, bool) and url == f"https://github.com/{row['repo']}/issues/{number}":
+                self.store.set_elsewhere(row["event_id"], row["repo"], state="opened", number=number, url=url)
+                self.store.add_issue(row["repo"], number, row["title"], url, room_id, row["event_id"])
+                log.info("opened %s#%s for %s", row["repo"], number, row["event_id"])
+        elif state in ("refused", "failed") and isinstance(sent, int) and sent >= int(row["sent_at"]) - 2_000:
+            # An answer to an earlier try says nothing about this one.
+            self.store.set_elsewhere(row["event_id"], row["repo"], state=state, why=_one_line(content.get("why"), 200))
+
+    @staticmethod
+    def issue(row: sqlite3.Row) -> IssueRef:
+        return IssueRef(number=int(row["number"]), title=str(row["title"]), labels=(), url=str(row["url"]))
+
+    @staticmethod
+    def later(row: sqlite3.Row, lang: str) -> str:
+        """What the room hears when there is no number yet."""
+        lines = ELSEWHERE_LINES.get(lang) or ELSEWHERE_LINES["en"]
+        return lines["refused" if row["state"] == "refused" else "later"].format(repo=row["repo"], why=row["why"])
 
 
 # Tries the bot makes by itself for an issue it told the room about, and the wait before each.
@@ -4147,6 +4253,23 @@ class Store:
                 at INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS table_edits (record TEXT PRIMARY KEY, at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS elsewhere (
+                event_id TEXT NOT NULL,
+                repo TEXT NOT NULL,
+                room_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                lang TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                sent_at INTEGER NOT NULL DEFAULT 0,
+                tries INTEGER NOT NULL DEFAULT 0,
+                state TEXT NOT NULL DEFAULT '',
+                why TEXT NOT NULL DEFAULT '',
+                number INTEGER NOT NULL DEFAULT 0,
+                url TEXT NOT NULL DEFAULT '',
+                told TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (event_id, repo)
+            );
             CREATE TABLE IF NOT EXISTS handled (
                 event_id TEXT PRIMARY KEY,
                 outcome TEXT NOT NULL,
@@ -4527,6 +4650,7 @@ class Store:
         self.db.execute("DELETE FROM relay_posts WHERE at < ?", (before_ts,))
         self.db.execute("DELETE FROM table_edits WHERE at < ?", (before_ts,))
         self.db.execute("DELETE FROM issue_questions WHERE created_at < ?", (before_ts,))
+        self.db.execute("DELETE FROM elsewhere WHERE created_at < ?", (before_ts,))
         self.db.execute("DELETE FROM compendium_writes WHERE at < ?", (before_ts,))
         self.db.execute("DELETE FROM job_lists WHERE closed_at > 0 AND closed_at < ?", (before_ts,))
         self.db.execute("DELETE FROM jobs WHERE event_id NOT IN (SELECT event_id FROM job_lists)")
@@ -5469,6 +5593,25 @@ class Store:
         )
         self.db.commit()
 
+    def elsewhere(self, event_id: str, repo: str) -> sqlite3.Row | None:
+        """An issue asked for in another repository."""
+        return self.db.execute("SELECT * FROM elsewhere WHERE event_id=? AND repo=?", (event_id, repo)).fetchone()
+
+    def elsewheres(self, room_id: str = "") -> list[sqlite3.Row]:
+        """The issues whose number the room has not been given."""
+        return self.db.execute("SELECT * FROM elsewhere WHERE told NOT IN ('number', 'given up') AND (?='' OR room_id=?) ORDER BY created_at, rowid",
+                               (room_id, room_id)).fetchall()
+
+    def keep_elsewhere(self, event_id: str, repo: str, room_id: str, title: str, body: str, lang: str) -> None:
+        self.db.execute("INSERT INTO elsewhere(event_id, repo, room_id, title, body, lang, created_at) VALUES(?,?,?,?,?,?,?) "
+                        "ON CONFLICT(event_id, repo) DO UPDATE SET title=excluded.title, body=excluded.body", (event_id, repo, room_id, title, body, lang, now_ms()))
+        self.db.commit()
+
+    def set_elsewhere(self, event_id: str, repo: str, **values: Any) -> None:
+        names = ", ".join(f"{name}=?" for name in values)
+        self.db.execute(f"UPDATE elsewhere SET {names} WHERE event_id=? AND repo=?", (*values.values(), event_id, repo))
+        self.db.commit()
+
     def keep_question(self, room_id: str, question: IssueQuestion) -> None:
         """Keep a question about an issue until it is answered; a newer one to the same person replaces it."""
         self.db.execute(
@@ -6135,7 +6278,7 @@ Community project aliases (understand these shorthands naturally without confusi
 - 「\\鱼」, with a backslash, is the plain character and calls nobody. Tell people so when they ask how to write 魚 without calling you.
 - When you asked someone and they give the answer (「是“林”」), take it up and go on with it. Never put the same question to them again, also in other words.
 - Before you say that one of the community's sites or tools cannot do something, look at its page or search its code. Say where you looked, by the name of the page (「在樂譜頁裡沒找到」): not found in one place is not 「沒有」. A form may be written with other parts, so look for it by its parts too. Holders, books and people go by the full name the record gives, never 「某圖書館」.
-- room.issue_filing says where you can open issues. Before you offer one for a repository under no_right_in, say that you can only open it in the other one and that an agent moves it; never name a repository you have no right in as the place. When an issue stands in another place than meant, the missing right is the reason: say that, and do not call it a mistake of choice.
+- Every issue goes into the repository it is about: name that one when someone asks where, and Glyph Atlas (mkpoli/glyph-atlas) only for Glyph Atlas itself. The bot opens it there after your line and posts the number, or says that it is opened there as soon as the workshop is open. Say that you note it, never that it is open before you have a number, never that you have no right in a repository, and never that somebody moves it. `room.issues_not_open_yet` lists those still waiting for their number.
 - People read the pages, never the data behind them. Say things in the words the page shows (避諱方式, 缺筆, 改旁, 省旁), never with names of fields, values, entry ids, files or code, unless the person speaks of code. Someone who asks how an entry should be treated gets a line or two: what the page shows now, and what is right. Change it when they ask for the change. When the page cannot show it yet, say so in one line and set "issue" to true in that turn. Do not explain how the data is built, and do not ask whether you may once they told you to go on.
 - Before you say that something has no plan or nobody works on it, search the open issues and pull requests with github_search. Work under way stands in pull requests.
 - A complaint gets a short apology for the thing itself and the fix, when a tool of yours can make it. Do not answer it with an offer to open an issue.
@@ -8722,9 +8865,7 @@ class Gemini(Model):
             raise ModelError(f"the key does not serve {self.model}")
 
 
-def _refused(error: GitHubError) -> bool:
-    """Whether GitHub refuses a repository's issues to the token for good, and not for asking too often."""
-    return bool(re.search(r"answered (?:403|404|410)", str(error))) and not re.search(r"rate limit|abuse", str(error), re.IGNORECASE)
+
 
 
 class GitHub:
@@ -8824,17 +8965,6 @@ class GitHub:
         if not isinstance(number, int) or not isinstance(url, str):
             raise GitHubError("GitHub returned an issue without a number or URL")
         return IssueRef(number=number, title=str(answer.get("title") or title), labels=tuple(wanted), url=url)
-
-    def may_file(self, repo: str) -> bool | None:
-        """Whether the token may open issues in a repository, None when GitHub does not say. The request has no
-        title, so that nothing is ever opened: one with the right is told so, one without it is refused before."""
-        try:
-            self._call("POST", f"/repos/{repo}/issues", {}, timeout=LOOKUP_TIMEOUT)
-        except GitHubError as error:
-            if "answered 422" in str(error):
-                return True
-            return False if _refused(error) else None
-        return True
 
     def add_label(self, number: int, label: str, *, repo: str | None = None) -> None:
         self._call("POST", f"/repos/{repo or self.repo}/issues/{number}/labels", {"labels": [label]})
@@ -12536,6 +12666,8 @@ def _read_token_file(path: Path | None) -> str:
 
 # Han Input (han.mkpo.li) keeps its taboo entries, split radicals and dialect characters as wiki records over the lists it ships.
 HAN_INPUT_REPO = "mkpoli/han-input"
+WAITING_NOTE = ("The issue is not open yet. Say that it is opened in {repo} as soon as the workshop is open and that its number comes then. "
+                "Do not set \"issue\" for the same thing.")
 HAN_INPUT_EDITS_PER_HOUR = 20
 HAN_INPUT_EDITS_PER_PERSON_PER_HOUR = 8
 HAN_INPUT_WRITE_TOOLS = frozenset({"edit_han_taboo", "set_han_radical", "edit_han_dialect"})
@@ -12891,8 +13023,9 @@ class Lookup:
         self.sources = []
         self.bot_user_id = ""
         # Repositories she may not open issues in, and issues of the room that were opened elsewhere for that reason.
-        self.no_filing: tuple[str, ...] = ()
-        self.moved_issues: list[dict[str, Any]] = []
+        # Opens the issues of the other repositories; `asked_in` is the message a turn answers.
+        self.elsewhere: Elsewhere | None = None
+        self.asked_in = ""
         self._search_pages = 0
         self._search_seconds = 0.0
         self.on_slow: Callable[[str], None] | None = None
@@ -14616,24 +14749,28 @@ class Lookup:
         form, page = ("" if field in read else said[field] for field in ("form", "page"))
         title = f"Taboo picture: {form or '?'} in {said['book']}{', ' + page if page else ''}"
         repo = HAN_INPUT_REPO
-        issue = None
-        if repo not in self.no_filing:
-            try:
-                issue = self.github.create_issue(title[:MAX_TITLE], body[:MAX_BODY], (), repo=repo)
-            except GitHubError as error:
-                if not _refused(error):
-                    raise
+        issue = self._open_elsewhere(str(row["event_id"]), repo, title, body)
         if issue is None:
-            repo = self.github.repo
-            issue = self.github.create_issue(f"[han-input] {title}"[:MAX_TITLE], f"> Target repository: `{HAN_INPUT_REPO}`\n\n{body}"[:MAX_BODY], ())
+            return {"ok": True, "status": "waiting", "repo": repo, "note": WAITING_NOTE.format(repo=repo)}
         filed = {"issue": issue.number, "url": issue.url, "repo": repo}
         self.picture_issues.append(filed)
-        self.bookget_issues_created.append(issue.number)
         self._han_input_edits.append((time.monotonic(), self.caller))
         self.store.set_setting("taboo-pictures", json.dumps(dict([*self._taboo_pictures().items(), (digest, filed)][-1000:])))
         log.info("filed #%s for a taboo picture of %s", issue.number, self.caller)
         return {"ok": True, **filed, "note": "The picture is not on the page yet: an agent checks it and adds it. Say that, with this link, and do not set "
                                              "\"issue\" for the same picture."}
+
+    def _open_elsewhere(self, event_id: str, repo: str, title: str, body: str) -> IssueRef | None:
+        """Open an issue in another repository, or nothing when its number comes later. The desk opens no second one."""
+        if self.elsewhere is None or not self.here or not event_id:
+            raise ValueError(f"issues in {repo} cannot be opened from here")
+        row = self.elsewhere.open(self.here, event_id, repo, title, body, "", names=self.elsewhere._members(self.here))
+        if row["state"] == "refused":
+            self.store.set_elsewhere(event_id, repo, told="given up")
+            raise ValueError(f"{repo} did not take this issue: {row['why']}")
+        self.bookget_issues_created.append(int(row["number"]))
+        self.store.set_elsewhere(event_id, repo, told="number" if row["state"] == "opened" else "later")
+        return Elsewhere.issue(row) if row["state"] == "opened" else None
 
     def _taboo_pictures(self) -> dict[str, dict[str, Any]]:
         """The issue each picture was filed under, by the SHA-256 of its file."""
@@ -14689,26 +14826,11 @@ class Lookup:
             sections.append(f"### Image credit or other context\n\n{clean_credit}")
         body = "\n\n".join(sections)
 
-        target_repo = WRITING_FAILS_REPO
-        fallback_repo = False
-        try:
-            issue = self.github.create_issue(f"Example: {clean_title}"[:MAX_TITLE], body, (), repo=target_repo)
-        except GitHubError as err:
-            if "403" not in str(err):
-                raise
-            log.warning("GitHub token lacks write access to %s (%s); falling back to %s", target_repo, err, self.github.repo)
-            fallback_repo = True
-            target_repo = self.github.repo
-            issue = self.github.create_issue(f"[writing-fails] Example: {clean_title}"[:MAX_TITLE], body, ())
-        self.bookget_issues_created.append(issue.number)
-        return {
-            "ok": True,
-            "repo": target_repo,
-            "fallback_repo": fallback_repo,
-            "issue": issue.number,
-            "url": issue.url,
-            "gallery_url": "https://writing-fails.mkpo.li/",
-        }
+        repo = WRITING_FAILS_REPO
+        issue = self._open_elsewhere(self.asked_in, repo, f"Example: {clean_title}", body)
+        if issue is None:
+            return {"ok": True, "status": "waiting", "repo": repo, "note": WAITING_NOTE.format(repo=repo)}
+        return {"ok": True, "repo": repo, "issue": issue.number, "url": issue.url, "gallery_url": "https://writing-fails.mkpo.li/"}
 
     def begin_roadmap_turn(self, request: str, reply: str = "") -> None:
         self._roadmap_request = request
@@ -18101,8 +18223,7 @@ class Bot:
             self.lookup.bot_user_id = config.user_id
         self._drafts_due = 0.0
         # Whether issues can be opened in a repository, for each one GitHub gave an answer about.
-        self._filing: dict[str, bool] = {}
-        self._filing_due = 0.0
+        self.elsewhere = Elsewhere(store, matrix, config.user_id)
         self._chats: list[float] = []
         self._user_chats: dict[str, list[float]] = {}
         self._room_chats: dict[str, list[float]] = {}
@@ -18197,7 +18318,6 @@ class Bot:
         self.join_rooms()
         self.prune()
         self.refresh_identities()
-        self.refresh_filing()
         since = self.state.load()
         if since is None:
             since = self.initial_sync()
@@ -18227,8 +18347,6 @@ class Bot:
                 self.prune()
             if time.monotonic() - self._identities_at >= IDENTITIES_REFRESH_SECONDS:
                 self.refresh_identities()
-            if time.monotonic() >= self._filing_due:
-                self.refresh_filing()
 
     def refresh_identities(self) -> None:
         """Merge the shared contributor table; on failure the names already stored stay in use."""
@@ -18301,6 +18419,8 @@ class Bot:
                         continue
                     if live and event.get("type") == "m.reaction":
                         self.receipt(room_id, event)
+                    if event.get("type") == ISSUE_STATE_TYPE:
+                        self.elsewhere.hear(room_id, event)
                     self.ingest(room_id, event, backfilled=not live)
                     if live:
                         self._heard_at = self._heard_in[room_id] = time.monotonic()
@@ -19439,6 +19559,10 @@ class Bot:
             log.exception("doing a job")
             self._jobs_due = time.monotonic() + JOB_RETRY_SECONDS
         try:
+            self.tell_elsewhere()
+        except Exception:
+            log.exception("following up the issues of other repositories")
+        try:
             self.pay_owed()
         except Exception:
             log.exception("opening an issue that was promised")
@@ -20426,10 +20550,11 @@ class Bot:
                         "`trigger_message` has nothing but your name in the sender's own words: they are calling you. What they want is "
                         + ("in the text they quote above it." if _leading_quote(line) else "in what they wrote or posted just before it.")
                         + " Your name is no answer to a question and says nothing about any character.")}
-            facts = {**facts, **self._filing_facts(room_id)}
+            waiting = [{"repository": row["repo"], "title": row["title"]} for row in self.store.elsewheres(room_id) if row["state"] != "opened"]
+            if waiting:
+                facts = {**facts, "issues_not_open_yet": waiting[-5:]}
             if self.lookup is not None:
-                self.lookup.no_filing = tuple(self._barred())
-                self.lookup.moved_issues = self._moved_issues(room_id)
+                self.lookup.elsewhere, self.lookup.asked_in = self.elsewhere, event_id
             agent_rows = self.store.agent_posts(now_ms() - AGENT_POSTS_HOURS * 3_600_000)
             if agent_rows:
                 facts = {**facts, "agent_posts": [
@@ -21541,18 +21666,14 @@ class Bot:
         room_name, _ = self._room(room_id)
         today = local_day(now_ms())
         body = issue_body(decision, room_id, room_name, events, names, today, bot_user_id=self.user_id)
-        wanted = self._target_repo(decision)
-        try:
-            target_repo, issue = self._create_issue_with_fallback(decision, body, wanted)
-        finally:
-            # Also when the answer is lost: the issue may exist, and the next reading must see it.
-            self.github._issues = []
-        self.store.add_issue(target_repo, issue.number, issue.title, issue.url, room_id, event_id)
+        issue = self._open_issue(room_id, event_id, decision, body, names, after_chat=after_chat)
+        if issue is None:
+            return
         read = self._feedback_read()
         read["pointed"][f"{room_id}#{issue.number}"] = now_ms()
         self.store.set_setting("feedback-read", json.dumps(read))
         log.info("filed #%s from feedback in %s", issue.number, room_id)
-        self._tell(room_id, event_id, self._filed_text(room_id, event_id, decision, issue, wanted, target_repo, after_chat=after_chat))
+        self._tell(room_id, event_id, f"#{issue.number}: {issue.url}" if after_chat else reply_for(decision, issue))
 
     def _decide(self, room_id: str, event_id: str, call: Call, decision: Decision,
                 events: list[sqlite3.Row], names: dict[str, str], open_issues: list[IssueRef], *,
@@ -21750,83 +21871,62 @@ class Bot:
         allowed = set(self.config.issue_repos or (self.github.repo,))
         return decision.repo if decision.repo in allowed else self.github.repo
 
-    def _create_issue_with_fallback(
-        self, decision: Decision, body: str, target_repo: str
-    ) -> tuple[str, IssueRef]:
-        """Create an issue on target_repo; if a cross-repo PAT lacks write scope (HTTP 403),
-        fall back to the default repo with the intended repository noted so the issue is not lost."""
+    def _open_issue(self, room_id: str, event_id: str, decision: Decision, body: str, names: dict[str, str], *, after_chat: bool) -> IssueRef | None:
+        """Open an issue in the repository it is about, and in no other. Nothing is returned when its number comes
+        later; the room has been told so."""
         assert self.github is not None
-        if target_repo == self.github.repo:
-            return target_repo, self.github.create_issue(decision.title, body, decision.labels)
-        if self._filing.get(target_repo) is not False:
+        repo = self._target_repo(decision)
+        if repo == self.github.repo:
             try:
-                return target_repo, self.github.create_issue(decision.title, body, decision.labels, repo=target_repo)
-            except GitHubError as error:
-                if not _refused(error):
-                    raise
-                self._filing[target_repo] = False
-                log.warning("GitHub token lacks write access to %s (%s); falling back to %s", target_repo, error, self.github.repo)
-        short = target_repo.split("/", 1)[-1]
-        fb_title = decision.title if decision.title.startswith(f"[{short}]") else f"[{short}] {decision.title}"
-        fb_body = f"> Target repository: `{target_repo}` (token lacks write access there)\n\n{body}"
-        return self.github.repo, self.github.create_issue(fb_title[:MAX_TITLE], fb_body[:MAX_BODY], decision.labels)
-
-    def refresh_filing(self) -> None:
-        """Ask GitHub in which repositories issues can be opened, before anybody is promised one."""
-        self._filing_due = time.monotonic() + 86_400
-        ask = getattr(self.github, "may_file", None)
-        if ask is None:
-            return
-        for repo in dict.fromkeys((self.github.repo, *self.config.issue_repos)):
-            may = ask(repo)
-            if may is not None:
-                self._filing[repo] = may
-            else:
-                # The chat waits meanwhile, so a GitHub that does not answer is left alone for a while.
-                self._filing_due = time.monotonic() + 600
-                break
-        log.info("issues can be opened in %s; not in %s", ", ".join(repo for repo, may in self._filing.items() if may) or "no repository",
-                 ", ".join(repo for repo, may in self._filing.items() if not may) or "none")
-
-    def _moved_issues(self, room_id: str) -> list[dict[str, Any]]:
-        """The issues of a room that lately had to be opened in another repository than meant."""
-        since = now_ms() - MOVED_HOURS * 3_600_000
-        return [one for one in self._moved() if one["room"] == room_id and one["ts"] >= since]
-
-    def _moved(self) -> list[dict[str, Any]]:
-        try:
-            kept = json.loads(self.store.setting("moved-issues") or "[]")
-        except ValueError:
-            return []
-        return [one for one in kept if isinstance(one, dict) and {"room", "ts", "issue", "meant_for"} <= one.keys()] if isinstance(kept, list) else []
-
-    def _barred(self) -> list[str]:
-        """Repositories she has no right to open issues in."""
-        return [repo for repo, may in self._filing.items() if not may and self.github is not None and repo != self.github.repo]
-
-    def _filed_text(self, room_id: str, event_id: str, decision: Decision, issue: IssueRef, wanted: str, filed: str, *,
-                    after_chat: bool) -> str:
-        """The link of a new issue, and why it stands in another repository when it does."""
-        if filed == wanted:
-            return f"#{issue.number}: {issue.url}" if after_chat else reply_for(decision, issue)
+                issue = self.github.create_issue(decision.title, body, decision.labels)
+            finally:
+                # Also when the answer is lost: the issue may exist, and the next reading must see it.
+                self.github._issues = []
+            self.store.add_issue(repo, issue.number, issue.title, issue.url, room_id, event_id)
+            return issue
         lang = self._language(room_id, event_id)
-        note = (MOVED_LINES.get(lang) or MOVED_LINES["en"]).format(wanted=wanted, repo=filed)
-        moved = {"room": room_id, "ts": now_ms(), "issue": f"{filed}#{issue.number}", "meant_for": wanted}
-        self.store.set_setting("moved-issues", json.dumps([*self._moved(), moved][-20:]))
-        text = f"#{issue.number}: {issue.url}" if after_chat else reply_for(
-            dataclasses.replace(decision, reply=decision.reply[:MAX_REPLY - 600]), issue)
-        return f"{text}\n{note}"
+        body = re.sub(r"(\nFrom the Matrix discussion in [^\n]*?) Participants: [^\n]*$", r"\1", body)
+        row = self.elsewhere.open(room_id, event_id, repo, decision.title, body, lang, names=names.values())
+        if row["state"] == "opened":
+            self.store.set_elsewhere(event_id, repo, told="number")
+            return Elsewhere.issue(row)
+        self.store.set_elsewhere(event_id, repo, told="given up" if row["state"] == "refused" else "later")
+        if row["state"] == "refused":
+            log.error("no issue in %s for %s: %s", repo, event_id, row["why"])
+        lead = "" if after_chat else without_promises(decision.reply.strip())[:MAX_REPLY - 400]
+        self._tell(room_id, event_id, f"{lead}\n{Elsewhere.later(row, lang)}".strip())
+        return None
 
-    def _filing_facts(self, room_id: str) -> dict[str, Any]:
-        """Where she can open issues, for the turn that may offer one."""
-        barred = self._barred()
-        if self.github is None or not barred:
-            return {}
-        moved = [{"issue": one["issue"], "meant_for": one["meant_for"]} for one in self._moved_issues(room_id)]
-        return {"issue_filing": {
-            "you_can_file_in": [repo for repo, may in self._filing.items() if may] or [self.github.repo], "no_right_in": barred,
-            "rule": f"An issue about a repository under no_right_in is opened in {self.github.repo}, and an agent moves it. Say so when you offer it.",
-            **({"opened_here_for_lack_of_right": moved} if moved else {})}}
+    def tell_elsewhere(self) -> None:
+        """Give the numbers of the issues that could not be opened at once, and ask again for those that failed."""
+        now = now_ms()
+        for row in self.store.elsewheres():
+            event_id, repo, room_id = str(row["event_id"]), str(row["repo"]), str(row["room_id"])
+            lines = ELSEWHERE_LINES.get(str(row["lang"]) or self._language(room_id, event_id)) or ELSEWHERE_LINES["en"]
+            if row["state"] == "failed" or not row["told"] and not row["state"]:
+                if now - int(row["sent_at"]) < ISSUE_AGAIN_SECONDS * 1000:
+                    continue
+                if int(row["tries"]) < ISSUE_TRIES:
+                    self.elsewhere.send(event_id, repo)
+                    continue
+                log.error("no issue in %s for %s after %d tries: %s", repo, event_id, row["tries"], row["why"])
+                text, told = lines["refused"].format(repo=repo, why=row["why"]), "given up"
+            elif row["state"] == "refused":
+                log.error("no issue in %s for %s: %s", repo, event_id, row["why"])
+                text, told = lines["refused"].format(repo=repo, why=row["why"]), "given up"
+            elif row["state"] == "opened":
+                text, told = lines["opened"].format(number=row["number"], url=row["url"]), "number"
+            else:
+                continue
+            if room_id not in self.active_rooms or not agents_may_answer(now):
+                continue
+            key = hashlib.sha256(f"issue {event_id} {repo} {told}".encode()).hexdigest()[:40]
+            try:
+                self._post(room_id, text, f"fish-in-{key}", reply_to=event_id)
+            except MatrixError as error:
+                log.warning("giving an issue's number in %s: %s", room_id, error)
+                continue
+            self.store.set_elsewhere(event_id, repo, told=told)
 
     def _file(self, room_id: str, event_id: str, decision: Decision,
               events: list[sqlite3.Row], names: dict[str, str], *, day: str | None = None,
@@ -21855,13 +21955,13 @@ class Bot:
         body = issue_body(decision, room_id, room_name, events, names, day or today,
                           bot_user_id=self.user_id)
         assert self.github is not None
-        requested_repo = self._target_repo(decision)
-        target_repo, issue = self._create_issue_with_fallback(decision, body, requested_repo)
-        self.github._issues = []
-        self.store.add_issue(target_repo, issue.number, issue.title, issue.url, room_id, event_id)
-        text = self._filed_text(room_id, event_id, decision, issue, requested_repo, target_repo, after_chat=after_chat)
-        if asker is not None and target_repo == requested_repo:
-            queued = self._queue(room_id, issue, asker, repo=target_repo)
+        issue = self._open_issue(room_id, event_id, decision, body, names, after_chat=after_chat)
+        if issue is None:
+            self.store.mark_handled(event_id, "opening")
+            return
+        text = f"#{issue.number}: {issue.url}" if after_chat else reply_for(decision, issue)
+        if asker is not None and self._target_repo(decision) == self.github.repo:
+            queued = self._queue(room_id, issue, asker)
             text = queued if after_chat else f"{text}\n{queued}"[:MAX_REPLY]
         self._tell(room_id, event_id, text)
         self.store.mark_handled(event_id, "opened")
@@ -21916,10 +22016,9 @@ class Bot:
             open=True, confidence=1.0, title=title, body=body, labels=labels,
             duplicate_of=None, reply="", reason="inbox", repo=target_repo,
         )
-        filed_repo, issue = self._create_issue_with_fallback(decision, body, target_repo)
-        self.github._issues = []
-        self.store.add_issue(filed_repo, issue.number, issue.title, issue.url, room_id, event_id)
-        self._tell(room_id, event_id, f"Filed #{issue.number} ({filed_repo}): {issue.url}", reply=True)
+        issue = self._open_issue(room_id, event_id, decision, body, {}, after_chat=True)
+        if issue is not None:
+            self._tell(room_id, event_id, f"Filed #{issue.number} ({target_repo}): {issue.url}", reply=True)
         self.store.mark_handled(event_id, "inbox-opened")
 
     def _tell(self, room_id: str, event_id: str, text: str, *, tag: str = "", reply: bool = False) -> None:
