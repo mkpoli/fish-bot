@@ -126,12 +126,14 @@ def test_she_answers_when_the_agent_stays_silent(room):
     assert room.passed[-1] == ("$third", "$late"), "the agent is back"
 
 
-def test_pictures_the_agent_leaves_are_looked_at_by_her(room):
+def test_a_picture_the_agent_leaves_needs_no_answer(room):
+    """27 December, 19:55 and 19:58: stickers, which arrive as pictures without a word."""
     room.picture("$photo")
     room.take("$photo")
     room.wait(fish_bot.HANDOVER_WAIT + 5)
     room.wait(60)
-    assert called(room.bot) == ["follow"] and len(room.passed) == 1
+    assert called(room.bot) == [] and len(room.passed) == 1 and room.said == []
+    assert room.store.outcome("$photo")[0] == "left"
 
 
 def test_an_answer_to_something_older_does_not_settle_a_question(room):
@@ -235,8 +237,8 @@ def test_an_answer_to_the_line_that_passed_it_on_counts(room):
     assert room.bot._handed == {} and room.store.outcome("$a")[0] == "relayed"
 
 
-def test_a_picture_left_while_she_talks_with_somebody_else_is_kept(room):
-    room.picture("$photo")
+def test_a_line_left_while_she_talks_with_somebody_else_is_kept(room):
+    room.member("《如西記》的第三頁也是這樣", "$photo")
     room.take("$photo")
     room.wait(fish_bot.HANDOVER_WAIT - 5)
     later = room.clock["now"] + 900

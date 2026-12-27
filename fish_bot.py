@@ -732,6 +732,7 @@ _HANDOVER_RE = re.compile(
     r"(?:[记記][下录錄]?|[报報]|[转轉]|[反][馈饋]|[补補]|提交|交)(?:[来來]|[进進]|到|成)?[给給][^，。！？\n]{0,6}(?:殿下|[维維][护護])"
     r"|(?:[记記]|[写寫]|[补補]|[录錄]|加|[开開]|建|提)(?:[进進]|[开開]|好|到|成|了|[个個]|一|[条條]|\s){0,4}\s*(?:issue|[遗遺][书書])"
     r"|(?:[挂掛补補记記写寫贴貼]|加)(?:[到进進上在入]|好|[给給])[^，。！？\n]{0,10}#\d{2,}"
+    r"|[补補记記挂掛贴貼](?:[到进進]|在)\s*\d{3,5}\s*[里裡](?!面)"
     r"|(?<![类類条條些種种]\s)(?<![类類条條些種种])issue\s?(?:只能先|[这這]就)[^，。！？\n]{0,4}[开開][在到]"
     r"|\b(?:filed|opened|logged|reported)\b[^.!?\n]{0,30}\b(?:issue|maintainers?)\b",
     re.IGNORECASE)
@@ -1545,6 +1546,18 @@ ISSUE_QUESTIONS: dict[str, dict[str, str]] = {
 }
 
 
+ASK_AGAIN_MS = 3_600_000
+# Said in place of a question she has just asked.
+UNRECORDED_LINES: dict[str, str] = {
+    "zh-Hans": "这条本鲸看到了，还没有写进任何 issue。",
+    "zh-Hant": "這條本鯨看到了，還沒有寫進任何 issue。",
+    "ja": "読んだよ。まだどのissueにも書いてないよ。",
+    "ko": "봤어요. 아직 어느 이슈에도 적지 않았어요.",
+    "vi": "Mình đọc rồi, nhưng chưa ghi vào issue nào.",
+    "en": "I've read this. It isn't written in any issue yet.",
+}
+
+
 # Issues of the other repositories are opened by a program on a maintainer's computer: an event of the first type asks for
 # one, naming the member's message and the repository, and events of the second carry its number.
 ISSUE_TYPE = "io.github.mkpoli.fish_say.issue"
@@ -1730,6 +1743,7 @@ OWED_LINES = {
     "en": "The issue isn't open yet. I'll try again myself and post the link once it is.",
 }
 _ISSUE_LINK_RE = re.compile(r"https://github\.com/\S+/(?:issues|pull)/\d+")
+_NAMED_ISSUE_RE = re.compile(r"(?<![\w/&])#(\d{2,6})\b|\b(?:issue|PR)\s*#?\s*(\d{2,6})(?!\d)", re.IGNORECASE)
 
 
 _ISSUE_OFFER_RE = re.compile(
@@ -2137,6 +2151,8 @@ AGENT_POSTS_SHOWN = 8
 PLACES_KEY = "io.github.mkpoli.fish_say.places"
 PLACE_ITEMS = 64
 RECEIPT_KEY = "io.github.mkpoli.fish_say.receipt"
+# On a line of hers that only says somebody else will answer, so that this answer is not taken for a second one.
+PLACEHOLDER_KEY = "io.github.mkpoli.fish_bot.placeholder"
 RELAY_WAIT = 15.0
 # A message that goes on with what an agent answered its sender is passed to that agent: an event of this type
 # names the message and the agent's post, and the receipt on the message says the agent has it. No post of the
@@ -2251,9 +2267,38 @@ def contradicts(text: str) -> bool:
     return bool(_CONTRADICTS_RE.search(_NOT_WRONG_RE.sub(" ", _LINK_RE.sub(" ", own))))
 
 
+# 「建議已經補到 #526 裡」 says that a comment was written, and 「還沒開成 issue」 that there is no issue.
+_NOTE_CLAIM_RE = re.compile(r"[补補](?:[到进進]|在)[^，。！？!?\n]{0,8}(?:issue|#?\d{2,})[^，。！？!?\n]*", re.IGNORECASE)
+_NO_ISSUE_YET_RE = re.compile(r"[^。！？!?\n]*(?:[还還][没沒]|尚未)[^，。！？!?\n]{0,4}[开開][^，。！？!?\n]{0,4}issue[^。！？!?\n]*[。！？!?～~]*", re.IGNORECASE)
+
+
+_WRITTEN_RE = re.compile(r"(?:[记記](?:上|好|下|[录錄])|issue[^，。！？!?\n]{0,6}[开開](?:好|出[来來]))了(?!吗|嗎|[?？])", re.IGNORECASE)
+
+
+def without_claims(text: str) -> str:
+    """A text without what it says was passed on, written down or opened. For a turn that recorded nothing."""
+    return "".join(part for part in re.split(r"(?<=[。！？!?\n])", without_promises(text)) if not _WRITTEN_RE.search(part))
+
+
+def without_notes(text: str) -> str:
+    """A text without the sentences that say a note was added to an issue."""
+    return "".join(part for part in re.split(r"(?<=[。！？!?\n])", text) if not _NOTE_CLAIM_RE.search(part))
+
+
 def _own_lines(text: str) -> str:
     """A message without what it quotes."""
     return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
+
+
+# 「大笨鱼在给自己的错误记录刷分」 speaks about her. A call has a pause or a verb of asking after the name.
+_ABOUT_HER_RE = re.compile(r"^\s*(?:[这這那]?(?:[条條只隻])?)(?:(?:大?[肥笨傻蠢])?[魚鱼鯨鲸]|大肥)(?:姐姐|妹妹)?(?:[现現]在)?(?:[又真太好也就都]|是|在(?!吗|嗎|不在|[，,?？])|[会會]不?[会會]|自己|[怎]?[么麼]?[老总總]是)")
+_WANTS_RE = re.compile(r"[?？吗嗎]|[请請]|[帮幫]|麻[烦煩]|[应應][该該]|[笔筆画畫页頁卷字條条註注]|[改查找加补補删刪][一个個下掉成到入上]|https?://|R\+[0-9A-F]", re.IGNORECASE)
+
+
+def jokes_about_her(text: str) -> bool:
+    """Whether a line only says something about her: it wants nothing and names no part of an entry or a book."""
+    own = _own_lines(text)
+    return bool(_ABOUT_HER_RE.search(own)) and not _WANTS_RE.search(own)
 
 
 def asks_for_issue(text: str) -> bool:
@@ -18732,6 +18777,8 @@ class Bot:
             return False
         if not post and call is not None and not again and asks_for_issue(str(event["content"].get("body") or "")):
             return False
+        if not post and not reply_target(event) and jokes_about_her(str(event["content"].get("body") or "")):
+            return False
         post = post or self.store.agent_matter(room_id, event_id, self.user_id)
         if not post:
             return False
@@ -18865,7 +18912,7 @@ class Bot:
             self._keep_disputes()
             key = hashlib.sha256(f"left {event_id}".encode()).hexdigest()[:36]
             try:
-                self._post(room_id, LEFT_LINES[self._language(room_id, event_id)], f"fish-lv-{key}", reply_to=event_id)
+                self._post(room_id, LEFT_LINES[self._language(room_id, event_id)], f"fish-lv-{key}", reply_to=event_id, extra_content={PLACEHOLDER_KEY: True})
             except MatrixError as error:
                 log.warning("leaving a dispute in %s: %s", room_id, error)
         return True
@@ -18901,6 +18948,10 @@ class Bot:
             if self._left(handed.room_id, event_id, handed.sender, handed.call is not None, handed.ts):
                 continue
             if handed.call is None:
+                if handed.taken and _picture(handed.event, self.user_id, self.config.ignored_senders) is not None:
+                    # A picture without a word, often a sticker. The agent has seen it and found nothing to answer.
+                    self.store.mark_handled(event_id, "left")
+                    continue
                 self.store.mark_handled(event_id, "passed-back")
                 if self.store.setting(f"quiet:{handed.room_id}"):
                     continue
@@ -20307,7 +20358,7 @@ class Bot:
         if act is not None and promises_handover(act.say):
             return False
         site = any(getattr(self.lookup, f"{name}_writes_succeeded", None) for name in ("library", "roadmap", "han_input", "compendium"))
-        if act is not None and (act.issue or act.pr or act.feedback) and says_noted("\n".join(act.say)) and not site:
+        if act is not None and (act.issue or act.pr or act.feedback) and (says_noted("\n".join(act.say)) or _WRITTEN_RE.search("\n".join(act.say))) and not site:
             # Only her own memory was written, and nobody works from that.
             return False
         return bool(
@@ -20446,7 +20497,7 @@ class Bot:
         reply = "" if kind == "retry" else decision.reply.strip()
         if not _asks(reply):
             lang = self._language(room_id, event_id)
-            wording = ISSUE_QUESTIONS[kind]
+            wording = UNRECORDED_LINES if kind == "detail" and self._asked_lately(room_id) else ISSUE_QUESTIONS[kind]
             question = (wording.get(lang) or wording["en"]).format(title=decision.title)
             # A reply that claims the issue is filed must not go out with the question.
             lead = "" if decision.open or promises_handover((reply,)) else reply[:MAX_REPLY - len(question) - 2]
@@ -21599,10 +21650,35 @@ class Bot:
             self.matrix.typing(room_id, self.user_id,
                                timeout_ms=int(max(1.0, box[0]["due"] - time.monotonic() + 1.0) * 1000))
 
+    def _linked_issue(self, event_id: str) -> str:
+        """The issue or pull request a member's line or its thread names: number and link, or the number alone."""
+        number = ""
+        for _ in range(MATTER_DEPTH):
+            row = self.store.db.execute("SELECT body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
+            if row is None:
+                break
+            if link := _ISSUE_LINK_RE.search(str(row["body"])):
+                return f"#{link[0].rsplit('/', 1)[-1]}: {link[0]}"
+            if not number and (named := _NAMED_ISSUE_RE.search(str(row["body"]))):
+                number = f"#{named[1] or named[2]}"
+            event_id = str(row["reply_to"] or "")
+        return number
+
+    def _asked_lately(self, room_id: str) -> bool:
+        """Whether she asked in the last hour what an issue should say. Asked again, the question only annoys."""
+        lines = tuple(ISSUE_QUESTIONS["detail"].values())
+        return any(any(line in str(row["body"]) for line in lines) for row in self.store.db.execute(
+            "SELECT body FROM events WHERE room_id=? AND sender=? AND ts>=?", (room_id, self.user_id, now_ms() - ASK_AGAIN_MS)))
+
+    def _detail_line(self, room_id: str, event_id: str) -> str:
+        """What goes out when nothing was recorded: the issue that is there, the question once, or that nothing was recorded."""
+        lang = self._language(room_id, event_id)
+        return self._linked_issue(event_id) or (UNRECORDED_LINES if self._asked_lately(room_id) else ISSUE_QUESTIONS["detail"])[lang]
+
     def _waits_for_link(self, act: Act) -> bool:
         """Whether a reply says that an issue is being opened, and the issue desk is about to see to it."""
         spoken_of = promises_handover(act.say) or bool(
-            (act.issue or act.pr or act.feedback) and says_noted("\n".join(act.say)) and not self._direct_write_handled(act))
+            (act.issue or act.pr or act.feedback) and (says_noted("\n".join(act.say)) or _WRITTEN_RE.search("\n".join(act.say))) and not self._direct_write_handled(act))
         return bool(self.github is not None and act.jobs is None and spoken_of and not offers_issue(act)
                     and not (self.lookup is not None and getattr(self.lookup, "bookget_issues_created", None))
                     and (act.issue or act.pr or act.proposal == "file" or self.config.file_feedback))
@@ -21621,13 +21697,15 @@ class Bot:
         if not linked:
             box[:] = [item for item in box if not item.get("noted")]
             for item in held:
-                item["content"]["body"] = without_promises(item["content"]["body"])
+                item["content"]["body"] = without_claims(item["content"]["body"])
+                if self._linked_issue(event_id):
+                    item["content"]["body"] = _NO_ISSUE_YET_RE.sub("", item["content"]["body"]).strip()
             if not text and not stopping and not any(item["content"]["body"] for item in held):
                 row = self.store.db.execute("SELECT sender, body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
                 # A picture alone in a running talk belongs to the talk, and nobody asked about an issue.
                 if (row is None or row["reply_to"] or _BARE_UPLOAD_RE.sub("", str(row["body"])).strip()
                         or self.store.question(room_id, str(row["sender"])) is not None):
-                    text = ISSUE_QUESTIONS["detail"][self._language(room_id, event_id)]
+                    text = self._detail_line(room_id, event_id)
             log.info("a reply in %s goes out without its promise of an issue", room_id)
         empty = [item for item in held if not item["content"]["body"]]
         box[:] = [item for item in box if not any(item is gone for gone in empty)]
@@ -21877,7 +21955,11 @@ class Bot:
                 self.store.mark_handled(event_id, "commented")
                 return
             link = f"#{duplicate.number}: {duplicate.url}"
-            dup_reply = decision.reply.strip()
+            dup_reply = without_notes(decision.reply).strip()
+            if self._awaiting.get(room_id) == event_id:
+                for item in self._outbox.get(room_id, []):
+                    if item.get("held"):
+                        item["content"]["body"] = without_notes(item["content"]["body"])
             room_name, _ = self._room(room_id)
             lang = self._language(room_id, event_id, call.prompt)
             dup_text = link if after_chat else (f"{dup_reply[:MAX_REPLY - len(link) - 2]}\n\n{link}".strip() if dup_reply else {
@@ -21890,6 +21972,20 @@ class Bot:
             self.store.mark_handled(event_id, "duplicate")
             return
         if not decision.open:
+            # Nothing was opened and no comment written, so the reply claims neither.
+            claimed = decision.reply
+            decision = dataclasses.replace(decision, reply=without_claims(claimed))
+            emptied = bool(claimed.strip()) and not decision.reply.strip()
+            known = self._linked_issue(event_id)
+            if known:
+                # The issue is there, so she never asks what it should say.
+                if decision.reply.strip() and not _asks(decision.reply):
+                    self._tell(room_id, event_id, decision.reply)
+                elif not after_chat and self._awaiting.get(room_id) != event_id:
+                    self._tell(room_id, event_id, known)
+                self.store.mark_handled(event_id, "declined")
+                return
+            owed = owed or emptied and not after_chat
             if (owed or call.confirmed or _asks(decision.reply)) and not says_no_issue(decision.reply):
                 self._ask_back(room_id, event_id, decision, "detail")
                 self.store.mark_handled(event_id, "asked")

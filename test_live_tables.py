@@ -114,6 +114,7 @@ def test_without_a_receipt_she_answers_once_and_leaves_it(table):
         table.member("還是不對", f"$n{number}", to="$added", sender=ROY)
         table.wait(60)
     assert table.said[len(said):] == [fish_bot.LEFT_LINES["zh-Hant"]] and len(called(table.bot)) == 1
+    assert table.matrix.sent[-1][1][fish_bot.PLACEHOLDER_KEY] is True
 
 
 @pytest.mark.parametrize("body, to, sender", [

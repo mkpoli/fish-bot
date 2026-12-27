@@ -195,3 +195,21 @@ def test_a_wish_for_a_file_is_not_called_impossible(tmp_path):
     for line in ("PDF沒有問題，會傳給你。", "渚老师，记下了，已经转给负责的伙伴，做好的 PDF 和 xlsx 会发到这里～ 🐳", "渚老師，記下了，檔案做好會傳到這裡 🐳"):
         assert not any("PDF, xlsx" in fault for fault in faults(lookup, line, request=WISH, issue=True)), line
     assert not any("PDF, xlsx" in fault for fault in faults(lookup, "這份 PDF 打不開，讀不了", request="看看這個 PDF 寫了什麼", issue=True))
+
+
+def test_a_joke_about_her_is_not_passed_on(table):
+    """19:46: a joke right after a post of the agent was passed on as if it went on with it."""
+    table.member(LI, "$fault", sender=ROY)
+    table.take("$fault")
+    table.agent("@Roysama老师，查清了", "$checked", "$fault", after=100)
+    table.member("大笨鱼在给自己的错误记录刷分，证明自己最会造错误了", "$joke", sender=ROY, after=60)
+    assert [event for event, _ in table.passed] == ["$fault"]
+
+
+@pytest.mark.parametrize("line, joke", [
+    ("大笨鱼在给自己的错误记录刷分，证明自己最会造错误了", True), ("魚又在胡說了", True), ("大肥鱼真可爱", True),
+    ("魚 根據我剛發的更正錯字", False), ("大肥鱼，再看看《如西記》的地名", False), ("鱼在吗", False), ("魚又寫錯了，請改成 R+209F", False),
+    ("大肥魚把這兩條改成缺筆", False), ("鱼是缺笔的那一条", False), ("這條魚字旁的字是哪裡來的？", False),
+])
+def test_what_is_a_joke_about_her(line, joke):
+    assert fish_bot.jokes_about_her(line) is joke
