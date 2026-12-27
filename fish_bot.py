@@ -1960,6 +1960,8 @@ AGENTS_FROM_HOUR = 8
 MATTER_MS = 1_800_000
 MATTER_LOOSE_MS = 600_000
 MATTER_NEXT_MS = 300_000
+# What one person sends within this time was sent together, as a line and its pictures are.
+SENT_TOGETHER_MS = 60_000
 MATTER_DEPTH = 12
 RELAY_LINE_SECONDS = 3600.0
 # Set on a message in memory when its reply target was found from the text it quotes. Agents get no such reply by itself.
@@ -4607,19 +4609,19 @@ class Store:
         wanted = {code.upper() for code in codes}
         for row in self.db.execute("SELECT e.event_id, e.body FROM events e JOIN relay_posts p USING(event_id) "
                                    "WHERE e.room_id=? AND e.ts>=? ORDER BY e.ts DESC", (room_id, since_ts)):
-            if wanted & {code.upper() for code in _RCC_CODE_RE.findall(str(row["body"]))}:
+            if wanted & {code.upper() for code in _RECORD_NUMBER_RE.findall(str(row["body"]))}:
                 return str(row["event_id"])
         return ""
 
     def agent_answered(self, room_id: str, event_id: str, own: str) -> bool:
         """Whether an agent has answered a message: by a reply to it, or, when it goes on with an agent's matter, by
-        a reply to something its writer sent after it."""
+        a reply to something its writer sent together with it."""
         row = self.db.execute("SELECT sender, ts FROM events WHERE event_id=? AND room_id=?", (event_id, room_id)).fetchone()
         if row is None:
             return False
         answers = self.agent_answers(room_id, str(row["sender"]), int(row["ts"]), now_ms() + 60_000)
         return (any(answer["reply_to"] == event_id for answer in answers)
-                or any(int(answer["asked_ts"]) >= int(row["ts"]) for answer in answers) and bool(self.agent_matter(room_id, event_id, own)))
+                or any(0 <= int(answer["asked_ts"]) - int(row["ts"]) <= SENT_TOGETHER_MS for answer in answers) and bool(self.agent_matter(room_id, event_id, own)))
 
     def _said_before(self, row: sqlite3.Row) -> sqlite3.Row | None:
         """What the same person wrote in the room just before a line, within MATTER_NEXT_MS."""
@@ -13301,9 +13303,11 @@ class Lookup:
 
     def _agents(self, name: str, args: dict[str, Any]) -> str:
         """Why a write is left to an agent: it has answered the member meanwhile, or works on that record."""
-        if self.agent_on is None or not _saves(name):
+        if self.agent_on is None or not self._writes(name):
             return ""
-        codes = _RCC_CODE_RE.findall(json.dumps(args, ensure_ascii=False)) if name.startswith("rare_") else []
+        codes = _RECORD_NUMBER_RE.findall(json.dumps(args, ensure_ascii=False)) if name.startswith("rare_") else []
+        if re.fullmatch(r"[0-9A-Fa-f]{4,6}", str(args.get("record") or "")):
+            codes.append(f"R+{args['record']}")
         if self.agent_has is None:
             self.agent_has = self.agent_on(codes)
         if self.agent_has is None:
@@ -13312,18 +13316,23 @@ class Lookup:
                 + ("Say in one line what you saved before, and that the rest is left to the one who works on it"
                    if self.saved else "Your reply is not posted, so end the turn now"))
 
+    def _writes(self, name: str) -> bool:
+        """Whether a tool changes something, by its name or by what 珍字集覽 says of its own."""
+        if _saves(name):
+            return True
+        if not name.startswith("rare_") or self.compendium is None:
+            return False
+        self.compendium.tools()  # Which of them write is known once they are listed.
+        return bool(self.compendium.writes(name.removeprefix("rare_")))
+
     def _unasked(self, name: str) -> str:
         """Why a write may not be made: nobody asked for it. Words that ask for nothing by themselves still leave the
         Roadmap and the other sites to her judgement, since a title or a name can be the whole request there."""
         rare = name.startswith("rare_")
         if not self.nothing_asked or (self.nothing_asked == "unclear" and not rare):
             return ""
-        if not _saves(name):
-            if not rare or self.compendium is None:
-                return ""
-            self.compendium.tools()  # Which of them write is known once they are listed.
-            if not self.compendium.writes(name.removeprefix("rare_")):
-                return ""
+        if not self._writes(name):
+            return ""
         what = ("the member's message is only a name for you, a laugh or a picture" if self.nothing_asked == "silent"
                 else "nothing in the member's words asks for something to be added or changed")
         return (f"not written: {what}, and a picture, a remark or a joke is no request. Do not try again in this turn and do not say that "
@@ -18992,7 +19001,10 @@ class Bot:
             except AgentHasIt as has:
                 row = self.store.db.execute("SELECT * FROM events WHERE event_id=?", (event_id,)).fetchone()
                 if row is not None:
-                    self._leave_to_agent(room_id, _event_of(row), Call("chat", body) if partner else None, sender, has)
+                    call = Call("chat", body)
+                    if not self._leave_to_agent(room_id, _event_of(row), call if partner else None, sender, has) and partner:
+                        self._hers[event_id] = None
+                        self._take(room_id, _event_of(row), call, sender)
             except ModelError as error:
                 log.info("not followed in %s: %s", room_id, error)
                 if not turned and not self._keep_broken_off(room_id, event_id, sender) and partner:
@@ -20359,6 +20371,8 @@ class Bot:
                                             **thread_kw, **ds_extra)
                     used_deepseek = True
                 except ModelError as error:
+                    if self.lookup is not None and self.lookup.agent_has is not None and not self.lookup.saved:
+                        raise self.lookup.agent_has from error
                     if gemini_breaker and getattr(self.gemini, "_depleted", False):
                         log.warning("DeepSeek %s failed (%s) and Gemini credits are depleted; not falling back to 402 Gemini", task, error)
                         raise
@@ -20382,6 +20396,8 @@ class Bot:
                                           lookup=self.lookup if task in ("called", "follow", "visit", "catchup") else None,
                                           on_step=(lambda: None) if task == "visit" else show_typing, **thread_kw)
                 except ModelError as error:
+                    if self.lookup is not None and self.lookup.agent_has is not None and not self.lookup.saved:
+                        raise self.lookup.agent_has from error
                     if self.deepseek is None:
                         raise
                     if self.lookup is not None and self.lookup.saved:

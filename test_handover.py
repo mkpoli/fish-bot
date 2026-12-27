@@ -451,3 +451,47 @@ def test_another_record_and_an_old_post_do_not_stop_her(dictionary):
     edits(room)
     room.hear(event("大肥魚，R+0A19 的出處改成難僻字字典", sender=OTHER, event_id="$own"), after=31 * 60)
     assert len(room.records.calls) == 1 and room.passed == []
+
+
+def test_a_code_with_chinese_around_it_is_read(tmp_path, monkeypatch):
+    room = Talk(tmp_path, monkeypatch)
+    room.member("這個字沒有出處", "$doubt")
+    room.agent("更正：r+0a19附的圖是書影", "$post", "$doubt")
+    assert room.store.agent_post_on(ROOM, ["R+0A19"], room.now - 60_000) == "$post"
+    assert room.store.agent_post_on(ROOM, ["R+0A1A"], room.now - 60_000) == ""
+
+
+def test_an_answer_to_something_later_does_not_answer_the_quote(dictionary):
+    """The agent answers what the same person sent two minutes on; what they sent together counts as one."""
+    room = dictionary
+    room.hear(quoting("$rb"), *pictures(), after=90)
+    room.hear(event("另外一件事", sender=OTHER, event_id="$else"), after=120)
+    room.agent("好的", "$agent", "$else", after=5)
+    assert not room.store.agent_answered(ROOM, "$rb", USER)
+    room.agent("謝謝", "$thanks", "$p2", after=5)
+    assert room.store.agent_answered(ROOM, "$rb", USER)
+
+
+def test_a_model_that_fails_after_the_refusal_is_not_asked_again(dictionary):
+    room = dictionary
+
+    def broken(*args, lookup=None, **more):
+        room.bot.gemini.turns.append((more["task"], more["trigger"], []))
+        lookup.run("rare_edit_sighting", {"record": "0A19", "sighting": 2749})
+        raise fish_bot.ModelError("no JSON")
+
+    room.bot.gemini.act = broken
+    room.hear(event("大肥魚，R+0A19 的出處改成難僻字字典", sender=OTHER, event_id="$own"), after=60)
+    assert called(room.bot) == ["called"] and room.passed == [("$own", "$post")] and room.records.calls == []
+
+
+def test_a_follow_up_that_cannot_be_passed_on_is_answered(dictionary, monkeypatch):
+    room = dictionary
+    edits(room)
+    monkeypatch.setattr(room.bot, "_hand_over", lambda *a, **k: False)
+    room.hear(event("大肥魚，你好", sender=OTHER, event_id="$hello"), after=31 * 60)
+    room.records.calls.clear()
+    room.agent(ASK, "$again", "$doubt")
+    room.hear(event("R+0A19 的出處改成難僻字字典", sender=OTHER, event_id="$more"), after=20)
+    room.wait(60)
+    assert len(room.records.calls) == 1 and room.said.count("Done.") >= 2
