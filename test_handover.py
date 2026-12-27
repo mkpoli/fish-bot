@@ -319,3 +319,135 @@ def test_nothing_waits_for_agents_at_night(tmp_path, monkeypatch, clock, passed)
     room.agent("兩張表都照改了", "$table", "$ask", after=60)
     room.member("魚 看看我剛發的", "$a", after=240)
     assert bool(room.passed) is passed and called(room.bot) == ([] if passed else ["called"])
+
+
+ASK = ("@黄俊亮老師，更正一下：R+0A19附的圖其實是一部印刷字典的書影（第16頁，右欄「1073」條第1行），不只是那份表格。"
+       "這部字典本鯨沒查到書名，您或哪位老師認得的話，請告訴一聲，謝謝！\nhttps://rare.glyphatlas.org/zh-Hant/R+0A19 ✴️")
+OTHER = "@finder:example"
+
+
+class Records:
+    """珍字集覽, as far as a write to it goes."""
+    instructions, agent = "", None
+
+    def __init__(self):
+        self.calls = []
+
+    def tools(self):
+        return [{"name": "edit_sighting", "description": "Edit", "inputSchema": {"type": "object", "properties": {}}}]
+
+    def writes(self, name):
+        return name == "edit_sighting"
+
+    def takes_agent(self, name):
+        return False
+
+    def call(self, name, args):
+        if self.writes(name):
+            self.calls.append((name, args))
+        return {"result": {"record": {"code": "R+0A19"}}}
+
+
+@pytest.fixture
+def dictionary(tmp_path, monkeypatch):
+    """27 December, 11:19: an agent asks 黄俊亮, and everybody, for the title of a dictionary."""
+    talk = Talk(tmp_path, monkeypatch)
+    talk.records = Records()
+    talk.bot.lookup = fish_bot.Lookup(talk.bot.gemini, None, talk.store, owner="mkpoli", compendium=talk.records, matrix=talk.matrix)
+    talk.member("R+0A19 沒有出處", "$doubt")
+    talk.agent(ASK, "$post", "$doubt")
+    return talk
+
+
+def quoting(event_id, text="难僻字字典 p.16", quoted=ASK):
+    """A reply as the QQ bridge sends it: the quoted text, a mention of the quoted account and no link."""
+    return event(f"> {quoted.replace(chr(10), ' ')}\n\n{text}", sender=OTHER, event_id=event_id, **{"m.mentions": {"user_ids": [USER]}})
+
+
+def pictures():
+    return [event(f"{name}.png", sender=OTHER, event_id=f"${name}", msgtype="m.image", url=f"mxc://example/{name}") for name in ("p1", "p2")]
+
+
+def edits(room, before=lambda: None):
+    """She tries to edit the record in her turn, after something else happened in the room."""
+    results = []
+
+    def act_(*args, lookup=None, **more):
+        room.bot.gemini.turns.append((more["task"], more["trigger"], []))
+        before()
+        results.append(lookup.run("rare_edit_sighting", {"record": "R+0A19", "sighting": 2749, "title": "難僻字字典"}))
+        return fish_bot.Act(say=("Done.",), react_to=None, react="", issue=False)
+
+    room.bot.gemini.act = act_
+    return results
+
+
+def test_the_dictionary_of_27_december(dictionary):
+    """A reply that quotes the agent's post, with two pictures, by somebody the agent had not written to."""
+    room = dictionary
+    results = edits(room)
+    room.hear(event("难僻字字典 p.16", sender=OTHER, event_id="$first"), after=250)
+    room.hear(quoting("$rb"), *pictures(), after=90)
+    assert ("$rb", "$post") in room.passed and called(room.bot) == []
+    for taken in ("$rb", "$p1", "$p2"):
+        room.take(taken)
+    room.agent("@Roysama老師，太感謝了！", "$thanks", "$p2", after=25)
+    room.wait(900)
+    assert called(room.bot) == [] and results == [] and room.records.calls == []
+    assert room.store.outcome("$rb")[0] == "relayed"
+
+
+def test_a_quote_no_agent_takes_is_answered(dictionary):
+    room = dictionary
+    results = edits(room)
+    room.hear(quoting("$rb"), after=90)
+    room.wait(16)
+    assert called(room.bot) == ["called"] and "error" not in results[0], "it came back, so the record is hers to edit"
+    assert "Done." in room.said
+
+
+def test_a_quote_that_calls_her_by_name_is_hers(dictionary):
+    room = dictionary
+    room.hear(quoting("$rb", "大肥魚，這是什麼字"), after=90)
+    assert room.passed == [] and called(room.bot) == ["called"]
+
+
+def test_a_quote_at_night_is_answered_at_once(dictionary, monkeypatch):
+    monkeypatch.setattr(fish_bot, "agents_may_answer", lambda at: False)
+    dictionary.hear(quoting("$rb"), after=90)
+    assert dictionary.passed == [] and called(dictionary.bot) == ["called"]
+
+
+def test_an_answer_of_the_agent_during_her_turn_ends_it(dictionary):
+    """The agent posts while she works: she neither writes nor speaks."""
+    room = dictionary
+
+    def answer():
+        room.now += 5_000
+        room.matrix._messages = {"chunk": [event("謝謝，記下了", sender=USER, event_id="$agent", ts=room.now, **{
+            fish_bot.RELAY_KEY: True, "m.relates_to": {"m.in_reply_to": {"event_id": "$rb"}}})]}
+
+    results = edits(room, answer)
+    room.hear(quoting("$rb"), after=90)
+    room.wait(16)
+    assert called(room.bot) == ["called"] and "agent" in results[0]["error"] and room.records.calls == []
+    assert room.said == [] and room.store.outcome("$rb")[0] == "relayed"
+
+
+def test_a_record_an_agent_works_on_is_left_to_it(dictionary):
+    """A request of its own for the same record goes to the agent, and comes back when that stays silent."""
+    room = dictionary
+    results = edits(room)
+    room.hear(event("大肥魚，R+0A19 的出處改成難僻字字典", sender=OTHER, event_id="$own"), after=60)
+    assert "agent" in results[0]["error"] and room.records.calls == [] and "Done." not in room.said
+    assert room.passed == [("$own", "$post")]
+    room.take("$own")
+    room.wait(601)
+    assert len(room.records.calls) == 1 and "Done." in room.said
+
+
+def test_another_record_and_an_old_post_do_not_stop_her(dictionary):
+    room = dictionary
+    edits(room)
+    room.hear(event("大肥魚，R+0A19 的出處改成難僻字字典", sender=OTHER, event_id="$own"), after=31 * 60)
+    assert len(room.records.calls) == 1 and room.passed == []
