@@ -1580,7 +1580,7 @@ def _asks(text: str) -> bool:
 _SAVE_TOOLS = frozenset({"submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission",
                          "edit_han_taboo", "set_han_radical", "edit_han_dialect", "file_taboo_picture", "queue_bookget", "submit_writing_fail", "lib_check_wanted"})
 _SAVE_VERBS = ("add_", "edit_", "create_", "update_", "merge_", "link_", "remove_", "restore_", "unmerge_",
-               "set_", "redact_", "resolve_", "import_")
+               "set_", "redact_", "resolve_", "import_", "move_", "split_")
 
 
 def _saves(name: str) -> bool:
@@ -13305,9 +13305,13 @@ class Lookup:
         """Why a write is left to an agent: it has answered the member meanwhile, or works on that record."""
         if self.agent_on is None or not self._writes(name):
             return ""
-        codes = _RECORD_NUMBER_RE.findall(json.dumps(args, ensure_ascii=False)) if name.startswith("rare_") else []
-        if re.fullmatch(r"[0-9A-Fa-f]{4,6}", str(args.get("record") or "")):
-            codes.append(f"R+{args['record']}")
+        codes: list[str] = []
+        if name.startswith("rare_"):
+            # The records it changes stand in fields of their own; one that a note only mentions is not changed.
+            fields = [item for value in args.values() for item in (value if isinstance(value, list) else [value]) if isinstance(item, str)]
+            codes = [field.strip() for field in fields if _RECORD_NUMBER_RE.fullmatch(field.strip())]
+            if re.fullmatch(r"[0-9A-Fa-f]{4,6}", str(args.get("record") or "")):
+                codes.append(f"R+{args['record']}")
         if self.agent_has is None:
             self.agent_has = self.agent_on(codes)
         if self.agent_has is None:

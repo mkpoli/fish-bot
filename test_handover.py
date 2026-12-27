@@ -495,3 +495,15 @@ def test_a_follow_up_that_cannot_be_passed_on_is_answered(dictionary, monkeypatc
     room.hear(event("R+0A19 的出處改成難僻字字典", sender=OTHER, event_id="$more"), after=20)
     room.wait(60)
     assert len(room.records.calls) == 1 and room.said.count("Done.") >= 2
+
+
+def test_a_record_that_a_note_only_mentions_does_not_stop_a_write(dictionary):
+    room = dictionary
+
+    def act_(*args, lookup=None, **more):
+        lookup.run("rare_edit_sighting", {"record": "R+0B22", "sighting": 5, "note": "與 R+0A19 同書"})
+        return fish_bot.Act(say=("Done.",), react_to=None, react="", issue=False)
+
+    room.bot.gemini.act = act_
+    room.hear(event("大肥魚，R+0B22 的出處加上與 R+0A19 同書", sender=OTHER, event_id="$own"), after=60)
+    assert len(room.records.calls) == 1 and room.passed == [] and room.said == ["Done."]
