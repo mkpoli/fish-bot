@@ -799,7 +799,7 @@ _FILE_RE = re.compile(r"(?<![a-z])(?:pdf|xlsx?|excel|csv|txt)(?![a-z])|[电電]�
 _WANTS_FILE_RE = re.compile(
     r"[转轉][成换換為为]|做成|做[个個一份]|[导導匯汇][出成]|[整輸输]?[理出]成|生成|[发發传傳][送给給我到]|[给給]我|想要|ください|にして|送って|\b(?:export|convert|send|make|as an?)\b", re.IGNORECASE)
 _NO_FILE_RE = re.compile(
-    r"(?:[没沒][法有][办辦]?法?|[无無]法|不能|不了|做不[到出了来來]|不[会會支]|できない|できません|作れ(?:ない|ません)|\b(?:can(?:no|')t|unable)\b)", re.IGNORECASE)
+    r"(?:[没沒](?:有?[办辦])?法|[无無]法|不能|不了|做不[到出了来來]|不[会會支]|できない|できません|作れ(?:ない|ません)|\b(?:can(?:no|')t|unable)\b)", re.IGNORECASE)
 # 「開在 mkpoli/glyph-atlas」 is said before the desk has settled where an issue goes; the link after it names the place.
 _ISSUE_PLACE_RE = re.compile(r"[，,、]?\s*(?:就|也)?(?:[开開记記提建掛挂放][在到進进]了?|在)\s*`?mkpoli/[\w-]+(?:\.[\w-]+)*`?(?:\s*(?:[这這][边邊]|[仓倉][库庫]|里|裡))?")
 _VAGUE_HOLDER_RE = re.compile(rf"某[一个個家所座]{{0,2}}[^，。！？\s]{{0,4}}{_HOLDER}")
@@ -1413,7 +1413,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append('You could not read a document someone linked, and nobody else will hear of it. Set "issue" to true, so that an agent '
                       "who reads scans takes it over, and say in one short line that it is passed on. Do not ask the person to type it out.")
     if (_FILE_RE.search(request) and _WANTS_FILE_RE.search(request)
-            and any(_FILE_RE.search(part) and _NO_FILE_RE.search(part) or re.search(r"(?:生成|[传傳做]|[发發])[^，。！？\n]{0,4}(?:文件|[档檔]案?)", part) and _NO_FILE_RE.search(part)
+            and any(_FILE_RE.search(part) and _NO_FILE_RE.search(part) or re.search(r"(?:生成|提供|[给給]|[传傳做]|[发發])[^，。！？\n]{0,4}(?:文件|[档檔]案?)", part) and _NO_FILE_RE.search(part)
                     for part in re.split(r"[。！!？?～~\n]", own))):
         faults.append("You say that a file cannot be made or sent. The agents make PDF, xlsx, csv and txt files and send them to this room. "
                       'Say in one short line that the wish is noted and passed on, and that the file comes here; set "issue" to true unless an open issue '
@@ -2145,7 +2145,7 @@ HANDOVER_TYPE = "io.github.mkpoli.fish_say.handover"
 HANDOVER_WAIT = 600.0
 # Work on a live table takes an agent longer. She says so once after HANDOVER_WAIT and waits this much more, since her
 # own answer and the agent's would cross, and both would change the entry.
-TABLE_HOLD = 3000.0
+TABLE_HOLD = 2700.0
 # Agents post nothing between midnight and this hour of the rooms' day, so nothing is passed on to wait for them.
 AGENTS_FROM_HOUR = 8
 # How long after its last answer a matter is still the agent's, how close to it a message without a reply mark
@@ -2209,6 +2209,11 @@ _TABLE_WORK_RE = re.compile(
     r"|直して|修正|削除|追加|一致し(?:ない|ていない|ません)|고쳐|수정|삭제|추가"
     r"|\b(?:fix|change|remove|delete|replace|add|mismatch\w*|should be|do(?:es)? ?n[o']t match)\b", re.IGNORECASE)
 _ASKING_RE = re.compile(r"[^。！!\n]*(?:[?？]|(?:[吗嗎呢]|か)(?=$|[\s。]))|[^，。！？!?\n]*(?:什[么麼]|怎[么麼]|[为為]何|如何|哪|多少|[几幾][个個条條])[^，。！？!?\n]*")
+# 「可以改為 X 嗎？」 is a request in the form of a question.
+_POLITE_RE = re.compile(r"可以|能不能|可不可以|[请請]|麻[烦煩]|能(?=[^，。]{0,3}[把将將改修加删刪])|もらえ|くれ|ください|\b(?:can|could|would) you\b|\bplease\b", re.IGNORECASE)
+_NO_WORK_RE = re.compile(
+    r"(?:不用|不必|不要|不需要?|[无無]需|[别別]|[没沒]有?)[^，。！？!?\n]{0,6}|[^。！!\n]*(?:しないで|しなくて|(?:修正|削除|追加)(?:して(?:くれて|いただき))?、?ありがと)[^。！!\n]*"
+    r"|\b(?:no need to|do(?: not|n[’']t)|thanks for)\b[^.!?\n]*", re.IGNORECASE)
 _ASKS_ISSUE_RE = re.compile(r"(?:加|[开開]|提|建|立|\b(?:open|file|add|create))[^，。！？!?\n]{0,8}(?:issue|イシュー)|(?:issue|イシュー)[^，。！？!?\n]{0,4}(?:立て|作っ)", re.IGNORECASE)
 WAIT_LINES: dict[str, str] = {
     "zh-Hant": "這條還在負責的夥伴手上，查好會在這裡回覆您～ 🐳",
@@ -2218,6 +2223,8 @@ WAIT_LINES: dict[str, str] = {
     "vi": "Việc này bạn phụ trách vẫn đang xem, xong sẽ trả lời ở đây nha~ 🐳",
     "en": "This one is still with whoever keeps the table, and the answer comes here once it's checked~ 🐳",
 }
+# Her lines about a matter an agent has. They carry the agents' mark, so that a reply to them reaches the agent, and answer nothing.
+OWN_LINES = (*RELAY_LINES.values(), *WAIT_LINES.values())
 LEFT_LINES: dict[str, str] = {
     "zh-Hant": "這件事本鯨不再多說了，免得越說越亂。等負責這張表的夥伴核對過原書再答覆您～ 🐳",
     "zh-Hans": "这件事本鲸不再多说了，免得越说越乱。等负责这张表的伙伴核对过原书再答复您～ 🐳",
@@ -2258,7 +2265,10 @@ def table_work(text: str) -> str:
     """The live table a message wants changed or calls wrong, or nothing."""
     own = _LINK_RE.sub(" ", _own_lines(text))
     table = kept_table(own)
-    return table if table and _TABLE_WORK_RE.search(_ASKING_RE.sub(" ", own)) and not asks_for_issue(text) else ""
+    if not table or asks_for_issue(text):
+        return ""
+    told = _ASKING_RE.sub(lambda asked: asked[0] if _POLITE_RE.search(asked[0]) else " ", _NO_WORK_RE.sub(" ", own))
+    return table if _TABLE_WORK_RE.search(told) else ""
 
 
 def promises_change(text: str) -> bool:
@@ -4877,7 +4887,7 @@ class Store:
     def agent_answers(self, room_id: str, sender: str, since_ts: int, until_ts: int) -> list[sqlite3.Row]:
         """What agents answered one person in a room, the newest first, without the lines that only pass a message on.
         A reply to such a line answers the message it passed on."""
-        lines = tuple(RELAY_LINES.values())
+        lines = OWN_LINES
         marks = ",".join("?" * len(lines))
         return self.db.execute(
             "SELECT e.event_id, e.ts, e.body, r.event_id AS reply_to, r.ts AS asked_ts FROM events e "
@@ -4899,14 +4909,14 @@ class Store:
         target = str(row["reply_to"] or "")
         if target:
             own_line = self.db.execute("SELECT body FROM events WHERE event_id=?", (target,)).fetchone()
-            if self.is_relay_post(target) and (own_line is None or str(own_line["body"]) not in RELAY_LINES.values()):
+            if self.is_relay_post(target) and (own_line is None or str(own_line["body"]) not in OWN_LINES):
                 return target  # A reply to the post itself, however old that is.
             for _ in range(MATTER_DEPTH):
                 if target in answered:
                     return answered[target]
                 above = self.db.execute("SELECT *, rowid AS place FROM events WHERE event_id=? AND room_id=?",
                                         (target, room_id)).fetchone()
-                if above is not None and self.is_relay_post(target) and str(above["body"]) not in RELAY_LINES.values():
+                if above is not None and self.is_relay_post(target) and str(above["body"]) not in OWN_LINES:
                     return target if int(above["ts"]) >= ts - MATTER_MS else ""
                 target = str(above["reply_to"] or "") if above is not None else ""
                 if above is not None and not target and above["sender"] == sender and len(str(above["body"]).strip()) <= 4:
@@ -18076,10 +18086,10 @@ def issue_home(chosen: str, default: str, allowed: Sequence[str], *, line: str, 
     the subject comes next, then a link in the talk before it."""
     if chosen not in allowed:
         chosen = default
-    if FISH_REPO in allowed and (chosen == FISH_REPO or _FISH_WORK_RE.search(title)):
-        return FISH_REPO
     if chosen in _NO_SITE_REPOS:
         return chosen
+    if FISH_REPO in allowed and (chosen == FISH_REPO or _FISH_WORK_RE.search(title)):
+        return FISH_REPO
 
     def linked(text: str, *, pages_only: bool = True) -> str:
         repos = linked_repos(text, pages_only=pages_only) & set(allowed)
@@ -18764,7 +18774,7 @@ class Bot:
 
     def _wait_longer(self, event_id: str, handed: Handover) -> bool:
         """Leave a live table to the agent that took the message, and say once that it is still being checked."""
-        if (handed.call is None or not handed.taken or handed.waited or self._disputed(handed.room_id, event_id)
+        if (handed.call is None or not handed.taken or handed.waited
                 or not table_work(str(handed.event["content"].get("body") or "")) or not agents_may_answer(now_ms(), TABLE_HOLD)):
             return False
         key = hashlib.sha256(f"wait {event_id}".encode()).hexdigest()[:36]
@@ -18916,7 +18926,7 @@ class Bot:
                 "WHERE h.outcome IN ('handing', 'handing-quietly', 'handed', 'handed-quietly') AND h.handled_at>? "
                 "OR h.outcome='handed-waiting' AND h.handled_at>?",
                 (now_ms() - max(2 * int(HANDOVER_WAIT), self.config.call_window_seconds) * 1000,
-                 now_ms() - 2 * int(TABLE_HOLD) * 1000)).fetchall():
+                 now_ms() - 86_400_000)).fetchall():
             room, event_id = str(row["room_id"]), str(row["event_id"])
             if event_id in self._handed or room not in joined or room not in self.active_rooms:
                 continue
@@ -18926,8 +18936,10 @@ class Bot:
             taken = str(row["outcome"]).startswith("handed")
             waited = row["outcome"] == "handed-waiting"
             left = (TABLE_HOLD if waited else HANDOVER_WAIT) - (now_ms() - int(row["handled_at"])) / 1000 if taken else RELAY_WAIT
+            table = table_work(body) if call is not None else ""
             self._handed[event_id] = Handover(room, event, call, str(row["sender"]), int(row["ts"]),
-                                              time.monotonic() + max(0.0, left), taken=taken, waited=waited)
+                                              time.monotonic() + max(0.0, left), taken=taken, waited=waited,
+                                              post=self.store.keeper_post(room, table, now_ms() - KEEPER_MS) if table else "")
             self._agent_answered(room)
 
     def _release_relayed(self) -> None:

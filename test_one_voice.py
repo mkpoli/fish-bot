@@ -28,7 +28,8 @@ def table(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("line", [
-    LI, SHUN, "鱼，再一次，撤销避讳字形对应的码位25A5A，25A5A已根据IRG N2787正形", "鱼，避讳字形码位    未编码 改为 U+20C09  𠰉",
+    LI, SHUN, "魚，避諱字表可以改為 U+2944E 嗎？", "魚，避諱字表の字形を修正してもらえますか？", "魚，避諱字表的碼位有誤，請修改",
+    "鱼，再一次，撤销避讳字形对应的码位25A5A，25A5A已根据IRG N2787正形", "鱼，避讳字形码位    未编码 改为 U+20C09  𠰉",
 ])
 def test_a_fault_in_the_table_is_the_agents_from_the_first_word(table, line):
     table.member(line, "$fault", sender=ROY)
@@ -36,7 +37,7 @@ def test_a_fault_in_the_table_is_the_agents_from_the_first_word(table, line):
     table.take("$fault")
     table.agent("@Roysama老师，查清了", "$checked", "$fault", after=300)
     table.wait(7200)
-    assert called(table.bot) == [] and table.said == [fish_bot.RELAY_LINES["zh-Hans"]]
+    assert called(table.bot) == [] and len(table.said) == 1 and table.said[0] in fish_bot.RELAY_LINES.values()
 
 
 def test_each_request_is_acknowledged_at_once(table):
@@ -78,12 +79,17 @@ def test_an_agent_that_needs_longer_keeps_the_table(table):
     assert table.store.outcome("$shun")[0] == "relayed"
 
 
-def test_nobody_is_left_without_an_answer(table):
-    table.member(SHUN, "$shun", sender=ROY)
+@pytest.mark.parametrize("line", [SHUN, "魚，避諱字表的碼位有誤，請修改", "鱼，避讳字表的码位不对，改为 U+2944E"])
+def test_nobody_is_left_without_an_answer(table, line):
+    table.member(line, "$shun", sender=ROY)
     table.take("$shun")
     table.wait(650)
+    assert called(table.bot) == []
+    # Her own line comes back from the server with the mark of the agents' posts.
+    table.agent(table.said[-1], "$echo", "$shun", after=2)
+    assert table.store.outcome("$shun")[0] == "handed-waiting"
     table.wait(fish_bot.TABLE_HOLD + 60)
-    assert called(table.bot) == ["called"] and table.said.count(fish_bot.WAIT_LINES["zh-Hans"]) == 1
+    assert called(table.bot) == ["called"] and sum(said in fish_bot.WAIT_LINES.values() for said in table.said) == 1
 
 
 def test_without_a_receipt_she_answers_at_once(table):
@@ -115,11 +121,23 @@ def test_the_long_wait_outlives_a_restart(table, tmp_path):
     table.now += 1_500_000
     table.bot._restore_handed({ROOM})
     (handed,) = table.bot._handed.values()
-    assert handed.waited and handed.taken and 1400 < handed.due - fish_bot.time.monotonic() < 1600
+    assert handed.waited and handed.taken and handed.post == "$keeper" and 1100 < handed.due - fish_bot.time.monotonic() < 1300
+
+
+def test_a_long_stop_during_the_long_wait_loses_nothing(table):
+    table.member(SHUN, "$shun", sender=ROY)
+    table.take("$shun")
+    table.wait(650)
+    table.bot._handed.clear()
+    table.now += 3 * 3_600_000
+    table.bot._restore_handed({ROOM})
+    table.wait(5)
+    assert called(table.bot) == ["called"]
 
 
 @pytest.mark.parametrize("line", [
     "魚，避諱字表裏「玄」缺哪一筆？", "鱼，避讳字表有多少条", "魚，避諱是什麼意思", "鱼，U+2944E 改为 U+20C09", "鱼，避讳字表真好看", "魚，避諱字表是怎麼改的",
+    "魚，避諱字表不用修改，謝謝", "魚，避諱字表の修正ありがとう", "魚，避諱字表は修正しないでください",
 ])
 def test_questions_and_other_things_stay_hers(table, line):
     table.member(line, "$hers", sender=ROY)
@@ -151,6 +169,7 @@ def test_her_own_faults_go_to_her_own_repository(line, title, chosen):
 
 
 def test_other_bots_and_sites_keep_theirs():
+    assert home("x", "Fix Telegram bot dropping messages", "mkpoli/matrix-relay-hub", (*REPOS, "mkpoli/matrix-relay-hub")) == "mkpoli/matrix-relay-hub"
     assert home("x", "Fix IDS bot failing to compose") == "mkpoli/glyph-atlas"
     assert home("x", "Fix the IDS-bot cards") == "mkpoli/glyph-atlas"
     assert home("x", "Fix QQ @-mentions of the bot being dropped by the bridge") == "mkpoli/glyph-atlas"
@@ -172,6 +191,7 @@ REFUSED = "渚老师，本鲸在聊天里没法自己生成和传文件，PDF �
 def test_a_wish_for_a_file_is_not_called_impossible(tmp_path):
     lookup = checked_lookup(tmp_path)
     assert any("PDF, xlsx, csv and txt" in fault for fault in faults(lookup, REFUSED, request=WISH, issue=True))
-    for line in ("渚老师，记下了，已经转给负责的伙伴，做好的 PDF 和 xlsx 会发到这里～ 🐳", "渚老師，記下了，檔案做好會傳到這裡 🐳"):
+    assert any("PDF, xlsx" in fault for fault in faults(lookup, "抱歉，無法提供檔案。", request=WISH, issue=True))
+    for line in ("PDF沒有問題，會傳給你。", "渚老师，记下了，已经转给负责的伙伴，做好的 PDF 和 xlsx 会发到这里～ 🐳", "渚老師，記下了，檔案做好會傳到這裡 🐳"):
         assert not any("PDF, xlsx" in fault for fault in faults(lookup, line, request=WISH, issue=True)), line
     assert not any("PDF, xlsx" in fault for fault in faults(lookup, "這份 PDF 打不開，讀不了", request="看看這個 PDF 寫了什麼", issue=True))
