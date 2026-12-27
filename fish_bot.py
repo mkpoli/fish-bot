@@ -6317,7 +6317,7 @@ Return only JSON with this shape:
   "reason": "English, at most 200 characters",
   "duplicate_of": null or an integer issue number,
   "comment": "" or "English Markdown follow-up or closing note to post on duplicate_of or close_issue",
-  "repo": "" or "owner/name from allowed_repos — ALWAYS set the matching repository when the discussion is about another project (mkpoli/han-input for Han Input/han.mkpo.li UI, mkpoli/han-compose for 漢字組字器/組字器/glyph composition, mkpoli/ids-input for IDS工坊/IDS Workshop/ids.mkpo.li, mkpoli/unencoded-db for 珍字集覽/珍字/rare.glyphatlas.org, mkpoli/writing-fails for Writing fails/文字事故集/글자 참사집/writing-fails.mkpo.li, mkpoli/matrix-relay-hub for QQ/Discord/Telegram/WeCom bridges & parenbot, mkpoli/glyph-cutter for 切圖器, mkpoli/han2ids for han2ids, mkpoli/tangut-input or khitan-input or jurchen-input for those IMEs); leave empty ONLY when it belongs to {repo} (including glyphatlas.org, fish-bot, and ids-bot)",
+  "repo": "" or "owner/name from allowed_repos — the project the wish is about. A link in the talk to one of our sites decides first. Then the subject: topic pages, tables and charts (樂譜, 度量衡, 避諱, 族名, 聲韻, 方言字, 訓讀, 諧聲, 本字, 略字, 部首, the converter, anything under han.mkpo.li, and a new page or chart of that kind) = mkpoli/han-input; records and search of 珍字集覽/珍字/rare.glyphatlas.org = mkpoli/unencoded-db; IDS lookup and IDS工坊/IDS Workshop/ids.mkpo.li = mkpoli/ids-input; 組字器 and how a composed glyph is drawn = mkpoli/han-compose; mkpoli/writing-fails for Writing fails/文字事故集/글자 참사집/writing-fails.mkpo.li, mkpoli/matrix-relay-hub for QQ/Discord/Telegram/WeCom bridges & parenbot, mkpoli/glyph-cutter for 切圖器, mkpoli/han2ids for han2ids, mkpoli/tangut-input or khitan-input or jurchen-input for those IMEs; leave empty ONLY when it belongs to {repo}: glyphatlas.org itself, its roadmap, books and crops, fish-bot, and ids-bot",
   "close_issue": null or an integer open issue number to close,
   "close_reason": "" or "completed" or "not_planned"
 }"""
@@ -6348,7 +6348,7 @@ Community project aliases (understand these shorthands naturally without confusi
 - When edit_han_taboo, set_han_radical or edit_han_dialect is offered, you can change the taboo table (避諱字表), split radicals (拆分部首, 「X部從Y部獨立」) and dialect characters (方言字) on han.mkpo.li yourself, live at once. Do it when asked and give the link. The taboo table takes a new entry, or a new ruler, form or source, only from a page you opened in this turn that names the ruler; when only a member says so, enter nothing and say that the page does not name the ruler. When a page speaks of a custom of its own country, say so as it stands and add no reading of yours. Otherwise open an issue only for what these tools cannot do. Never say you have no way to change them. A picture (書影) for an entry of the taboo table goes through file_taboo_picture, one call per picture: it opens the issue at once, and the 避諱 agent checks the picture and adds it. When you cannot read the character in it, say so and name no guess. When a book photo leaves the character, its reading or its meaning unclear, ask the person to confirm what you read before you add it.
 - Roadmap categories follow the 部類 of 《中國古籍總目》 (史部: 史書, 地理, 地方志, 政書). When someone says a work sits in the wrong category, move it yourself with edit_roadmap_entry (target_type='work', patch={'stage': ...}) and say where it now sits; only when no listed category fits, say so and set "issue": true.
 - 珍 = 珍字 = 珍字集覽 = 集覽 = RCC = compendium = unencoded-db = rare.glyphatlas.org (our Rare Character Compendium).
-- 工坊 = IDS工坊 = IDS Workshop = ids.mkpo.li (our IDS editor and visualizer); 組字器 = han-compose = han.mkpo.li; 切圖器 = 切割器 = 切字工具 = glyph-cutter, which cuts scanned pages into single characters; it is open source (MIT) at https://github.com/mkpoli/glyph-cutter/ , so give that link to whoever looks for the tool, asks whether it is open, or wants to run or improve it; 西夏/契丹/女真輸入法 = tangut.mkpo.li / khitan.mkpo.li / jurchen.mkpo.li.
+- 工坊 = IDS工坊 = IDS Workshop = ids.mkpo.li (our IDS editor and visualizer); 組字器 = han-compose, which draws a glyph from its IDS; Han Input = han-input = han.mkpo.li, with the topic pages, tables and the converter; 切圖器 = 切割器 = 切字工具 = glyph-cutter, which cuts scanned pages into single characters; it is open source (MIT) at https://github.com/mkpoli/glyph-cutter/ , so give that link to whoever looks for the tool, asks whether it is open, or wants to run or improve it; 西夏/契丹/女真輸入法 = tangut.mkpo.li / khitan.mkpo.li / jurchen.mkpo.li.
 - IDS bot (@idsbot, apps/ids-bot in glyph-atlas) renders IDS cards via han-compose / ids.mkpo.li and supports all 17 Unicode 18.0 IDCs, 〾 (U+303E ideographic variation indicator, unary), and CJK radicals/strokes (including ⺀ U+2E80). Exact IDC meanings and arities: ⿰ U+2FF0 (2, left-to-right), ⿱ U+2FF1 (2, above-to-below), ⿲ U+2FF2 (3, left-middle-right), ⿳ U+2FF3 (3, above-middle-below), ⿴ U+2FF4 (2, full surround), ⿵ U+2FF5 (2, surround from above), ⿶ U+2FF6 (2, surround from below), ⿷ U+2FF7 (2, surround from left), ⿸ U+2FF8 (2, surround from upper left), ⿹ U+2FF9 (2, surround from upper right), ⿺ U+2FFA (2, surround from lower left), ⿻ U+2FFB (2, overlaid), and the Unicode 15.1 additions ⿼ U+2FFC (2, surround from right), ⿽ U+2FFD (2, surround from lower right), ⿾ U+2FFE (1, horizontal reflection / mirror), ⿿ U+2FFF (1, rotation — unary; Unicode defines it for general rotation including 90°/180°/270°/arbitrary angles, NOT strictly 180°, though plain IDS text has no standard angle parameter so renderers default to 180°; in IDS Workshop at ids.mkpo.li you can already drag the canvas rotate handle to any arbitrary angle such as 225° / -135°; NOT a surround box), ㇯ U+31EF (2, subtraction: first minus second). A standalone IDS triggers only when both sides sit on a delimiter boundary (start/end of message, whitespace, or punctuation like 「」/（）；not letters, numbers, marks, or unassigned script chars; chained IDS like ⿰木木⿰日曰 also match directly after a matched IDS). Prose-embedded IDS like 写⿽大⺀的 is skipped intentionally to avoid false triggers like 用⿰表示. Never claim han-compose or ids-bot lacks ⿽, ⺀, or other standard IDCs without verifying in code.
 - Comparison tables & diagrams: NEVER use bare IDC characters (⿰–⿿, ㇯, 〾) as column headers, row headers, or standalone labels in comparison tables (such as 3x3 structure comparison tables) or rendered diagrams, because bare IDCs render as unreadable tofu boxes in chat clients and bridges; always use readable text labels in the reply's language and script instead (e.g. 左右、上下、左中右、上中下、全包圍/全包围、上包圍/上包围、下包圍/下包围、左包圍/左包围、左上包圍/左上包围、右上包圍/右上包围、左下包圍/左下包围、重疊/重叠、右包圍/右包围、右下包圍/右下包围、左右鏡像/左右镜像、旋轉/旋转、減筆/减笔, or English Left-Right, Top-Bottom, etc.). Keep complete IDS expressions with operands (like ⿰木木) intact when citing a character's IDS.
 - 遺書 / 遗书 = GitHub issue (community homophone pun for "issue", e.g. 開遺書 / 开遗书 / 記進遺書 / 刪掉遺書 = open, update, or close a GitHub issue; NEVER treat it literally as a suicide note or last will). Understand it silently when users say it, but NEVER write「遺書」or「遗书」yourself in your own replies—always say "issue".
@@ -17973,6 +17973,80 @@ INBOX_SITE_REPOS: dict[str, str] = {
     "glyph-cutter": "mkpoli/glyph-cutter",
     "han-decompose": "mkpoli/han-decompose",
 }
+# Repositories without a site of their own: a link beside such a wish only shows where the fault was seen.
+_NO_SITE_REPOS = frozenset({"mkpoli/han2ids", "mkpoli/glyph-cutter", "mkpoli/han-decompose", "mkpoli/matrix-relay-hub"})
+_OUR_LINK_RE = re.compile(
+    r"(?:https?://|(?<![\w.@:/-]))(?:www\.)?(?:github\.com/(?P<repo>mkpoli/[\w.-]+)|(?P<host>(?:[\w-]+\.)*(?:glyphatlas\.org|mkpo\.li))(?![\w-]|\.[\w-])(?P<path>/[^\s<>()\"'」』）]*)?)", re.IGNORECASE)
+# What stays with Glyph Atlas also when it names a topic: its roadmap, books and pages, and the bots.
+_ATLAS_WORK_RE = re.compile(
+    r"\broadmap\b|路[線线][圖图]|\beditions?\b|\bbook catalogue\b|\bexplore\b|\btypeset\b|\breview (?:page|image)s?\b|\bfish-bot\b|\bids[- ]bot\b", re.IGNORECASE)
+# Which repository a wish belongs to by its subject. The first that matches decides.
+_ISSUE_TOPICS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("mkpoli/han-input", re.compile(
+        r"\btaboo\b|避[諱讳]|[諱讳]字|\b(?:music(?:al)?[- ](?:page|notation|glyph)|notation page)|[樂乐][譜谱]|工[尺乂]|減字[譜谱]|减字谱|律呂|律吕|五音[譜谱]"
+        r"|度量衡|\bmeasures? (?:page|table)|\bunits? of measure|民族(?:名|[稱称])|族名|\bethnic|\brh[yi]me (?:table|chart)s?\b|[聲声][韻韵][圖图表]|[韻韵][圖图]|音[節节]表"
+        r"|方言字|\bdialect(?:al)? (?:page|char)|[訓训][讀读]|\bkun(?:doku|yomi)?[- ]readings?\b|[諧谐][聲声]|\bphonetic (?:domain|series|component)"
+        r"|找?本字(?:功能|[頁页])|\betymons?\b|略字|\babbreviations? page|[轉转][換换]器|\bconver(?:ter|sion table)\b|拆分部首|\bradical list\b|\bindependent (?:combined )?radicals?\b|\bNôm lookup\b|\bhan[- ]input\b", re.IGNORECASE)),
+    ("mkpoli/khitan-input", re.compile(r"\bkhitan (?:vocab|input)|契丹(?:詞彙|词汇|輸入法|输入法)", re.IGNORECASE)),
+    ("mkpoli/unencoded-db", re.compile(r"珍字|集[覽览]|\bRCC\b|\brare[- ]characters?\b|\bunencoded-db\b", re.IGNORECASE)),
+    ("mkpoli/ids-input", re.compile(r"IDS ?工坊|\bIDS (?:workshop|lookup|search)\b|\bids-input\b", re.IGNORECASE)),
+    ("mkpoli/han-compose", re.compile(r"[組组]字器|\bhan-compose\b|\bcomposed glyphs?\b|\bglyph compos(?:er|ition)\b", re.IGNORECASE)),
+)
+_CROP_RE = re.compile(r"\bcrops?\b|\bcrop boxes\b|切字|字框", re.IGNORECASE)
+ISSUE_LINK_MINUTES = 10
+
+
+def linked_repos(text: str, *, pages_only: bool = False) -> set[str]:
+    """The repositories of our sites a text links to. With pages_only a link to one character does not count, since
+    records and drawings are cited everywhere."""
+    found: set[str] = set()
+    for match in _OUR_LINK_RE.finditer(text):
+        repo, host = (match["repo"] or "").lower().rstrip(".").removesuffix(".git"), (match["host"] or "").lower()
+        if not repo:
+            path = urllib.parse.unquote(match["path"] or "/")
+            if pages_only and (host == "ids.mkpo.li" and re.match(r"/[^\x00-\x7f]", path) or re.match(r"/(?:[\w-]+/)?R\+[0-9A-F]", path)):
+                continue
+            repo = INBOX_SITE_REPOS.get(host, "")
+        if repo:
+            found.add(repo)
+    return found
+
+
+def issue_home(chosen: str, default: str, allowed: Sequence[str], *, line: str, title: str = "", body: str = "",
+               earlier: Sequence[str] = ()) -> str:
+    """The repository an issue belongs to. `line` is what the member wrote, `earlier` what they wrote or answered just
+    before, newest first. A link of theirs to a page of ours decides. Where the model left the issue to the default,
+    the subject comes next, then a link in the talk before it."""
+    if chosen not in allowed:
+        chosen = default
+    if chosen in _NO_SITE_REPOS:
+        return chosen
+
+    def linked(text: str, *, pages_only: bool = True) -> str:
+        repos = linked_repos(text, pages_only=pages_only) & set(allowed)
+        return next(iter(repos)) if len(repos) == 1 else ""
+
+    quoted = _leading_quote(line)
+    own = "\n".join(row for row in line.splitlines() if not row.lstrip().startswith(">")) if quoted else line
+    # A drawing is seen on the pages of IDS工坊, so a link there does not speak against han-compose.
+    if (home := linked(own)) and (chosen, home) != ("mkpoli/han-compose", "mkpoli/ids-input"):
+        return home
+    if chosen != default:
+        return chosen
+    if _ATLAS_WORK_RE.search(title):
+        return default
+    if home := linked(title) or linked(quoted):
+        return home
+    for text in (title, own):
+        text = re.sub(r"《[^》]*》", "", text)  # The title of a book is no subject.
+        for repo, topic in _ISSUE_TOPICS:
+            if repo in allowed and topic.search(text):
+                return repo
+    if _CROP_RE.search(title):
+        return default
+    return (linked(own, pages_only=False) or next(filter(None, map(linked, (*earlier, body))), "")) or default
+
+
 _INBOX_FEEDBACK_HEAD = re.compile(
     r"^(Feedback|Contact form)(?:\s+\(([^)]+)\))?(?:\s+\[([^\]]+)\])?$"
 )
@@ -21626,6 +21700,7 @@ class Bot:
         assert self.github is not None
         room_name, _ = self._room(room_id)
         today = local_day(now_ms())
+        decision = self._at_home(event_id, decision, events)
         body = issue_body(decision, room_id, room_name, events, names, today, bot_user_id=self.user_id)
         issue = self._open_issue(room_id, event_id, decision, body, names, after_chat=after_chat)
         if issue is None:
@@ -21825,12 +21900,28 @@ class Bot:
         events = self.store.context(room_id, before, self.config.context_messages)
         names = self._names(room_id, [str(row["sender"]) for row in events])
         self._file(room_id, event_id, question.decision, events, names, day=local_day(question.created_at),
-                   after_chat=True)
+                   after_chat=True, wish=question.event_id)
 
     def _target_repo(self, decision: Decision) -> str:
         assert self.github is not None
         allowed = set(self.config.issue_repos or (self.github.repo,))
         return decision.repo if decision.repo in allowed else self.github.repo
+
+    def _at_home(self, event_id: str, decision: Decision, events: list[sqlite3.Row]) -> Decision:
+        """The decision with the repository its subject belongs to."""
+        assert self.github is not None
+        asked = self.store.db.execute("SELECT sender, ts, body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
+        if asked is None:
+            return decision
+        since = int(asked["ts"]) - ISSUE_LINK_MINUTES * 60_000
+        earlier = [str(row["body"]) for row in reversed(events)
+                   if since <= int(row["ts"]) <= int(asked["ts"]) and str(row["event_id"]) != event_id
+                   and (row["sender"] == asked["sender"] or row["event_id"] == asked["reply_to"])]
+        home = issue_home(decision.repo, self.github.repo, tuple(self.config.issue_repos or (self.github.repo,)),
+                          line=str(asked["body"]), title=decision.title, body=decision.body, earlier=earlier)
+        if home != (decision.repo or self.github.repo):
+            log.info("the issue of %s belongs to %s, the model said %s", event_id, home, decision.repo or "nothing")
+        return dataclasses.replace(decision, repo=home)
 
     def _open_issue(self, room_id: str, event_id: str, decision: Decision, body: str, names: dict[str, str], *, after_chat: bool) -> IssueRef | None:
         """Open an issue in the repository it is about, and in no other. Nothing is returned when its number comes
@@ -21891,8 +21982,10 @@ class Bot:
 
     def _file(self, room_id: str, event_id: str, decision: Decision,
               events: list[sqlite3.Row], names: dict[str, str], *, day: str | None = None,
-              asker: str | None = None, after_chat: bool = False) -> None:
+              asker: str | None = None, after_chat: bool = False, wish: str = "") -> None:
+        """Open an issue. `wish` is the line it came from when `event_id` only confirms it."""
         if self.github is not None:
+            decision = self._at_home(wish or event_id, decision, events)
             open_issues = self.github.open_issues()
             duplicate = None
             if decision.duplicate_of is not None:
