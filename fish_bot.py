@@ -2597,7 +2597,9 @@ _ONLY_THAT_RE = re.compile(
     r"[就都請请把将將和跟與与的到入進进在成為为一個个条條起同裡里中內内面吧了嗎吗啊呀呢麼么可以能不這这些幾几它們们全你您說说過过要別别新開开另再又建立做記记放寫写處处理弄搞追蹤踪用項项目遺遗書书議议題题工單单合併并歸归多重次好啦嘛無无需必該该什何給给我大肥魚鱼老師师欸是]"
     r"|issues?|tickets?|\b(?:please|keep|put|it|them|this|these|all|just|only|and|the|in|on|to|as|same|one|single|don|t|do|not|no|need|open|stop|opening|a|new|another|more|separate|merge|into|with)\b|#?\d+|_", re.IGNORECASE)
 # Words of a title that say nothing about its subject.
-_TITLE_COMMON = frozenset({"page", "fix", "from", "with", "new", "missing", "show", "make", "use", "its", "by", "as", "is", "not", "read",
+_TITLE_COMMON = frozenset({
+    *"功能 新增 增加 加入 添加 修正 修復 修复 修改 更正 問題 问题 錯誤 错误 頁面 页面 顯示 显示 支援 支持 列表 搜尋 搜索 資料 资料 數據 数据 字表 條目 条目 補充 补充 缺少 改進 改进 優化 优化".split(),
+    "page", "fix", "from", "with", "new", "missing", "show", "make", "use", "its", "by", "as", "is", "not", "read",
                            "table", "tables", "entry", "entries", "list", "search", "character", "characters", "row", "rows", "text", "data"})
 
 
@@ -22306,7 +22308,7 @@ class Bot:
         row = self.elsewhere.open(room_id, event_id, place, f"Comment on #{place.partition('#')[2]}", body, lang, names=names.values())
         opened = row["state"] == "opened"
         self.store.set_elsewhere(event_id, place, told="number" if opened else "given up" if row["state"] == "refused" else "later")
-        self._tell(room_id, event_id, f"#{row['number']}: {row['url']}" if opened else Elsewhere.later(row, lang))
+        self._tell(room_id, event_id, f"#{row['number']}: {row['url']}" if opened else Elsewhere.later(row, lang), tag=f"note:{place}")
         self.store.mark_handled(event_id, "commented")
         return row["state"] not in ("refused", "failed")
 
@@ -22335,13 +22337,16 @@ class Bot:
             found += [(f"{repo}#{number}", title) for number, title in listed[:120]]
         return tuple(found)
 
-    def _issues_named(self, text: str, issues: Sequence[Mapping[str, Any]], *, links_only: bool = False) -> list[Mapping[str, Any]]:
-        """Which issues a line names, by link or by number: those of the talk first, then older ones of the same repositories."""
+    def _issues_named(self, text: str, issues: Sequence[Mapping[str, Any]], *, links_only: bool = False,
+                      near: str = "") -> list[Mapping[str, Any]]:
+        """Which issues a line names, by link or by number: those of the talk first, then older ones of the same
+        repositories. A number alone is looked for in `near` first, the repository of the issue the line answers."""
         def known(repo: str, number: int, *, older: bool = True) -> Mapping[str, Any] | None:
-            row = next((row for row in reversed(issues) if int(row["number"]) == number and repo in ("", row["repo"])), None)
+            row = next((row for row in sorted(reversed(issues), key=lambda one: one["repo"] != near)
+                        if int(row["number"]) == number and repo in ("", row["repo"])), None)
             if row is not None or not older:
                 return row
-            for name in [repo] if repo else dict.fromkeys(str(row["repo"]) for row in reversed(issues)):
+            for name in [repo] if repo else dict.fromkeys([near] * bool(near) + [str(row["repo"]) for row in reversed(issues)]):
                 if self.github is None or name not in self.config.issue_repos:
                     continue
                 with contextlib.suppress(GitHubError):
@@ -22350,8 +22355,8 @@ class Bot:
                         return {"repo": name, "number": number, "title": title, "sender": "", "created_at": 0}
             return None
 
-        full = re.compile(r"(?:https://github\.com/)?(?<![\w./-])([\w.-]+/[\w.-]+)(?:/issues/|#)(\d+)", re.ASCII)
-        found = [known(repo, int(number)) for repo, number in re.findall(r"https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)", text)
+        full = re.compile(r"(?:https://github\.com/)?(?<![\w./-])([\w.-]+/[\w.-]+)(?:/issues/|#)(\d{1,9})(?!\d)", re.ASCII)
+        found = [known(repo, int(number)) for repo, number in re.findall(r"https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d{1,9})(?!\d)", text)
                  + full.findall(_LINK_RE.sub(" ", text))]
         if not links_only:
             bare = full.sub(" ", _LINK_RE.sub(" ", text))
@@ -22365,9 +22370,9 @@ class Bot:
         body = str(row["body"])
         if not wants_one_issue(body, about_issue=True):
             return False, [], []
-        named = self._issues_named(_own_lines(body), issues)
         above = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (row["reply_to"],)).fetchone() if row["reply_to"] else None
         answered = self._issues_named(str(above["body"]), issues, links_only=True) if above else []
+        named = self._issues_named(_own_lines(body), issues, near=str(answered[0]["repo"]) if answered else "")
         return wants_one_issue(body, about_issue=bool(named or answered)), named, answered
 
     def _one_issue(self, room_id: str, event_id: str, until: str = "") -> tuple[str, list[str]]:
@@ -22375,7 +22380,8 @@ class Bot:
         them on the same subject. Nothing when they never said so up to this message, or up to `until`."""
         line = self.store.db.execute("SELECT sender, ts FROM events WHERE event_id=?", (event_id,)).fetchone()
         end = self.store.db.execute("SELECT ts FROM events WHERE event_id=?", (until,)).fetchone() if until else None
-        issues = self.store.talk_issues(room_id, now_ms() - ISSUE_TALK_MS) if line is not None else []
+        # The wish counts for its own three hours, whenever the issue was opened before it.
+        issues = self.store.talk_issues(room_id, now_ms() - 2 * ISSUE_TALK_MS) if line is not None else []
         if not issues:
             return "", []
         keeper: Mapping[str, Any] | None = None
@@ -22438,7 +22444,7 @@ class Bot:
         line = self.store.db.execute("SELECT body, reply_to FROM events WHERE event_id=?", (wish or event_id,)).fetchone()
         told = self._doubles_told()
         fresh = [number for number in doubles if f"{keeper}{number}" not in told and self._still_open(f"{keeper.partition('#')[0]}{number}")]
-        if fresh and place in ("", keeper) and line is not None and self._one_issue_wish(line, self.store.talk_issues(room_id, now_ms() - ISSUE_TALK_MS))[0]:
+        if fresh and place in ("", keeper) and line is not None and self._one_issue_wish(line, self.store.talk_issues(room_id, now_ms() - 2 * ISSUE_TALK_MS))[0]:
             place = keeper
             note = (f"{note}\n\nA member asked to keep this in one issue. {', '.join(fresh)} came from the same talk; whoever works on this one, "
                     "please move here what they add and close them as duplicates.").strip()
@@ -22481,7 +22487,7 @@ class Bot:
         row = self.store.db.execute("SELECT body, sender, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
         if row is None or self.github is None:
             return False
-        wish, named, answered = self._one_issue_wish(row, self.store.talk_issues(room_id, now_ms() - ISSUE_TALK_MS))
+        wish, named, answered = self._one_issue_wish(row, self.store.talk_issues(room_id, now_ms() - 2 * ISSUE_TALK_MS))
         if not wish or not only_wants_one_issue(str(row["body"]), about_issue=bool(named or answered)):
             return False
         keeper, _ = self._one_issue(room_id, event_id)
