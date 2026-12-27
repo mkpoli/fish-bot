@@ -841,7 +841,11 @@ _WORK_MATTER_RE = re.compile(
     r"|\.(?:com|cn|tw|org|jp)\b|\b(?:scans?|page|site|link|document)\b|スキャン|ページ", re.IGNORECASE | re.ASCII)
 _READ_ANYWAY_RE = re.compile(
     r"[鏡镜]像|[讀读]完了|[沒没]有?打不[開开]|(?:不[過过]|但)[^。！？\n]{0,30}(?:看|[讀读]|找|查)到|(?:循|[從从]|由)[^。！？\n]{0,12}(?:[內内]文|全文)")
-_TYPE_IT_RE = re.compile(r"打字|打[出成][^，。]{0,2}(?:[來来]|文字|字)|[貼贴](?:[過过上][來来]|一下|[給给出])|抄[給给出]|[輸输]入|截[圖图]|[轉转]成[圖图]|\b(?:type|paste|transcribe|screenshot)\b", re.IGNORECASE)
+_TYPE_IT_RE = re.compile(
+    r"(?<!已)[貼贴][過过上][來来]|打[成出][^，。！？\n]{0,3}(?:文字|字|[來来])|(?:[請请]|麻[煩烦]|[您你]|老[師师])[^，。！？\n]{0,12}(?:打字|[貼贴]|抄[給给出]|截[圖图]|[輸输]入|[轉转]成)"
+    r"|\b(?:could|can|would|please)\b[^.\n]{0,30}\b(?:type|paste|transcribe|screenshot)\b", re.IGNORECASE)
+# What only the computer's reports may say.
+_SAYS_RUNNING_RE = re.compile(r"[開开]始|正在|進度|进度|工作坊|[讀读]到第|\b(?:started|working on|in progress)\b|始まっ|作業中", re.IGNORECASE)
 # Rights and accounts are nobody's reading work.
 _RIGHTS_RE = re.compile(r"[權权]限|[帳账][號号]|[刪删]除|封[禁號号]|踢|[審审]核|合[併并]|部署")
 _WORK_ASKED_RE = re.compile(
@@ -849,7 +853,7 @@ _WORK_ASKED_RE = re.compile(
     r"|\b(?:read|compare|list|analy[sz]e|look (?:at|through)|go through|find|extract|transcribe)\b|読|比較|調べ|見て|まとめ", re.IGNORECASE)
 
 
-_CAPABLE_RE = re.compile(r"(?:[您你]|魚|鱼|鯨|鲸)?(?:能不能|[會会]不[會会]|可不可以|能|[會会]|可以)[^，。！？\n]{0,12}[嗎吗么]?[?？]?\s*$|\bcan you (?:read|open)\b[^.\n]{0,20}\?", re.IGNORECASE)
+_CAPABLE_RE = re.compile(r"^(?!.*(?:[幫帮替]|[這这]|那))[^，。！？\n]{0,8}(?:能不能|[會会]不[會会]|能|[會会]|可以)[讀读看開开][^，。！？\n]{0,10}[嗎吗么?？]\s*$|\bcan you (?:read|open) (?!this|that|the)[^.\n]{0,20}\?", re.IGNORECASE)
 
 
 def declines_work(said: str, request: str, *, pictures: bool = False) -> bool:
@@ -859,12 +863,13 @@ def declines_work(said: str, request: str, *, pictures: bool = False) -> bool:
     if _CAPABLE_RE.search(request) and not (_LINK_RE.search(request) or pictures):
         # Whether she can read a kind of file at all is a question with an answer.
         return False
-    if _WEAK_EYES_RE.search(said):
+    said = _QUOTED_RE.sub("", said)
+    if _WEAK_EYES_RE.search(said) or (_LINK_RE.search(request) or pictures) and _TYPE_IT_RE.search(said):
         return True
     if _READ_ANYWAY_RE.search(said) or len(said) > 220 and not _TYPE_IT_RE.search(said):
         # A long answer that mentions one page she could not open is an answer.
         return False
-    return any(_BEYOND_RE.search(part) and _WORK_MATTER_RE.search(part) and (_LINK_RE.search(request) or not _RIGHTS_RE.search(part))
+    return any(_BEYOND_RE.search(part) and _WORK_MATTER_RE.search(part) and not _RIGHTS_RE.search(part)
                for part in re.split(r"[。！？\n]", said))
 
 
@@ -1586,7 +1591,7 @@ ELSEWHERE_LINES = {
 }
 
 
-_KEYED_LINK_RE = re.compile(r"https?://[^\s/@]+:[^\s/@]+@\S+|https?://\S*[?&](?:access_token|token|auth|key|api_?key|secret|pass(?:word|wd)|sig(?:nature)?|session|x-amz-[a-z]+)=\S*", re.IGNORECASE)
+_KEYED_LINK_RE = re.compile(r"https?://[^\s/@]+:[^\s/@]+@\S+|https?://\S*[?&;#](?:[\w-]*(?:token|secret|auth|api[_-]?key|passw(?:or)?d|signature|session)[\w-]*|key|sig|pass|pwd|code|x-amz-[a-z-]+)=\S*", re.IGNORECASE)
 
 
 def _one_line(value: Any, length: int) -> str:
@@ -2169,8 +2174,11 @@ WORK_WANT = 120
 # The only values of a report that are told, each in her own words.
 WORK_STEPS = frozenset({"reading", "searching", "drawing", "checking", "writing"})
 WORK_COUNTS = ("pages", "sources", "signs")
+_SECRET_WORDS_RE = re.compile(r"密[碼码]|口令|提取[碼码]|パスワード|비밀번호|mật khẩu|pass(?:word|code|wd)|token|secret", re.IGNORECASE)
 WORK_WHY = {"queued": frozenset({"place", "coordinator"}), "problem": frozenset({"unreadable", "not_found", "site_refuses", "too_large"}),
             "refused": frozenset({"rights", "not_ours", "unclear"})}
+# Who may be said to work on it: the desks of the workshop.
+WORK_WHO = frozenset({"諱欄", "自檢", "回音", "覆核", "樂譜", "珍字", "如西記", "路線圖"})
 WORK_RUNS = frozenset({"started", "step", "problem", "review"})
 WORK_ENDS = frozenset({"done", "stopped", "refused"})
 # How long the answer waits for word from the computer, how far apart lines about one work are where an edit is posted
@@ -2278,19 +2286,25 @@ WORK_LINES: dict[str, dict[str, str]] = {
         "unclear": "it is not clear what is wanted, so please say a little more",
     },
 }
+# The whole of a short question about how far something is. Longer lines may ask how far something else is.
 _PROGRESS_ASKED_RE = re.compile(
-    r"[進进]度|[進进]展|(?:做|弄|[讀读]|看|查|[處处]理|整理)[^，。！？\n]{0,3}(?:到(?:哪|第?[幾几]|多少)|[好完]了?(?:[沒没]|[嗎吗])|(?:怎[麼么][樣样]|如何)了?)|(?:到哪|怎[麼么][樣样]|[好完])了?[沒没嗎吗]?[?？]?$|多久|[還还]要[^。]{0,4}[時时]"
-    r"|\b(?:how far|progress|status|(?:is it|are you) (?:done|finished|ready)|any (?:news|update)|how long)\b|進捗|どこまで|終わった|できた|まだ[?？]|얼마나|다 됐|어디까지|tới đâu|xong chưa", re.IGNORECASE)
-_THANKS_RE = re.compile(r"^\W*(?:[謝谢多感]{1,2}[謝谢]|辛苦|好的?|[嗯哦喔]+|收到|ok(?:ay)?|thanks?|thank you|ありがと\w*|了解|고마\w*|감사\w*|cảm ơn)[^\n]{0,8}$", re.IGNORECASE)
+    r"(?:(?:那|[這这]|之前|上次|[剛刚]才)[^，。！？\s]{0,5}?|現在|现在)?的?(?:(?:[進进]度|[進进]展)(?:到哪[裡里兒儿]?|怎[麼么][樣样]|如何)?了?"
+    r"|(?:做|弄|[讀读]|看|查|[處处]理|整理)[得到]?(?:哪[裡里兒儿]?|第[幾几][^，。]?|多少|[好完]|怎[麼么][樣样]|如何)了?[嗎吗沒没呢]?(?:有)?|到哪[裡里兒儿]?了|[好完]了[嗎吗沒没]?(?:有)?)[呢啊]?"
+    r"|[還还]要多久|多久(?:[會会能])?[好完]"
+    r"|(?:so )?how far (?:is|are|did) (?:it|that|this|you)(?: get| now)?|(?:any )?(?:progress|status|news|updates?)(?: on (?:it|this|that))?|(?:is it|are you|is that) (?:done|finished|ready)(?: yet)?|how long (?:will it|does it) take"
+    r"|進捗(?:は|どう)?(?:どう)?|どこまで(?:できた|進んだ|終わった)?|(?:もう)?(?:終わった|できた)|얼마나 (?:됐어|남았어)|다 됐(?:어|나요)|어디까지 (?:됐어|했어)|(?:làm )?tới đâu rồi|xong chưa", re.IGNORECASE)
+_THANKS_RE = re.compile(r"^\W*(?:[謝谢多感]{1,2}[謝谢]|辛苦了?|好的?|[嗯哦喔]+|收到|ok(?:ay)?|thanks?|thank you|ありがと\w*|了解|고마\w*|감사\w*|cảm ơn)(?:[您你啦了喔哦呀]|老[師师]|大?肥?[魚鱼]|\W){0,6}$", re.IGNORECASE)
 
 
 def asks_progress(text: str) -> bool:
-    """Whether a short line asks how far something is."""
-    return len(text) <= 40 and _PROGRESS_ASKED_RE.search(text.strip()) is not None
+    """Whether a short line asks how far something is, and nothing else."""
+    text = re.sub(r"^\W*(?:大?肥?[魚鱼]|大肥[魚鱼])?\W*|\W+$", "", text)
+    mark = bool(text) and _PROGRESS_ASKED_RE.fullmatch(text) is not None
+    return mark and (len(text) > 2 or text in ("好了", "完了"))
 
 
-def _whole(value: Any) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 10_000_000 else None
+def _whole(value: Any, limit: int = 10_000_000) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < limit else None
 
 
 def work_state(content: dict[str, Any]) -> dict[str, Any] | None:
@@ -2302,16 +2316,18 @@ def work_state(content: dict[str, Any]) -> dict[str, Any] | None:
     step, why, who, post = (value if isinstance(value, str) else "" for value in map(content.get, ("step", "why", "who", "post_id")))
     done, total, count, before = _whole(content.get("done")), _whole(content.get("total")), content.get("count"), _whole(content.get("before"))
     counts = {}
-    if done and count in WORK_COUNTS:
+    if done is not None and isinstance(count, str) and count in WORK_COUNTS:
         counts[count] = [done, total if count == "pages" and total and done <= total else None]
     return {"seq": seq, "state": state, "step": step if step in WORK_STEPS else "", "why": why if why in WORK_WHY.get(state, ()) else "",
-            "who": who if re.fullmatch(r"[\w·]{1,12}", who) else "", "counts": counts, "before": before, "post_id": post}
+            "who": who if who in WORK_WHO else "", "counts": counts, "before": before, "post_id": post}
 
 
 def work_progress(told: dict[str, Any], lines: dict[str, str]) -> str:
     """The step and the counts of a report in words, as far as the report has them."""
     parts = [lines[told["step"]]] if told.get("step") else []
     for count, (done, total) in (told.get("counts") or {}).items():
+        if not done:
+            continue
         parts.append(lines["pages_of" if total else count].format(done=done, total=total))
     return lines["comma"].join(parts)
 
@@ -4897,7 +4913,7 @@ class Store:
         self.db.execute("DELETE FROM table_edits WHERE at < ?", (before_ts,))
         self.db.execute("DELETE FROM issue_questions WHERE created_at < ?", (before_ts,))
         self.db.execute("DELETE FROM elsewhere WHERE created_at < ?", (before_ts,))
-        self.db.execute("DELETE FROM works WHERE created_at < ?", (before_ts,))
+        self.db.execute("DELETE FROM works WHERE closed_at > 0 AND closed_at < ?", (before_ts,))
         self.db.execute("DELETE FROM compendium_writes WHERE at < ?", (before_ts,))
         self.db.execute("DELETE FROM job_lists WHERE closed_at > 0 AND closed_at < ?", (before_ts,))
         self.db.execute("DELETE FROM jobs WHERE event_id NOT IN (SELECT event_id FROM job_lists)")
@@ -18828,9 +18844,12 @@ class Bot:
         forced = work is None
         if work is None:
             has_file = pictures or any(_column(line, "media") for line in thread)
-            # Her reply is replaced only where it pleads her eyes or has the person type it out, with a document at hand.
+            # Her reply is replaced only where it pleads her eyes, has the person type it out or says no more than that it
+            # cannot be opened, with a document at hand.
             # Any other was sent back to her once, and may hold an answer.
-            if (self.lookup is not None and self.lookup.saved) or not (links or has_file) or not (_WEAK_EYES_RE.search(said) or _TYPE_IT_RE.search(said)) or not declines_work(
+            bare = _QUOTED_RE.sub("", said)
+            pleads = _WEAK_EYES_RE.search(bare) or _TYPE_IT_RE.search(bare) or len(said) <= 60 and not re.search(r"但|不[過过]|已|\bbut\b", said)
+            if (self.lookup is not None and self.lookup.saved) or not (links or has_file) or not pleads or not declines_work(
                     said, "\n".join(str(line["body"]) for line in thread), pictures=has_file):
                 return act
             work = Work("read" if links or has_file else "research", _one_line(_prompt(request, self.user_id, self.config.display_name, self.config.aliases), WORK_WANT)
@@ -18838,10 +18857,10 @@ class Bot:
             log.info("a reply in %s for %s turned work down; it goes to an agent", room_id, event_id)
         lang = self._language(room_id, event_id, request)
         lines = WORK_LINES.get(lang, WORK_LINES["en"])
-        say = () if forced else tuple(line for line in act.say if not declines_work(line, "https://x.example") and not promises_handover((line,)) and not _TYPE_IT_RE.search(line))
+        say = () if forced else tuple(line for line in act.say if not declines_work(line, "https://x.example") and not promises_handover((line,)) and not _SAYS_RUNNING_RE.search(line))
         act = dataclasses.replace(act, work=work, say=say, issue=False, feedback=False, pr=False, proposal="", sticker="" if forced else act.sticker)
-        known = self.store.work_on(room_id, event_id) or next(
-            (one for one in self.store.works(room_id) if links and set(links) & set(json.loads(one["links"]))), None)
+        known = self.store.work(event_id) or next((one for one in self.store.works(room_id) if one["kind"] == work.kind and (
+            links and set(links) & set(json.loads(one["links"])) or one["event_id"] == _column(row, "reply_to"))), None)
         if known is not None:
             return dataclasses.replace(act, say=(*say, self._work_answer(known, lines)))
         if self.store.works_asked(sender, now_ms() - 86_400_000) >= WORKS_PER_DAY:
@@ -18850,7 +18869,7 @@ class Bot:
         files += [one for one in self.store.pictures_before(room_id, sender, int(row["ts"])) if one not in (*files, event_id)]
         self.store.add_work(event_id, room_id, sender, work, links, files[:WORK_FILES], lang)
         try:
-            self._file_work(room_id, event_id, work, row, links, len(files))
+            self._file_work(room_id, event_id, work, links, len(files))
         except GitHubError as error:
             # The work goes on without its number.
             log.warning("no issue for the work %s in %s: %s", event_id, room_id, error)
@@ -18859,17 +18878,18 @@ class Bot:
             self._ask_work(kept)
         return act
 
-    def _file_work(self, room_id: str, event_id: str, work: Work, row: sqlite3.Row, links: Sequence[str], files: int) -> None:
+    def _file_work(self, room_id: str, event_id: str, work: Work, links: Sequence[str], files: int) -> None:
         """Open the issue of a work."""
         if self.github is None:
             return
-        words = "\n".join(f"> {line}" for line in _KEYED_LINK_RE.sub("(link with a key)", str(row["body"])).splitlines()[:20])[:1500]
-        body = "\n".join(["Asked in the chat and too much for one chat turn. An agent works on it and posts the result in the thread.", "", words, "",
-                          f"- Kind: {work.kind}", *(f"- Link: {link}" for link in links if not _KEYED_LINK_RE.search(link)),
-                          *([f"- Pictures, files or messages it refers to: {files}"] if files else [])])
-        decision = dataclasses.replace(NO_DECISION, open=True, confidence=1.0, title=work.want[:MAX_TITLE], body=body)
-        sender = str(row["sender"])
-        filed = issue_body(decision, room_id, self._room(room_id)[0], [row], self._names(room_id, [sender]), local_day(now_ms()), bot_user_id=self.user_id)
+        members = self.elsewhere._members(room_id)
+        # Their own words stay in the chat: the agent reads them there.
+        want = "Work asked for in the chat" if _SECRET_WORDS_RE.search(work.want) else nameless(work.want, members)
+        filed = "\n".join([
+            "Asked for in the chat and too much for one chat turn. An agent works on it and posts the result there.", "", f"- Kind: {work.kind}",
+            f"- [Message]({_room_link(room_id)}/{urllib.parse.quote(event_id, safe='')})",
+            *(f"- Link: {link}" for link in links if not _KEYED_LINK_RE.search(link)), *([f"- Pictures, files or messages it refers to: {files}"] if files else [])])
+        decision = dataclasses.replace(NO_DECISION, open=True, confidence=1.0, title=want[:MAX_TITLE], body=filed)
         repo = self._target_repo(decision)
         if repo == self.github.repo:
             try:
@@ -18907,13 +18927,16 @@ class Bot:
         work = self.store.work(content["event_id"]) if report is not None else None
         if report is None or work is None or work["room_id"] != room_id or report["seq"] <= work["seq"] or work["state"] == "done":
             return
-        at = event.get("origin_server_ts")
+        at = _whole(event.get("origin_server_ts"), 1 << 53)
+        if report["post_id"] and self.store.db.execute("SELECT 1 FROM events WHERE event_id=? AND room_id=?", (report["post_id"], room_id)).fetchone() is None:
+            log.warning("a report names a post that is not in %s", room_id)
+            report["post_id"] = ""
         # A report counts one thing; the others stand as they were.
         kept = json.loads(work["report"])
         report["counts"] = {**(kept.get("counts") or {}), **report["counts"]}
         report["who"] = report["who"] or kept.get("who", "")
         self.store.set_work(work["event_id"], seq=report["seq"], state=report["state"], report=json.dumps(report, ensure_ascii=False),
-                            heard_at=min(at, now_ms()) if isinstance(at, int) else now_ms(), closed_at=0)
+                            heard_at=min(at, now_ms()) if at else now_ms(), closed_at=0)
 
     def tell_works(self) -> None:
         """Say in the room what has changed about the works."""
@@ -18949,9 +18972,15 @@ class Bot:
             return
         if not works_may_speak(now) or self.store.setting(f"quiet:{work['room_id']}"):
             return
-        news = work_progress(report, lines)
+        news, before = work_progress(report, lines), json.loads(work["told_report"])
+        same = (before.get("state"), before.get("why")) == (report["state"], report["why"])
+        grows = bool(work["line_id"]) and not self.store.has_qq(str(work["room_id"]))
         if ended:
             self._say_work(work, state, self._work_text(work, lines, state), told=state, **ended)
+        elif state in ("review", "problem") and same:
+            self.store.set_work(work["event_id"], told_seq=seq)
+        elif state == "review" and grows:
+            self._grow_work(work, f"{self._work_text(work, lines, 'started', bare=True)}\n{lines['review']}")
         elif state == "review":
             self._say_work(work, "review", lines["review"], told="started")
         elif told not in ("started", "review"):
@@ -18959,12 +18988,11 @@ class Bot:
         elif state == "problem":
             self._say_work(work, "problem", self._work_reason(report, lines, "problem"), told="started")
         else:
-            before = json.loads(work["told_report"])
             if not news or news == work_progress(before, lines):
                 self.store.set_work(work["event_id"], told_seq=seq)
                 return
             waited, first = now - int(work["line_at"]), "signs" in report["counts"] and "signs" not in (before.get("counts") or {})
-            if not self.store.has_qq(str(work["room_id"])) and work["line_id"]:
+            if grows:
                 if waited >= WORK_EDIT_SECONDS * 1000:
                     self._grow_work(work, f"{self._work_text(work, lines, 'started', bare=True)}\n{lines['progress']}{news}")
             elif waited >= WORK_LINE_SECONDS * 1000 or first:
@@ -18998,7 +19026,7 @@ class Bot:
         line = self._post(room_id, text, f"fish-wl-{key}", reply_to=event_id)
         self.store.set_work(event_id, told_seq=int(work["seq"]), told_report=str(work["report"]), line_at=now_ms(),
                             # The first line that says it runs is the one that grows.
-                            **({"line_id": line} if kind in ("started", "began") else {}), **values)
+                            **({"line_id": line} if kind in ("started", "began") or kind in ("review", "step") and not work["line_id"] else {}), **values)
         log.info("told about the work %s in %s: %s", event_id, room_id, kind)
 
     def _grow_work(self, work: sqlite3.Row, text: str) -> None:
@@ -19018,7 +19046,8 @@ class Bot:
                 "problem": lines["running"] + self._work_reason(report, lines, "problem")}.get(state) or (lines[state] if state in WORK_ENDS else lines["running"])
         said = work_why(report, lines) if state == "queued" else work_progress(report, lines) if state in WORK_RUNS and state != "review" else ""
         minutes = max(0, now_ms() - int(work["heard_at"])) // 60_000
-        return f"{head}{said}{lines['ago'].format(minutes=minutes) if state in WORK_RUNS else ''}".strip()
+        gap = " " if lines["comma"] == ", " else ""
+        return gap.join(part.strip() for part in (head, said) if part) + (lines["ago"].format(minutes=minutes) if state in WORK_RUNS else "")
 
     def _about_work(self, room_id: str, event: dict[str, Any], call: Call, sender: str) -> bool:
         """Answer how far a work is, or pass what else is said about it to its agent. False leaves the message to her."""
@@ -19850,8 +19879,8 @@ class Bot:
                 handled_direct = self._direct_write_handled(act)
                 question = self.store.question(room_id, sender)
                 asked = question is not None and question.asked == sender
-                if act is not None and act.jobs is not None:
-                    # The desk gets the request once its jobs are settled.
+                if act is not None and (act.jobs is not None or act.work is not None):
+                    # The desk gets the request once its jobs are settled, and work has its issue already.
                     pass
                 elif act is not None and (partner or asked) and self._settle_question(room_id, event_id, body, sender, act):
                     pass
@@ -19933,7 +19962,7 @@ class Bot:
         dues += [held.due for held in self._held.values()]
         dues += [held.due for _, held in self._relayed.values()]
         dues += [handed.due for handed in self._handed.values()]
-        dues += [time.monotonic() + WORK_WAIT - (now_ms() - int(work["created_at"])) / 1000 for work in self.store.works()
+        dues += [time.monotonic() + max(5.0, WORK_WAIT - (now_ms() - int(work["created_at"])) / 1000) for work in self.store.works()
                  if not work["told"] and work["room_id"] in self.active_rooms]
         if self._next_job() is not None:
             dues.append(time.monotonic())
@@ -20180,7 +20209,7 @@ class Bot:
         log.info("caught up on %s missed calls in %s", len(rows), room_id)
         handled_direct = self._direct_write_handled(act)
         catchup_prompt = str(newest["body"])[:MAX_PROMPT]
-        if act is not None and act.jobs is not None:
+        if act is not None and (act.jobs is not None or act.work is not None):
             pass
         elif act is not None and self._settle_question(room_id, event_id, catchup_prompt, sender, act):
             pass

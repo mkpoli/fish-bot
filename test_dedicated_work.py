@@ -3,6 +3,7 @@
 import dataclasses
 import json
 import types
+import urllib.parse
 
 import pytest
 
@@ -66,7 +67,7 @@ def test_the_answers_of_25_december_become_work(room, said):
     assert len(room.said) == 1 and room.said[0].startswith(STARTED) and "#3460: https://github.com/mkpoli/glyph-atlas/issues/3460" in room.said[0]
     assert not any(word in room.said[0] for word in ("視力", "眼睛", "打成文字", "貼過來"))
     (title, body), = room.opened
-    assert "南管字沒收入樂譜" in title and LINK in body
+    assert "南管字沒收入樂譜" in title and LINK in body and "/$ask" in urllib.parse.unquote(body) and "看下這篇" not in body and "reader" not in body
 
 
 def test_in_a_running_talk_no_name_is_needed(room):
@@ -216,7 +217,7 @@ def test_no_word_of_a_report_reaches_the_chat(room):
     assert room.said[1] == "碰到問題。" and not any("壞話" in line or "bad.example" in line for line in room.said)
     for bad in ({"seq": 0}, {"seq": True}, {"state": "won"}, {"state": []}, {"event_id": 1}):
         assert fish_bot.work_state({"event_id": "$a", "seq": 1, "state": "step", **bad}) is None
-    assert fish_bot.work_state({"event_id": "$a", "seq": 1, "state": "step", "count": "pages", "done": 9, "total": 3})["counts"] == {"pages": [9, None]}
+    assert fish_bot.work_state({"event_id": "$a", "seq": 1, "state": "step", "count": "pages", "done": 9, "total": 3, "who": "壞話"})["counts"] == {"pages": [9, None]}
 
 
 def test_the_issue_of_a_work_goes_to_its_repository(room, monkeypatch):
@@ -297,7 +298,9 @@ def test_what_is_no_refusal(said, request_line):
 
 
 @pytest.mark.parametrize("text, asked", [("做到哪了？", True), ("好了嗎", True), ("進度怎麼樣", True), ("how far is it?", True), ("终わった？", False),
-                                         ("終わった？", True), ("先看第4頁", False), ("這個字是什麼", False)])
+                                         ("終わった？", True), ("先看第4頁", False), ("這個字是什麼", False),
+                                         ("魚 這個方案你覺得怎麼樣", False), ("魚 這張圖有多久歷史", False), ("what is the status of U+20000?", False), ("魚 HTTP status 404 是什麼意思？", False),
+                                         ("how long is this river?", False), ("どこまでが異体字ですか", False), ("做完了沒", True), ("那件做得怎麼樣了", True), ("這張圖好看嗎", False), ("讀了嗎這本書", False), ("還要多久？", True), ("魚", False)])
 def test_asking_how_far(text, asked):
     assert fish_bot.asks_progress(text) is asked
 
@@ -325,3 +328,60 @@ def test_an_answer_that_mentions_a_closed_page_is_not_replaced(room):
     room.bot.gemini.act_value = act(said)
     room.member("魚 這本可以用 https://example.org/300098835", "$ask")
     assert room.wanted == [] and room.said == [said]
+
+
+@pytest.mark.parametrize("said", ["這篇 pdf 無法直接截圖給您，但裡面寫著「東風」", "作者說「我的視力有限」，因此改用大字排版，這篇講的是字體。",
+                                  "本鯨查了這個連結，內容是關於「輸入法」的歷史，但掃描頁的字跡太糊看不清"])
+def test_a_good_answer_is_not_replaced(room, said):
+    room.bot.gemini.act_value = act(said)
+    room.member("魚 看這篇 https://example.org/a.pdf", "$ask")
+    assert room.wanted == [] and room.said == [said]
+
+
+def test_a_bare_refusal_becomes_work(room):
+    room.bot.gemini.act_value = act("這個網站打不開。")
+    room.member("魚 看這篇 https://example.org/a.pdf", "$ask")
+    assert len(room.wanted) == 1 and room.said == []
+
+
+def test_the_issue_names_no_secret_and_nobody(room):
+    room.store.db.execute("INSERT INTO people(room_id, user_id, display_name) VALUES(?, '@qq_9:example', '千千结')", (ROOM,))
+    room.bot.gemini.act_value = with_work(act(""), "讀千千结給的書")
+    room.member("魚 讀 https://example.org/a.pdf?api-key=S1&auth_token=T9 ，開啟密碼是abc123", "$ask")
+    room.bot.gemini.act_value = with_work(act(""), "用密碼abc123讀書")
+    room.member("魚 讀 https://example.org/b.pdf", "$two", after=90)
+    text = json.dumps(room.opened, ensure_ascii=False)
+    assert len(room.opened) == 2 and not any(word in text for word in ("千千结", "S1", "T9", "abc123"))
+
+
+def test_she_says_nothing_of_a_start_in_her_own_words(room):
+    room.bot.gemini.act_value = with_work(act("專門的工作已經開始，正在讀第6頁。\n這本是明刊本。"))
+    room.member(ASKED, "$ask")
+    assert not any("第6頁" in line or "開始" in line for line in room.said)
+
+
+def test_the_same_report_is_told_once_and_an_unknown_post_is_no_result(room):
+    room.store.db.execute("INSERT INTO people(room_id, user_id, display_name) VALUES(?, '@qq_1:example', 'q')", (ROOM,))
+    room.member(ASKED, "$ask")
+    room.state("started")
+    for _ in range(2):
+        room.state("problem", why="unreadable")
+    for _ in range(2):
+        room.state("review")
+    assert len(room.said) == 3
+    room.state("done", post_id="$nowhere")
+    assert room.said[3] == "做完了。"
+
+
+def test_what_is_asked_after_a_work_has_ended_is_new_work(room):
+    room.bot.gemini.act_value = with_work(act(""))
+    room.member(ASKED, "$ask")
+    room.state("stopped")
+    room.member("魚 再幫我讀第三章", "$again", to="$ask", after=90)
+    assert [one["event_id"] for one in room.wanted] == ["$ask", "$again"]
+
+
+def test_an_open_work_is_not_forgotten(room):
+    room.member(ASKED, "$ask")
+    room.store.prune(room.now + 10 * 86_400_000)
+    assert room.store.work("$ask") is not None
