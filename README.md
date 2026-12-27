@@ -25,6 +25,10 @@ Agents post on the same account with [fish-say](https://github.com/mkpoli/fish-s
 
 A message that is no reply to such a post can still go on with it: a reply further down its thread, a picture sent soon after, or a line that points back (「根據我剛發的」) or names the same 《work》. When an agent answered that person in the room within the last half hour, 大肥魚 sends an event `io.github.mkpoli.fish_say.handover` with the IDs of the message and the post, and waits for the same reaction. If the agent then posts no answer within ten minutes, she answers after all.
 
+## Work for an agent
+
+What is too much for one chat turn (a scanned book to read, a long comparison, a site that refuses her) goes to an agent on the maintainer's computer. She opens an issue and sends an event `io.github.mkpoli.fish_say.work` with the ID of the message, the files, the kind and one line on what is wanted. The listener of fish-say answers with `io.github.mkpoli.fish_say.work_state`: a state, a step, a count and a reason, each from a fixed list. She says that work has started only after such an event, writes every sentence herself, and answers "how far is it?" from the last one. In rooms with QQ a line comes at most every ten minutes, elsewhere one line is edited.
+
 ## Deployment
 
 - `fish-bot.service` runs `/opt/fish-bot/fish_bot.py` with `/etc/fish-bot/config.toml` and `/var/lib/fish-bot/`.
