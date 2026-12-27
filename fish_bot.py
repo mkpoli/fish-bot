@@ -1539,12 +1539,18 @@ ISSUE_STATE_TYPE = "io.github.mkpoli.fish_say.issue_state"
 ISSUE_PAUSES = (1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0, 4.0, 4.0)
 ISSUE_AGAIN_SECONDS = 600
 ELSEWHERE_LINES = {
-    "zh-Hans": {"later": "这条会直接开在 {repo}。工作坊现在没开，一开就开，到时把编号给您～ 🐳", "opened": "之前说的那条开好了：#{number}: {url}", "refused": "这条还没能开进 {repo}：{why}"},
-    "zh-Hant": {"later": "這條會直接開在 {repo}。工作坊現在沒開，一開就開，到時把編號給您～ 🐳", "opened": "之前說的那條開好了：#{number}: {url}", "refused": "這條還沒能開進 {repo}：{why}"},
-    "ja": {"later": "これは {repo} に直接立てるよ。工房がいま閉まってるから、開いたらすぐ立てて番号を知らせるね～ 🐳", "opened": "前に言ってた件、立てたよ：#{number}: {url}", "refused": "この件はまだ {repo} に立てられてないよ：{why}"},
-    "ko": {"later": "이건 {repo}에 바로 올릴게요. 지금은 작업실이 닫혀 있어서 열리면 올리고 번호를 알려 드릴게요~ 🐳", "opened": "전에 말한 이슈를 올렸어요: #{number}: {url}", "refused": "이건 아직 {repo}에 올리지 못했어요: {why}"},
-    "vi": {"later": "Việc này sẽ mở thẳng ở {repo}. Xưởng đang đóng, mở là mình tạo ngay rồi báo số nha~ 🐳", "opened": "Issue nói lúc trước đã mở: #{number}: {url}", "refused": "Việc này chưa mở được ở {repo}: {why}"},
-    "en": {"later": "This one goes straight into {repo}. The workshop is closed right now; it is opened there as soon as that opens, and you get the number then~ 🐳",
+    "zh-Hans": {"failed": "这条会直接开在 {repo}。GitHub 现在连不上，已经排上了，一开好就把编号给您～ 🐳",
+                "later": "这条会直接开在 {repo}。工作坊现在没开，一开就开，到时把编号给您～ 🐳", "opened": "之前说的那条开好了：#{number}: {url}", "refused": "这条还没能开进 {repo}：{why}"},
+    "zh-Hant": {"failed": "這條會直接開在 {repo}。GitHub 現在連不上，已經排上了，一開好就把編號給您～ 🐳",
+                "later": "這條會直接開在 {repo}。工作坊現在沒開，一開就開，到時把編號給您～ 🐳", "opened": "之前說的那條開好了：#{number}: {url}", "refused": "這條還沒能開進 {repo}：{why}"},
+    "ja": {"failed": "これは {repo} に直接立てるよ。GitHub にいまつながらないけど順番待ちに入れたから、立ったら番号を知らせるね～ 🐳",
+                "later": "これは {repo} に直接立てるよ。工房がいま閉まってるから、開いたらすぐ立てて番号を知らせるね～ 🐳", "opened": "前に言ってた件、立てたよ：#{number}: {url}", "refused": "この件はまだ {repo} に立てられてないよ：{why}"},
+    "ko": {"failed": "이건 {repo}에 바로 올릴게요. 지금은 GitHub에 연결이 안 돼서 줄을 세워 뒀고, 올라가면 번호를 알려 드릴게요~ 🐳",
+                "later": "이건 {repo}에 바로 올릴게요. 지금은 작업실이 닫혀 있어서 열리면 올리고 번호를 알려 드릴게요~ 🐳", "opened": "전에 말한 이슈를 올렸어요: #{number}: {url}", "refused": "이건 아직 {repo}에 올리지 못했어요: {why}"},
+    "vi": {"failed": "Việc này sẽ mở thẳng ở {repo}. Giờ chưa kết nối được GitHub nên mình xếp hàng rồi, mở xong là báo số nha~ 🐳",
+                "later": "Việc này sẽ mở thẳng ở {repo}. Xưởng đang đóng, mở là mình tạo ngay rồi báo số nha~ 🐳", "opened": "Issue nói lúc trước đã mở: #{number}: {url}", "refused": "Việc này chưa mở được ở {repo}: {why}"},
+    "en": {"failed": "This one goes straight into {repo}. GitHub cannot be reached right now, so it is queued, and you get the number once it is open~ 🐳",
+                "later": "This one goes straight into {repo}. The workshop is closed right now; it is opened there as soon as that opens, and you get the number then~ 🐳",
            "opened": "The issue from before is open: #{number}: {url}", "refused": "This one could not be opened in {repo} yet: {why}"},
 }
 
@@ -1560,19 +1566,40 @@ def _one_line(value: Any, length: int) -> str:
     return " ".join(_LINK_RE.sub("", text).replace("@", "").split())[:length]
 
 
-def nameless(text: str, names: Iterable[str]) -> str:
-    """A text for the public record in which the members are not named."""
-    for name in sorted({name.strip().lstrip("@") for name in names if name.strip().lstrip("@")}, key=len, reverse=True):
-        title = r"(?:\s*(?:老[師师]|さん|先生|님|殿))?"
+# Letters of one alphabet that a name written in it must not touch, or it is a part of a longer word.
+_ALPHABETS = ("A-Za-z0-9_\u00c0-\u024f\u1e00-\u1eff", "\u3040-\u30ff")
+_NAME_TITLE = r"\s*(?:老[師师]|さん|先生|님|殿)"
+
+
+def nameless(text: str, names: Iterable[str], others: Iterable[str] = ()) -> str:
+    """A text for the public record in which the members are not named. Those who only are in the room, `others`, may
+    be called like a common word, so their names count with an @ or a title."""
+    def clean(values: Iterable[str]) -> set[str]:
+        return {value.strip().lstrip("@").strip() for value in values} - {""}
+
+    def found(name: str, sure: bool) -> str:
+        word = re.escape(name)
+        before = next((rf"(?<![{letters}])" for letters in _ALPHABETS if re.match(f"[{letters}]", name)), "")
+        after = next((rf"(?![{letters}])" for letters in _ALPHABETS if re.search(f"[{letters}]$", name)), "")
         if name.isascii():
-            found = rf"(?<![\w/.#-])@?{re.escape(name)}(?![\w/-]|\.\w){title}"
-        elif len(name) == 1:
-            # A single character is a name only where it stands alone or has a title.
-            found = rf"@{re.escape(name)}{title}|{re.escape(name)}\s*老[師师]|(?<!\w){re.escape(name)}(?!\w)"
-        else:
-            found = rf"@?{re.escape(name)}{title}"
-        text = re.sub(found, "a member", text, flags=re.IGNORECASE)
-    return text
+            before, after = r"(?<![\w/.#=-])", r"(?![\w/-]|\.\w)"
+        titled = rf"@{word}{after}(?:{_NAME_TITLE})?|{before}{word}{_NAME_TITLE}"
+        if not sure:
+            return titled
+        # A single character is a name only where it stands alone, and in brackets it is a character that is talked about.
+        return titled + "|" + (rf"{before}{word}{after}" if len(name) > 1 else rf"(?<![\w「『“\"'《]){word}(?![\w」』”\"'》])")
+
+    known = clean(names)
+    ways = [found(name, name in known) for name in sorted(known | clean(others), key=len, reverse=True)]
+    if not ways:
+        return text
+    wanted = re.compile("|".join(ways), re.IGNORECASE)
+    links = list(_LINK_RE.finditer(text))
+    parts, at = [], 0
+    for link in links:
+        parts += [wanted.sub("a member", text[at:link.start()]), link[0]]
+        at = link.end()
+    return "".join([*parts, wanted.sub("a member", text[at:])])
 
 
 class Elsewhere:
@@ -1582,24 +1609,28 @@ class Elsewhere:
         self.store, self.matrix, self.user_id = store, matrix, user_id
 
     def _members(self, room_id: str) -> list[str]:
-        return [str(row["display_name"]) for row in self.store.db.execute(
-            "SELECT display_name FROM people WHERE room_id=? AND user_id<>?", (room_id, self.user_id)) if len(str(row["display_name"]).strip()) > 1]
+        """Every name of the people of a room, as they write it and as the bot calls them."""
+        rows = self.store.db.execute("SELECT user_id, display_name FROM people WHERE room_id=? AND user_id<>?", (room_id, self.user_id)).fetchall()
+        return [name for row in rows for name in (str(row["display_name"]), self.store.canonical_name(str(row["display_name"]), str(row["user_id"])))]
 
     def open(self, room_id: str, event_id: str, repo: str, title: str, body: str, lang: str, *, names: Iterable[str] = ()) -> sqlite3.Row:
-        """Ask for an issue and wait shortly for its number. The row says how it went: `opened`, `refused`, or neither yet."""
+        """Ask for an issue and wait shortly for its number. The row says how it went: `opened`, `refused`, `failed`, or
+        nothing yet. One message opens one issue in a repository; asked again, it gives the one there is."""
         known = self.store.elsewhere(event_id, repo)
-        if known is not None and known["state"] == "opened":
+        if known is not None and known["state"] != "refused":
             return known
-        names = list(names)
-        title, body = nameless(title, names)[:MAX_TITLE], nameless(body, names)[:MAX_BODY]
-        self.store.keep_elsewhere(event_id, repo, room_id, title, body, lang)
+        members = self._members(room_id)
+        # Who takes part in the talk goes by all their names.
+        names = list(dict.fromkeys([*names, *(self.store.names_near(room_id, event_id))]))
+        body = _KEYED_LINK_RE.sub("", body)
+        self.store.keep_elsewhere(event_id, repo, room_id, nameless(title, names, members)[:MAX_TITLE], nameless(body, names, members)[:MAX_BODY], lang)
         row = self._ask(event_id, repo)
         if row["state"] == "refused":
             # Once more without what was quoted, and with nobody of the room named.
             log.warning("an issue for %s was refused: %s", repo, row["why"])
-            everyone = [*names, *self._members(room_id)]
-            plain = "\n".join(line for line in _KEYED_LINK_RE.sub("", body).splitlines() if not line.startswith(">"))
-            self.store.keep_elsewhere(event_id, repo, room_id, nameless(title, everyone), nameless(plain, everyone), lang)
+            plain = "\n".join(line for line in body.splitlines() if not line.startswith(">"))
+            self.store.keep_elsewhere(event_id, repo, room_id, nameless(title, [*names, *members])[:MAX_TITLE],
+                                      nameless(plain, [*names, *members])[:MAX_BODY], lang)
             row = self._ask(event_id, repo)
         return row
 
@@ -1651,11 +1682,11 @@ class Elsewhere:
             return
         state, number, url = content.get("state"), content.get("number"), content.get("url")
         if state == "opened":
-            if isinstance(number, int) and not isinstance(number, bool) and url == f"https://github.com/{row['repo']}/issues/{number}":
+            if isinstance(number, int) and not isinstance(number, bool) and number > 0 and url == f"https://github.com/{row['repo']}/issues/{number}":
                 self.store.set_elsewhere(row["event_id"], row["repo"], state="opened", number=number, url=url)
                 self.store.add_issue(row["repo"], number, row["title"], url, room_id, row["event_id"])
                 log.info("opened %s#%s for %s", row["repo"], number, row["event_id"])
-        elif state in ("refused", "failed") and isinstance(sent, int) and sent >= int(row["sent_at"]) - 2_000:
+        elif state in ("refused", "failed") and isinstance(sent, int) and sent >= int(row["sent_at"]):
             # An answer to an earlier try says nothing about this one.
             self.store.set_elsewhere(row["event_id"], row["repo"], state=state, why=_one_line(content.get("why"), 200))
 
@@ -1667,7 +1698,7 @@ class Elsewhere:
     def later(row: sqlite3.Row, lang: str) -> str:
         """What the room hears when there is no number yet."""
         lines = ELSEWHERE_LINES.get(lang) or ELSEWHERE_LINES["en"]
-        return lines["refused" if row["state"] == "refused" else "later"].format(repo=row["repo"], why=row["why"])
+        return lines[row["state"] if row["state"] in ("refused", "failed") else "later"].format(repo=row["repo"], why=row["why"])
 
 
 # Tries the bot makes by itself for an issue it told the room about, and the wait before each.
@@ -5597,6 +5628,21 @@ class Store:
     def elsewhere(self, event_id: str, repo: str) -> sqlite3.Row | None:
         """An issue asked for in another repository."""
         return self.db.execute("SELECT * FROM elsewhere WHERE event_id=? AND repo=?", (event_id, repo)).fetchone()
+
+    def elsewhere_with(self, words: str) -> sqlite3.Row | None:
+        """An issue asked for in another repository whose text has these words and that was not refused."""
+        return self.db.execute("SELECT * FROM elsewhere WHERE instr(body, ?)>0 AND state<>'refused' ORDER BY created_at DESC LIMIT 1", (words,)).fetchone()
+
+    def names_near(self, room_id: str, event_id: str) -> list[str]:
+        """Every name of those who wrote around a message."""
+        rows = self.db.execute("SELECT DISTINCT p.user_id, p.display_name FROM events e JOIN events t ON t.event_id=? JOIN people p "
+                               "ON p.user_id=e.sender AND p.room_id=e.room_id WHERE e.room_id=? AND e.ts BETWEEN t.ts-86400000 AND t.ts+600000", (event_id, room_id)).fetchall()
+        return [name for row in rows for name in (str(row["display_name"]), self.canonical_name(str(row["display_name"]), str(row["user_id"])))]
+
+    def untold(self, event_id: str) -> None:
+        """What was said about an issue did not reach the room, so it is said later."""
+        self.db.execute("UPDATE elsewhere SET told='later' WHERE event_id=?", (event_id,))
+        self.db.commit()
 
     def elsewheres(self, room_id: str = "") -> list[sqlite3.Row]:
         """The issues whose number the room has not been given."""
@@ -13027,6 +13073,7 @@ class Lookup:
         # Opens the issues of the other repositories; `asked_in` is the message a turn answers.
         self.elsewhere: Elsewhere | None = None
         self.asked_in = ""
+        self.opened_from: set[str] = set()
         self._search_pages = 0
         self._search_seconds = 0.0
         self.on_slow: Callable[[str], None] | None = None
@@ -14722,6 +14769,15 @@ class Lookup:
             self.picture_issues.append(filed)
             self.bookget_issues_created.append(int(filed["issue"]))
             return {"ok": True, "status": "duplicate", **filed, "note": "this picture has its issue already; give its link"}
+        asked = self.store.elsewhere_with(digest)
+        if asked is not None and asked["state"] != "opened":
+            self.bookget_issues_created.append(0)
+            return {"ok": True, "status": "waiting", "repo": HAN_INPUT_REPO, "note": WAITING_NOTE.format(repo=HAN_INPUT_REPO)}
+        if asked is not None:
+            filed = {"issue": int(asked["number"]), "url": asked["url"], "repo": HAN_INPUT_REPO}
+            self.picture_issues.append(filed)
+            self.bookget_issues_created.append(filed["issue"])
+            return {"ok": True, "status": "duplicate", **filed, "note": "this picture has its issue already; give its link"}
         rows = [f"- `{one}`: {table[one].get('char', '')} {table[one].get('tabooForm') or table[one].get('ids') or 'no form'} {table[one].get('ruler', '')}" for one in dict.fromkeys(entries)]
         body = "\n".join([
             "A picture for the taboo table, sent in the chat. The bot cannot add pictures: `witnessImg` and the file in `app/public/taboo/` come by pull request.",
@@ -14730,7 +14786,7 @@ class Lookup:
             f"- Original file: `{picture}` (download it with the bot's Matrix account)",
             f"- SHA-256: `{digest}`",
             f"- Size: {size[0]} × {size[1]} px, {len(data)} bytes",
-            f"- Sent by: `{name.replace('`', '')}`, {stamp(int(row['ts']))} (Japan time), [message]({_room_link(self.here)}/{urllib.parse.quote(str(row['event_id']), safe='')})",
+            f"- Sent: {stamp(int(row['ts']))} (Japan time), [message]({_room_link(self.here)}/{urllib.parse.quote(str(row['event_id']), safe='')})",
             "", "## Source", "",
             f"- Book and edition: {told('book')}",
             f"- Page: {told('page')}",
@@ -14765,7 +14821,10 @@ class Lookup:
         """Open an issue in another repository, or nothing when its number comes later. The desk opens no second one."""
         if self.elsewhere is None or not self.here or not event_id:
             raise ValueError(f"issues in {repo} cannot be opened from here")
-        row = self.elsewhere.open(self.here, event_id, repo, title, body, "", names=self.elsewhere._members(self.here))
+        if event_id in self.opened_from:
+            raise ValueError("one message opens one issue in a repository; say that the next one goes in when they send it in a message of its own")
+        self.opened_from.add(event_id)
+        row = self.elsewhere.open(self.here, event_id, repo, title, body, "")
         if row["state"] == "refused":
             self.store.set_elsewhere(event_id, repo, told="given up")
             raise ValueError(f"{repo} did not take this issue: {row['why']}")
@@ -14864,6 +14923,7 @@ class Lookup:
         # Whether a source outside the community's own sites was opened in this turn.
         self.source_opened = False
         self.pages_read = []
+        self.opened_from = set()
         # What the caller wrote lately, this message included.
         self.asked = ""
         self.nothing_asked = ""
@@ -18401,6 +18461,9 @@ class Bot:
             if not isinstance(room_id, str) or not isinstance(room, dict):
                 continue
             if self.config.inbox_room and room_id == self.config.inbox_room:
+                for event in (room.get("timeline") or {}).get("events") or []:
+                    if isinstance(event, dict) and event.get("type") == ISSUE_STATE_TYPE:
+                        self.elsewhere.hear(room_id, event)
                 if live:
                     self._process_inbox_room(room_id, room)
                 continue
@@ -21915,7 +21978,7 @@ class Bot:
                 text, told = lines["opened"].format(number=row["number"], url=row["url"]), "number"
             else:
                 continue
-            if room_id not in self.active_rooms or not agents_may_answer(now):
+            if room_id not in self.active_rooms | {self.config.inbox_room} or not agents_may_answer(now):
                 continue
             key = hashlib.sha256(f"issue {event_id} {repo} {told}".encode()).hexdigest()[:40]
             try:
@@ -22032,6 +22095,7 @@ class Bot:
             self._post(room_id, text[:MAX_REPLY], transaction, reply_to=event_id if reply else None, answers=event_id)
         except MatrixError as error:
             log.warning("reply in %s: %s", room_id, error)
+            self.store.untold(event_id)
 
     def _room(self, room_id: str) -> tuple[str, str]:
         name, topic = self.store.room(room_id)

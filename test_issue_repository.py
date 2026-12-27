@@ -202,3 +202,61 @@ def test_she_never_says_that_she_may_not(tmp_path, line, denies):
 ])
 def test_members_are_not_named(text, names, wanted):
     assert fish_bot.nameless(text, names) == wanted
+
+
+@pytest.mark.parametrize("text, names, others, wanted", [
+    ("渚さん asks", ["渚"], [], "a member asks"), ("The évaluation label; Éva said", ["Éva"], [], "The évaluation label; a member said"),
+    ("https://han.mkpo.li/?q=allen", ["allen"], [], "https://han.mkpo.li/?q=allen"), ("「云」移除", ["云"], [], "「云」移除"),
+    ("つまりかなり", ["かな"], [], "つまりかなり"), ("alice asked a member", ["alice", "member"], [], "a member asked a a member"),
+    ("漢字の表 and 漢字老師", [], ["漢字"], "漢字の表 and a member"),
+])
+def test_names_go_and_words_stay(text, names, others, wanted):
+    assert fish_bot.nameless(text, names, others) == wanted
+
+
+def test_the_names_of_all_who_talk_go_whatever_they_are_called(room):
+    room.store.db.execute("INSERT INTO people(room_id, user_id, display_name) VALUES(?, '@qq_1:example', '玄晖allen')", (ROOM,))
+    room.answers = [{}]
+    room.file(body="玄晖allen wants it. https://x.example/?token=abc")
+    assert "allen" not in room.asked[0]["body"] and "token=" not in room.asked[0]["body"]
+
+
+def test_an_answer_to_the_first_try_does_not_settle_the_second(room):
+    room.answers = [{"state": "refused", "why": "x"}]
+    room.now -= 1
+    room.file()
+    assert sum(room.pauses) > 1
+
+
+def test_a_number_that_did_not_reach_the_room_is_given_later(room, monkeypatch):
+    room.answers, post = [{}], room.bot._post
+    monkeypatch.setattr(room.bot, "_post", lambda *a, **k: (_ for _ in ()).throw(fish_bot.MatrixError(502, "down")))
+    room.file()
+    monkeypatch.setattr(room.bot, "_post", post)
+    assert sent_texts(room.matrix) == []
+    room.wait(60)
+    assert "#501" in sent_texts(room.matrix)[0]
+
+
+def test_an_answer_in_the_inbox_is_heard(room):
+    room.bot.config = dataclasses.replace(room.bot.config, inbox_room="!inbox:example")
+    room.store.keep_elsewhere("$mail", "mkpoli/unencoded-db", "!inbox:example", "t", "b", "en")
+    room.store.set_elsewhere("$mail", "mkpoli/unencoded-db", told="later")
+    answer = room.answer({"event_id": "$mail", "repo": "mkpoli/unencoded-db"})
+    room.bot.process({"rooms": {"join": {"!inbox:example": {"timeline": {"events": [answer]}}}}}, live=True)
+    room.wait(60)
+    assert "#501" in sent_texts(room.matrix)[-1]
+
+
+def test_one_message_opens_one_issue_in_a_repository(room, tmp_path):
+    lookup = checked_lookup(tmp_path / "two")
+    lookup.elsewhere, lookup.here, room.answers = room.bot.elsewhere, ROOM, [{}]
+    assert lookup._open_elsewhere("$one", "mkpoli/writing-fails", "First", "a").number == 501
+    with pytest.raises(ValueError, match="message of its own"):
+        lookup._open_elsewhere("$one", "mkpoli/writing-fails", "Second", "b")
+
+
+def test_a_failure_is_not_called_a_closed_workshop(room):
+    room.answers = [{"state": "failed", "why": "GitHub cannot be asked now"}]
+    room.file()
+    assert "GitHub" in sent_texts(room.matrix)[0] and "工作坊" not in sent_texts(room.matrix)[0]
