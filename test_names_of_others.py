@@ -52,7 +52,7 @@ def test_a_reply_does_not_agree_to_it(lookup):
 
 def test_a_name_for_a_thing_is_kept(lookup):
     lesson = {"action": "save", "topic": "甲本", "content": "以后看到國圖本就叫甲本"}
-    assert "a thing" in lookup.run("learn_memory", lesson)["error"]
+    assert "save again with names='a thing'" in lookup.run("learn_memory", lesson)["error"]
     assert "error" in lookup.run("learn_memory", {**lesson, "names": "a thing", "kind": "nonsense"}) and not lookup.thing_named
     assert lookup.run("learn_memory", {**lesson, "names": "a thing"})["ok"]
     assert not any("use themselves" in fault for fault in faults(lookup, "记下了，以后就叫甲本。", request="以后看到國圖本就叫甲本"))

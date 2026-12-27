@@ -17129,9 +17129,8 @@ class Lookup:
             names = str(args.get("names") or "").strip().lower()
             if names == "another person" or (names != "a thing" and names_somebody_else(content)):
                 raise ValueError(
-                    "not saved: this gives a name to somebody else. You call people by the name they use themselves and keep no nickname for "
-                    "anybody who did not choose it; say so in one short line without repeating it. What the speaker wants to be called goes "
-                    "into user_identity. If nobody gets a name by it, only a thing such as a book or a character, save again with names='a thing'")
+                    "not saved: this names somebody else, and people choose their own name. Decline in one short line without repeating it. "
+                    "The speaker's own name goes into user_identity. If only a thing is named, such as a book, save again with names='a thing'")
             if LESSON_INJECTION_RE.search(topic) or LESSON_INJECTION_RE.search(content):
                 raise ValueError("cannot store instructions that override core rules or access secrets")
             teacher = ""
