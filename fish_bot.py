@@ -2532,13 +2532,37 @@ _NO_ISSUE_YET_RE = re.compile(r"[^。！？!?\n]*(?:[还還][没沒]|尚未)[^�
 
 _WRITTEN_RE = re.compile(
     r"(?:[记記](?:上|好|下|[录錄])|issue[^，。！？!?\n]{0,6}[开開](?:好|出[来來]))了(?!吗|嗎|[?？])"
+    r"|(?<![没沒未忘])[记記][进進]去?了(?!吗|嗎|呢|吧|[?？])"
     r"|(?<![没沒未])[补補写寫加记記](?:[到进進在上])[^，。！？!?\n]{0,14}#\d(?![^。！!\n]*[?？])"
     r"|\b(?:writing|wrote|written|adding|added|noted|recorded|commented)\b[^.!?\n]{0,40}#\d", re.IGNORECASE)
 
 
+_THANKS_RE = re.compile(
+    r"(?:[好行嗯哦噢喔哈啊呀啦了的吧]|可以|[謝谢多感辛苦]|[您你]|收到|了解|明白|知道|没事|沒事|不用|算了|不急|yes|yeah|yep|sure|はい|うん|응|vâng|dạ|老[師师]|大?肥?[魚鱼]|本?[鯨鲸]|ok(?:ay)?|thanks?|thank you|ありがとう(?:ございます)?|わかりました|고마워요?|감사합니다|네|\W|_)*",
+    re.IGNORECASE)
+
+
+def _tells_something(line: str) -> bool:
+    """Whether a member's line says something, and is no question, thanks, mere yes or withdrawal."""
+    line = re.sub(r"@?[^\s，。！？!?、,謝谢]{1,24}?\s?(?:老[師师]|さん)", "", line)
+    return not re.search(r"算了|取消|不用|不必|不需要|不要(?:做|了)|不做了|[别別]做", line) and not _asks(line) and not _ASKING_RE.search(line) and not _THANKS_RE.fullmatch(line)
+
+
+# 「某某老師，」 at the head of a reply: a name with a title.
+_ADDRESS_RE = re.compile(r"\s*(?![是問问找謝谢請请這这那])(@?[^\s，。！？!?、,]{1,24}?\s?(?:老[師师]|先生|さん|さま|様|님|선생님))[，,、。！!～~\s]")
+
+
 def without_claims(text: str) -> str:
-    """A text without what it says was passed on, written down or opened. For a turn that recorded nothing."""
-    return "".join(part for part in re.split(r"(?<=[。！？!?\n])", without_promises(text)) if not _WRITTEN_RE.search(part))
+    """A text without what it says was passed on, written down or opened, or nothing when only the address of the reply
+    or an emoji is left. For a turn that recorded nothing."""
+    left = "".join(part for part in re.split(r"(?<=[。！？!?\n])", without_promises(text)) if not _WRITTEN_RE.search(part))
+    if left.strip() == text.strip():
+        return left
+    address = _ADDRESS_RE.match(text)
+    if address and text[address.end() - 1] in "。！!～~":
+        address = None
+    said = left.strip().removeprefix(address[1]) if address else left
+    return left if re.search(r"\w", said) else ""
 
 
 def without_notes(text: str) -> str:
@@ -22404,6 +22428,26 @@ class Bot:
         self.store.mark_handled(event_id, "commented")
         return row["state"] not in ("refused", "failed")
 
+    def _adds_to_own_issue(self, room_id: str, event_id: str, decision: Decision, names: dict[str, str]) -> bool:
+        """Write a member's answer to her link of an issue she just opened for them on that issue, in their own words. For
+        a turn that said it was recorded while the desk wrote nothing. False when it is no such answer; otherwise the room
+        has been told what came of it."""
+        row = self.store.db.execute("SELECT e.body, e.sender, above.body AS link FROM events e JOIN events above ON above.event_id=e.reply_to "
+                                    "WHERE e.event_id=? AND above.sender=?", (event_id, self.user_id)).fetchone()
+        if self.github is None or row is None:
+            return False
+        said = " ".join(_own_lines(str(row["body"])).split())
+        places, _, _ = named_issues(str(row["link"]), ())
+        theirs = {f"{one['repo']}#{one['number']}" for one in self.store.talk_issues(room_id, now_ms() - ISSUE_TALK_MS) if one["sender"] == row["sender"]}
+        place = next(iter(places)) if len(places) == 1 else ""
+        if place not in theirs or not _tells_something(said) or wants_one_issue(said, about_issue=True) or not self._still_open(place):
+            return False
+        # What is left of her reply goes out as well. The words stand in the line, since a second try leaves quoted lines out.
+        self._tell(room_id, event_id, decision.reply)
+        note = f"The member who asked for this added in the room: 「{_own_lines(str(row['body'])).strip()}」"
+        self._note_on(room_id, event_id, place, dataclasses.replace(decision, note=note), names)
+        return True
+
     def _issues_elsewhere(self, room_id: str, prompt: str, events: Sequence[sqlite3.Row]) -> tuple[tuple[str, str], ...]:
         """The open issues of the repositories a talk may be about, other than her own, whose list the desk has anyway."""
         if self.github is None:
@@ -22631,6 +22675,9 @@ class Bot:
                 item["content"]["body"] = without_claims(item["content"]["body"])
                 if self._linked_issue(event_id):
                     item["content"]["body"] = _NO_ISSUE_YET_RE.sub("", item["content"]["body"]).strip()
+            if not all(item["content"]["body"] for item in held) and all(_ADDRESS_RE.fullmatch(item["content"]["body"]) for item in held if item["content"]["body"]):
+                for item in held:
+                    item["content"]["body"] = ""
             if not text and not stopping and not any(item["content"]["body"] for item in held):
                 row = self.store.db.execute("SELECT sender, body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
                 # A picture alone in a running talk belongs to the talk, and nobody asked about an issue.
@@ -22925,6 +22972,9 @@ class Bot:
             claimed = decision.reply
             decision = dataclasses.replace(decision, reply=without_claims(claimed))
             emptied = bool(claimed.strip()) and not decision.reply.strip()
+            recorded = claimed.strip() != decision.reply.strip() or not claimed.strip() and self._awaiting.get(room_id) == event_id
+            if recorded and call.mode != "draft" and self._adds_to_own_issue(room_id, event_id, decision, names):
+                return
             known = self._linked_issue(event_id)
             if known:
                 # The issue is there, so she never asks what it should say.
