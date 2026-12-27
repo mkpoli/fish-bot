@@ -4948,10 +4948,6 @@ class Store:
         for column in ("event_id", "pull"):
             if column not in draft_columns:
                 self.db.execute(f"ALTER TABLE drafts ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
-        if draft_columns and "event_id" not in draft_columns:
-            # Rows from before the message was kept: the last thing the person said there before asking.
-            self.db.execute("UPDATE drafts SET event_id=COALESCE((SELECT e.event_id FROM events e WHERE e.room_id=drafts.room_id "
-                            "AND e.sender=drafts.sender AND e.ts<=drafts.asked_at ORDER BY e.ts DESC LIMIT 1), '') WHERE told=''")
         usage_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(usage)")}
         for column in ("tokens_cached", "tokens_thought"):
             if column not in usage_columns:
@@ -9688,6 +9684,18 @@ class GitHub:
         text = base64.b64decode(answer["content"]).decode("utf-8", errors="replace")
         return {"repo": repo, "path": path, "url": answer.get("html_url"), "size": answer.get("size"),
                 "text": text[:MAX_TOOL_RESULT - 500], "cut": len(text) > MAX_TOOL_RESULT - 500}
+
+    def draft_of(self, repo: str, number: int, since: int) -> str:
+        """The address of the pull request the draft worker wrote for an issue since a time, or nothing. Anyone may
+        comment on an issue, so only a comment of the owner that says this and nothing else counts."""
+        owner = repo.split("/")[0]
+        line = re.compile(rf"Draft pull request: (https://github\.com/{re.escape(owner)}/[\w.-]+/pull/\d+)\s*")
+        start = datetime.datetime.fromtimestamp(since / 1000 - 3600, datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        comments = self._get(f"/repos/{repo}/issues/{number}/comments?per_page=100&since={start}")
+        found = [match.group(1) for comment in comments if isinstance(comment, dict)
+                 and str((comment.get("user") or {}).get("login")).casefold() == owner.casefold()
+                 and (match := line.fullmatch(str(comment.get("body"))))] if isinstance(comments, list) else []
+        return found[-1] if found else ""
 
     def item(self, repo: str, number: int) -> dict[str, Any]:
         """An issue or pull request with its latest comments."""
@@ -22962,14 +22970,8 @@ class Bot:
                     item = self.github.item(repo, number)
                     labels = set(item.get("labels") or [])
                     if f"{label}-opened" in labels:
-                        # Anyone may comment on an issue; the draft's address is taken only from the owner's.
-                        owner = repo.split("/")[0]
-                        found = [match.group(1) for comment in item.get("comments") or []
-                                 if str(comment.get("author")).casefold() == owner.casefold()
-                                 and (match := re.match(rf"Draft pull request: (https://github\.com/{re.escape(owner)}/[\w.-]+/pull/\d+)\s*$",
-                                                        str(comment.get("body"))))]
-                        if found:
-                            pull = found[-1]
+                        pull = self.github.draft_of(repo, number, int(row["asked_at"]))
+                        if pull:
                             self.store.draft_opened(draft, pull)
                     elif labels & {f"{label}-declined", f"{label}-failed"}:
                         log.info("no draft came of %s#%s", repo, number)
@@ -22996,13 +22998,20 @@ class Bot:
                         "zh-Hans": f"#{number} 的 PR 已经合并啦：{pull}",
                         "zh-Hant": f"#{number} 的 PR 已經合併啦：{pull}",
                         "ja": f"#{number} の PR がマージされました：{pull}",
+                        "ko": f"#{number} PR이 병합됐어요: {pull}",
+                        "vi": f"PR cho #{number} đã được merge rồi: {pull}",
                     }.get(lang, f"#{number}: the pull request is merged. {pull}")
                 else:
                     text = {
                         "zh-Hans": f"#{number} 的 PR 写好了，可以审阅啦：{pull}",
                         "zh-Hant": f"#{number} 的 PR 寫好了，可以審閱啦：{pull}",
                         "ja": f"#{number} の PR ができました。レビューできます：{pull}",
+                        "ko": f"#{number} PR이 준비됐어요. 이제 리뷰할 수 있어요: {pull}",
+                        "vi": f"PR cho #{number} đã xong, có thể xem và góp ý rồi: {pull}",
                     }.get(lang, f"#{number}: the pull request is ready for review. {pull}")
+                if self._clock().hour < AGENTS_FROM_HOUR:
+                    # Midnight came while GitHub was asked.
+                    return
                 key = hashlib.sha256(f"{repo}#{number}ready{event_id}".encode()).hexdigest()[:36]
                 self._post(room_id, text[:MAX_REPLY], f"fish-p-{key}", reply_to=event_id)
                 self.store.draft_told(draft, "merged" if merged else "ready")

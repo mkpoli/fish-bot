@@ -219,6 +219,11 @@ class FakeGitHub:
     def item(self, repo, number):
         return self.items[number]
 
+    def draft_of(self, repo, number, since):
+        hub = object.__new__(fish_bot.GitHub)
+        hub._get = lambda path: [{"user": {"login": one["author"]}, "body": one["body"]} for one in self.items[number]["comments"]]
+        return hub.draft_of(repo, number, since)
+
     def create_issue(self, title, body, labels, *, repo=None):
         if self.error is not None:
             raise self.error
@@ -981,7 +986,7 @@ def test_one_who_asked_is_answered_once_when_the_pull_request_is_ready(tmp_path)
     bot, matrix, store, github = asked_draft(tmp_path)
     looked_at(bot)
     assert not matrix.sent and len(store.drafts_waiting()) == 1
-    # Later comments may push the address out of sight; it is kept from the first look.
+    # The address is kept from the first look.
     github.items[12]["comments"] = []
     github.items[77]["draft"] = False
     for hour in (0, 7):
@@ -1013,6 +1018,7 @@ def test_a_draft_that_came_to_nothing_is_settled_without_a_word(tmp_path, labels
     {"author": "stranger", "body": OPENED["body"]},
     {"author": "mkpoli", "body": "see https://github.com/mkpoli/glyph-atlas/pull/77"},
     {"author": "mkpoli", "body": "Draft pull request: https://github.com/other/repo/pull/77"},
+    {"author": "mkpoli", "body": OPENED["body"] + " " * 700 + "is about something else"},
 ])
 def test_only_the_workers_own_comment_names_the_pull_request(tmp_path, comment):
     bot, matrix, store, _ = asked_draft(tmp_path, comments=[comment], draft=False)
@@ -1029,11 +1035,40 @@ def test_a_draft_in_another_repository_of_the_owner_is_followed_there(tmp_path, 
     assert asked == [("mkpoli/glyph-atlas", 12), ("mkpoli/han-input", 77)] and len(matrix.sent) == 1
 
 
-def test_the_answer_is_in_the_language_of_the_room(tmp_path, monkeypatch):
-    bot, matrix, _, _ = asked_draft(tmp_path, draft=False)
-    monkeypatch.setattr(fish_bot, "_reply_language", lambda *_, **__: "ja")
+def test_many_later_comments_do_not_hide_the_pull_request(tmp_path):
+    bot, matrix, _, _ = asked_draft(tmp_path, comments=[OPENED, *({"author": "reader", "body": "nice"} for _ in range(20))], draft=False)
     looked_at(bot)
-    assert sent_texts(matrix) == ["#12 の PR ができました。レビューできます：https://github.com/mkpoli/glyph-atlas/pull/77"]
+    assert len(matrix.sent) == 1
+
+
+def test_the_comments_are_asked_for_from_the_request_on():
+    hub, asked = object.__new__(fish_bot.GitHub), []
+    hub._get = lambda path: asked.append(path) or []
+    assert hub.draft_of("mkpoli/glyph-atlas", 12, 1_798_390_800_000) == ""
+    assert asked == ["/repos/mkpoli/glyph-atlas/issues/12/comments?per_page=100&since=" + datetime.datetime.fromtimestamp(1_798_387_200, datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")]
+
+
+def test_nothing_is_posted_when_midnight_comes_during_the_look(tmp_path):
+    bot, matrix, store, _ = asked_draft(tmp_path, draft=False)
+    hours = iter((23, 0))
+    bot._clock = lambda: datetime.datetime(2026, 12, 28, next(hours), tzinfo=fish_bot.JST)
+    bot.drafts()
+    assert not matrix.sent and len(store.drafts_waiting()) == 1
+    looked_at(bot, 8)
+    assert len(matrix.sent) == 1
+
+
+@pytest.mark.parametrize("room, words", [
+    ("日本語", "レビューできます"), ("한국어", "준비됐어요"), ("Tiếng Việt", "đã xong"), ("中文", "可以審閱啦"), ("Atlas", "ready for review"),
+])
+@pytest.mark.parametrize("merged", [False, True])
+def test_the_answer_is_in_the_language_of_the_room(tmp_path, monkeypatch, room, words, merged):
+    bot, matrix, _, _ = asked_draft(tmp_path, draft=False, merged=merged)
+    monkeypatch.setattr(bot, "_room", lambda _: (room, ""))
+    looked_at(bot)
+    said = sent_texts(matrix)[0]
+    assert (words in said) != merged and "https://github.com/mkpoli/glyph-atlas/pull/77" in said
+    assert not merged or room == "Atlas" or "is merged" not in said
 
 
 @pytest.mark.parametrize("labels, days, waiting", [(("fish-pr",), 8, 0), (("fish-pr-opened",), 8, 1), (("fish-pr-opened",), 61, 0)])
@@ -1044,18 +1079,19 @@ def test_a_draft_that_never_gets_ready_is_let_go(tmp_path, labels, days, waiting
     assert not matrix.sent and len(store.drafts_waiting()) == waiting
 
 
-def test_drafts_asked_for_before_the_message_was_kept_find_it(tmp_path):
+def test_a_request_from_before_its_message_was_kept_is_settled_without_a_word(tmp_path):
     path = tmp_path / "old.sqlite3"
     store = fish_bot.Store(path)
     store.db.execute("ALTER TABLE drafts DROP COLUMN event_id")
     store.db.execute("ALTER TABLE drafts DROP COLUMN pull")
-    for event_id, sender, ts in (("$early", "@reader:example", 10), ("$ask", "@reader:example", 20), ("$other", "@other:example", 25), ("$late", "@reader:example", 40)):
-        store.db.execute("INSERT INTO events(event_id, room_id, sender, ts, body) VALUES(?,?,?,?,'x')", (event_id, ROOM, sender, ts))
-    for number, sender in ((1, "@reader:example"), (2, "@gone:example")):
-        store.db.execute("INSERT INTO drafts(repo, number, room_id, sender, asked_at) VALUES('mkpoli/glyph-atlas',?,?,?,30)", (number, ROOM, sender))
+    store.db.execute("INSERT INTO drafts(repo, number, room_id, sender, asked_at) VALUES('mkpoli/glyph-atlas',12,?,'@reader:example',30)", (ROOM,))
     store.db.commit()
     store.db.close()
-    assert [(row["event_id"], row["pull"]) for row in fish_bot.Store(path).drafts_waiting()] == [("$ask", ""), ("", "")]
+    assert [(row["event_id"], row["pull"]) for row in fish_bot.Store(path).drafts_waiting()] == [("", "")]
+    bot, matrix, store, _ = asked_draft(tmp_path, draft=False)
+    store.db.execute("UPDATE drafts SET event_id=''")
+    looked_at(bot)
+    assert not matrix.sent and not store.drafts_waiting()
 
 
 def test_the_draft_label_is_a_plain_name(tmp_path):
