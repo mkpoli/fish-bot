@@ -7254,6 +7254,7 @@ def test_crop_milestone_seeding_announcement_and_dedupe(tmp_path, monkeypatch):
     room_id, content, key = matrix.sent[0]
     assert room_id == atlas_room
     assert key.startswith("fish-milestone-crops-6000000")
+    assert content[fish_bot.SCHEDULED_KEY] is True
     assert "恭喜" in content["body"] and "600萬" in content["body"] and "6,012,345" in content["body"]
     assert state.load_milestone("glyphatlas_crops") == 6_000_000
 
@@ -7389,6 +7390,7 @@ def test_date_milestone_seeding_announcement_and_anniversary(tmp_path, monkeypat
     bot.milestones()
     assert len(matrix.sent) == 2
     assert "滿1週年" in matrix.sent[1][1]["body"]
+    assert all(sent[1][fish_bot.SCHEDULED_KEY] is True for sent in matrix.sent)
     assert state.load_milestone("glyphatlas_years") == 1
 
 
@@ -9572,7 +9574,8 @@ def test_sister_emoji_strict_roadmap_discipline_and_localized_low_confidence(tmp
     assert "both community submission `edition` and `note` are shown" in fish_bot.PERSONA_PROMPT
     assert "a work's `desc` introduces the work itself" in fish_bot.PERSONA_PROMPT
     assert "## Work & Edition" in fish_bot.SYSTEM_PROMPT and "## Symptom" in fish_bot.SYSTEM_PROMPT
-    assert "NO copyright or license gate" in fish_bot.PERSONA_CORE
+    assert "the Roadmap asks for no license" in fish_bot.PERSONA_CORE
+    assert "Promise nothing: neither that something is held back" in fish_bot.PERSONA_CORE
     assert "NEVER add modern copyrighted publications" in fish_bot.PERSONA_CORE
     assert "Do not open Roadmap addition issues for modern copyrighted publications" in fish_bot.SYSTEM_PROMPT
 

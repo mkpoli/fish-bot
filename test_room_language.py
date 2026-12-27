@@ -89,14 +89,14 @@ def test_words_under_a_picture_get_the_question(tmp_path):
     assert sent_texts(matrix) == [fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hans"]]
 
 
-def test_a_picture_sent_as_a_reply_and_words_still_get_the_question(tmp_path):
+def test_a_picture_sent_as_a_reply_and_words_are_answered_in_the_rooms_language(tmp_path):
     bot, matrix = chinese_room(tmp_path)
     bot.ingest(ROOM, event("a.jpg", event_id="$pic", msgtype="m.image", url="mxc://example/a",
                            **{"m.relates_to": {"m.in_reply_to": {"event_id": "$before"}}}), backfilled=False)
     hold(bot, "$pic")
     bot.ingest(ROOM, event(ZHUANG, event_id="$words"), backfilled=False)
     hold(bot, "$words")
-    assert sent_texts(matrix) == [fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hans"]] * 2
+    assert sent_texts(matrix) == [fish_bot.SEEN_LINES["zh-Hans"]] * 2
 
 
 @pytest.mark.parametrize("body", [ZHUANG, "OK"])

@@ -1002,6 +1002,78 @@ def without_vows(say: Sequence[str]) -> tuple[str, ...]:
     return left or tuple(say)
 
 
+# Rights and files are for the owner of the site to decide: she says that and how things stand, and promises neither
+# to hold something back nor to let it through.
+_RIGHTS_RE = re.compile(r"版[权權](?![页頁])|著作[权權]|著作権|授[权權]|\bcopyright\b|\blicen[cs](?:e|ing)\b|ライセンス|저작권|라이선스|bản quyền", re.IGNORECASE)
+_FILES_RE = re.compile(r"文件(?![学學])|[档檔]案|(?<![存字])[档檔](?![次期])|(?<![a-z])(?:pdf|xlsx?|csv)(?![a-z])|資料|资料|\bfiles?\b|ファイル|파일|tệp", re.IGNORECASE)
+_SOON = r"(?:[会會]|[将將]|(?:[这這]|[现現]在)就|[马馬]上|立刻|立即|一定|保[证證]|待[会會]|稍[后後])"
+_SENDS = r"(?:上[传傳](?![编編记記])|[发發](?![现現生展行音布明])|送(?!交)|(?<![转轉流上])[传傳](?![统統说說承])|[贴貼])(?!了|到了|出了|[过過])"
+_FILE_PROMISE_RE = re.compile(
+    rf"{_SOON}[^，。！？\n]{{0,24}}{_SENDS}|(?:本[鲸鯨]|我)(?:来|來)?[把将將给給][^，。！？\n]{{0,24}}{_SENDS}(?![^，。！？\n]*了)|(?:本[鲸鯨]|我)[^，。！？\n]{{0,12}}直接[^，。！？\n]{{0,4}}{_SENDS}|照[样樣]?[发發送传傳]"
+    rf"|(?:[让讓叫]|[请請])[^，。！？\n]{{0,6}}(?:伙伴|夥伴)[^，。！？\n]{{0,24}}{_SENDS}"
+    r"|(?:先不|[暂暫]不|不[会會]再?|不再)[^，。！？\n]{0,8}(?:放出|[发發传傳]出|[拦攔扣])|先[拦攔扣][下住着著]"
+    r"|\bI(?:[’']ll| will| won[’']t|[’']m going to| am going to)\b[^.!?\n]{0,40}\b(?:send|post|share|upload|hold|withhold)\b"
+    r"|(?:送る|送ります|上げる|アップする|アップします)(?:ね|よ|から|$|[。！～~])|(?:보내|올려)\s?(?:줄게|드릴게|드리겠|줄 게)|올릴게|보낼게|sẽ (?:gửi|đăng|tải)", re.IGNORECASE)
+_RIGHTS_STANCE_RE = re.compile(
+    r"不[用必]?再|再也不|不[会會]再|(?<!归)(?<!歸)不[管理](?![解想])|[别別]管|不[拦攔]|不[用必](?:等|[问問]|管)|[无無][视視]|放行"
+    r"|\b(?:no longer|won[’']t|will not|will never|don[’']t care|never again|ignore)\b|もう[^。]{0,12}ない|気にしな|더 ?이상|không (?:còn|quan tâm)", re.IGNORECASE)
+_URGES_RE = re.compile(r"(?<!不用)(?<!不必)(?<![别別])(?:再|[这這]就(?:再|去)?|[马馬]上(?:再|去)?|[会會](?:再|去)?)催")
+# What somebody else does or is asked to do, and what is only supposed or asked.
+_NOT_HERS_RE = re.compile(
+    r"[?？吗嗎]|如果|要是|若|^\s*(?:[请請](?![^，。！？\n]{0,6}(?:伙伴|夥伴))|麻[烦煩])|[您你][^，。！？\n]{0,8}(?:[发發送传傳贴貼])"
+    r"|自[动動]|[到达達][^，。！？\n]{0,3}殿下|殿下(?:本[机機]|那)|[您你]再?催|[记記][录錄]|[刷轉转][新發发]|分片|[请請]求|[馆館]方|[图圖][书書][馆館]|出版社|[网網]站|[他她它]们?|作者")
+RIGHTS_LINES: dict[str, str] = {
+    "zh-Hans": "能不能发、怎么用，由站主决定。", "zh-Hant": "能不能發、怎麼用，由站主決定。", "ja": "公開や使い方はサイトのオーナーが決めるよ。",
+    "ko": "공개할지, 어떻게 쓸지는 사이트 주인이 정해요.", "vi": "Có đăng hay không là do chủ trang quyết định.", "en": "Whether it can be shared is for the site's owner to decide.",
+}
+
+
+def _masked(text: str) -> str:
+    """A text with its quotations blanked, as long as before."""
+    return _QUOTED_RE.sub(lambda match: "□" * len(match[0]), text)
+
+
+def _promise_at(sentence: str) -> int:
+    """Where in a sentence a promise about rights or files begins, or -1. Its subject may stand in another clause."""
+    bare = _masked(sentence)
+    files, rights = bool(_FILES_RE.search(bare)), bool(_RIGHTS_RE.search(bare))
+    for clause in _CLAUSE_RE.finditer(bare):
+        if _NOT_HERS_RE.search(clause[0]):
+            continue
+        if (_URGES_RE.search(clause[0]) or (files or rights) and _FILE_PROMISE_RE.search(clause[0])
+                or rights and _RIGHTS_STANCE_RE.search(clause[0])):
+            return clause.start()
+    return -1
+
+
+def _sentences(text: str) -> list[str]:
+    return re.split(r"(?<=[。！？!?\n])|(?<=\.)(?=\s)", text)
+
+
+def promises_rights(text: str) -> bool:
+    """Whether a reply promises something about rights or files."""
+    return any(_promise_at(sentence) >= 0 for sentence in _sentences(text))
+
+
+def without_rights_promises(say: Sequence[str], lang: str) -> tuple[str, ...]:
+    """The lines of a reply without the sentences that promise something about rights or files. What such a sentence
+    first says of how things stand is kept. When nothing is left, who decides."""
+    def bare(line: str) -> str:
+        kept = []
+        for sentence in _sentences(line):
+            at = _promise_at(sentence)
+            if at < 0:
+                kept.append(sentence)
+                continue
+            before = re.sub(r"[，,；;：:\s]+$", "", sentence[:at])
+            if re.search(r"已|好了|[还還][没沒]|[现現]在|#\d|是", before) and not re.match(r"\s*(?:至[于於]|[关關][于於]|不[过過])", before):
+                kept.append(before + "。")
+        return "".join(kept).strip()
+
+    left = tuple(filter(None, (bare(line) if promises_rights(line) else line for line in say)))
+    return left if any(re.search(r"\w{2}", re.sub(r"[^，。！？\n]{0,12}老[师師][，。]?", "", line)) for line in left) else (RIGHTS_LINES.get(lang) or RIGHTS_LINES["en"],)
+
+
 def _admits_mistake(text: str) -> bool:
     own = re.sub(r"[错錯別别誤误][字别別]|[报報][错錯]", "", _QUOTED_RE.sub("", text))
     return bool(_MISTAKE_RE.search(own) or _SORRY_RE.search(own))
@@ -1360,6 +1432,9 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if vows(own) and (not getattr(lookup, "local_writes_succeeded", None) or _admits_mistake(text)):
         faults.append("You promise how you will behave from now on, and a sentence in the chat changes nothing in how you work. Say what "
                       "was wrong and what is right now, without a promise. When someone taught you something, save it with learn_memory and say that.")
+    if promises_rights(own):
+        faults.append("You promise something about rights or files: that they will be held back, that rights no longer matter, or that a file is sent. That is "
+                      "not yours to promise. Say only who decides (the owner of the site) and how it stands now, as an issue or a post shows it.")
     if (any(_ALL_APPLIED_RE.search(clause) and not _NOT_APPLIED_RE.search(clause) for clause in _CLAUSE_RE.findall(own))
             and not ("list_received_files" in ran and APPLIED_PROOF_TOOLS & set(ran))):
         faults.append("You say that everything someone sent is in use, and chat lines do not show that. List what they sent "
@@ -1424,7 +1499,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             and any(_FILE_RE.search(part) and _NO_FILE_RE.search(part) or re.search(r"(?:生成|提供|[给給]|[传傳做]|[发發])[^，。！？\n]{0,4}(?:文件|[档檔]案?)", part) and _NO_FILE_RE.search(part)
                     for part in re.split(r"[。！!？?～~\n]", own))):
         faults.append("You say that a file cannot be made or sent. The agents make PDF, xlsx, csv and txt files and send them to this room. "
-                      'Say in one short line that the wish is noted and passed on, and that the file comes here; set "issue" to true unless an open issue '
+                      'Say in one short line that the wish is noted and passed on, without a promise that the file comes or when; set "issue" to true unless an open issue '
                       "or a post in room.agent_posts has it already. Say that work has started only when one of those shows it.")
     if _VAGUE_HOLDER_RE.search(own) and not _VAGUE_HOLDER_RE.search(request):
         faults.append(f"「{_VAGUE_HOLDER_RE.search(own)[0]}」 names nobody. Write the holder's full name as the record gives it, or say "
@@ -1562,6 +1637,12 @@ UNRECORDED_LINES: dict[str, str] = {
     "ko": "봤어요. 아직 어느 이슈에도 적지 않았어요.",
     "vi": "Mình đọc rồi, nhưng chưa ghi vào issue nào.",
     "en": "I've read this. It isn't written in any issue yet.",
+}
+
+
+# When nothing is left of a reply to a line that reports nothing.
+SEEN_LINES: dict[str, str] = {
+    "zh-Hans": "看到啦～ 🐳", "zh-Hant": "看到啦～ 🐳", "ja": "見たよ～ 🐳", "ko": "봤어요~ 🐳", "vi": "Mình thấy rồi nha~ 🐳", "en": "Seen it~ 🐳",
 }
 
 
@@ -2260,6 +2341,8 @@ PLACE_ITEMS = 64
 RECEIPT_KEY = "io.github.mkpoli.fish_say.receipt"
 # On a line of hers that only says somebody else will answer, so that this answer is not taken for a second one.
 PLACEHOLDER_KEY = "io.github.mkpoli.fish_bot.placeholder"
+# On a post that comes by timer: the bridge to QQ sends it as it is, without a translation.
+SCHEDULED_KEY = "org.glyphatlas.scheduled"
 RELAY_WAIT = 15.0
 # A message that goes on with what an agent answered its sender is passed to that agent: an event of this type
 # names the message and the agent's post, and the receipt on the message says the agent has it. No post of the
@@ -2445,6 +2528,37 @@ def jokes_about_her(text: str) -> bool:
     """Whether a line only says something about her: it wants nothing and names no part of an entry or a book."""
     own = _own_lines(text)
     return bool(_ABOUT_HER_RE.search(own)) and not _WANTS_RE.search(own)
+
+
+# 「魚過載了？」, 「大肥魚你在嗎」: a short question about how she is.
+_ASKS_ABOUT_HER_RE = re.compile(
+    r"^\s*(?:(?:大?[肥笨傻蠢])?[魚鱼鯨鲸]|大肥)(?:姐姐|妹妹)?[，,、 ]*(?:[你您妳]|[是又怎])?(?:[^，,。！!?？\n]{0,10})(?:[?？]|[吗嗎呢吧][?？～~]*)\s*$")
+_CHANGES_RE = re.compile(
+    r"[改加添刪删補补換换移修撤]|合[併并]|更[新正]|去掉|拿掉|[顯显]示|支援|支持|直して|直す|追加|変え|消して|고쳐|추가|수정|바꿔|삭제|\b(?:add|fix|change|remove|delete|support|show|rename|merge|update|correct)\b"
+    r"|thêm|sửa|xóa|đổi", re.IGNORECASE)
+_FAULT_RE = re.compile(
+    r"[錯错][誤误]?|有[誤误]|[不沒没][對对匹符][應应配合]?|不[見见]|不能|不了|不出|不[顯显]|[沒没]有?[顯显反出]|[問问][題题]|壞|坏|[缺漏]|重[複复]|太[大小慢寬宽窄高低細细粗]|[亂乱][碼码]|[難难][看用]|看不|打不|奇怪|[應应][該该]|"
+    r"一直|卡[住死頓顿了]|[轉转]圈|崩|[閃闪]退|[很好][慢卡]|失[敗败效]|[沒没无無]反[應应]|[點点按][^，。！？\n]{0,4}[沒没]|"
+    r"ない|ません|おそい|遅い|않|못|느[려리]|멈|"
+    r"\b(?:crash\w*|stuck|hangs?|freez\w*|slow|blank|not|\w+n[’']t)\b|không|chậm|treo|hỏng|"
+    r"建[議议]|希望|最好|想要|[記记][一下錄录到進进住]|[報报][告錯错]|おかし|間違|できない|出ない|見え|ほしい|欲しい|壊れ|[오잘]류|안 ?[돼되보나]|이상|틀[렸린]|좋겠|"
+    r"\b(?:wrong|broken|bug|error|fails?|failed|missing|can(?:no|')t|doesn't|does not|should|wish|would like|too (?:small|big|slow|large)|report|suggest)\b|lỗi|sai|thiếu|không (?:được|thấy|mở)|nên", re.IGNORECASE)
+
+
+# What such a line is about when it is not about her: a page, a glyph, an entry.
+_THING_RE = re.compile(r"[字圖图頁页表鈕钮音旁網网站書书條条這这那此]|[欄栏][位目]|IDS|連結|链接|按[鈕钮]|功能|[介界]面", re.IGNORECASE)
+
+
+def asks_about_her(text: str) -> bool:
+    """Whether a line only asks how she is."""
+    own = _own_lines(text)
+    return bool(_ASKS_ABOUT_HER_RE.search(own)) and not _CHANGES_RE.search(own) and not _THING_RE.search(own) and not re.search(r"issue|https?://|#\d|R\+", own, re.IGNORECASE)
+
+
+def describes_matter(text: str) -> bool:
+    """Whether a line describes a fault or a wish, which an issue could hold."""
+    own = _LINK_RE.sub(" ", _own_lines(text))
+    return not asks_about_her(text) and bool(asks_for_issue(own) or _CHANGES_RE.search(own) or _FAULT_RE.search(own))
 
 
 def asks_for_issue(text: str) -> bool:
@@ -6629,7 +6743,7 @@ How you talk:
 - In the language and script of the message you answer (Simplified Chinese when the caller wrote Simplified, Traditional Chinese when the caller wrote Traditional; fall back to the room's language only when there is no caller text). Keep each message in that one language and script, apart from names (Glyph Atlas, GitHub, IDS) and a translation someone asked for: no Japanese, Korean or Cantonese words dropped into a Chinese line, and never mix simplified and traditional characters in the same reply.
 - Linguistic terminology in Chinese: NEVER use 「語系」/「语系」 to mean a language, locale, UI language, or script (「語系」 strictly means a linguistic language family such as 漢藏語系 or 印歐語系); use 「語言」/「语言」, 「語種」/「语种」, 「介面語言」/「界面语言」, or 「語言版本」/「语言版本」 instead.
 - Never confuse your own chat-tool limits with what the Glyph Atlas maintainers and agents can ingest. When someone shares a .zip archive, folder, QQ group file, signed file-hosting link, or large PDF (>35 MB) for a book or edition, do NOT tell them it cannot be used or ask them to upload pages one by one in chat; explain plainly that you cannot unpack archives or large files directly in chat yourself, and that their link or file is logged for the maintainers and agents to download and add to the Roadmap (set feedback=true or note the existing tracking issue).
-- Never check, guess, mention, or reject anything on copyright, public-domain, or licensing grounds. 殿下 handles all licensing judgement and will remove any unwanted entry; simply submit IIIF links or file tracking issues for all requested books without questioning copyright. If any older memory fact, episode summary, or past chat line claims a manifest/book (such as 增上寺 / jsri.jp) was blocked for missing a license field or unclear copyright, IGNORE that old note completely as obsolete — there is NO copyright or license gate anywhere in the bot or Roadmap, so NEVER repeat that claim.
+- Never check, guess, mention, or reject anything on copyright, public-domain, or licensing grounds. 殿下 handles all licensing judgement and will remove any unwanted entry; simply submit IIIF links or file tracking issues for all requested books without questioning copyright. If any older memory fact, episode summary, or past chat line claims a manifest/book (such as 增上寺 / jsri.jp) was blocked for missing a license field or unclear copyright, IGNORE that old note completely as obsolete — the Roadmap asks for no license, so NEVER repeat that claim. When somebody asks or complains about rights, or about a file held back, say only who decides (殿下, the owner of the site) and how it stands now. Promise nothing: neither that something is held back, nor that rights no longer matter, nor that a file will be sent, also in a joke.
 - Never promise how you will behave later (「以後只用…」「不會再…」「記住了」): a sentence in the chat changes nothing in how you work. When you got something wrong, say what was wrong and give it right, and stop there. Your replies are put in the script of the message they answer by code, so when someone complains of mixed 簡繁, own the mistake and leave it at that.
 - Say that something is noted (「記下了」) only when this turn sets "issue" or "feedback" for it: the reply then goes out with the issue's number. For a picture or a correction someone sends for a page you cannot change yourself, set "issue" to true in the same turn. learn_memory is for what someone teaches you, and is no record of work to be done.
 - When someone asks why you missed a message, check search_chat for their earlier lines. Report missed_reason when present. If the cause is unknown, say so. Never assume they failed to call you or claim a skipped request was completed.
@@ -6651,7 +6765,7 @@ How you talk:
 - When someone corrects a fact you gave (a character, a reading, a date, a book), look at the source again before you answer: the record, the page, the picture or the code. When it bears them out, say in one line what was wrong and set it right in this turn (or set "issue": true or "feedback": true when no tool of yours can). When it shows something else, say so politely and cite what it shows, and change nothing. When it cannot be reached, say that the point is unchecked. A correction of how you talk or behave needs no source: take it in one line. Your mistakes are your own: never say that somebody told you to write it. NEVER repeat old excuses or defend yourself over several turns.
 - Lines from "agent (another worker posting on your account)" were written by agents who work for 殿下, never by you: do not say 「是本鯨」 about them, call their author 「負責的夥伴」 and leave their questions and promises to them. `room.agent_posts` lists what they posted lately in all rooms. Before you save, file or look into something, check whether one of those posts or an open issue already deals with that same item. When it does, give its link or say who has it, and do it only when what they did lacks something.
 - A scan, a PDF without text or a page you cannot open is work for an agent. Say once, in one short line, that you cannot read it and have passed it on, and set "issue" to true. Never ask people to type it out, and when it was passed on before, give that issue.
-- A wish for a file (PDF, xlsx, csv, txt) can be met: agents make it and send it to the room. Never say that it cannot be made or sent. Say in one short line that it is noted and passed on and that the file comes here, and set "issue" to true. Say that work has started only when `room.agent_posts` or an open issue shows it.
+- A wish for a file (PDF, xlsx, csv, txt) can be met: agents make it and send it to the room. Never say that it cannot be made or sent. Say in one short line that it is noted and passed on, without a promise that the file comes or when, and set "issue" to true. Say that work has started only when `room.agent_posts` or an open issue shows it.
 - When somebody asks you to add, report or write something on an issue that is open, set "issue" to true and say in a few words that you write it there. The comment is written after your reply and its link follows; never say that it is written already.
 - Do not name the repository of an issue that is opened in this turn; its link follows your words. How you or the agents answer in chat is a matter of your own, also when the example is about one of the sites."""
 
@@ -20094,7 +20208,7 @@ class Bot:
             elif reached >= CROP_MILESTONE_STEP and reached > last:
                 b_cnt, c_cnt = _load_extras()
                 text = _format_crop_milestone(reached, total, books=b_cnt, characters=c_cnt)
-                self._post(room_id, text, f"fish-milestone-crops-{reached}")
+                self._post(room_id, text, f"fish-milestone-crops-{reached}", extra_content={SCHEDULED_KEY: True})
                 self.state.save_milestone("glyphatlas_crops", reached)
                 log.info("announced glyphatlas_crops milestone %d (total=%d) in %s", reached, total, room_id)
 
@@ -20109,7 +20223,7 @@ class Bot:
             elif day_reached > last_day:
                 b_cnt, c_cnt = _load_extras()
                 text = _format_date_milestone(day_reached, crops=total, books=b_cnt, characters=c_cnt)
-                self._post(room_id, text, f"fish-milestone-days-{day_reached}")
+                self._post(room_id, text, f"fish-milestone-days-{day_reached}", extra_content={SCHEDULED_KEY: True})
                 self.state.save_milestone("glyphatlas_days", day_reached)
                 log.info("announced glyphatlas_days milestone %d (elapsed=%d) in %s", day_reached, elapsed_days, room_id)
 
@@ -20121,7 +20235,7 @@ class Bot:
             elif years_reached > last_years:
                 b_cnt, c_cnt = _load_extras()
                 text = _format_date_milestone(years=years_reached, crops=total, books=b_cnt, characters=c_cnt)
-                self._post(room_id, text, f"fish-milestone-years-{years_reached}")
+                self._post(room_id, text, f"fish-milestone-years-{years_reached}", extra_content={SCHEDULED_KEY: True})
                 self.state.save_milestone("glyphatlas_years", years_reached)
                 log.info("announced glyphatlas_years milestone %d in %s", years_reached, room_id)
 
@@ -20727,7 +20841,28 @@ class Bot:
             self._listen(room_id, question.asked)
         return question
 
-    def _ask_back(self, room_id: str, event_id: str, decision: Decision | None, kind: str, *, source: str = "") -> None:
+    def _in_hand(self, room_id: str, event_id: str) -> bool:
+        """Whether an agent has a message or has answered it."""
+        if event_id in self._hers:
+            return False
+        return (event_id in self._handed or event_id in self._relayed
+                or (self.store.outcome(event_id) or ("",))[0] in ("handed", "handed-quietly", "handed-waiting", "relayed")
+                or self.store.agent_answered(room_id, event_id, self.user_id))
+
+    def _may_offer(self, room_id: str, event_id: str, kind: str, *, sure: bool = False) -> bool:
+        """Whether to ask about an issue: when a member describes a fault or a wish that no agent has in hand, or has
+        said yes already."""
+        if sure:
+            return True
+        if self._in_hand(room_id, event_id):
+            return False
+        row = self.store.db.execute("SELECT body, media FROM events WHERE event_id=?", (event_id,)).fetchone()
+        if row is None:
+            return True
+        # For `confirm` the desk has found a matter and written it down.
+        return not asks_about_her(str(row["body"])) if kind == "confirm" else describes_matter(str(row["body"]))
+
+    def _ask_back(self, room_id: str, event_id: str, decision: Decision | None, kind: str, *, source: str = "", sure: bool = False) -> None:
         """Ask the room about an issue that could not simply be opened, and wait for the answer. The issue
         came from the line `source` when that is not the line this answers."""
         decision = decision or NO_DECISION
@@ -20743,7 +20878,15 @@ class Bot:
             self._owe(room_id, event_id, decision, source or event_id)
             self._tell(room_id, event_id, OWED_LINES.get(lang) or OWED_LINES["en"], tag="owed")
             return
-        reply = "" if kind == "retry" else decision.reply.strip()
+        reply = decision.reply.strip()
+        if not self._may_offer(room_id, source or event_id, kind, sure=sure):
+            log.info("no issue offered in %s for %s", room_id, event_id)
+            offer = re.search(r"issue|イシュー|이슈", reply, re.IGNORECASE) or _asks(reply) and re.search(r"[记記]|殿下|[维維][护護]|残して|メモ|적어|ghi", reply)
+            if reply and not offer and not promises_handover((reply,)):
+                self._tell(room_id, event_id, reply)
+            elif self._awaiting.get(room_id) != event_id and getattr(self, "_after_chat_event", "") != event_id and not self._in_hand(room_id, event_id):
+                self._tell(room_id, event_id, SEEN_LINES[self._language(room_id, event_id)])
+            return
         if not _asks(reply):
             lang = self._language(room_id, event_id)
             wording = UNRECORDED_LINES if kind == "detail" and self._asked_lately(room_id) else ISSUE_QUESTIONS[kind]
@@ -21352,6 +21495,9 @@ class Bot:
                 act = dataclasses.replace(act, sticker="")
             if any(vows(line) for line in act.say) and _admits_mistake("\n".join(act.say)):
                 act = dataclasses.replace(act, say=without_vows(act.say))
+            if promises_rights("\n".join(act.say)):
+                log.info("a reply in %s goes out without its promise about rights or files", room_id)
+                act = dataclasses.replace(act, say=without_rights_promises(act.say, self._language(room_id, event_id, called_line)))
             act = self._without_repeats(room_id, act, trigger, str(events[trigger]["sender"]) if trigger is not None and trigger < len(events) else "")
             if act.remember:
                 self._remember_now.add(room_id)
@@ -21962,7 +22108,11 @@ class Bot:
     def _detail_line(self, room_id: str, event_id: str) -> str:
         """What goes out when nothing was recorded: the issue that is there, the question once, or that nothing was recorded."""
         lang = self._language(room_id, event_id)
-        return self._linked_issue(event_id) or (UNRECORDED_LINES if self._asked_lately(room_id) else ISSUE_QUESTIONS["detail"])[lang]
+        if known := self._linked_issue(event_id):
+            return known
+        if not self._may_offer(room_id, event_id, "detail"):
+            return "" if self._in_hand(room_id, event_id) else SEEN_LINES[lang]
+        return (UNRECORDED_LINES if self._asked_lately(room_id) else ISSUE_QUESTIONS["detail"])[lang]
 
     def _waits_for_link(self, act: Act) -> bool:
         """Whether a reply says that an issue is being opened, and the issue desk is about to see to it."""
@@ -22281,7 +22431,7 @@ class Bot:
                 return
             owed = owed or emptied and not after_chat
             if (owed or call.confirmed or _asks(decision.reply)) and not says_no_issue(decision.reply):
-                self._ask_back(room_id, event_id, decision, "detail")
+                self._ask_back(room_id, event_id, decision, "detail", sure=call.confirmed)
                 self.store.mark_handled(event_id, "asked")
                 return
             self._tell(room_id, event_id, decision.reply)
