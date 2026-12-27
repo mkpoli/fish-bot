@@ -43,8 +43,41 @@ def test_other_lines_bring_nothing(room):
     assert "agent_posts_on_this" not in room.gemini.room_facts
 
 
-@pytest.mark.parametrize("line, subjects", [
-    (ASKED, ["度量衡", "民族名"]), ("大肥魚，乐谱页进度怎么样？", ["乐谱页"]), ("魚，部首異形表做好了嗎", ["部首異形表"]),
-    ("when will the roadmap page go live?", ["roadmap"]), ("魚什麼時候吃飯", ["吃飯"]), ("早安", []), ("度量衡", []), ("做好了嗎？", [])])
-def test_what_is_asked_about(line, subjects):
-    assert fish_bot.progress_subjects(line) == [fish_bot._fold_cjk(one) for one in subjects]
+def test_posts_of_a_room_she_left_stay_there(room):
+    room.store.add_event("$else", "!private:example", USER, fish_bot.now_ms(), "度量衡 https://github.com/mkpoli/han-input/pull/1", "m.text", backfilled=False)
+    room.store.add_relay_post("$else")
+    talk_to(room, ASKED, "$q", sender="@m:example")
+    assert not any("pull/1" in link and "538" not in link for one in room.gemini.room_facts["agent_posts_on_this"] for link in one.get("links", []))
+
+
+def posts(*bodies):
+    return [{"body": body} for body in (*bodies, *(f"別的事情第{number}則 something else entirely" for number in range(12)))]
+
+
+@pytest.mark.parametrize("line, post, other", [
+    ("台灣修辭學會頁面什麼時候上線", "台灣修辭學會的表排好了", "學會了新的做法"),
+    ("和製漢字頁面什麼時候上線", "和製漢字已收八十字", "製作樣圖中"),
+    ("度量衡ページはいつ公開されますか？", "度量衡のページを準備中です", "公式サイトの話"),
+    ("도량형은 언제 나와요?", "도량형 페이지 준비 중", "다른 이야기"),
+    ("đơn vị đo bao giờ lên?", "Trang đơn vị đo đang chờ xem", "Bảng chữ Nôm"),
+    ("when is the glyph-atlas roadmap ready?", "The roadmap for glyph-atlas is in review", "Unicode mapping"),
+    ("when is the code done?", "The code is in review", "Fixed Unicode mapping for unencoded glyph")])
+def test_the_post_on_the_subject_is_found(line, post, other):
+    assert fish_bot.asks_progress(line)
+    assert [found["body"] for found in fish_bot.posts_on(line, posts(other, post))] == [post]
+
+
+@pytest.mark.parametrize("line", ["早安", "度量衡", "度量衡是什麼意思"])
+def test_other_lines_ask_nothing(line):
+    assert not fish_bot.asks_progress(line)
+
+
+def test_no_post_on_it_is_none():
+    assert not fish_bot.posts_on("魚什麼時候吃飯", posts("度量衡頁做好了"))
+
+
+def test_the_newest_post_on_it_is_always_there():
+    older = [f"樂譜頁多一個「按音高」的顯示方式，第{number}版 https://github.com/mkpoli/han-input/pull/560" for number in range(5)]
+    live = "樂譜的「按音高」已經上線：樂譜頁搜尋框右邊有兩個按鈕。"
+    found = [row["body"] for row in fish_bot.posts_on("樂譜按音高做好了嗎", [*posts(), *posts(*older)[:5], {"body": live}])]
+    assert live in found and any("pull/560" in body for body in found)

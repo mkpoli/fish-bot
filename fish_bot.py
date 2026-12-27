@@ -2349,22 +2349,59 @@ PROGRESS_DAYS = 7
 PROGRESS_POSTS_SHOWN = 4
 _WHEN = r"(?:什[么麼麽][时時]候|啥[时時]候|[几幾何][时時]|哪[天日])"
 _ASKS_PROGRESS_RE = re.compile(
-    rf"{_WHEN}|[进進]度|[进進]展|(?:好|完|完成|上[线線綫綾]|[动動]工|[开開]始|做|弄|修|更新)(?:了|好|完)*(?:[吗嗎沒没]|[?？])|做到(?:哪|什)|[还還][没沒]"
+    rf"{_WHEN}|[进進]度|[进進]展|(?:好|完|完成|上[线線綫綾]|[动動]工|[开開]始|做|弄|修|更新)(?:了|好|完){0,3}(?:[吗嗎沒没]|[?？])|做到(?:哪|什)|[还還][没沒]"
     r"|いつ|進捗|できた|언제|진행|bao giờ|khi nào|tiến độ|\b(?:when|progress|status|eta|(?:done|ready|live|finished) yet|is [^?\n]{1,40} (?:done|ready|live|up))\b", re.IGNORECASE)
-# What such a question says besides its subject.
-_PROGRESS_FILLER_RE = re.compile(
-    rf"{_WHEN}|[进進]度|[进進]展|完成|上[线線綫]|[动動]工|[开開]始|更新|[页頁]面|專題|专题|[网網]站|怎[么麼麽][样樣]?|可以|能不能|大概|[现現]在|已[经經]|到底|[还還][没沒]有?|沒有|没有|[这這那][个個些]"
-    r"|大?肥[魚鱼]|老[師师]|[請请][問问]|[和與与跟及的了吗嗎呢啊呀吧做弄修好完會会能要是有在就都也我你您他她它魚鱼鯨鲸]"
-    r"|\b(?:when|will|the|is|are|page|pages|go|live|ready|done|yet|status|progress|what|how|about|for|and|be|does|it|of|to|up)\b|[^\w]|_", re.IGNORECASE)
+# The words of the question itself, and what is set before a picture's text.
+_PROGRESS_WORDS_RE = re.compile(
+    rf"{_WHEN}|[进進]度|[进進]展|[上][线線綫綾]|(?:怎[么麼麽][样樣]?|如何)|^\s*\[(?:image|file|video|audio|sticker)\]|いつ|進捗|언제|진행|bao giờ|khi nào|tiến độ"
+    r"|\b(?:when|will|the|is|are|has|have|page|pages|live|ready|done|finished|yet|status|progress|what|how|about|for|and|does|coming)\b", re.IGNORECASE)
+_WHOLE_RE = re.compile(rf"[{HAN}ぁ-ヶー가-힣]+|[^\W_]+")
 
 
-def progress_subjects(text: str) -> list[str]:
-    """What a question how something stands is about, as folded words; nothing for any other line."""
-    own = _LINK_RE.sub(" ", _own_lines(text))
-    if not _ASKS_PROGRESS_RE.search(own):
-        return []
-    parts = _PROGRESS_FILLER_RE.sub(" ", own).split()
-    return list(dict.fromkeys(_fold_cjk(part).casefold() for part in parts if len(part) >= (2 if re.search(f"[{HAN}ぁ-ヶ가-힣]", part) else 4)))[:4]
+def _pieces(text: str) -> set[str]:
+    """What a text can be compared by: pairs of characters in Chinese, Japanese and Korean, and whole words elsewhere."""
+    found: set[str] = set()
+    for whole in _WHOLE_RE.findall(_fold_cjk(unicodedata.normalize("NFC", _LINK_RE.sub(" ", text))).casefold()):
+        if re.match(rf"[{HAN}ぁ-ヶー가-힣]", whole):
+            found.update(whole[at:at + 2] for at in range(len(whole) - 1))
+        elif len(whole) >= (3 if whole.isascii() else 2):
+            found.add(whole)
+    return found
+
+
+def asks_progress(text: str) -> bool:
+    """Whether a line asks how something stands or when it is there."""
+    return bool(_ASKS_PROGRESS_RE.search(_LINK_RE.sub(" ", _own_lines(text))))
+
+
+def posts_on(question: str, posts: Sequence[sqlite3.Row], limit: int = PROGRESS_POSTS_SHOWN) -> list[sqlite3.Row]:
+    """The posts, given oldest first, that share the most telling pieces with a question: what stands in few posts tells
+    more than what stands in many. The newest that is clearly on it comes in any case, since things may be further by
+    then. Of the others, a post with a link to an issue or pull request goes first, and each subject of the
+    question gets its posts."""
+    pieces = [_pieces(str(post["body"])) for post in posts]
+    asked = _pieces(_PROGRESS_WORDS_RE.sub(" ", _own_lines(question)))
+    counts = {piece: sum(piece in own for own in pieces) for piece in asked}
+    weight = {piece: math.log(1 + len(posts) / count) for piece, count in counts.items() if 0 < count <= max(3, len(posts) // 3)}
+    seen: dict[str, int] = {}
+    kept: list[int] = []
+    first = 0.0
+    while len(kept) < limit:
+        def gain(at: int) -> float:
+            linked = 1.25 if re.search(r"https://github\.com/\S+/(?:pull|issues)/\d", str(posts[at]["body"])) else 1.0
+            return linked * sum(value for piece, value in weight.items() if piece in pieces[at] and seen.get(piece, 0) < 2)
+        best = max((at for at in range(len(posts)) if at not in kept), key=lambda at: (gain(at), at), default=-1)
+        if not kept and best >= 0:
+            shared = [sum(value for piece, value in weight.items() if piece in own) for own in pieces]
+            best = max((at for at, much in enumerate(shared) if much and much >= 0.5 * max(shared)), default=-1)
+        if best < 0 or gain(best) <= 0.35 * first or not gain(best):
+            break
+        first = first or gain(best)
+        kept.append(best)
+        seen.update({piece: seen.get(piece, 0) + 1 for piece in weight if piece in pieces[best]})
+    return [posts[at] for at in sorted(kept)]
+
+
 # Where the characters of a posted picture stand in their books, kept in the post itself: a list of
 # {"n": "88", "places": [{"page": page key, "line", "nth", "id": crop id, "reading", "gloss"}]}.
 PLACES_KEY = "io.github.mkpoli.fish_say.places"
@@ -5517,25 +5554,6 @@ class Store:
             "LEFT JOIN events r ON r.event_id = e.reply_to AND r.room_id = e.room_id AND e.reply_to <> '' "
             "WHERE e.ts>=? AND e.body<>'' ORDER BY e.ts DESC LIMIT ?", (since_ts, limit)).fetchall()
         return list(reversed(rows))
-
-    def agent_posts_about(self, subjects: Sequence[str], since_ts: int, *, limit: int = PROGRESS_POSTS_SHOWN) -> list[sqlite3.Row]:
-        """The newest posts of agents that name one of these subjects, oldest first. Each subject gets its share."""
-        rows = self.agent_posts(since_ts, limit=2_000)
-        found: dict[str, sqlite3.Row] = {}
-        share = max(1, limit // max(1, len(subjects)))
-        for subject in subjects:
-            on_it = [row for row in reversed(rows) if subject in _fold_cjk(str(row["body"])).casefold()]
-            if not on_it and 3 <= len(subject) <= 4:
-                # 「民族名」 asks for what a post calls 「族名」.
-                subject = subject[-2:]
-                on_it = [row for row in reversed(rows) if subject in _fold_cjk(str(row["body"])).casefold()]
-            # The newest that carries a link to an issue or pull request says most about how things stand.
-            linked = [row for row in on_it if re.search(r"https://github\.com/\S+/(?:pull|issues)/\d", str(row["body"]))]
-            for row in dict.fromkeys([*linked[:1], *on_it]):
-                if len(found) >= limit or sum(1 for kept in found.values() if subject in _fold_cjk(str(kept["body"])).casefold()) >= share:
-                    break
-                found[str(row["event_id"])] = row
-        return sorted(found.values(), key=lambda row: int(row["ts"]))
 
     def recent_sender_messages(self, room_id: str, sender: str, before_ts: int, *,
                                window_ms: int = 3_600_000, limit: int = 2) -> list[sqlite3.Row]:
@@ -21425,13 +21443,15 @@ class Bot:
                     {"time": stamp(int(r["ts"])), "room": self._room(str(r["room_id"]))[0] or str(r["room_id"]),
                      **({"answering": str(r["reply_body"])} if r["reply_body"] else {}), "body": str(r["body"])[:300]}
                     for r in agent_rows]}
-            subjects = progress_subjects(str(events[trigger]["body"])) if trigger is not None and trigger < len(events) else []
-            on_subject = self.store.agent_posts_about(subjects, now_ms() - PROGRESS_DAYS * 86_400_000) if subjects else []
-            if on_subject:
-                facts = {**facts, "agent_posts_on_this": [
-                    {"time": stamp(int(r["ts"])), "body": str(r["body"])[:600],
-                     **({"links": links} if (links := list(dict.fromkeys(_LINK_RE.findall(str(r["body"]))))[:4]) else {})}
-                    for r in on_subject]}
+            question_body = str(events[trigger]["body"]) if trigger is not None and trigger < len(events) and task in ("called", "follow", "catchup") else ""
+            if asks_progress(question_body):
+                week = [r for r in self.store.agent_posts(now_ms() - PROGRESS_DAYS * 86_400_000, limit=5_000)
+                        if str(r["room_id"]) in {room_id, *self.active_rooms} and not str(r["body"]).startswith(OWN_LINES)]
+                if on_this := posts_on(question_body, week):
+                    facts = {**facts, "agent_posts_on_this": [
+                        {"time": stamp(int(r["ts"])), "room": self._room(str(r["room_id"]))[0] or str(r["room_id"]), "body": str(r["body"])[:600],
+                         **({"links": links} if (links := sorted(dict.fromkeys(_LINK_RE.findall(str(r["body"]))), key=lambda one: "github.com" not in one)[:4]) else {})}
+                        for r in on_this]}
             write_rows = self.store.recent_compendium_writes(room_id, now_ms() - RECENT_WRITES_HOURS * 3_600_000)
             if write_rows:
                 askers = self._names(room_id, [str(r["caller"]) for r in write_rows if r["caller"]])
