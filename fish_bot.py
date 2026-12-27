@@ -1538,7 +1538,6 @@ ISSUE_STATE_TYPE = "io.github.mkpoli.fish_say.issue_state"
 # The pauses between looks for the answer, 20 seconds in all, before the room is told that it comes later.
 ISSUE_PAUSES = (1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0, 4.0, 4.0)
 ISSUE_AGAIN_SECONDS = 600
-ISSUE_TRIES = 6
 ELSEWHERE_LINES = {
     "zh-Hans": {"later": "这条会直接开在 {repo}。工作坊现在没开，一开就开，到时把编号给您～ 🐳", "opened": "之前说的那条开好了：#{number}: {url}", "refused": "这条还没能开进 {repo}：{why}"},
     "zh-Hant": {"later": "這條會直接開在 {repo}。工作坊現在沒開，一開就開，到時把編號給您～ 🐳", "opened": "之前說的那條開好了：#{number}: {url}", "refused": "這條還沒能開進 {repo}：{why}"},
@@ -1563,12 +1562,13 @@ def _one_line(value: Any, length: int) -> str:
 
 def nameless(text: str, names: Iterable[str]) -> str:
     """A text for the public record in which the members are not named."""
-    for name in sorted({name.strip().lstrip("@") for name in names if name.strip()}, key=len, reverse=True):
-        title = r"\s*(?:老[師师]|さん|先生|님|殿)?"
-        if re.fullmatch(r"[\x00-\x7f]+", name):
+    for name in sorted({name.strip().lstrip("@") for name in names if name.strip().lstrip("@")}, key=len, reverse=True):
+        title = r"(?:\s*(?:老[師师]|さん|先生|님|殿))?"
+        if name.isascii():
             found = rf"(?<![\w/.#-])@?{re.escape(name)}(?![\w/-]|\.\w){title}"
         elif len(name) == 1:
-            found = rf"@{re.escape(name)}{title}|{re.escape(name)}\s*老[師师]|(?<![\w])(?<![^\W\d_]){re.escape(name)}(?![\w])"
+            # A single character is a name only where it stands alone or has a title.
+            found = rf"@{re.escape(name)}{title}|{re.escape(name)}\s*老[師师]|(?<!\w){re.escape(name)}(?!\w)"
         else:
             found = rf"@?{re.escape(name)}{title}"
         text = re.sub(found, "a member", text, flags=re.IGNORECASE)
@@ -1608,7 +1608,7 @@ class Elsewhere:
             for pause in ISSUE_PAUSES:
                 time.sleep(pause)
                 self._look(event_id)
-                if self.store.elsewhere(event_id, repo)["state"] in ("opened", "refused"):
+                if self.store.elsewhere(event_id, repo)["state"] in ("opened", "refused", "failed"):
                     break
         return self.store.elsewhere(event_id, repo)
 
@@ -1623,7 +1623,7 @@ class Elsewhere:
             self.matrix.send(row["room_id"], content, f"fish-is-{key}", ISSUE_TYPE)
         except MatrixError as error:
             log.warning("asking for an issue in %s: %s", repo, error)
-            self.store.set_elsewhere(event_id, repo, state="failed")
+            self.store.set_elsewhere(event_id, repo, state="unsent")
             return False
         return True
 
@@ -5599,7 +5599,7 @@ class Store:
 
     def elsewheres(self, room_id: str = "") -> list[sqlite3.Row]:
         """The issues whose number the room has not been given."""
-        return self.db.execute("SELECT * FROM elsewhere WHERE told NOT IN ('number', 'given up') AND (?='' OR room_id=?) ORDER BY created_at, rowid",
+        return self.db.execute("SELECT * FROM elsewhere WHERE told<>'number' AND (told<>'given up' OR state='opened') AND (?='' OR room_id=?) ORDER BY created_at, rowid",
                                (room_id, room_id)).fetchall()
 
     def keep_elsewhere(self, event_id: str, repo: str, room_id: str, title: str, body: str, lang: str) -> None:
@@ -21903,15 +21903,11 @@ class Bot:
         for row in self.store.elsewheres():
             event_id, repo, room_id = str(row["event_id"]), str(row["repo"]), str(row["room_id"])
             lines = ELSEWHERE_LINES.get(str(row["lang"]) or self._language(room_id, event_id)) or ELSEWHERE_LINES["en"]
-            if row["state"] == "failed" or not row["told"] and not row["state"]:
-                if now - int(row["sent_at"]) < ISSUE_AGAIN_SECONDS * 1000:
-                    continue
-                if int(row["tries"]) < ISSUE_TRIES:
+            if not row["told"] and not row["state"] or row["state"] == "unsent":
+                if now - int(row["sent_at"]) >= ISSUE_AGAIN_SECONDS * 1000:
                     self.elsewhere.send(event_id, repo)
-                    continue
-                log.error("no issue in %s for %s after %d tries: %s", repo, event_id, row["tries"], row["why"])
-                text, told = lines["refused"].format(repo=repo, why=row["why"]), "given up"
-            elif row["state"] == "refused":
+                continue
+            if row["state"] == "refused":
                 log.error("no issue in %s for %s: %s", repo, event_id, row["why"])
                 text, told = lines["refused"].format(repo=repo, why=row["why"]), "given up"
             elif row["state"] == "opened":
