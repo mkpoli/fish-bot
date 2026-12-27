@@ -2033,7 +2033,8 @@ _CONTRADICTS_RE = re.compile(
     r"|\bsai (?:rồi|mà)\b|\b(?:wrong|incorrect|false|untrue|made (?:it |that )?up)\b(?! (?:positive|thread|room|window|chat|link))", re.IGNORECASE)
 # Words of the same kind that contradict nothing: a denial, a slip of one's own, a question.
 _NOT_WRONG_RE = re.compile(
-    r"[没沒无無][^，。,.！？!?\n你]{0,3}[错錯误誤]|不[错錯]|我(?:自己|[剛刚]才)?[說说打寫写記记搞弄看][错錯]|\b(?:not|never|nothing|isn't|wasn't|no) (?:\w+ ){0,2}(?:wrong|incorrect|false|untrue)"
+    r"(?:不是|[并並]非)[^，。,.！？!?\n]{0,3}(?:[虚虛]假|假[消信資资]|[错錯]|[误誤]|胡|[骗騙])|間違(?:って(?:い)?(?:ない|ません)|いない|いありません)"
+    r"|[没沒无無][^，。,.！？!?\n你]{0,3}[错錯误誤]|不[错錯]|我(?:自己|[剛刚]才)?[說说打寫写記记搞弄看][错錯]|\b(?:not|never|nothing|isn't|wasn't|no) (?:\w+ ){0,2}(?:wrong|incorrect|false|untrue)"
     r"|[^。！!\n]*(?:[?？]|[吗嗎](?=$|[\s。]))", re.IGNORECASE)
 _WILL_CHANGE_RE = re.compile(
     r"(?:[这這现現]在?就|[马馬]上|已[经經]?在|[现現]在把|正在)[^。！？!?，,\n]{0,24}(?:改|撤|[删刪]|加|[补補]|拿掉|移除|修正|更正)|直(?:す|し(?:ます|とく|ておく))|外(?:す|しま)"
@@ -2065,15 +2066,12 @@ def promises_change(text: str) -> bool:
     return any(_WILL_CHANGE_RE.search(part) and not _NO_CHANGE_RE.search(part) for part in re.split(r"[。！？!?，,；;\n]", text))
 
 
-def _page_words(value: Any, name: str = "") -> str:
-    """What a page itself says in a tool's answer: neither its address, nor what it was searched for, nor our notes."""
-    if name in ("url", "source", "query", "title", "note", "hint", "error", "final_url"):
-        return ""
+def _page_words(value: Any) -> str:
+    """What a page itself says in a tool's answer, without its address, its file name or what it was searched for."""
     if isinstance(value, dict):
-        return "\n".join(_page_words(item, str(key)) for key, item in value.items())
-    if isinstance(value, list):
-        return "\n".join(_page_words(item) for item in value)
-    return value if isinstance(value, str) else ""
+        return "\n".join(item if isinstance(item, str) else _page_words(item) for name, item in value.items()
+                         if not isinstance(item, str) or name in ("text", "snippet", "content", "transcription"))
+    return "\n".join(_page_words(item) for item in value) if isinstance(value, list) else ""
 
 
 # What every ruler is called names none of them.
@@ -3524,8 +3522,9 @@ class Dispute:
     until: int
     people: list[str] = dataclasses.field(default_factory=list)
     events: list[str] = dataclasses.field(default_factory=list)
-    answered_at: int = 0
-    closed: bool = False
+    # When she gave each person her one answer, and who has heard that she leaves it there.
+    answered: dict[str, int] = dataclasses.field(default_factory=dict)
+    closed: list[str] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -18566,14 +18565,14 @@ class Bot:
         if event_id in self._hers:
             return False
         body, dispute = str(event["content"].get("body") or ""), self._dispute(room_id)
-        above = self.store.db.execute("SELECT body, sender FROM events WHERE event_id=? AND room_id=?", (target, room_id)).fetchone() if target else None
+        above = self.store.db.execute("SELECT body, sender, reply_to FROM events WHERE event_id=? AND room_id=?", (target, room_id)).fetchone() if target else None
         hers = above is not None and above["sender"] == self.user_id
         about = kept_table(str(above["body"])) if hers else "" if target else kept_table(body)
         wrong = contradicts(body)
         if dispute is not None and (
                 wrong and about == dispute.table
-                or sender in dispute.people and (target in dispute.events
-                                                 or wrong and (hers or not target and len(_own_words(body)) <= 30)
+                or sender in dispute.people and (target in dispute.events or hers and str(above["reply_to"] or "") in dispute.events
+                                                 or wrong and not target and len(_own_words(body)) <= 30
                                                  or _only_calls(_mention_scan_text(body), self.user_id, self.config.display_name, self.config.aliases))):
             pass
         elif wrong and about:
@@ -18587,18 +18586,18 @@ class Bot:
         if not post:
             # Nobody else would answer.
             return False
-        return self._hand_over(room_id, event, call, sender, again=True, post=post) or self._left(room_id, event_id, call is not None)
+        return self._hand_over(room_id, event, call, sender, again=True, post=post) or self._left(room_id, event_id, sender, call is not None)
 
-    def _left(self, room_id: str, event_id: str, called: bool, ts: int | None = None) -> bool:
-        """Whether a message of a dispute gets no answer of its own, because she has given her one. The first that comes
+    def _left(self, room_id: str, event_id: str, sender: str, called: bool, ts: int | None = None) -> bool:
+        """Whether a message of a dispute gets no answer of its own, because its sender has had one. The first that comes
         after it hears that she leaves the matter to the agent; one that came before it, at `ts`, has its answer."""
         dispute = self._dispute(room_id)
-        if (dispute is None or event_id not in dispute.events or not dispute.answered_at
+        if (dispute is None or event_id not in dispute.events or sender not in dispute.answered
                 or not self.store.keeper_post(room_id, dispute.table, now_ms() - KEEPER_MS)):
             return False
         self.store.mark_handled(event_id, "left")
-        if called and not dispute.closed and (ts is None or ts > dispute.answered_at):
-            dispute.closed = True
+        if called and sender not in dispute.closed and (ts is None or ts > dispute.answered[sender]):
+            dispute.closed.append(sender)
             self._keep_disputes()
             key = hashlib.sha256(f"left {event_id}".encode()).hexdigest()[:36]
             try:
@@ -18632,7 +18631,7 @@ class Bot:
             while len(self._hers) > 200:
                 self._hers.pop(next(iter(self._hers)))
             log.info("no agent %s %s in %s; it is hers", "answered" if handed.taken else "took", event_id, handed.room_id)
-            if self._left(handed.room_id, event_id, handed.call is not None, handed.ts):
+            if self._left(handed.room_id, event_id, handed.sender, handed.call is not None, handed.ts):
                 continue
             if handed.call is None:
                 self.store.mark_handled(event_id, "passed-back")
@@ -21229,7 +21228,7 @@ class Bot:
             # One answer, and nothing after it.
             act = dataclasses.replace(act, say=act.say[:1], sticker="")
             if act.say:
-                self._disputes[room_id].answered_at = now_ms()
+                self._disputes[room_id].answered[self.store.sender_of(event_id) or ""] = now_ms()
                 self._keep_disputes()
         if act.react and act.react_to is not None and act.react_to < len(events):
             target = str(events[act.react_to]["event_id"])

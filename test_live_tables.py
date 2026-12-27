@@ -135,7 +135,7 @@ def test_a_dispute_ends_after_an_hour(table):
 @pytest.mark.parametrize("line, wrong", [
     ("大笨鱼告诉我虚假信息[发怒]", True), ("你这左右摇摆", True), ("错了", True), ("No, that's wrong", True), ("違うよ", True),
     ("对不对？", False), ("没错", False), ("不错", False), ("不对劲", True), ("對不起", False), ("> 錯了\n\n好的", False), ("這個錯字我改", False),
-    ("這個條目沒有錄錯", False), ("這兩個字形不對稱", False), ("This is not wrong, thanks!", False), ("這是錯簡", False), ("字形の違いを教えて", False),
+    ("這個條目沒有錄錯", False), ("這不是虛假信息", False), ("這不是錯誤", False), ("間違っていません", False), ("不是這樣", True), ("這兩個字形不對稱", False), ("This is not wrong, thanks!", False), ("這是錯簡", False), ("字形の違いを教えて", False),
     ("我說錯了", False), ("我覺得你說錯了", True), ("我看這條錯了", True), ("Python 的 False 是甚麼？", False),
 ])
 def test_what_contradicts(line, wrong):
@@ -157,6 +157,7 @@ def test_nothing_is_changed_in_a_dispute(han):  # noqa: F811
 @pytest.mark.parametrize("name, result", [
     ("read_pdf", {"source": "https://example.org/b.pdf", "query": "德川吉宗 吉", "matches": []}),
     ("read_page", {"url": "https://example.org/?q=德川吉宗&c=吉", "title": "德川吉宗 吉", "text": "No results"}),
+    ("read_file", {"filename": "德川吉宗-吉.txt", "source": "https://example.org/德川吉宗-吉.txt", "text": "本頁沒有相關記載"}),
 ])
 def test_what_was_searched_for_is_not_on_the_page(han, monkeypatch, name, result):  # noqa: F811
     han.pages_read = []
@@ -222,3 +223,17 @@ def test_a_dispute_outlives_a_restart(table, tmp_path):
 ])
 def test_what_promises_a_change(line, promise):
     assert fish_bot.promises_change(line) is promise
+
+
+def test_each_person_gets_an_answer(table):
+    table.member("這是虛假信息", "$false", to="$added", sender=ROY)
+    table.wait(fish_bot.RELAY_WAIT + 1)
+    table.wait(30)
+    table.member("魚 避諱表的「徵」也錯了，請核對這一條", "$third", sender="@third:example")
+    table.wait(fish_bot.RELAY_WAIT + 1)
+    table.wait(30)
+    assert table.store.outcome("$third")[0] != "left"
+    table.fish("今天是星期六", "$saturday", "$old")
+    count = len(table.passed)
+    table.member("不對，今天是星期天", "$sunday", to="$saturday", sender=ROY)
+    assert len(table.passed) == count and table.store.outcome("$sunday")[0] != "left"
