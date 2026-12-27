@@ -288,3 +288,68 @@ def test_a_held_reply_that_is_lost_gives_the_number_later(room, monkeypatch):
     monkeypatch.setattr(room.matrix, "send", send)
     room.wait(60)
     assert "#501" in sent_texts(room.matrix)[-1]
+
+
+# The three wishes of the afternoon of 27 December: what the member had written before, the wish, and the desk's title.
+# The model named no repository for the last two.
+AFTERNOON = (
+    ((), "> 看过了，Roysama老师！NomNaTong v5.21 是今天发的，说明在 NomNaTongNotes_5.21.pdf 里\n\nhttps://han.mkpo.li/convert?s=nomnatong 这个是不是要加了",
+     "Update NomNaTong conversion table to v5.21 in han.mkpo.li/convert"),
+    (("日本度量衡有振假名的加上", "民族稱呼.xlsx"), "魚 民族名做一下", "Add an ethnic-name page from the uploaded 民族稱呼 spreadsheet"),
+    (("魚　韓國收乙收叱尾等音譯字能否做成一張聲韻圖", "https://han.mkpo.li/dialects?c=9C57"), "口訣",
+     "Add a rhyme table (聲韻圖) for Korean gugyeol (口訣) characters"),
+)
+
+
+@pytest.mark.parametrize("before, line, title", AFTERNOON)
+def test_the_wishes_of_the_afternoon_go_to_han_input(room, before, line, title):
+    for index, text in enumerate(before):
+        room.store.add_event(f"$b{index}", ROOM, "@qq_1:example", room.now - 60_000 + index, text, "m.text", backfilled=False)
+    room.answers = [{}]
+    room.file(line, "", title)
+    assert [asked["repo"] for asked in room.asked] == ["mkpoli/han-input"] and room.bot.github.created == []
+    assert sent_texts(room.matrix) == ["#501: https://github.com/mkpoli/han-input/issues/501"]
+
+
+def test_a_link_just_before_decides_when_the_title_says_nothing(room):
+    room.store.add_event("$b", ROOM, "@qq_1:example", room.now - 60_000, "https://han.mkpo.li/dialects?c=9C57", "m.text", backfilled=False)
+    room.answers = [{}]
+    room.file("排成一張", "", "Add a chart of gugyeol characters")
+    assert room.asked[0]["repo"] == "mkpoli/han-input"
+
+
+@pytest.mark.parametrize("age, sender", [(11 * 60_000, "@qq_1:example"), (60_000, "@qq_2:example")])
+def test_an_old_link_or_one_of_somebody_else_decides_nothing(room, age, sender):
+    room.store.add_event("$b", ROOM, sender, room.now - age, "https://han.mkpo.li/dialects?c=9C57", "m.text", backfilled=False)
+    room.file("排成一張", "", "Add a chart")
+    assert room.asked == [] and len(room.bot.github.created) == 1
+
+
+ALLOWED = ("mkpoli/glyph-atlas", "mkpoli/han-input", "mkpoli/unencoded-db", "mkpoli/ids-input", "mkpoli/han-compose",
+           "mkpoli/khitan-input", "mkpoli/matrix-relay-hub")
+
+
+@pytest.mark.parametrize("chosen, line, title, home", [
+    ("", "鱼", "Define a default sort order for taboo-table rows", "han-input"),
+    ("", "魚", "Add 𲑚 and seven hooked 工尺 forms to the music page", "han-input"),
+    ("", "魚", "Add the 1935 units to the 度量衡 table", "han-input"),
+    ("", "魚", "Extend 訓讀 readings", "han-input"),
+    ("", "鱼", "Add a Cancel button to the 珍字 entry editor", "unencoded-db"),
+    ("", "魚", "Fix rare.glyphatlas.org search flattening nested IDS", "unencoded-db"),
+    ("", "魚", "Fix the proportions in the IDS Workshop", "ids-input"),
+    ("", "魚", "Render multiple composed glyphs together", "han-compose"),
+    ("", "鱼", "Add 《歷代諱字譜》, an edition on 避諱, to the roadmap", "glyph-atlas"),
+    ("", "鱼", "Fix blank tiles on Typeset page", "glyph-atlas"),
+    ("", "https://glyphatlas.org/zh-Hans/roadmap 這裡加一本樂譜", "Add a music book", "glyph-atlas"),
+    ("", "https://rare.glyphatlas.org/R+0A19 不對", "Correct a wrong record", "unencoded-db"),
+    ("", "https://rare.glyphatlas.org/R+1500 加到避讳字表", "Add 胤 to the taboo table", "han-input"),
+    ("", "@qq_1:glyphatlas.org me@mkpo.li", "Add 避諱", "han-input"),
+    ("mkpoli/unencoded-db", "https://han.mkpo.li/taboo?c=65E6 這條", "Fix a form", "han-input"),
+    ("mkpoli/han-input", "> 珍字集覽 R+1500（https://rare.glyphatlas.org/R+1500）\n\n改", "Fix 胤 glyph", "han-input"),
+    ("mkpoli/han-input", "https://ids.mkpo.li/%E2%BF%B0%E5%8F%A3%E7%B6%AD 加上", "Add a form", "han-input"),
+    ("mkpoli/matrix-relay-hub", "https://han.mkpo.li/taboo 在QQ裡看不到", "Bridge drops links", "matrix-relay-hub"),
+    ("mkpoli/han-compose", "https://ids.mkpo.li 畫得難看", "Fix proportions", "han-compose"),
+    ("mkpoli/not-on-the-list", "鱼", "Add 避諱", "han-input"),
+])
+def test_the_map_of_subjects(chosen, line, title, home):
+    assert fish_bot.issue_home(chosen, ALLOWED[0], ALLOWED, line=line, title=title) == f"mkpoli/{home}"
