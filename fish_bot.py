@@ -1822,7 +1822,7 @@ _OWNS_UP_RE = re.compile(rf"{_SORRY_RE.pattern}|(?:是|都是)本[鲸鯨](?:的?
 _NOT_SORRY_RE = re.compile(r"(?:不用|不必|[别別]|[无無]需|不[须須])[^，。！？\n]{0,4}(?:不好意思|抱歉|道歉|[对對]不起|[赔賠][罪礼禮])|[您你][^，。！？\n]{0,3}不好意思")
 _SORRY_WORDS_RE = re.compile(r"^\s*(?:真的?|很|非常|十分|[实實]在)?(?:抱歉|[对對]不起|不好意思|sorry|ごめん(?:なさい|ね)?|すみません|죄송(?:해요|합니다)|미안(?:해요|해)?|xin lỗi)[啦了呀啊哦、: ：]*", re.IGNORECASE)
 # What goes over the old mistake, and is nothing without the apology.
-_OLD_MATTER_RE = re.compile(r"先前|之前|[刚剛]才|早前|逼|[为為][难難]|[拦攔]|追[问問]|急了|[让讓害][您你大两兩]|跑了|多事|太多|太[严嚴]")
+_OLD_MATTER_RE = re.compile(r"(?:先前|之前|[刚剛]才|早前)[^，。！？\n]{0,14}(?:[错錯]|不[对對该該当當]|[乱亂]|[说說][早快]|不清|追|一[层層再])|逼|[为為][难難]|[拦攔]|追[问問]|急了|[让讓害][您你大两兩]|跑了|多事|太多|太[严嚴]")
 
 
 def _apology_in(clause: str) -> bool:
@@ -1878,7 +1878,7 @@ def without_leave_question(line: str) -> str:
     kept = []
     for sentence in re.split(r"(?<=[。！？!?\n])|(?<=\.)(?=\s)", line):
         left = _cut(sentence, _leave_question) if asks_leave_of_owner(sentence) else sentence
-        if left == sentence or not re.search(r"[请請麻][问問烦煩]|方便|小事|[问問]一下", left):
+        if left == sentence or re.search(r"https?://|\d", left) or not re.search(r"[请請][问問]|[问問]一下|[麻][烦煩][^，。！？\n]{0,6}[问問]|小事", left):
             kept.append(left)
     return "".join(kept).strip()
 
@@ -19076,7 +19076,7 @@ class Bot:
 
     def _without_repeats(self, room_id: str, act: Act, trigger: int | None, sender: str) -> Act:
         """A reply without a second apology within the hour, and without a question for a permission that was given."""
-        say = act.say
+        say, sticker = act.say, act.sticker
         if self._sorry_lately(room_id):
             if any(apologises(line) for line in say):
                 say = without_apology(say)
@@ -19084,7 +19084,7 @@ class Bot:
                 act = dataclasses.replace(act, sticker="")
         if any(asks_leave_of_owner(line) for line in say) and self._leave_given(room_id, sender):
             say = tuple(filter(None, (without_leave_question(line) for line in say)))
-        if say == act.say:
+        if say == act.say and act.sticker == sticker:
             return act
         log.info("a reply in %s goes out without what it repeats", room_id)
         act = dataclasses.replace(act, say=say)

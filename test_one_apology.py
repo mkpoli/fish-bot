@@ -19,7 +19,7 @@ def room(tmp_path, reply, before=FIRST, **more):
     ("Roysama老师，是本鲸不对：先前拿授权一层层追问，把您都逼得跑了两趟，对不起。那个邮箱地址本鲸也不往群里贴。", "那个邮箱地址本鲸也不往群里贴。"),
     ("让您为难，对不起。文件现在在 unencoded-db #682 上。", "文件现在在 unencoded-db #682 上。"),
     ("抱歉，字頭應該是「厯」，已經改好了。", "字頭應該是「厯」，已經改好了。"),
-    ("抱歉，請先重新登入再下載。", "請先重新登入再下載。"), ("抱歉這個字應該讀lik6。", "這個字應該讀lik6。"),
+    ("抱歉，刚才查到这个字读lí。", "刚才查到这个字读lí。"), ("抱歉，請先重新登入再下載。", "請先重新登入再下載。"), ("抱歉這個字應該讀lik6。", "這個字應該讀lik6。"),
     ("不用不好意思，直接貼圖就行。", "不用不好意思，直接貼圖就行。"), ("Sorry, the page is back. Reload it.", "the page is back. Reload it.")])
 def test_the_second_apology_is_left_out(tmp_path, reply, left):
     bot, matrix, _ = room(tmp_path, reply)
@@ -29,6 +29,15 @@ def test_the_second_apology_is_left_out(tmp_path, reply, left):
 
 def test_nothing_but_an_apology_becomes_a_reaction(tmp_path):
     bot, matrix, _ = room(tmp_path, "Roysama老师，是本鲸不对，对不起。")
+    talk_to(bot, "大肥鱼，知识肥鱼", "$l")
+    assert sent_texts(matrix) == []
+    assert [content["m.relates_to"]["key"] for _, kind, content in matrix.events if kind == "m.reaction"] == ["🐳"]
+
+
+def test_a_second_sorry_sticker_alone_becomes_a_reaction(tmp_path):
+    bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=act(sticker="sorry"))
+    store.add_event("$before", ROOM, bot.user_id, fish_bot.now_ms() - 60_000, FIRST, "m.text", backfilled=False)
+    bot._stickers_now = lambda _room: ("sorry",)
     talk_to(bot, "大肥鱼，知识肥鱼", "$l")
     assert sent_texts(matrix) == []
     assert [content["m.relates_to"]["key"] for _, kind, content in matrix.events if kind == "m.reaction"] == ["🐳"]
@@ -73,6 +82,7 @@ def test_a_permission_counts_only_for_the_person_who_gave_it(tmp_path):
 
 @pytest.mark.parametrize("line, left", [
     ("The download is at https://example.org/file.pdf. May I credit you?", "The download is at https://example.org/file.pdf."),
+    ("方便的话请从https://example.org/a.pdf下载，是否需要署名？", "方便的话请从https://example.org/a.pdf下载。"),
     ("署名已經改好了，還有其他問題嗎？", "署名已經改好了，還有其他問題嗎？"), ("許可をいただけますか。", "")])
 def test_only_the_question_is_cut(line, left):
     assert fish_bot.without_leave_question(line) == left
