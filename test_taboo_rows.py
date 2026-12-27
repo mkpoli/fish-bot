@@ -69,7 +69,7 @@ def test_a_job_for_such_a_row_ends_with_the_link(tmp_path, monkeypatch, second):
 @pytest.mark.parametrize("place", [fish_bot.HAN_TABOO_LIST, fish_bot.HAN_TABOO_RECHECK])
 def test_what_was_refused_goes_on_its_own_issue(night, place):  # noqa: F811
     night.line("秦朝的例子也加上", "$qin")
-    night.bot.lookup.left_to_list, night.bot._after_chat_event = place, "$qin"
+    night.bot.lookup.left_to_list, night.bot._turn_for = place, "$qin"
     night.desk("$qin", wish("Add a Qin example to the taboo table"))
     assert night.places == [place] and night.bot.github.created == []
     call = night.bot.gemini.calls[-1] if hasattr(night.bot.gemini, "calls") else None
@@ -78,7 +78,7 @@ def test_what_was_refused_goes_on_its_own_issue(night, place):  # noqa: F811
 
 def test_a_refusal_of_another_message_sends_nothing_there(night):  # noqa: F811
     night.line("琴譜沒有聲音", "$qin")
-    night.bot.lookup.left_to_list, night.bot._after_chat_event = fish_bot.HAN_TABOO_RECHECK, "$other"
+    night.bot.lookup.left_to_list, night.bot._turn_for = fish_bot.HAN_TABOO_RECHECK, "$other"
     night.desk("$qin", wish("Fix silent qin scores"))
     assert fish_bot.HAN_TABOO_RECHECK not in night.places
 
@@ -86,3 +86,10 @@ def test_a_refusal_of_another_message_sends_nothing_there(night):  # noqa: F811
 def test_a_correction_that_was_made_after_all_leaves_nothing_over(han):  # noqa: F811
     assert "error" in new(han, dynasty="qing", citation="陳垣《史諱舉例》") and han.left_to_list == fish_bot.HAN_TABOO_RECHECK
     assert new(han, dynasty="qing", citation="陳垣《史諱舉例》第12頁")["ok"] is True and han.left_to_list == ""
+
+
+def test_the_desk_works_without_the_tools(night):  # noqa: F811
+    night.line("琴譜沒有聲音", "$qin")
+    night.bot.lookup, night.bot._turn_for = None, "$qin"
+    night.desk("$qin", wish("Fix silent qin scores"))
+    assert len(night.bot.github.created) + len(night.asked) == 1

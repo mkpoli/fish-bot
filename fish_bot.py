@@ -18875,6 +18875,8 @@ class Bot:
         # Replies that say an issue is being opened, by room: they go out once its link is known.
         self._awaiting: dict[str, str] = {}
         self._retrying_owed = False
+        # The message whose turn the tools last ran in.
+        self._turn_for = ""
         self._visits: list[float] = []
         self._told_broke: dict[str, str] = {}
         self._broke_count: dict[str, int] = {}
@@ -21419,6 +21421,7 @@ class Bot:
                 self.lookup.allow_roadmap_submit = direct
                 request = events[trigger] if direct else None
                 roadmap_req_text = caller_text if (direct and caller_text) else (str(request["body"]) if request else "")
+                self._turn_for = event_id
                 self.lookup.begin_roadmap_turn(
                     roadmap_req_text,
                     str(_column(request, "reply_body") or "") if request and _column(request, "reply_sender") != self.user_id else "",
@@ -22450,7 +22453,7 @@ class Bot:
 
     def _left_place(self, event_id: str) -> str:
         """The issue that takes what a tool has just refused to write for this message."""
-        return self.lookup.left_to_list if getattr(self, "_after_chat_event", "") == event_id else ""
+        return self.lookup.left_to_list if self.lookup is not None and self._turn_for == event_id else ""
 
     def _still_open(self, place: str) -> bool:
         """Whether an issue is open as far as can be told: one opened a moment ago may not be on the list yet, and a list
