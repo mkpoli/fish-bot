@@ -44,6 +44,9 @@ def han(tmp_path, monkeypatch):
     lookup.allow_roadmap_submit = True
     lookup.caller = "@a:example"
     lookup.rows, lookup.posted = rows, posted
+    # A page of the source was opened in the turn, and time passes between the edits.
+    lookup.pages_read = ["清聖祖玄燁（康熙）：「玄」字缺末筆，亦作「元」，「絃」同"]
+    monkeypatch.setattr(fish_bot, "TABLE_WAIT_MS", 0)
     return lookup
 
 
