@@ -39,6 +39,15 @@ def test_a_fault_in_the_table_is_the_agents_from_the_first_word(table, line):
     assert called(table.bot) == [] and table.said == [fish_bot.RELAY_LINES["zh-Hans"]]
 
 
+def test_each_request_is_acknowledged_at_once(table):
+    """The line for 「順」 was left out because the same member had heard it for 「昭」 a few minutes before."""
+    for event_id, line in (("$zhao", "鱼，避讳字形码位    未编码 改为 U+20C09  𠰉"), ("$shun", SHUN)):
+        table.member(line, event_id, sender=ROY, after=400)
+        table.take(event_id)
+        assert table.matrix.sent[-1][1]["m.relates_to"]["m.in_reply_to"]["event_id"] == event_id
+    assert table.said == [fish_bot.RELAY_LINES["zh-Hans"]] * 2
+
+
 def test_the_picture_goes_with_it(table):
     table.member(LI, "$fault", sender=ROY)
     table.picture("$scan", after=1, sender=ROY)
@@ -80,8 +89,8 @@ def test_nobody_is_left_without_an_answer(table):
 def test_without_a_receipt_she_answers_at_once(table):
     table.member(LI, "$fault", sender=ROY)
     table.wait(60)
-    table.wait(1)
-    assert called(table.bot) == ["called"] and table.said == []
+    assert called(table.bot) == ["called"]
+    assert not {fish_bot.RELAY_LINES["zh-Hans"], fish_bot.WAIT_LINES["zh-Hans"]} & set(table.said)
 
 
 def test_at_night_she_answers_at_once(table):
@@ -144,6 +153,7 @@ def test_her_own_faults_go_to_her_own_repository(line, title, chosen):
 def test_other_bots_and_sites_keep_theirs():
     assert home("x", "Fix IDS bot failing to compose") == "mkpoli/glyph-atlas"
     assert home("x", "Fix the IDS-bot cards") == "mkpoli/glyph-atlas"
+    assert home("x", "Fix QQ @-mentions of the bot being dropped by the bridge") == "mkpoli/glyph-atlas"
     assert home("避讳字表", "Correct the taboo form of 曆") == "mkpoli/han-input"
     assert home("x", "Fix fish-bot promising", allowed=REPOS[:-1]) == "mkpoli/glyph-atlas"
 

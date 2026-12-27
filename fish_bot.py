@@ -18028,8 +18028,9 @@ INBOX_SITE_REPOS: dict[str, str] = {
 }
 # Repositories without a site of their own: a link beside such a wish only shows where the fault was seen.
 FISH_REPO = "mkpoli/fish-bot"
-# A title about her own behaviour. The page she spoke of at the time is only where it was seen.
-_FISH_WORK_RE = re.compile(r"\bfish-bot\b|(?<!ids[ -])\bbots?\b|\bsub-?agents?\b|大肥[魚鱼]", re.IGNORECASE)
+# A title about her own behaviour. The page she spoke of at the time is only where it was seen, and
+# what a bridge does with her messages is the bridge's.
+_FISH_WORK_RE = re.compile(r"^(?!.*\b(?:bridge|relayed)\b).*(?:\bfish-bot\b|(?<!ids[ -])\bbots?\b|\bsub-?agents?\b|大肥[魚鱼])", re.IGNORECASE)
 _NO_SITE_REPOS = frozenset({"mkpoli/han2ids", "mkpoli/glyph-cutter", "mkpoli/han-decompose", "mkpoli/matrix-relay-hub"})
 _OUR_LINK_RE = re.compile(
     r"(?:https?://|(?<![\w.@:/-]))(?:www\.)?(?:github\.com/(?P<repo>mkpoli/[\w.-]+)|(?P<host>(?:[\w-]+\.)*(?:glyphatlas\.org|mkpo\.li))(?![\w-]|\.[\w-])(?P<path>/[^\s<>()\"'」』）]*)?)", re.IGNORECASE)
@@ -18663,7 +18664,8 @@ class Bot:
         person = (room_id, str(row["sender"]))
         now = time.monotonic()
         told = self._relay_told.get(person)
-        if told is not None and now - told < RELAY_LINE_SECONDS:
+        # Each request about a table is acknowledged: the agent's answer can take a while.
+        if told is not None and now - told < RELAY_LINE_SECONDS and not (handed is not None and table_work(str(row["body"]))):
             return
         lang = self._language(room_id, event_id)
         key = hashlib.sha256(f"relay {event_id}".encode()).hexdigest()[:36]
