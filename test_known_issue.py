@@ -105,3 +105,11 @@ def test_the_desk_does_not_repeat_what_is_left_of_the_reply(tmp_path):
     bot._awaiting[ROOM], bot._outbox[ROOM] = "$l", [{"due": 0, "content": {"msgtype": "m.text", "body": "收到。已經轉給殿下了。"}, "key": "k", "type": "m.room.message", "task": "chat", "held": True, "answers": "$l"}]
     bot._settle_held(ROOM, "收到。🐳")
     assert sent_texts(matrix) == ["收到。"]
+
+
+@pytest.mark.parametrize("line, claim", [
+    ("本鲸在 #565 里把这条也注明了：是拿旧字代替。", True), ("本鯨在 #526 下面補充上去了。", True),
+    ("#565 裡已經寫著這一點。", False), ("作者在 #565 裡注明了出處。", False), ("要本鯨在 #565 補充嗎？", False)])
+def test_a_note_on_an_issue_is_a_claim(line, claim):
+    """27 December, 20:42: said in a turn that wrote nothing."""
+    assert fish_bot.says_noted(line) is claim
