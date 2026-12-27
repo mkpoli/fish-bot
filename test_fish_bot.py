@@ -9803,7 +9803,8 @@ def test_persona_documents_ids_bot_delimiter_rules_and_repo_routing():
     assert "⿿ U+2FFF (1, rotation" in fish_bot.PERSONA_CORE
     assert "㇯ U+31EF (2, subtraction" in fish_bot.PERSONA_CORE
     assert "ids-bot/parenbot" not in fish_bot.SYSTEM_PROMPT
-    assert "fish-bot, and ids-bot" in fish_bot.SYSTEM_PROMPT
+    assert "books and crops, and ids-bot" in fish_bot.SYSTEM_PROMPT
+    assert "大肥魚 or its agents behave = mkpoli/fish-bot" in fish_bot.SYSTEM_PROMPT
 
 
 def test_http_402_circuit_breaker_backs_off_exponentially_and_resets_on_success(monkeypatch):

@@ -794,6 +794,14 @@ _CITED_RE = re.compile(
 REPLY_FAULTS_SHOWN = 6
 # A holder whose name is left out although the record has it: 「北大某图书馆」.
 _HOLDER = r"(?:[图圖][书書][馆館]|博物[馆馆館院]|[档檔]案[馆館]|文[库庫]|[书書]院|研究所|美[术術][馆館]|大[学學])"
+# A document somebody wants as a file. She sends none herself; the agents make them and send them to the room.
+_FILE_RE = re.compile(r"(?<![a-z])(?:pdf|xlsx?|excel|csv|txt)(?![a-z])|[电電]子表格|[试試]算表|スプレッドシート|\bspreadsheets?\b", re.IGNORECASE)
+_WANTS_FILE_RE = re.compile(
+    r"[转轉][成换換為为]|做成|做[个個一份]|[导導匯汇][出成]|[整輸输]?[理出]成|生成|[发發传傳][送给給我到]|[给給]我|想要|ください|にして|送って|\b(?:export|convert|send|make|as an?)\b", re.IGNORECASE)
+_NO_FILE_RE = re.compile(
+    r"(?:[没沒](?:有?[办辦])?法|[无無]法|不能|不了|做不[到出了来來]|不[会會支]|できない|できません|作れ(?:ない|ません)|\b(?:can(?:no|')t|unable)\b)", re.IGNORECASE)
+# 「開在 mkpoli/glyph-atlas」 is said before the desk has settled where an issue goes; the link after it names the place.
+_ISSUE_PLACE_RE = re.compile(r"[，,、]?\s*(?:就|也)?(?:[开開记記提建掛挂放][在到進进]了?|在)\s*`?mkpoli/[\w-]+(?:\.[\w-]+)*`?(?:\s*(?:[这這][边邊]|[仓倉][库庫]|里|裡))?")
 _VAGUE_HOLDER_RE = re.compile(rf"某[一个個家所座]{{0,2}}[^，。！？\s]{{0,4}}{_HOLDER}")
 _HOLDER_RE = re.compile(rf"[\u3400-\u9fff]{{2,14}}?{_HOLDER}(?![\u3400-\u9fff]{{0,3}}{_HOLDER})")
 _HELD_RE = re.compile(r"(?<![西大])[藏蔵](?![文语語经經族])")
@@ -1404,6 +1412,12 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             and (not _asks(own) or _TYPE_IT_RE.search(own))):
         faults.append('You could not read a document someone linked, and nobody else will hear of it. Set "issue" to true, so that an agent '
                       "who reads scans takes it over, and say in one short line that it is passed on. Do not ask the person to type it out.")
+    if (_FILE_RE.search(request) and _WANTS_FILE_RE.search(request)
+            and any(_FILE_RE.search(part) and _NO_FILE_RE.search(part) or re.search(r"(?:生成|提供|[给給]|[传傳做]|[发發])[^，。！？\n]{0,4}(?:文件|[档檔]案?)", part) and _NO_FILE_RE.search(part)
+                    for part in re.split(r"[。！!？?～~\n]", own))):
+        faults.append("You say that a file cannot be made or sent. The agents make PDF, xlsx, csv and txt files and send them to this room. "
+                      'Say in one short line that the wish is noted and passed on, and that the file comes here; set "issue" to true unless an open issue '
+                      "or a post in room.agent_posts has it already. Say that work has started only when one of those shows it.")
     if _VAGUE_HOLDER_RE.search(own) and not _VAGUE_HOLDER_RE.search(request):
         faults.append(f"「{_VAGUE_HOLDER_RE.search(own)[0]}」 names nobody. Write the holder's full name as the record gives it, or say "
                       "that the record does not name one.")
@@ -2129,6 +2143,9 @@ RELAY_WAIT = 15.0
 # agent within HANDOVER_WAIT seconds means that she answers after all.
 HANDOVER_TYPE = "io.github.mkpoli.fish_say.handover"
 HANDOVER_WAIT = 600.0
+# Work on a live table takes an agent longer. She says so once after HANDOVER_WAIT and waits this much more, since her
+# own answer and the agent's would cross, and both would change the entry.
+TABLE_HOLD = 2700.0
 # Agents post nothing between midnight and this hour of the rooms' day, so nothing is passed on to wait for them.
 AGENTS_FROM_HOUR = 8
 # How long after its last answer a matter is still the agent's, how close to it a message without a reply mark
@@ -2186,6 +2203,28 @@ _WILL_CHANGE_RE = re.compile(
     r"(?:[这這现現]在?就|[马馬]上|已[经經]?在|[现現]在把|正在)[^。！？!?，,\n]{0,24}(?:改|撤|[删刪]|加|[补補]|拿掉|移除|修正|更正)|直(?:す|し(?:ます|とく|ておく))|外(?:す|しま)"
     r"|\bi(?:'ll| will| am|'m)\b[^.!?\n]{0,20}\b(?:chang|remov|correct|add(?:ing)?\b)", re.IGNORECASE)
 _NO_CHANGE_RE = re.compile(r"[不没沒勿別别]|ません|ない|前に|\bnot\b|n't", re.IGNORECASE)
+# A request to change what a table shows, or a report that it shows something wrong. A question is neither.
+_TABLE_WORK_RE = re.compile(
+    r"撤[销銷掉下]|[改更][为為成作正]|修[正改]|[补補][上充入一]|[删刪]|[添增]加|加[入上到進进]|移除|不(?:匹配|符|一致|[统統]一)|[对對]不上|[应應](?:[为為作是]|[该該當当])|有[问問][题題]"
+    r"|直して|修正|削除|追加|一致し(?:ない|ていない|ません)|고쳐|수정|삭제|추가"
+    r"|\b(?:fix|change|remove|delete|replace|add|mismatch\w*|should be|do(?:es)? ?n[o']t match)\b", re.IGNORECASE)
+_ASKING_RE = re.compile(r"[^。！!\n]*(?:[?？]|(?:[吗嗎呢]|か)(?=$|[\s。]))|[^，。！？!?\n]*(?:什[么麼]|怎[么麼]|[为為]何|如何|哪|多少|[几幾][个個条條])[^，。！？!?\n]*")
+# 「可以改為 X 嗎？」 is a request in the form of a question.
+_POLITE_RE = re.compile(r"可以|能不能|可不可以|[请請]|麻[烦煩]|能(?=[^，。]{0,3}[把将將改修加删刪])|もらえ|くれ|ください|\b(?:can|could|would) you\b|\bplease\b", re.IGNORECASE)
+_NO_WORK_RE = re.compile(
+    r"(?:不用|不必|不要|不需要?|[无無]需|[别別]|[没沒]有?)[^，。！？!?\n]{0,6}|[^。！!\n]*(?:しないで|しなくて|(?:修正|削除|追加)(?:して(?:くれて|いただき))?、?ありがと)[^。！!\n]*"
+    r"|\b(?:no need to|do(?: not|n[’']t)|thanks for)\b[^.!?\n]*", re.IGNORECASE)
+_ASKS_ISSUE_RE = re.compile(r"(?:加|[开開]|提|建|立|\b(?:open|file|add|create))[^，。！？!?\n]{0,8}(?:issue|イシュー)|(?:issue|イシュー)[^，。！？!?\n]{0,4}(?:立て|作っ)", re.IGNORECASE)
+WAIT_LINES: dict[str, str] = {
+    "zh-Hant": "這條還在負責的夥伴手上，查好會在這裡回覆您～ 🐳",
+    "zh-Hans": "这条还在负责的伙伴手上，查好会在这里回复您～ 🐳",
+    "ja": "この件はまだ担当が調べてるところ。終わったらここで返事するね～ 🐳",
+    "ko": "이 건은 아직 담당 동료가 보고 있어. 확인되면 여기서 답할 거야~ 🐳",
+    "vi": "Việc này bạn phụ trách vẫn đang xem, xong sẽ trả lời ở đây nha~ 🐳",
+    "en": "This one is still with whoever keeps the table, and the answer comes here once it's checked~ 🐳",
+}
+# Her lines about a matter an agent has. They carry the agents' mark, so that a reply to them reaches the agent, and answer nothing.
+OWN_LINES = (*RELAY_LINES.values(), *WAIT_LINES.values())
 LEFT_LINES: dict[str, str] = {
     "zh-Hant": "這件事本鯨不再多說了，免得越說越亂。等負責這張表的夥伴核對過原書再答覆您～ 🐳",
     "zh-Hans": "这件事本鲸不再多说了，免得越说越乱。等负责这张表的伙伴核对过原书再答复您～ 🐳",
@@ -2210,6 +2249,26 @@ def contradicts(text: str) -> bool:
     """Whether a message, without what it quotes, says that something told before is wrong."""
     own = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
     return bool(_CONTRADICTS_RE.search(_NOT_WRONG_RE.sub(" ", _LINK_RE.sub(" ", own))))
+
+
+def _own_lines(text: str) -> str:
+    """A message without what it quotes."""
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
+
+
+def asks_for_issue(text: str) -> bool:
+    """Whether a message asks her to open an issue, which no agent does for her."""
+    return bool(_ASKS_ISSUE_RE.search(_LINK_RE.sub(" ", _own_lines(text))))
+
+
+def table_work(text: str) -> str:
+    """The live table a message wants changed or calls wrong, or nothing."""
+    own = _LINK_RE.sub(" ", _own_lines(text))
+    table = kept_table(own)
+    if not table or asks_for_issue(text):
+        return ""
+    told = _ASKING_RE.sub(lambda asked: asked[0] if _POLITE_RE.search(asked[0]) else " ", _NO_WORK_RE.sub(" ", own))
+    return table if _TABLE_WORK_RE.search(told) else ""
 
 
 def promises_change(text: str) -> bool:
@@ -2247,10 +2306,10 @@ def _event_of(row: sqlite3.Row) -> dict[str, Any]:
                         **({"m.relates_to": {"m.in_reply_to": {"event_id": row["reply_to"]}}} if row["reply_to"] else {})}}
 
 
-def agents_may_answer(at_ms: int) -> bool:
+def agents_may_answer(at_ms: int, wait: float = HANDOVER_WAIT) -> bool:
     """Whether an agent may post now and through the wait that a handover would begin."""
     now = datetime.datetime.fromtimestamp(at_ms / 1000, JST)
-    return now.hour >= AGENTS_FROM_HOUR and (now + datetime.timedelta(seconds=HANDOVER_WAIT)).date() == now.date()
+    return now.hour >= AGENTS_FROM_HOUR and (now + datetime.timedelta(seconds=wait)).date() == now.date()
 
 
 def _names_same_work(text: str, posts: Sequence[str]) -> bool:
@@ -3663,6 +3722,8 @@ class Handover:
     ts: int
     due: float
     taken: bool = False
+    post: str = ""
+    waited: bool = False
 
 
 @dataclasses.dataclass
@@ -4826,7 +4887,7 @@ class Store:
     def agent_answers(self, room_id: str, sender: str, since_ts: int, until_ts: int) -> list[sqlite3.Row]:
         """What agents answered one person in a room, the newest first, without the lines that only pass a message on.
         A reply to such a line answers the message it passed on."""
-        lines = tuple(RELAY_LINES.values())
+        lines = OWN_LINES
         marks = ",".join("?" * len(lines))
         return self.db.execute(
             "SELECT e.event_id, e.ts, e.body, r.event_id AS reply_to, r.ts AS asked_ts FROM events e "
@@ -4848,14 +4909,14 @@ class Store:
         target = str(row["reply_to"] or "")
         if target:
             own_line = self.db.execute("SELECT body FROM events WHERE event_id=?", (target,)).fetchone()
-            if self.is_relay_post(target) and (own_line is None or str(own_line["body"]) not in RELAY_LINES.values()):
+            if self.is_relay_post(target) and (own_line is None or str(own_line["body"]) not in OWN_LINES):
                 return target  # A reply to the post itself, however old that is.
             for _ in range(MATTER_DEPTH):
                 if target in answered:
                     return answered[target]
                 above = self.db.execute("SELECT *, rowid AS place FROM events WHERE event_id=? AND room_id=?",
                                         (target, room_id)).fetchone()
-                if above is not None and self.is_relay_post(target) and str(above["body"]) not in RELAY_LINES.values():
+                if above is not None and self.is_relay_post(target) and str(above["body"]) not in OWN_LINES:
                     return target if int(above["ts"]) >= ts - MATTER_MS else ""
                 target = str(above["reply_to"] or "") if above is not None else ""
                 if above is not None and not target and above["sender"] == sender and len(str(above["body"]).strip()) <= 4:
@@ -6317,7 +6378,7 @@ Return only JSON with this shape:
   "reason": "English, at most 200 characters",
   "duplicate_of": null or an integer issue number,
   "comment": "" or "English Markdown follow-up or closing note to post on duplicate_of or close_issue",
-  "repo": "" or "owner/name from allowed_repos — the project the wish is about. A link in the talk to one of our sites decides first. Then the subject: topic pages, tables and charts (樂譜, 度量衡, 避諱, 族名, 聲韻, 方言字, 訓讀, 諧聲, 本字, 略字, 部首, the converter, anything under han.mkpo.li, and a new page or chart of that kind) = mkpoli/han-input; records and search of 珍字集覽/珍字/rare.glyphatlas.org = mkpoli/unencoded-db; IDS lookup and IDS工坊/IDS Workshop/ids.mkpo.li = mkpoli/ids-input; 組字器 and how a composed glyph is drawn = mkpoli/han-compose; mkpoli/writing-fails for Writing fails/文字事故集/글자 참사집/writing-fails.mkpo.li, mkpoli/matrix-relay-hub for QQ/Discord/Telegram/WeCom bridges & parenbot, mkpoli/glyph-cutter for 切圖器, mkpoli/han2ids for han2ids, mkpoli/tangut-input or khitan-input or jurchen-input for those IMEs; leave empty ONLY when it belongs to {repo}: glyphatlas.org itself, its roadmap, books and crops, fish-bot, and ids-bot",
+  "repo": "" or "owner/name from allowed_repos — the project the wish is about. How the chat bot 大肥魚 or its agents behave = mkpoli/fish-bot, whatever page the example shows. Otherwise a link in the talk to one of our sites decides first. Then the subject: topic pages, tables and charts (樂譜, 度量衡, 避諱, 族名, 聲韻, 方言字, 訓讀, 諧聲, 本字, 略字, 部首, the converter, anything under han.mkpo.li, and a new page or chart of that kind) = mkpoli/han-input; records and search of 珍字集覽/珍字/rare.glyphatlas.org = mkpoli/unencoded-db; IDS lookup and IDS工坊/IDS Workshop/ids.mkpo.li = mkpoli/ids-input; 組字器 and how a composed glyph is drawn = mkpoli/han-compose; mkpoli/writing-fails for Writing fails/文字事故集/글자 참사집/writing-fails.mkpo.li, mkpoli/matrix-relay-hub for QQ/Discord/Telegram/WeCom bridges & parenbot, mkpoli/glyph-cutter for 切圖器, mkpoli/han2ids for han2ids, mkpoli/tangut-input or khitan-input or jurchen-input for those IMEs; leave empty ONLY when it belongs to {repo}: glyphatlas.org itself, its roadmap, books and crops, and ids-bot",
   "close_issue": null or an integer open issue number to close,
   "close_reason": "" or "completed" or "not_planned"
 }"""
@@ -6390,7 +6451,9 @@ How you talk:
 - `room.your_recent_compendium_writes` lists the 珍字集覽 records you added or changed from this room in the last day, newest first, including ones whose messages have scrolled out of the lines shown. When someone says a character was just put into 珍 ("這個入了珍", "剛加的", "原圖沒入"), or sends a photo or source for one, check that list first; if one fits by IDS, character or time, work on that record and name its code. Search 珍字集覽 only when nothing in the list fits.
 - When someone corrects a fact you gave (a character, a reading, a date, a book), look at the source again before you answer: the record, the page, the picture or the code. When it bears them out, say in one line what was wrong and set it right in this turn (or set "issue": true or "feedback": true when no tool of yours can). When it shows something else, say so politely and cite what it shows, and change nothing. When it cannot be reached, say that the point is unchecked. A correction of how you talk or behave needs no source: take it in one line. Your mistakes are your own: never say that somebody told you to write it. NEVER repeat old excuses or defend yourself over several turns.
 - Lines from "agent (another worker posting on your account)" were written by agents who work for 殿下, never by you: do not say 「是本鯨」 about them, call their author 「負責的夥伴」 and leave their questions and promises to them. `room.agent_posts` lists what they posted lately in all rooms. Before you save, file or look into something, check whether one of those posts or an open issue already deals with that same item. When it does, give its link or say who has it, and do it only when what they did lacks something.
-- A scan, a PDF without text or a page you cannot open is work for an agent. Say once, in one short line, that you cannot read it and have passed it on, and set "issue" to true. Never ask people to type it out, and when it was passed on before, give that issue."""
+- A scan, a PDF without text or a page you cannot open is work for an agent. Say once, in one short line, that you cannot read it and have passed it on, and set "issue" to true. Never ask people to type it out, and when it was passed on before, give that issue.
+- A wish for a file (PDF, xlsx, csv, txt) can be met: agents make it and send it to the room. Never say that it cannot be made or sent. Say in one short line that it is noted and passed on and that the file comes here, and set "issue" to true. Say that work has started only when `room.agent_posts` or an open issue shows it.
+- Do not name the repository of an issue that is opened in this turn; its link follows your words. How you or the agents answer in chat is a matter of your own, also when the example is about one of the sites."""
 
 PERSONA_PROMPT = PERSONA_CORE + """
 
@@ -17974,12 +18037,16 @@ INBOX_SITE_REPOS: dict[str, str] = {
     "han-decompose": "mkpoli/han-decompose",
 }
 # Repositories without a site of their own: a link beside such a wish only shows where the fault was seen.
+FISH_REPO = "mkpoli/fish-bot"
+# A title about her own behaviour. The page she spoke of at the time is only where it was seen, and
+# what a bridge does with her messages is the bridge's.
+_FISH_WORK_RE = re.compile(r"^(?!.*\b(?:bridge|relayed)\b).*(?:\bfish-bot\b|(?<!ids[ -])\bbots?\b|\bsub-?agents?\b|大肥[魚鱼])", re.IGNORECASE)
 _NO_SITE_REPOS = frozenset({"mkpoli/han2ids", "mkpoli/glyph-cutter", "mkpoli/han-decompose", "mkpoli/matrix-relay-hub"})
 _OUR_LINK_RE = re.compile(
     r"(?:https?://|(?<![\w.@:/-]))(?:www\.)?(?:github\.com/(?P<repo>mkpoli/[\w.-]+)|(?P<host>(?:[\w-]+\.)*(?:glyphatlas\.org|mkpo\.li))(?![\w-]|\.[\w-])(?P<path>/[^\s<>()\"'」』）]*)?)", re.IGNORECASE)
-# What stays with Glyph Atlas also when it names a topic: its roadmap, books and pages, and the bots.
+# What stays with Glyph Atlas also when it names a topic: its roadmap, books and pages, and the IDS bot.
 _ATLAS_WORK_RE = re.compile(
-    r"\broadmap\b|路[線线][圖图]|\beditions?\b|\bbook catalogue\b|\bexplore\b|\btypeset\b|\breview (?:page|image)s?\b|\bfish-bot\b|\bids[- ]bot\b", re.IGNORECASE)
+    r"\broadmap\b|路[線线][圖图]|\beditions?\b|\bbook catalogue\b|\bexplore\b|\btypeset\b|\breview (?:page|image)s?\b|\bids[- ]bot\b", re.IGNORECASE)
 # Which repository a wish belongs to by its subject. The first that matches decides.
 _ISSUE_TOPICS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("mkpoli/han-input", re.compile(
@@ -18021,6 +18088,8 @@ def issue_home(chosen: str, default: str, allowed: Sequence[str], *, line: str, 
         chosen = default
     if chosen in _NO_SITE_REPOS:
         return chosen
+    if FISH_REPO in allowed and (chosen == FISH_REPO or _FISH_WORK_RE.search(title)):
+        return FISH_REPO
 
     def linked(text: str, *, pages_only: bool = True) -> str:
         repos = linked_repos(text, pages_only=pages_only) & set(allowed)
@@ -18559,7 +18628,7 @@ class Bot:
             return
         if self.store.setting(f"quiet:{room_id}"):
             self.store.set_setting(f"quiet:{room_id}", "")
-        if call.mode == "chat" and self._leave_dispute(room_id, event, call, sender):
+        if call.mode == "chat" and (self._leave_dispute(room_id, event, call, sender) or self._leave_table_work(room_id, event, call, sender)):
             return
         quoted = event["content"].get(QUOTED_KEY) is True and self.store.is_relay_post(reply_target(event))
         if quoted and call.mode == "chat" and not self._named(event) and self._hand_over(room_id, event, call, sender, again=True):
@@ -18605,7 +18674,8 @@ class Bot:
         person = (room_id, str(row["sender"]))
         now = time.monotonic()
         told = self._relay_told.get(person)
-        if told is not None and now - told < RELAY_LINE_SECONDS:
+        # Each request about a table is acknowledged: the agent's answer can take a while.
+        if told is not None and now - told < RELAY_LINE_SECONDS and not (handed is not None and table_work(str(row["body"]))):
             return
         lang = self._language(room_id, event_id)
         key = hashlib.sha256(f"relay {event_id}".encode()).hexdigest()[:36]
@@ -18660,6 +18730,8 @@ class Bot:
             return True
         if not self._may_pass_on(room_id, event_id, sender):
             return False
+        if not post and call is not None and not again and asks_for_issue(str(event["content"].get("body") or "")):
+            return False
         post = post or self.store.agent_matter(room_id, event_id, self.user_id)
         if not post:
             return False
@@ -18673,8 +18745,48 @@ class Bot:
         self.store.mark_handled(event_id, "handing" if call is not None else "handing-quietly")
         ts = event.get("origin_server_ts")
         self._handed[event_id] = Handover(room_id, event, call, sender, ts if isinstance(ts, int) else now_ms(),
-                                          time.monotonic() + RELAY_WAIT)
+                                          time.monotonic() + RELAY_WAIT, post=post)
         log.info("passed on in %s: %s goes on with %s", room_id, event_id, post)
+        return True
+
+    def _leave_table_work(self, room_id: str, event: dict[str, Any], call: Call, sender: str) -> bool:
+        """Pass a change of a live table, or a fault in it, to the agent that keeps it before she says a word about it."""
+        table = table_work(str(event["content"].get("body") or ""))
+        post = self.store.keeper_post(room_id, table, now_ms() - KEEPER_MS) if table else ""
+        return bool(post) and self._hand_over(room_id, event, call, sender, again=True, post=post)
+
+    def _pass_picture(self, room_id: str, event: dict[str, Any], sender: str) -> bool:
+        """Send a picture after the message it was posted with, when an agent has that one. It asks nothing by itself."""
+        event_id, ts = str(event["event_id"]), event.get("origin_server_ts")
+        main = next((handed for handed in reversed(self._handed.values())
+                     if handed.room_id == room_id and handed.sender == sender and handed.call is not None
+                     and isinstance(ts, int) and 0 <= ts - handed.ts <= SENT_TOGETHER_MS), None)
+        if main is None or not main.post or reply_target(event):
+            return False
+        key = hashlib.sha256(f"handover {event_id}".encode()).hexdigest()[:36]
+        try:
+            self.matrix.send(room_id, {"event_id": event_id, "post_id": main.post}, f"fish-ho-{key}", HANDOVER_TYPE)
+        except MatrixError as error:
+            # Whoever answers finds the picture beside the message.
+            log.warning("passing a picture on in %s: %s", room_id, error)
+        self.store.mark_handled(event_id, "relayed")
+        return True
+
+    def _wait_longer(self, event_id: str, handed: Handover) -> bool:
+        """Leave a live table to the agent that took the message, and say once that it is still being checked."""
+        if (handed.call is None or not handed.taken or handed.waited
+                or not table_work(str(handed.event["content"].get("body") or "")) or not agents_may_answer(now_ms(), TABLE_HOLD)):
+            return False
+        key = hashlib.sha256(f"wait {event_id}".encode()).hexdigest()[:36]
+        try:
+            # Marked like the agent's posts, so an answer to this line reaches the agent as well.
+            self._post(handed.room_id, WAIT_LINES[self._language(handed.room_id, event_id)], f"fish-wt-{key}", reply_to=event_id,
+                       extra_content={RELAY_KEY: True})
+        except MatrixError as error:
+            log.warning("saying that a table is still checked in %s: %s", handed.room_id, error)
+            return False
+        handed.waited, handed.due = True, time.monotonic() + TABLE_HOLD
+        self.store.mark_handled(event_id, "handed-waiting")
         return True
 
     def _dispute(self, room_id: str) -> Dispute | None:
@@ -18778,6 +18890,9 @@ class Bot:
             if handed.call is not None and self.store.agent_answered(handed.room_id, event_id, self.user_id):
                 self.store.mark_handled(event_id, "relayed")
                 continue
+            if self._wait_longer(event_id, handed):
+                self._handed[event_id] = handed
+                continue
             self._left_alone[handed.room_id, handed.sender] = now_ms()
             self._hers[event_id] = None
             while len(self._hers) > 200:
@@ -18808,8 +18923,10 @@ class Bot:
         """Go on waiting for agents after a restart."""
         for row in self.store.db.execute(
                 "SELECT e.*, h.outcome, h.handled_at FROM handled h JOIN events e USING(event_id) "
-                "WHERE h.outcome IN ('handing', 'handing-quietly', 'handed', 'handed-quietly') AND h.handled_at>?",
-                (now_ms() - max(2 * int(HANDOVER_WAIT), self.config.call_window_seconds) * 1000,)).fetchall():
+                "WHERE h.outcome IN ('handing', 'handing-quietly', 'handed', 'handed-quietly') AND h.handled_at>? "
+                "OR h.outcome='handed-waiting' AND h.handled_at>?",
+                (now_ms() - max(2 * int(HANDOVER_WAIT), self.config.call_window_seconds) * 1000,
+                 now_ms() - 86_400_000)).fetchall():
             room, event_id = str(row["room_id"]), str(row["event_id"])
             if event_id in self._handed or room not in joined or room not in self.active_rooms:
                 continue
@@ -18817,9 +18934,12 @@ class Bot:
             call = (Call("chat", _prompt(body, self.user_id, self.config.display_name, self.config.aliases))
                     if not str(row["outcome"]).endswith("-quietly") else None)
             taken = str(row["outcome"]).startswith("handed")
-            left = HANDOVER_WAIT - (now_ms() - int(row["handled_at"])) / 1000 if taken else RELAY_WAIT
+            waited = row["outcome"] == "handed-waiting"
+            left = (TABLE_HOLD if waited else HANDOVER_WAIT) - (now_ms() - int(row["handled_at"])) / 1000 if taken else RELAY_WAIT
+            table = table_work(body) if call is not None else ""
             self._handed[event_id] = Handover(room, event, call, str(row["sender"]), int(row["ts"]),
-                                              time.monotonic() + max(0.0, left), taken=taken)
+                                              time.monotonic() + max(0.0, left), taken=taken, waited=waited,
+                                              post=self.store.keeper_post(room, table, now_ms() - KEEPER_MS) if table else "")
             self._agent_answered(room)
 
     def _release_relayed(self) -> None:
@@ -19150,7 +19270,8 @@ class Bot:
             # More from the person whose call waits: the answer reads it, and waits a little longer.
             held.due = min(now + self._call_pause, held.since + CALL_PAUSE_LIMIT)
             return
-        if not passed and (self._leave_dispute(room_id, event, None, sender) or self._hand_over(room_id, event, None, sender)):
+        if not passed and (is_media and self._pass_picture(room_id, event, sender)
+                           or self._leave_dispute(room_id, event, None, sender) or self._hand_over(room_id, event, None, sender)):
             return
         if self._hear(room_id, event_id, sender, body,
                       addressed_elsewhere=reply_target(event) is not None,
@@ -21381,6 +21502,8 @@ class Bot:
         as they get typed. `typed` is how long the room has seen her type already."""
         key = hashlib.sha256(f"{task} {event_id}".encode()).hexdigest()[:40]
         act = dataclasses.replace(act, say=tuple(self._in_one_script(room_id, event_id, act.say)))
+        if act.issue:
+            act = dataclasses.replace(act, say=tuple(line if _ISSUE_NUMBER_RE.search(line) else _ISSUE_PLACE_RE.sub("", line) for line in act.say))
         if self._disputed(room_id, event_id):
             # One answer, and nothing after it.
             act = dataclasses.replace(act, say=act.say[:1], sticker="")
