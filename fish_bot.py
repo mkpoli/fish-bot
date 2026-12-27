@@ -3510,8 +3510,8 @@ class Sticker:
 # 大肥鱼日常表情包, 16 stickers of 240 x 240 px by Nobu.Mashiro (@wr3162), posted on X on 2026-11-17 with
 # "欢迎大家取用！" (everyone is welcome to take them), https://x.com/wr3162/status/2122581552219734149,
 # read through https://api.fxtwitter.com/status/2122581552219734149. The post states no further terms.
-# The bot fetches those 16 images from the post (this repository holds no copy of them) and reads 16
-# additional 240 x 240 px stickers from stickers/, checks each against its hash and keeps
+# The bot fetches those 16 images from the post (this repository holds no copy of them) and reads
+# the others, 240 x 240 px each, from stickers/, checks each against its hash and keeps
 # it in the homeserver's media repository.
 STICKERS = (
     Sticker("stare", "staring quietly, deadpan", "HXTsf21awAA7qFi",
@@ -3642,6 +3642,38 @@ STICKERS = (
             "e0708bf868405baa7b00bb313bb57d21ba65f73e8a017c8d7cc4901022b30017"),
     Sticker("beg", "watery puppy-dog eyes clasping hands pleadingly: please, forgive me, spare me", "",
             "3a45a355bdf0bec667ef4dd2117eb1776f8e46ba3ae271d08ddf5f8fff864009"),
+    Sticker("launch", "sending off three tiny helper whales with rucksacks: work on it has started, off you go, 出發, 開工", "",
+            "f02a9f7c7e9d7389a2aecfede1243c16eb832d2685325be5b9fa3af45830bf35"),
+    Sticker("progress", "holding an hourglass under a bar two thirds full: in progress, not finished yet, 進行中, 快好了", "",
+            "a305c20bb903d3cdbad7e390a3a055ce8caeb96cd94faf67bc0620c65d11ad22"),
+    Sticker("tada", "opening a gift box full of light and confetti: ta-da, here is the result, 登場, じゃーん", "",
+            "174bc6817e490b3b7d20eb5013c3329cdf32ff0c47ee9c9d01e3e74e99b89f21"),
+    Sticker("baton", "handing on a relay baton in a red sports headband: passing this to a colleague, your turn, 交棒, バトンタッチ", "",
+            "55e44c57880ec9b877cbcfecd38672b2c429ceb096b85592a5ed515f1a943248"),
+    Sticker("zip", "closing a zip over her mouth: lips sealed, I will be quiet, 閉嘴, お口チャック", "",
+            "ed047f950483aebfe02d1958faf0c2da965ead041caf9952e024e0d714256436"),
+    Sticker("found", "holding up a glowing old book page: source found, here is the evidence, 找到了, 見つけた", "",
+            "368622a41fc823b7b6fab6233326f69f5279279bad1c0b010b547baaa1548691"),
+    Sticker("treasure", "hugging a treasure chest with a character on a slip: a rare find, precious, 寶貝, 珍字", "",
+            "c9b4e2483092560036eda901ed0cf35038b5df26b73e53e0c7705965f553c1a4"),
+    Sticker("think", "chin in hand under three thought bubbles: thinking it over three times, checking first, 三思, 讓我想想", "",
+            "e2bc7a748f2b1d703e937a3b0d4a30a8f2cbaa1f24a334e4a5e65791eb07d874"),
+    Sticker("vote", "dropping a slip into a ballot box marked 可以: please vote, a yes from me, 投票, 可以", "",
+            "09634db31695d8318a48ce3b399071ced4da4bd20021c3219c8e5c118f0cc08b"),
+    Sticker("live", "pulling a big switch as the lights go on: it is online now, released, 上線, 公開", "",
+            "f25282a2b505d8a48db074b7d6ea876fdc8540c21b23d864228a7103166cc4cf"),
+    Sticker("net", "pouting behind a rope net beside a STOP sign: the site refused the crawler, blocked, 被攔, 爬不動", "",
+            "c58468b3ce518603d109a9cfaaca632459e79bdebb0a9de807abf8ce62c7c594"),
+    Sticker("repair", "helmet on, spanner raised: repairing, fixing a bug, maintenance, 維修, 修理中", "",
+            "1f3de16e94d561b09f42ebade5ca9238ea00d87a047fb25e856818edd1db2c00"),
+    Sticker("clouds", "poking one of four little clouds around her: the four-cloud character, clouds everywhere, ⿱⿰云云⿰云云", "",
+            "eefcd46038c086b8647967c295b819ad31cd30039ba6ff1fa65d9edba0b1ffc4"),
+    Sticker("party", "party hat, horn and streamers: congratulations, happy birthday, happy new year, 恭喜, おめでとう", "",
+            "cfa352277e8d66d2ab7667e2fe24f4aa3fa9f67f792dc58ae05cfe4414c0dc65"),
+    Sticker("night", "nightcap and a glowing whale lamp: good night, sweet dreams, 晚安, おやすみ", "",
+            "f1990472006406b0e89ea6254d359c091baf96343defae79bbd1e51c939786c6"),
+    Sticker("otsukare", "serving tea with a bow: thanks for your work, have a rest, 辛苦了, お疲れさま", "",
+            "ca69b9ffc9f79766a84b1fb21ee2efe2ae5652fa9dd223ae26c495109390dff0"),
 )
 STICKER_SIZE = 240
 # The last stickers she sent in a room rest there: her next turns are offered the others, so a lively
@@ -6101,7 +6133,7 @@ The user message is JSON describing the room. A message with "reply_to" answers 
 
 Return only a json object with this shape:
 {"say": "what you post, empty to stay quiet; a line break starts a new chat bubble", "react": null or {"to": index of a message, "emoji": "one emoji"}, "sticker": null or the name of one sticker, "issue": false, "feedback": false, "pr": false, "recap": false, "remember": false, "proposal": null}
-"stickers" in the user message lists the stickers you have, drawn as you; send one alone or after a line. When "sticker_mood" is true, send one whenever one of them shows the mood of what you say. When it is false, send one only when someone asks for a sticker.
+"stickers" in the user message lists the stickers you have, drawn as you; send one alone or after a line. When "sticker_mood" is true, send one whenever one of them shows the mood of what you say. When it is false, send one only when someone asks for a sticker. "launch", "baton", "found", "live" and "repair" each say that something happened: send them only when this turn's tools or messages show that it did.
 Set "issue" to true when someone explicitly asks you to file, open, track, update, comment on, or close a GitHub issue (including adding a correction, attribution fix, or link to an existing issue like #1725), or to report a bug to the maintainers.
 Also set "issue" to true when someone shares an uploaded file and says it is for a Roadmap book: a `Reference ID: <uuid>-<filename>`, a file.mkpo.li link, or the bare `<uuid>-<filename>` name (such as `b3f32192-19b0-…-广韵 五卷 ….zip`). The issue step records it on the open issue for that book. An upload goes into 文献学書庫 only when the person asks for 文献学書庫; when they say neither, ask which one.
 A request to save or change several things (books, characters, tags, records) is done as a list of jobs, one turn each. As soon as you know what the items are, answer with "jobs": [{"name": "short name of the item in the person's language", "task": "what to do for it, with every detail, link, edition and category already known"}], one entry per item in the order asked, and stop: look nothing up for the items and save nothing in this turn. Use tools before that only to learn which items are meant, such as reading the issue that lists them. The room gets the list from you automatically and hears again when all of it is done. `room.job_list` is the list still open for the person you answer. When they change it, give "jobs" again: the number of every waiting job that stays, {"number": 1, "name": "...", "task": "..."} for one that changes, new objects for additions, and [] to call off all that is waiting; `say` confirms the change in one line. Otherwise leave "jobs" out. Do not do a listed job in such a turn, and never ask anyone to call you again.
