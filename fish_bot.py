@@ -13498,6 +13498,8 @@ class Lookup:
                 self.compendium_seen_codes.update(
                     m.upper() for m in _RCC_CODE_RE.findall(json.dumps(answer, ensure_ascii=False))
                 )
+            if "note" in answer:
+                answer = {"note": answer["note"], **answer}  # In front, where a long record does not push it out.
         if not self.told and self.compendium.instructions:
             self.told = True
             answer = {"instructions": self.compendium.instructions, **answer}
@@ -13616,7 +13618,8 @@ class Lookup:
                     shaped = [{**one, "same_but_for_a_component_shape": True} for one in similar
                               if plain_ids(str(one.get("ids") or "")) == plain_ids(query)]
                     rest = [one for one in similar if plain_ids(str(one.get("ids") or "")) != plain_ids(query)]
-                    return {"result": {"records": form["same"] + shaped, "similar": rest, "next": None}}
+                    return {"result": {"records": form["same"] + shaped, "similar": rest, "next": None},
+                            **({"note": found["note"]} if "note" in found else {})}
             answer = self.compendium.call("search_records", args)
         except CompendiumError:
             self.searches_unfinished.append(query)

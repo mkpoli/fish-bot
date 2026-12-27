@@ -30,3 +30,17 @@ def test_other_sources_keep_their_authors(monkeypatch):
     assert answered(monkeypatch, record("另一份表")) == {"result": record("另一份表")}
     assert answered(monkeypatch, "plain text") == {"result": "plain text"}
     assert answered(monkeypatch, "no such record", isError=True) == {"error": "no such record"}
+
+
+def test_the_note_comes_first_and_survives_a_search_by_structure(tmp_path, monkeypatch):
+    store = fish_bot.Store(tmp_path / "chat.sqlite3")
+    site = fish_bot.Compendium("https://rare.example/mcp", None)
+    monkeypatch.setattr(site, "tools", lambda: [])
+    monkeypatch.setattr(site, "writes", lambda name: False)
+    monkeypatch.setattr(site, "_send", lambda method, params: {"content": [{"type": "text", "text": json.dumps(
+        {"same": [record()], "similar": []} if params["name"] == "find_similar_records" else record(), ensure_ascii=False)}]})
+    lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", compendium=site)
+    lookup.offer_compendium = True
+    for name, args in (("rare_get_record", {"record": "R+0A19"}), ("rare_search_records", {"query": "⿱⿰云云⿰云云"})):
+        answer = lookup.run(name, args)
+        assert next(iter(answer)) == "note" and '"author": "某人"' not in json.dumps(answer, ensure_ascii=False)
