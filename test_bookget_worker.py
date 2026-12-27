@@ -107,7 +107,8 @@ def test_books_of_the_national_library_of_china_are_refused(tmp_path: Path):
     assert worker.process_issue(issue) == "done"
     assert ran == ["https://dl.ndl.go.jp/pid/222"]
     assert "Nothing is taken from guji.nlc.cn" in hub.comments[-1][1]
-    assert bw.refused_hosts({"body": f"See {bw.REFUSED_TERMS_URL}"}) == []
+    for terms in (bw.REFUSED_TERMS_URL, bw.REFUSED_TERMS_URL.replace("https://guji", "http://GUJI")):
+        assert bw.refused_hosts({"body": f"See {terms}."}) == []
 
 
 def test_worker_retry_clears_failed_label_and_runs_per_url(tmp_path: Path):
@@ -201,6 +202,20 @@ def test_interrupted_job_is_queued_again_until_the_retries_run_out(tmp_path: Pat
         assert worker.recover_stale_working() == 1
         assert hub.labels_by_issue[2901] == {expected}
         assert len(hub.comments) == 1
+
+
+def test_interrupted_job_fails_when_the_count_cannot_be_stored(tmp_path: Path, monkeypatch):
+    old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=8)).isoformat()
+    hub = FakeHub([], working=[{"number": 2901, "labels": [{"name": "bookget-working"}], "updatedAt": old}])
+    cfg = bw.Config(out_dir=tmp_path / "out", state_dir=tmp_path / "state", min_free_gb=0)
+    worker = bw.BookgetWorker(cfg, hub=hub, resolver=fake_public_dns)
+
+    def full(data):
+        raise OSError("disk is full")
+
+    monkeypatch.setattr(worker, "_save_retries", full)
+    assert worker.recover_stale_working() == 1
+    assert hub.labels_by_issue[2901] == {"bookget-failed"}
 
 
 def test_failed_requeue_keeps_the_retry_and_the_run_going(tmp_path: Path):

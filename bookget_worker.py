@@ -216,10 +216,11 @@ def refused_hosts(issue: dict[str, Any]) -> list[str]:
     texts += [str(c.get("body") or "") for c in issue.get("comments") or [] if isinstance(c, dict)]
     hosts: set[str] = set()
     for raw in URL_RE.findall("\n".join(texts)):
-        if raw.startswith(REFUSED_TERMS_URL):
-            continue
         with contextlib.suppress(ValueError):
-            host = (urllib.parse.urlsplit(raw).hostname or "").rstrip(".").lower()
+            parts = urllib.parse.urlsplit(raw)
+            if parts.path.startswith(urllib.parse.urlsplit(REFUSED_TERMS_URL).path):
+                continue
+            host = (parts.hostname or "").rstrip(".").lower()
             if _host_matches_allowlist(host, REFUSED_HOST_SUFFIXES):
                 hosts.add(host)
     return sorted(hosts)
@@ -370,6 +371,14 @@ class BookgetWorker:
         if data.pop(str(number), None) is not None:
             with contextlib.suppress(OSError):
                 self._save_retries(data)
+
+    def _restore_retry(self, number: int, entry: dict[str, Any] | None) -> None:
+        data = self._load_retries()
+        data.pop(str(number), None)
+        if entry is not None:
+            data[str(number)] = entry
+        with contextlib.suppress(OSError):
+            self._save_retries(data)
 
     def _stall_count(self, number: int) -> int:
         entry = self._load_retries().get(str(number))
@@ -552,23 +561,23 @@ class BookgetWorker:
                 number = int(issue["number"])
                 known = _issue_label_names(issue) | {working_label}
                 # A restart of the computer ends a run without a word. Saved pages are kept, so queue the job again.
-                if self._stall_count(number) < self.config.max_stall_retries:
+                before = self._load_retries().get(str(number))
+                # The count is stored first: without it the job could be queued forever, so it fails below instead.
+                if self._stall_count(number) < self.config.max_stall_retries and self._record_stall(number):
                     try:
                         self._transition(number, self.config.label, known)
                     except Exception:
                         log.warning("could not queue #%s again; trying on the next run", number)
+                        self._restore_retry(number, before)
                         continue
-                    # Without a stored count the job could be queued forever, so it fails below instead.
-                    if self._record_stall(number):
-                        with contextlib.suppress(Exception):
-                            self.hub.comment(
-                                self.config.repo,
-                                number,
-                                "bookget worker: the last run was cut off; queued again to continue.",
-                            )
-                        recovered += 1
-                        continue
-                    known = (known - {working_label}) | {self.config.label}
+                    with contextlib.suppress(Exception):
+                        self.hub.comment(
+                            self.config.repo,
+                            number,
+                            "bookget worker: the last run was cut off; queued again to continue.",
+                        )
+                    recovered += 1
+                    continue
                 self._fail(
                     number,
                     f"job exceeded {self.config.stale_minutes} minutes in `{working_label}` and was marked failed; re-add `{self.config.label}` to retry.",
