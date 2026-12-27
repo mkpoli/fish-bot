@@ -13890,11 +13890,12 @@ def test_a_quote_of_her_own_post_is_a_reply_to_it(tmp_path, body, calls):
     assert row["reply_to"] == ("$post" if calls else "")
 
 
-def test_a_quote_of_an_agents_post_goes_to_the_agent(tmp_path):
+def test_a_quote_of_an_agents_post_goes_to_the_agent(tmp_path, monkeypatch):
+    monkeypatch.setattr(fish_bot, "agents_may_answer", lambda at: True)
     bot, _, store = quoting_room(tmp_path)
     store.add_relay_post("$post")
     arrive(bot, event("> 金刊元修补本的全书字图接下来也会慢慢补齐 🐳\n\n后面发的几个修订包的用了吗之类", event_id="$quote"))
-    assert "$quote" in bot._relayed and not bot.gemini.turns
+    assert "$quote" in bot._handed and not bot.gemini.turns
 
 
 @pytest.mark.parametrize(("body", "expected"), [

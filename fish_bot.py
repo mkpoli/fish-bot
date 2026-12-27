@@ -1580,7 +1580,7 @@ def _asks(text: str) -> bool:
 _SAVE_TOOLS = frozenset({"submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission",
                          "edit_han_taboo", "set_han_radical", "edit_han_dialect", "file_taboo_picture", "queue_bookget", "submit_writing_fail", "lib_check_wanted"})
 _SAVE_VERBS = ("add_", "edit_", "create_", "update_", "merge_", "link_", "remove_", "restore_", "unmerge_",
-               "set_", "redact_", "resolve_", "import_")
+               "set_", "redact_", "resolve_", "import_", "move_", "split_")
 
 
 def _saves(name: str) -> bool:
@@ -1960,8 +1960,12 @@ AGENTS_FROM_HOUR = 8
 MATTER_MS = 1_800_000
 MATTER_LOOSE_MS = 600_000
 MATTER_NEXT_MS = 300_000
+# What one person sends within this time was sent together, as a line and its pictures are.
+SENT_TOGETHER_MS = 60_000
 MATTER_DEPTH = 12
 RELAY_LINE_SECONDS = 3600.0
+# Set on a message in memory when its reply target was found from the text it quotes. Agents get no such reply by itself.
+QUOTED_KEY = "io.github.mkpoli.fish_bot.quoted"
 RELAY_LINES: dict[str, str] = {
     "zh-Hant": "收到，已經轉告負責這件事的夥伴啦～ 🐳",
     "zh-Hans": "收到，已经转告负责这件事的伙伴啦～ 🐳",
@@ -1976,6 +1980,13 @@ _POINTS_BACK_RE = re.compile(
     r"|\b(?:just (?:sent|posted)|(?:the )?(?:pictures?|photos?|pages?) above|these (?:pictures?|photos?|pages?))\b"
     r"|さっき|先ほど|続き|この(?:画像|写真)|방금|아까|이 (?:사진|그림)|vừa gửi|ở trên", re.IGNORECASE)
 _TITLE_RE = re.compile(r"[《〈]([^《》〈〉\n]{2,30})[》〉]")
+
+
+def _event_of(row: sqlite3.Row) -> dict[str, Any]:
+    """A message as it came, from what is kept of it."""
+    return {"event_id": str(row["event_id"]), "type": "m.room.message", "sender": row["sender"], "origin_server_ts": row["ts"],
+            "content": {"msgtype": row["msgtype"], "body": str(row["body"]), **({"url": row["media"]} if row["media"] else {}),
+                        **({"m.relates_to": {"m.in_reply_to": {"event_id": row["reply_to"]}}} if row["reply_to"] else {})}}
 
 
 def agents_may_answer(at_ms: int) -> bool:
@@ -3634,6 +3645,15 @@ class MatrixError(Exception):
         self.code = code
 
 
+class AgentHasIt(Exception):
+    """An agent has answered what a turn is about, or works on the record it wants to change. `post` is the agent's
+    post when the message still has to be passed on."""
+
+    def __init__(self, post: str = ""):
+        super().__init__(post or "answered")
+        self.post = post
+
+
 class ModelError(Exception):
     """The model did not answer with a decision."""
 
@@ -4524,19 +4544,20 @@ class Store:
             "ORDER BY e.ts DESC", (*lines, room_id, sender, since_ts, until_ts, *lines)).fetchall()
 
     def agent_matter(self, room_id: str, event_id: str, own: str, *, depth: int = MATTER_DEPTH) -> str:
-        """The agent's post that a person's message goes on with, or nothing. The agent must have answered that
-        person here within MATTER_MS. A reply counts when an agent wrote or answered something in its thread; a
-        message without a reply mark when it follows one that counts, or an agent's answer, closely enough."""
+        """The agent's post that a person's message goes on with, or nothing. A reply counts when an agent wrote or
+        answered something in its thread within MATTER_MS, whoever that was written to; a message without a reply
+        mark when it closely follows one that counts, or an agent's answer to that person."""
         row = self.db.execute("SELECT *, rowid AS place FROM events WHERE event_id=? AND room_id=?", (event_id, room_id)).fetchone()
         if row is None or depth <= 0:
             return ""
         sender, ts = str(row["sender"]), int(row["ts"])
         answers = self.agent_answers(room_id, sender, ts - MATTER_MS, ts)
-        if not answers:
-            return ""
         answered = {str(answer["reply_to"]): str(answer["event_id"]) for answer in reversed(answers)}
         target = str(row["reply_to"] or "")
         if target:
+            own_line = self.db.execute("SELECT body FROM events WHERE event_id=?", (target,)).fetchone()
+            if self.is_relay_post(target) and (own_line is None or str(own_line["body"]) not in RELAY_LINES.values()):
+                return target  # A reply to the post itself, however old that is.
             for _ in range(MATTER_DEPTH):
                 if target in answered:
                     return answered[target]
@@ -4566,16 +4587,37 @@ class Store:
             "AND e.ts<=? AND e.ts>=? AND e.msgtype='m.text' AND (r.sender=? OR (e.reply_to='' AND ?=(SELECT w.sender FROM events w "
             "WHERE w.room_id=e.room_id AND w.sender<>e.sender AND w.ts<=e.ts ORDER BY w.ts DESC, w.rowid DESC LIMIT 1))) "
             "ORDER BY e.ts DESC, e.rowid DESC LIMIT 1", (room_id, own, ts, ts - MATTER_MS, sender, sender)).fetchone()
-        if last is None or not self.is_relay_post(str(last["event_id"])):
+        if last is not None and not self.is_relay_post(str(last["event_id"])):
             return ""
         before = self._said_before(row)
         if before is not None:
             matter = self.agent_matter(room_id, str(before["event_id"]), own, depth=depth - 1)
             if matter:
                 return matter
+        if last is None or not answers:
+            return ""
         if not same_work and ts - int(answers[0]["ts"]) > MATTER_LOOSE_MS:
             return ""
         return str(answers[0]["event_id"])
+
+    def agent_post_on(self, room_id: str, codes: Iterable[str], since_ts: int) -> str:
+        """The newest post of an agent in a room, since a time, that names one of these records."""
+        wanted = {code.upper() for code in codes}
+        for row in self.db.execute("SELECT e.event_id, e.body FROM events e JOIN relay_posts p USING(event_id) "
+                                   "WHERE e.room_id=? AND e.ts>=? ORDER BY e.ts DESC", (room_id, since_ts)):
+            if wanted & {code.upper() for code in _RECORD_NUMBER_RE.findall(str(row["body"]))}:
+                return str(row["event_id"])
+        return ""
+
+    def agent_answered(self, room_id: str, event_id: str, own: str) -> bool:
+        """Whether an agent has answered a message: by a reply to it, or, when it goes on with an agent's matter, by
+        a reply to something its writer sent together with it."""
+        row = self.db.execute("SELECT sender, ts FROM events WHERE event_id=? AND room_id=?", (event_id, room_id)).fetchone()
+        if row is None:
+            return False
+        answers = self.agent_answers(room_id, str(row["sender"]), int(row["ts"]), now_ms() + 60_000)
+        return (any(answer["reply_to"] == event_id for answer in answers)
+                or any(0 <= int(answer["asked_ts"]) - int(row["ts"]) <= SENT_TOGETHER_MS for answer in answers) and bool(self.agent_matter(room_id, event_id, own)))
 
     def _said_before(self, row: sqlite3.Row) -> sqlite3.Row | None:
         """What the same person wrote in the room just before a line, within MATTER_NEXT_MS."""
@@ -12578,6 +12620,10 @@ class Lookup:
     """The tools a called turn may use: the web through Gemini, the community's repositories
     through GitHub, and the bot's own memory, within an hourly budget."""
 
+    # Tells whether an agent has the matter of this turn, asked before each write with the records it names.
+    agent_on: Callable[[Sequence[str]], AgentHasIt | None] | None = None
+    agent_has: AgentHasIt | None = None
+
     def __init__(self, gemini: Gemini, github: GitHub | None, store: Store, *, owner: str,
                  rooms: Any = frozenset, per_hour: int | None = None, memory: bool = True,
                  community: Community | None = None, compendium: Compendium | None = None,
@@ -13199,6 +13245,10 @@ class Lookup:
             if unasked:
                 log.info("not written, unasked: %s (%s)", name, self.nothing_asked)
                 return {"error": unasked}
+            taken = self._agents(name, args)
+            if taken:
+                log.info("not written, an agent has it: %s", name)
+                return {"error": taken}
             if self.per_hour is not None and name not in ("characters", "unicode", "ids_lookup", "component_variants", "search_chat", "chat_overview", "rooms", "room_info", "members", "user_identity", "learn_memory"):
                 now = time.monotonic()
                 self._used = [at for at in self._used if now - at < 3600]
@@ -13247,18 +13297,42 @@ class Lookup:
         log.info("lookup %s%s", name, f": {_without_secrets(sought)[:LOGGED_CHARS]}" if sought else "")
         return result
 
+    def _agents(self, name: str, args: dict[str, Any]) -> str:
+        """Why a write is left to an agent: it has answered the member meanwhile, or works on that record."""
+        if self.agent_on is None or not self._writes(name):
+            return ""
+        codes: list[str] = []
+        if name.startswith("rare_"):
+            # The records it changes stand in fields of their own; one that a note only mentions is not changed.
+            fields = [item for value in args.values() for item in (value if isinstance(value, list) else [value]) if isinstance(item, str)]
+            codes = [field.strip() for field in fields if _RECORD_NUMBER_RE.fullmatch(field.strip())]
+            if re.fullmatch(r"[0-9A-Fa-f]{4,6}", str(args.get("record") or "")):
+                codes.append(f"R+{args['record']}")
+        if self.agent_has is None:
+            self.agent_has = self.agent_on(codes)
+        if self.agent_has is None:
+            return ""
+        return ("not written: an agent is working on this and answers the member. Do not try again and look nothing else up. "
+                + ("Say in one line what you saved before, and that the rest is left to the one who works on it"
+                   if self.saved else "Your reply is not posted, so end the turn now"))
+
+    def _writes(self, name: str) -> bool:
+        """Whether a tool changes something, by its name or by what 珍字集覽 says of its own."""
+        if _saves(name):
+            return True
+        if not name.startswith("rare_") or self.compendium is None:
+            return False
+        self.compendium.tools()  # Which of them write is known once they are listed.
+        return bool(self.compendium.writes(name.removeprefix("rare_")))
+
     def _unasked(self, name: str) -> str:
         """Why a write may not be made: nobody asked for it. Words that ask for nothing by themselves still leave the
         Roadmap and the other sites to her judgement, since a title or a name can be the whole request there."""
         rare = name.startswith("rare_")
         if not self.nothing_asked or (self.nothing_asked == "unclear" and not rare):
             return ""
-        if not _saves(name):
-            if not rare or self.compendium is None:
-                return ""
-            self.compendium.tools()  # Which of them write is known once they are listed.
-            if not self.compendium.writes(name.removeprefix("rare_")):
-                return ""
+        if not self._writes(name):
+            return ""
         what = ("the member's message is only a name for you, a laugh or a picture" if self.nothing_asked == "silent"
                 else "nothing in the member's words asks for something to be added or changed")
         return (f"not written: {what}, and a picture, a remark or a joke is no request. Do not try again in this turn and do not say that "
@@ -14492,6 +14566,7 @@ class Lookup:
         self.existing = []
         # What the caller wrote since the turn began, and whether the turn was given it.
         self.newer: Callable[[], list[str]] | None = None
+        self.agent_on = self.agent_has = None
         self.sent_back = False
 
     @staticmethod
@@ -17828,6 +17903,8 @@ class Bot:
         self._receipt_at: float | None = None
         # When an agent last left a message of someone unanswered, so that the next one is hers at once.
         self._left_alone: dict[tuple[str, str], int] = {}
+        # Messages that were passed on and came back.
+        self._hers: dict[str, None] = {}
         self._sync_began = 0.0
         self._digest_changes: dict[tuple[str, tuple[str, ...]], list[dict[str, Any]]] = {}
         self._call_pause = CALL_PAUSE
@@ -18048,6 +18125,7 @@ class Bot:
             target = self.store.quoted_post(room_id, self.user_id, quote, sent if isinstance(sent, int) else now_ms())
             if target:
                 content["m.relates_to"] = {**(content.get("m.relates_to") or {}), "m.in_reply_to": {"event_id": target}}
+                content[QUOTED_KEY] = True
         relates = content.get("m.relates_to")
         if content.get("m.new_content") or (isinstance(relates, dict) and relates.get("rel_type") == "m.replace"):
             return
@@ -18120,13 +18198,16 @@ class Bot:
             return
         if self.store.setting(f"quiet:{room_id}"):
             self.store.set_setting(f"quiet:{room_id}", "")
-        if call.mode not in ("forget", "remember") and self.store.is_relay_post(reply_target(event)):
+        quoted = event["content"].get(QUOTED_KEY) is True and self.store.is_relay_post(reply_target(event))
+        if quoted and call.mode == "chat" and not self._named(event) and self._hand_over(room_id, event, call, sender, again=True):
+            return
+        if call.mode not in ("forget", "remember") and not quoted and self.store.is_relay_post(reply_target(event)):
             self.store.mark_handled(event_id, "held")
             now = time.monotonic()
             self._relayed[event_id] = (room_id, Held(event, call, sender, now, now + RELAY_WAIT))
             return
         joining = call.mode == "chat" and self._call_pause > 0 and held is not None and held.sender == sender
-        if call.mode == "chat" and not joining and self._hand_over(room_id, event, call, sender):
+        if call.mode == "chat" and not joining and not quoted and self._hand_over(room_id, event, call, sender):
             return
         if not joining:
             # A direct call can exhaust the allowance for optional conversation, never the reverse.
@@ -18174,19 +18255,50 @@ class Bot:
         self._relay_told = {key: at for key, at in self._relay_told.items() if now - at < RELAY_LINE_SECONDS}
         self._relay_told[person] = now
 
-    def _hand_over(self, room_id: str, event: dict[str, Any], call: Call | None, sender: str, *, again: bool = False) -> bool:
-        """Pass a message to the agent whose matter it goes on with; false when it is hers to answer. A direct
-        reply to an agent's post reaches the agent by itself, so it is only named `again` when no receipt came."""
+    def _named(self, event: dict[str, Any]) -> bool:
+        """Whether a message calls her in its words. Clients and bridges mention the account whenever a post of it is
+        replied to or quoted, an agent's included, so the mention alone says nothing."""
+        return _mentions_me(_mention_scan_text(str(event["content"].get("body") or "")), {}, self.user_id,
+                            self.config.display_name, self.config.aliases)
+
+    def _may_pass_on(self, room_id: str, event_id: str, sender: str) -> bool:
+        """Whether an agent can be expected to answer: not at night, and not when one just left this person waiting."""
+        left = self._left_alone.get((room_id, sender))
+        return (agents_may_answer(now_ms()) and event_id not in self._hers
+                and (left is None or bool(self.store.agent_answers(room_id, sender, left, now_ms() + 60_000))))
+
+    def _agent_on(self, room_id: str, event_id: str, sender: str, codes: Sequence[str]) -> AgentHasIt | None:
+        """Whether an agent has answered a message while its turn ran, or works on one of these records."""
+        try:
+            self.refresh(room_id, limit=20)
+        except MatrixError as error:
+            log.info("looking for an agent's answer in %s: %s", room_id, error)
+        if self.store.agent_answered(room_id, event_id, self.user_id):
+            return AgentHasIt()
+        post = self.store.agent_post_on(room_id, codes, now_ms() - MATTER_MS) if codes and self._may_pass_on(room_id, event_id, sender) else ""
+        return AgentHasIt(post) if post else None
+
+    def _leave_to_agent(self, room_id: str, event: dict[str, Any], call: Call | None, sender: str, has: AgentHasIt) -> bool:
+        """End a turn that is an agent's without a word, and pass its message on when the agent has not seen it."""
+        event_id = str(event["event_id"])
+        if not has.post:
+            log.info("an agent has answered %s in %s", event_id, room_id)
+            self.store.mark_handled(event_id, "relayed")
+            return True
+        return self._hand_over(room_id, event, call, sender, again=True, post=has.post)
+
+    def _hand_over(self, room_id: str, event: dict[str, Any], call: Call | None, sender: str, *, again: bool = False,
+                   post: str = "") -> bool:
+        """Pass a message to the agent whose matter it goes on with, or whose `post` is given; false when it is hers
+        to answer. A direct reply to an agent's post reaches the agent by itself, so it is only named `again` when
+        no receipt came or none can come."""
         event_id = str(event["event_id"])
         if event_id in self._handed:
             return True
-        if not agents_may_answer(now_ms()):
+        if not self._may_pass_on(room_id, event_id, sender):
             return False
-        post = self.store.agent_matter(room_id, event_id, self.user_id)
+        post = post or self.store.agent_matter(room_id, event_id, self.user_id)
         if not post:
-            return False
-        left = self._left_alone.get((room_id, sender))
-        if left is not None and not self.store.agent_answers(room_id, sender, left, now_ms() + 60_000):
             return False
         key = hashlib.sha256(f"handover {event_id}".encode()).hexdigest()[:36]
         try:
@@ -18219,7 +18331,13 @@ class Bot:
             handed = self._handed.pop(event_id, None)
             if handed is None:
                 continue
+            if handed.call is not None and self.store.agent_answered(handed.room_id, event_id, self.user_id):
+                self.store.mark_handled(event_id, "relayed")
+                continue
             self._left_alone[handed.room_id, handed.sender] = now_ms()
+            self._hers[event_id] = None
+            while len(self._hers) > 200:
+                self._hers.pop(next(iter(self._hers)))
             log.info("no agent %s %s in %s; it is hers", "answered" if handed.taken else "took", event_id, handed.room_id)
             if handed.call is None:
                 self.store.mark_handled(event_id, "passed-back")
@@ -18249,10 +18367,7 @@ class Bot:
             room, event_id = str(row["room_id"]), str(row["event_id"])
             if event_id in self._handed or room not in joined or room not in self.active_rooms:
                 continue
-            body = str(row["body"])
-            event = {"event_id": event_id, "type": "m.room.message", "sender": row["sender"], "origin_server_ts": row["ts"],
-                     "content": {"msgtype": row["msgtype"], "body": body, **({"url": row["media"]} if row["media"] else {}),
-                                 **({"m.relates_to": {"m.in_reply_to": {"event_id": row["reply_to"]}}} if row["reply_to"] else {})}}
+            body, event = str(row["body"]), _event_of(row)
             call = (Call("chat", _prompt(body, self.user_id, self.config.display_name, self.config.aliases))
                     if not str(row["outcome"]).endswith("-quietly") else None)
             taken = str(row["outcome"]).startswith("handed")
@@ -18266,10 +18381,12 @@ class Bot:
         turn, so a wait ends only after a sync that began past it."""
         for event_id in [key for key, (_, held) in self._relayed.items() if held.due <= self._sync_began]:
             room_id, held = self._relayed.pop(event_id)
+            if held.call.mode == "chat" and self.store.agent_answered(room_id, event_id, self.user_id):
+                self.store.mark_handled(event_id, "relayed")
+                continue
             # Receipts come, only this one did not: asked for by name before two voices answer one line.
             if (held.call.mode == "chat" and self._receipt_at is not None and time.monotonic() - self._receipt_at < MATTER_MS / 1000
-                    and not _mentions_me(_mention_scan_text(str(held.event["content"].get("body") or "")), held.event["content"], self.user_id,
-                                         self.config.display_name, self.config.aliases)
+                    and not self._named(held.event)
                     and self._hand_over(room_id, held.event, held.call, held.sender, again=True)):
                 continue
             self._record_chat(held.sender, room_id)
@@ -18300,7 +18417,7 @@ class Bot:
                 began = time.monotonic()
                 try:
                     self.chat(room_id, event_id, call, sender)
-                except SpendError:
+                except (SpendError, AgentHasIt):
                     raise
                 except Exception as error:
                     if not self._nothing_done(event_id) or time.monotonic() - began > SECOND_TRY_SECONDS:
@@ -18310,6 +18427,10 @@ class Bot:
                     if self.lookup is not None:
                         self.lookup.begin_roadmap_turn("")
                     self.chat(room_id, event_id, call, sender)
+        except AgentHasIt as has:
+            if not self._leave_to_agent(room_id, event, call, sender, has):
+                self._hers[event_id] = None
+                self._take(room_id, event, call, sender)
         except SystemExit:
             # Stopped before she answered or changed anything: held again, so the next start answers it.
             outcome = self.store.outcome(event_id)
@@ -18874,6 +18995,13 @@ class Bot:
                 ):
                     self._notice(room_id, event_id, body, direct=partner, after_chat=bool(act.say),
                                  wanted=act.feedback)
+            except AgentHasIt as has:
+                row = self.store.db.execute("SELECT * FROM events WHERE event_id=?", (event_id,)).fetchone()
+                if row is not None:
+                    call = Call("chat", body)
+                    if not self._leave_to_agent(room_id, _event_of(row), call if partner else None, sender, has) and partner:
+                        self._hers[event_id] = None
+                        self._take(room_id, _event_of(row), call, sender)
             except ModelError as error:
                 log.info("not followed in %s: %s", room_id, error)
                 if not turned and not self._keep_broken_off(room_id, event_id, sender) and partner:
@@ -20087,6 +20215,8 @@ class Bot:
                 joined: list[str] = []
                 if task in ("called", "follow") and trigger is not None and job is None:
                     self.lookup.newer = lambda: self._newer_lines(room_id, events, trigger, joined)
+                    writer = str(events[trigger]["sender"])
+                    self.lookup.agent_on = lambda codes: self._agent_on(room_id, event_id, writer, codes)
                 acked = False
                 # Read here, since the line itself goes out from a timer, which may not read the database.
                 lang = self._language(room_id, event_id) if task == "called" else ""
@@ -20238,6 +20368,8 @@ class Bot:
                                             **thread_kw, **ds_extra)
                     used_deepseek = True
                 except ModelError as error:
+                    if self.lookup is not None and self.lookup.agent_has is not None and not self.lookup.saved:
+                        raise self.lookup.agent_has from error
                     if gemini_breaker and getattr(self.gemini, "_depleted", False):
                         log.warning("DeepSeek %s failed (%s) and Gemini credits are depleted; not falling back to 402 Gemini", task, error)
                         raise
@@ -20261,6 +20393,8 @@ class Bot:
                                           lookup=self.lookup if task in ("called", "follow", "visit", "catchup") else None,
                                           on_step=(lambda: None) if task == "visit" else show_typing, **thread_kw)
                 except ModelError as error:
+                    if self.lookup is not None and self.lookup.agent_has is not None and not self.lookup.saved:
+                        raise self.lookup.agent_has from error
                     if self.deepseek is None:
                         raise
                     if self.lookup is not None and self.lookup.saved:
@@ -20280,6 +20414,11 @@ class Bot:
                 if self.lookup is not None:
                     self.lookup.pending_images.clear()
                 return act
+            if self.lookup is not None and self.lookup.agent_on is not None and not self.lookup.saved:
+                has = self.lookup.agent_has or self.lookup.agent_on(())
+                if has is not None:
+                    self.lookup.pending_images.clear()
+                    raise has
             owed = ""
             if act.say and self.lookup is not None:
                 written = getattr(self.lookup, "compendium_writes_succeeded", set())
