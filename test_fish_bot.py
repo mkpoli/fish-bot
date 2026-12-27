@@ -10521,7 +10521,7 @@ def test_queue_bookget_tool_creates_labelled_issue_and_blocks_invalid_hosts(tmp_
     assert any(s["name"] == "queue_bookget" for s in lookup.specs())
 
     res = lookup.run("queue_bookget", {
-        "url": "https://guji.nlc.cn/resource/resourceDetail?id=1012130&type=ziyuan&token=SECRET123",
+        "url": "https://dl.ndl.go.jp/book?id=1012130&token=SECRET123",
         "title": "字學大全",
         "credit_name": "玄晖allen",
         "note": "嘉靖陝西刊本",
@@ -10535,12 +10535,18 @@ def test_queue_bookget_tool_creates_labelled_issue_and_blocks_invalid_hosts(tmp_
 
     for bad_url in (
         "https://file.mkpo.li/abc",
-        "https://user:pass@guji.nlc.cn/resource/resourceDetail?id=1",
+        "https://user:pass@dl.ndl.go.jp/book?id=1",
         "http://172.16.0.5/book",
         "http://[fe80::1]/book",
     ):
         bad = lookup.run("queue_bookget", {"url": bad_url, "title": "bad"})
         assert "error" in bad, bad_url
+
+    queued = len(captured)
+    for host in ("guji.nlc.cn", "read.nlc.cn", "nlc.cn"):
+        refused = lookup.run("queue_bookget", {"url": "https://dl.ndl.go.jp/a", "extra_urls": [f"https://{host}/book"], "title": "x"})
+        assert "forbids automated downloads" in refused["error"], host
+    assert len(captured) == queued
 
 
 def test_library_write_tools_allowlist_and_direct_call_guard(tmp_path):
@@ -11715,7 +11721,7 @@ def test_search_rare_catalog_stops_waiting_at_the_deadline(monkeypatch):
     assert [s["catalog"] for s in res["sources"]] == ["ndl"]
 
 
-def test_submit_roadmap_iiif_hints_queue_bookget_on_nlc_preview_failure(tmp_path, monkeypatch):
+def test_submit_roadmap_iiif_says_that_nlc_books_are_not_downloaded(tmp_path, monkeypatch):
     store = fish_bot.Store(tmp_path / "nlc_hint.db")
     lookup = fish_bot.Lookup(
         None, FakeGitHub(), store, owner="mkpoli", memory=False,
@@ -11731,7 +11737,7 @@ def test_submit_roadmap_iiif_hints_queue_bookget_on_nlc_preview_failure(tmp_path
         "title": "大廣益會玉篇",
     })
     assert res["ok"] is False
-    assert "queue_bookget" in res.get("hint", "")
+    assert "nothing is fetched from nlc.cn" in res.get("hint", "")
 
 
 def test_user_identity_set_auto_binds_caller_display_name_as_alias(tmp_path):

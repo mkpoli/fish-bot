@@ -45,7 +45,6 @@ DENIED_HOSTS = frozenset({
     "127.0.0.1",
 })
 ALLOWED_HOST_SUFFIXES = (
-    "nlc.cn",
     "ndl.go.jp",
     "digital.archives.go.jp",
     "kokusho.nijl.ac.jp",
@@ -88,7 +87,9 @@ ALLOWED_HOST_SUFFIXES = (
 )
 IGNORED_FILENAMES = frozenset({"bookget.log", "urls.txt", "manifest.json", "catalog.txt", ".DS_Store"})
 VOLUME_PAGES_RE = re.compile(r"\b\d+/\d+\s+volume,\s+(\d+)\s+pages\b")
-HTTP_ONLY_HOSTS = frozenset({"read.nlc.cn"})
+# The National Library of China forbids automated downloads and downloads of whole books.
+REFUSED_HOST_SUFFIXES = ("nlc.cn",)
+REFUSED_TERMS_URL = "https://guji.nlc.cn/popularization/popular_statement"
 MIN_FREE_GB = 10
 
 
@@ -190,7 +191,7 @@ def is_allowed_bookget_url(
         ip = None
     if ip is not None:
         return False  # require allowlisted domain names, never raw IPs
-    if not _host_matches_allowlist(host, allowed_suffixes):
+    if _host_matches_allowlist(host, REFUSED_HOST_SUFFIXES) or not _host_matches_allowlist(host, allowed_suffixes):
         return False
     if resolver is not None:
         try:
@@ -209,16 +210,19 @@ def is_allowed_bookget_url(
     return True
 
 
-def normalize_bookget_url(url: str) -> str:
-    """Downgrade known HTTP-only library hosts (e.g. read.nlc.cn, where port 443 times out) to http://."""
-    try:
-        parts = urllib.parse.urlsplit(url)
-    except ValueError:
-        return url
-    host = (parts.hostname or "").rstrip(".").lower()
-    if parts.scheme == "https" and host in HTTP_ONLY_HOSTS and parts.port is None:
-        return urllib.parse.urlunsplit(("http", parts.netloc, parts.path, parts.query, parts.fragment))
-    return url
+def refused_hosts(issue: dict[str, Any]) -> list[str]:
+    """Hosts named in the issue whose library does not allow this kind of download."""
+    texts = [str(issue.get("body") or "")]
+    texts += [str(c.get("body") or "") for c in issue.get("comments") or [] if isinstance(c, dict)]
+    hosts: set[str] = set()
+    for raw in URL_RE.findall("\n".join(texts)):
+        if raw.startswith(REFUSED_TERMS_URL):
+            continue
+        with contextlib.suppress(ValueError):
+            host = (urllib.parse.urlsplit(raw).hostname or "").rstrip(".").lower()
+            if _host_matches_allowlist(host, REFUSED_HOST_SUFFIXES):
+                hosts.add(host)
+    return sorted(hosts)
 
 
 def extract_urls(
@@ -234,7 +238,7 @@ def extract_urls(
     urls: list[str] = []
     for text in texts:
         for raw in URL_RE.findall(text):
-            cleaned = normalize_bookget_url(raw.rstrip(".,;:!?`'\"）)】》」』"))
+            cleaned = raw.rstrip(".,;:!?`'\"）)】》」』")
             if cleaned not in seen and is_allowed_bookget_url(cleaned, resolver=resolver):
                 seen.add(cleaned)
                 urls.append(cleaned)
@@ -422,6 +426,15 @@ class BookgetWorker:
 
         try:
             urls = extract_urls(issue, resolver=self.resolver)
+            refused = refused_hosts(issue)
+            refusal = (
+                f"Nothing is taken from {', '.join(refused)}: the library forbids automated downloads and downloads of "
+                f"whole books ({REFUSED_TERMS_URL}). Another source with open terms is needed."
+                if refused
+                else ""
+            )
+            if not urls and refusal:
+                return self._fail(number, refusal, known)
             if not urls:
                 return self._fail(number, "no allowed downloadable source URLs found in this issue.", known)
 
@@ -482,7 +495,7 @@ class BookgetWorker:
                     self.config.repo,
                     number,
                     f"bookget download complete ({succeeded}/{len(urls)} URL(s), {total_new_files} new file(s), {size_mb:.1f} MB in {elapsed}s).\n"
-                    f"Saved under `bookget/issue-{number}-{slug}`.",
+                    f"Saved under `bookget/issue-{number}-{slug}`." + (f"\n{refusal}" if refusal else ""),
                 )
                 return "done"
 
@@ -513,7 +526,8 @@ class BookgetWorker:
             return self._fail(
                 number,
                 f"download incomplete ({succeeded}/{len(urls)} URL(s) succeeded, {total_new_files} new file(s), {size_mb:.1f} MB in {elapsed}s). "
-                f"Failures: {summary}. Full log saved locally on the worker.",
+                f"Failures: {summary}. Full log saved locally on the worker."
+                + (f" {refusal}" if refusal else ""),
                 known,
             )
         except Exception as err:
