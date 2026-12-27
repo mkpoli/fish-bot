@@ -2256,6 +2256,17 @@ def _own_lines(text: str) -> str:
     return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
 
 
+# 「大笨鱼在给自己的错误记录刷分」 speaks about her. A call has a pause or a verb of asking after the name.
+_ABOUT_HER_RE = re.compile(r"^\s*(?:[这這那]?(?:[条條只隻])?)(?:(?:大?[肥笨傻蠢])?[魚鱼鯨鲸]|大肥)(?:姐姐|妹妹)?(?:[现現]在)?(?:[又真太好也就都]|是|在(?!吗|嗎|不在|[，,?？])|[会會]不?[会會]|自己|[怎]?[么麼]?[老总總]是)")
+_WANTS_RE = re.compile(r"[?？吗嗎]|[请請]|[帮幫]|麻[烦煩]|[应應][该該]|[笔筆画畫页頁卷字條条註注]|[改查找加补補删刪][一个個下掉成到入上]|https?://|R\+[0-9A-F]", re.IGNORECASE)
+
+
+def jokes_about_her(text: str) -> bool:
+    """Whether a line only says something about her: it wants nothing and names no part of an entry or a book."""
+    own = _own_lines(text)
+    return bool(_ABOUT_HER_RE.search(own)) and not _WANTS_RE.search(own)
+
+
 def asks_for_issue(text: str) -> bool:
     """Whether a message asks her to open an issue, which no agent does for her."""
     return bool(_ASKS_ISSUE_RE.search(_LINK_RE.sub(" ", _own_lines(text))))
@@ -18731,6 +18742,8 @@ class Bot:
         if not self._may_pass_on(room_id, event_id, sender):
             return False
         if not post and call is not None and not again and asks_for_issue(str(event["content"].get("body") or "")):
+            return False
+        if not post and not reply_target(event) and jokes_about_her(str(event["content"].get("body") or "")):
             return False
         post = post or self.store.agent_matter(room_id, event_id, self.user_id)
         if not post:
