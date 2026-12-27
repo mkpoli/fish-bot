@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import datetime
 import io
 import itertools
 import json
@@ -927,18 +928,18 @@ def test_a_label_that_cannot_be_put_leaves_the_issue_and_says_so(tmp_path):
 
 def test_asking_again_for_an_issue_takes_nothing_from_the_count(tmp_path):
     _, _, store, _ = drafting_bot(tmp_path, decision())
-    store.add_draft("mkpoli/glyph-atlas", 1, ROOM, "@one:example")
-    store.add_draft("mkpoli/glyph-atlas", 1, ROOM, "@two:example")
+    store.add_draft("mkpoli/glyph-atlas", 1, ROOM, "@one:example", "$a")
+    store.add_draft("mkpoli/glyph-atlas", 1, ROOM, "@two:example", "$b")
     day_ago = fish_bot.now_ms() - 86_400_000
     assert (store.drafts_since(day_ago), store.drafts_since(day_ago, "@one:example")) == (2, 1)
 
 
 def test_a_room_that_cannot_be_reached_does_not_hold_up_the_others(tmp_path, monkeypatch):
     bot, matrix, store, github = drafting_bot(tmp_path, decision())
-    store.add_draft("mkpoli/glyph-atlas", 1, "!gone:example", "@one:example")
-    store.add_draft("mkpoli/glyph-atlas", 2, ROOM, "@two:example")
-    github.items = {number: {"labels": ["fish-pr-failed"], "comments": [], "url": f"https://github.com/mkpoli/glyph-atlas/issues/{number}"}
-                    for number in (1, 2)}
+    store.add_draft("mkpoli/glyph-atlas", 1, "!gone:example", "@one:example", "$a")
+    store.add_draft("mkpoli/glyph-atlas", 2, ROOM, "@two:example", "$b")
+    github.items = {number: {"labels": ["fish-pr-opened"], "comments": [OPENED]} for number in (1, 2)}
+    github.items[77] = {"state": "open", "draft": False, "merged": False}
     post = bot._post
 
     def posting(room_id, *args, **kwargs):
@@ -947,7 +948,7 @@ def test_a_room_that_cannot_be_reached_does_not_hold_up_the_others(tmp_path, mon
         return post(room_id, *args, **kwargs)
 
     monkeypatch.setattr(bot, "_post", posting)
-    bot.drafts()
+    looked_at(bot)
     assert len(sent_texts(matrix)) == 1 and "#2" in sent_texts(matrix)[0]
     assert [int(row["number"]) for row in store.drafts_waiting()] == [1]
 
@@ -960,42 +961,101 @@ def test_drafts_are_off_without_a_label(tmp_path):
     assert not getattr(github, "labelled", []) and ("not set up" in sent_texts(matrix)[-1] or "還沒開草稿 PR" in sent_texts(matrix)[-1])
 
 
-@pytest.mark.parametrize("labels, comments, said", [
-    (["fish-pr-opened"], [{"author": "mkpoli", "body": "Draft pull request: https://github.com/mkpoli/glyph-atlas/pull/77"}],
-     "#12: a draft pull request is up for review. https://github.com/mkpoli/glyph-atlas/pull/77"),
-    (["fish-pr-opened"], [{"author": "x", "body": "see https://github.com/other/repo/pull/1"}],
-     "#12: a draft pull request is up for review. https://github.com/mkpoli/glyph-atlas/issues/12"),
-    (["fish-pr-opened"], [{"author": "mkpoli", "body": "Draft pull request: https://github.com/mkpoli/glyph-atlas/pull/77"},
-                          {"author": "stranger", "body": "no, https://github.com/mkpoli/glyph-atlas/pull/999"}],
-     "#12: a draft pull request is up for review. https://github.com/mkpoli/glyph-atlas/pull/77"),
-    (["fish-pr-declined"], [], "#12: no draft came of it; the reason is on the issue. https://github.com/mkpoli/glyph-atlas/issues/12"),
-    (["fish-pr-failed"], [], "#12: no draft came of it; the reason is on the issue. https://github.com/mkpoli/glyph-atlas/issues/12"),
+OPENED = {"author": "mkpoli", "body": "Draft pull request: https://github.com/mkpoli/glyph-atlas/pull/77"}
+
+
+def looked_at(bot, hour=12):
+    bot._clock = lambda: datetime.datetime(2026, 12, 28, hour, tzinfo=fish_bot.JST)
+    bot._drafts_due = 0.0
+    bot.drafts()
+
+
+def asked_draft(tmp_path, *, labels=("fish-pr-opened",), comments=(OPENED,), **pull):
+    bot, matrix, store, github = drafting_bot(tmp_path, decision())
+    store.add_draft("mkpoli/glyph-atlas", 12, ROOM, "@reader:example", "$pr")
+    github.items = {12: {"labels": list(labels), "comments": list(comments)}, 77: {"state": "open", "draft": True, "merged": False, **pull}}
+    return bot, matrix, store, github
+
+
+def test_one_who_asked_is_answered_once_when_the_pull_request_is_ready(tmp_path):
+    bot, matrix, store, github = asked_draft(tmp_path)
+    looked_at(bot)
+    assert not matrix.sent and len(store.drafts_waiting()) == 1
+    # Later comments may push the address out of sight; it is kept from the first look.
+    github.items[12]["comments"] = []
+    github.items[77]["draft"] = False
+    for hour in (0, 7):
+        looked_at(bot, hour)
+        assert not matrix.sent
+    looked_at(bot, 8)
+    looked_at(bot, 9)
+    assert sent_texts(matrix) == ["#12: the pull request is ready for review. https://github.com/mkpoli/glyph-atlas/pull/77"]
+    assert matrix.sent[0][1]["m.relates_to"] == {"m.in_reply_to": {"event_id": "$pr"}}
+    assert not store.drafts_waiting()
+
+
+def test_a_merged_pull_request_is_told_as_merged(tmp_path):
+    bot, matrix, _, _ = asked_draft(tmp_path, state="closed", merged=True, draft=False)
+    looked_at(bot)
+    assert sent_texts(matrix) == ["#12: the pull request is merged. https://github.com/mkpoli/glyph-atlas/pull/77"]
+
+
+@pytest.mark.parametrize("labels, pull", [
+    (("fish-pr-declined",), {}), (("fish-pr-failed",), {}), (("fish-pr-opened",), {"state": "closed", "draft": False}),
 ])
-def test_the_room_hears_once_what_became_of_its_draft(tmp_path, labels, comments, said):
-    bot, matrix, store, github = drafting_bot(tmp_path, decision())
-    store.add_draft("mkpoli/glyph-atlas", 12, ROOM, "@reader:example")
-    github.items = {12: {"labels": ["fish-pr-working"], "comments": [], "url": "https://github.com/mkpoli/glyph-atlas/issues/12"}}
-    bot.drafts()
-    assert not matrix.sent
-    github.items[12] = {"labels": labels, "comments": comments, "url": "https://github.com/mkpoli/glyph-atlas/issues/12"}
-    bot.drafts()
-    assert not matrix.sent
-    bot._drafts_due = 0.0
-    bot.drafts()
-    bot._drafts_due = 0.0
-    bot.drafts()
-    assert sent_texts(matrix) == [said]
+def test_a_draft_that_came_to_nothing_is_settled_without_a_word(tmp_path, labels, pull):
+    bot, matrix, store, _ = asked_draft(tmp_path, labels=labels, **pull)
+    looked_at(bot)
+    assert not matrix.sent and not store.drafts_waiting()
 
 
-def test_a_draft_nobody_made_in_a_week_is_let_go_and_one_made_meanwhile_is_told(tmp_path):
-    bot, matrix, store, github = drafting_bot(tmp_path, decision())
-    store.add_draft("mkpoli/glyph-atlas", 12, ROOM, "@reader:example")
-    store.add_draft("mkpoli/glyph-atlas", 13, ROOM, "@other:example")
-    store.db.execute("UPDATE drafts SET asked_at=?", (fish_bot.now_ms() - 8 * 86_400_000,))
-    github.items = {12: {"labels": ["fish-pr"], "comments": [], "url": "https://github.com/mkpoli/glyph-atlas/issues/12"},
-                    13: {"labels": ["fish-pr-opened"], "comments": [], "url": "https://github.com/mkpoli/glyph-atlas/issues/13"}}
-    bot.drafts()
-    assert [text[:3] for text in sent_texts(matrix)] == ["#13"] and not store.drafts_waiting()
+@pytest.mark.parametrize("comment", [
+    {"author": "stranger", "body": OPENED["body"]},
+    {"author": "mkpoli", "body": "see https://github.com/mkpoli/glyph-atlas/pull/77"},
+    {"author": "mkpoli", "body": "Draft pull request: https://github.com/other/repo/pull/77"},
+])
+def test_only_the_workers_own_comment_names_the_pull_request(tmp_path, comment):
+    bot, matrix, store, _ = asked_draft(tmp_path, comments=[comment], draft=False)
+    looked_at(bot)
+    assert not matrix.sent and len(store.drafts_waiting()) == 1
+
+
+def test_a_draft_in_another_repository_of_the_owner_is_followed_there(tmp_path, monkeypatch):
+    bot, matrix, _, github = asked_draft(tmp_path, comments=[{"author": "mkpoli", "body": "Draft pull request: https://github.com/mkpoli/han-input/pull/77"}], draft=False)
+    asked = []
+    item = github.item
+    monkeypatch.setattr(github, "item", lambda repo, number: asked.append((repo, number)) or item(repo, number))
+    looked_at(bot)
+    assert asked == [("mkpoli/glyph-atlas", 12), ("mkpoli/han-input", 77)] and len(matrix.sent) == 1
+
+
+def test_the_answer_is_in_the_language_of_the_room(tmp_path, monkeypatch):
+    bot, matrix, _, _ = asked_draft(tmp_path, draft=False)
+    monkeypatch.setattr(fish_bot, "_reply_language", lambda *_, **__: "ja")
+    looked_at(bot)
+    assert sent_texts(matrix) == ["#12 の PR ができました。レビューできます：https://github.com/mkpoli/glyph-atlas/pull/77"]
+
+
+@pytest.mark.parametrize("labels, days, waiting", [(("fish-pr",), 8, 0), (("fish-pr-opened",), 8, 1), (("fish-pr-opened",), 61, 0)])
+def test_a_draft_that_never_gets_ready_is_let_go(tmp_path, labels, days, waiting):
+    bot, matrix, store, _ = asked_draft(tmp_path, labels=labels)
+    store.db.execute("UPDATE drafts SET asked_at=?", (fish_bot.now_ms() - days * 86_400_000,))
+    looked_at(bot)
+    assert not matrix.sent and len(store.drafts_waiting()) == waiting
+
+
+def test_drafts_asked_for_before_the_message_was_kept_find_it(tmp_path):
+    path = tmp_path / "old.sqlite3"
+    store = fish_bot.Store(path)
+    store.db.execute("ALTER TABLE drafts DROP COLUMN event_id")
+    store.db.execute("ALTER TABLE drafts DROP COLUMN pull")
+    for event_id, sender, ts in (("$early", "@reader:example", 10), ("$ask", "@reader:example", 20), ("$other", "@other:example", 25), ("$late", "@reader:example", 40)):
+        store.db.execute("INSERT INTO events(event_id, room_id, sender, ts, body) VALUES(?,?,?,?,'x')", (event_id, ROOM, sender, ts))
+    for number, sender in ((1, "@reader:example"), (2, "@gone:example")):
+        store.db.execute("INSERT INTO drafts(repo, number, room_id, sender, asked_at) VALUES('mkpoli/glyph-atlas',?,?,?,30)", (number, ROOM, sender))
+    store.db.commit()
+    store.db.close()
+    assert [(row["event_id"], row["pull"]) for row in fish_bot.Store(path).drafts_waiting()] == [("$ask", ""), ("", "")]
 
 
 def test_the_draft_label_is_a_plain_name(tmp_path):
@@ -2612,9 +2672,9 @@ def test_default_quotas_are_unlimited_unless_explicitly_configured(tmp_path):
     draft_cfg = fish_bot.Config(user_id=USER, max_drafts_per_day=10)
     draft_gh = FakeGitHub()
     draft_bot, _, draft_store = make_bot(tmp_path / "draft-bot", github=draft_gh, config=draft_cfg)
-    draft_store.add_draft(1, "!r:example", "@same:example", fish_bot.now_ms())
+    draft_store.add_draft("mkpoli/glyph-atlas", 1, "!r:example", "@same:example", "$a")
     issue = fish_bot.IssueRef(number=2, title="test", labels=(), url="https://example.org/2")
-    draft_bot._queue("!r:example", issue, "@same:example")
+    draft_bot._queue("!r:example", "$b", issue, "@same:example")
     assert (2, draft_cfg.draft_label) in draft_gh.labelled
 
     # Default TranslateService (max_per_hour=0) is unlimited.
@@ -6843,9 +6903,9 @@ def test_picture_caption_sender_priority_and_localized_queue(tmp_path):
 
     # Localized _queue avoids robotic English "A draft was asked for already."
     already = fish_bot.IssueRef(1752, "Add 五侯鯖字海", ("fish-pr",), "https://github.com/mkpoli/glyph-atlas/issues/1752")
-    zh_msg = bot._queue(ROOM, already, "@alice:example", lang="zh-Hans")
+    zh_msg = bot._queue(ROOM, "$q", already, "@alice:example", lang="zh-Hans")
     assert "A draft was asked for already" not in zh_msg and "#1752" in zh_msg
-    en_msg = bot._queue(ROOM, already, "@alice:example", lang="en")
+    en_msg = bot._queue(ROOM, "$q", already, "@alice:example", lang="en")
     assert "A draft was asked for already" in en_msg
 
 

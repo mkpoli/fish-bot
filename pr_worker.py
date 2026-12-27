@@ -128,10 +128,6 @@ When you are done, write these files and nothing else in the directory {notes}/:
 keyword, a few plain sentences headed "**ELI5.**", one Mermaid diagram in a fenced block (flowchart LR, \
 node labels in double quotes, plain ASCII punctuation), then what changed, why, and what you could not \
 check without network. Say nothing about who or what wrote it.
-- chat.txt: one or two warm, plain sentences as 大肥魚 (Big Fat Fish, casual, no markdown, no code \
-identifiers unless needed, matching the language and script of any chat quotes in the issue—Chinese if \
-the issue quotes Chinese chat, English otherwise) explaining what this draft PR changes so people in \
-the chat understand at a glance.
 
 Decline instead, by writing only {notes}/decline.md with one or two plain sentences for the people in the \
 chat, when the issue is unclear, is a decision for the maintainers, is about another repository or about \
@@ -179,7 +175,6 @@ class Config:
     agy: Path | None = None
     agy_model: str = "gemini-helium-high"
     backends: tuple[str, ...] = ("codex",)
-    notify_room: str = ""
     network: bool = True
     browsers: Path | None = None
     sandbox: bool = True
@@ -224,7 +219,6 @@ class Config:
             agy=Path(str(agy_raw)).expanduser() if agy_raw else None,
             agy_model=str(raw.get("agy_model", cls.agy_model)),
             backends=tuple(dict.fromkeys(backends_raw)),
-            notify_room=str(raw.get("notify_room", "")).strip(),
             network=network_val,
             browsers=browsers,
             sandbox=sandbox_val,
@@ -580,54 +574,6 @@ def multi_agent(config: Config, repo: Repo, worktree: Path, prompt: str, record:
     raise last_error
 
 
-def _extract_tldr(body: str) -> str:
-    """Pull a plain-text one-line summary from a PR body's TL;DR line, if present."""
-    for line in body.splitlines():
-        clean = line.strip()
-        if not clean:
-            continue
-        match = re.match(r"^(?:\*\*|__)?TL;DR:?(?:\*\*|__)?\s*:?\s*(.+)$", clean, re.IGNORECASE)
-        if match:
-            text = re.sub(r"[*_`]+", "", match.group(1)).strip()
-            return tidy(text, 240)
-    return ""
-
-
-def format_chat_notice(repo_name: str, number: int, url: str, *, title: str = "", body: str = "",
-                       chat: str = "", issue_title: str = "") -> str:
-    """Format a warm, informative chat announcement for an opened draft PR."""
-    custom = tidy(chat, 400) if chat and not ATTRIBUTION.search(chat) else ""
-    if custom:
-        if url in custom:
-            return custom
-        ref = f"（#{number}）" if re.search(r"[\u4e00-\u9fff]", custom) else f" (#{number})"
-        suffix = "" if f"#{number}" in custom else ref
-        return f"{custom}{suffix} {url}"
-    summary = _extract_tldr(body) or tidy(re.sub(r"[*_`]+", "", title or issue_title), 200)
-    if summary:
-        if re.search(r"[\u4e00-\u9fff]", summary):
-            return f"剛把 #{number} 的草稿 PR 寫好啦🐳 {summary} {url}"
-        return f"Opened a draft PR for {repo_name}#{number}: {summary} — {url}"
-    return f"Draft PR opened for {repo_name}#{number}: {url}"
-
-
-def notify_chat(config: Config, text: str) -> None:
-    """Best-effort notification to the community chat via fish-say when notify_room is configured."""
-    if not config.notify_room:
-        return
-    fish_say = shutil.which("fish-say") or str(Path("~/.local/bin/fish-say").expanduser())
-    if not Path(fish_say).is_file():
-        log.warning("fish-say binary not found; skipping notification to %s", config.notify_room)
-        return
-    try:
-        done = subprocess.run([fish_say, "send", config.notify_room, text], stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, timeout=30, check=False)
-        if done.returncode != 0:
-            log.warning("fish-say exited %s: %s", done.returncode, (done.stderr or done.stdout).strip()[:200])
-    except (OSError, subprocess.SubprocessError) as error:
-        log.warning("fish-say notification failed: %s", error)
-
-
 def secrets_of(path: Path) -> list[str]:
     """Every long string in a JSON file of credentials, with the forms it would take if copied encoded."""
     found: list[str] = []
@@ -811,7 +757,6 @@ class Worker:
         branch = f"{'fix' if 'bug' in kinds else 'feat'}/{away}issue-{number}"
         worktree = self.config.worktrees / f"{repo.name.split('/')[1]}-{away}issue-{number}"
         made: list[str] = []
-        self._last_notice = ""
         try:
             unsafe = unsafe_settings(repo.path) if repo is not home else []
             if unsafe:
@@ -820,10 +765,6 @@ class Worker:
             self.hub.comment(home.name, number, f"Draft pull request: {url}")
             self.hub.relabel(home.name, number, add=f"{label}-opened", remove=f"{label}-working")
             log.info("%s#%s: %s", repo.name, number, url)
-            notice = self._last_notice or format_chat_notice(
-                repo.name, number, url, issue_title=str(issue.get("title", "")),
-            )
-            notify_chat(self.config, notice)
         except Refused as refusal:
             declined = isinstance(refusal, Declined)
             if declined:
@@ -932,8 +873,7 @@ class Worker:
         if not title or ATTRIBUTION.search(title):
             title = tidy(str(issue.get("title", "")), 120) or commit
         body = "\n".join(line for line in notes.get("body", "").splitlines() if not ATTRIBUTION.search(line)).strip()
-        chat = "\n".join(line for line in notes.get("chat", "").splitlines() if not ATTRIBUTION.search(line)).strip()
-        if any(leaks(text, secrets) for text in (commit, title, body, chat)):
+        if any(leaks(text, secrets) for text in (commit, title, body)):
             raise Refused("its description holds what looks like a secret")
         if home.name != repo.name:
             # A bare number would close an unrelated issue of the repository the draft is in.
@@ -945,12 +885,7 @@ class Worker:
         try:
             run([*git, "commit", "-q", "--no-verify", "-m", commit], cwd=worktree)
             run([*git, "push", "-q", "--no-verify", "-u", "origin", branch], cwd=worktree, timeout=300)
-            url = self.hub.draft(repo.name, branch, title, body_file)
-            self._last_notice = format_chat_notice(
-                repo.name, number, url, title=title, body=body, chat=chat,
-                issue_title=str(issue.get("title", "")),
-            )
-            return url
+            return self.hub.draft(repo.name, branch, title, body_file)
         finally:
             body_file.unlink(missing_ok=True)
 
@@ -963,7 +898,7 @@ class Worker:
             folder.unlink(missing_ok=True)
             return found
         for name, key in (("commit.txt", "commit"), ("title.txt", "title"), ("body.md", "body"),
-                          ("chat.txt", "chat"), ("decline.md", "decline")):
+                          ("decline.md", "decline")):
             file = folder / name
             if file.is_file() and not file.is_symlink() and file.stat().st_size <= 100_000:
                 found[key] = file.read_text(encoding="utf-8", errors="replace")
