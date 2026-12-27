@@ -128,13 +128,15 @@ def test_other_talk_stays_hers(table, body, to, sender):
 def test_a_dispute_ends_after_an_hour(table):
     table.member("這是虛假信息", "$false", to="$added", sender=ROY)
     table.take("$false")
-    table.member("魚", "$later", sender=ROY, after=fish_bot.DISPUTE_SECONDS + 1200)
+    table.member("魚", "$later", sender=ROY, after=fish_bot.DISPUTE_MS / 1000 + 1200)
     assert table.passed[-1][0] == "$false"
 
 
 @pytest.mark.parametrize("line, wrong", [
     ("大笨鱼告诉我虚假信息[发怒]", True), ("你这左右摇摆", True), ("错了", True), ("No, that's wrong", True), ("違うよ", True),
     ("对不对？", False), ("没错", False), ("不错", False), ("不对劲", True), ("對不起", False), ("> 錯了\n\n好的", False), ("這個錯字我改", False),
+    ("這個條目沒有錄錯", False), ("這兩個字形不對稱", False), ("This is not wrong, thanks!", False), ("這是錯簡", False), ("字形の違いを教えて", False),
+    ("我說錯了", False), ("我覺得你說錯了", True), ("我看這條錯了", True), ("Python 的 False 是甚麼？", False),
 ])
 def test_what_contradicts(line, wrong):
     assert fish_bot.contradicts(line) is wrong
@@ -150,3 +152,73 @@ def test_nothing_is_changed_in_a_dispute(han):  # noqa: F811
     han.disputed = True
     assert "contradicted" in han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {"omissionEn": "x"}})["error"]
     assert han.posted == []
+
+
+@pytest.mark.parametrize("name, result", [
+    ("read_pdf", {"source": "https://example.org/b.pdf", "query": "德川吉宗 吉", "matches": []}),
+    ("read_page", {"url": "https://example.org/?q=德川吉宗&c=吉", "title": "德川吉宗 吉", "text": "No results"}),
+])
+def test_what_was_searched_for_is_not_on_the_page(han, monkeypatch, name, result):  # noqa: F811
+    han.pages_read = []
+    run = han._run
+    monkeypatch.setattr(han, "_run", lambda tool, args: result if tool == name else run(tool, args))
+    han.run(name, {"url": "https://example.org/b", "source": "https://example.org/b.pdf"})
+    assert len(han.pages_read) == 1 and "names 德川吉宗" in add(han)["error"]
+
+
+@pytest.mark.parametrize("page, ruler, char", [
+    ("皇帝下令禁止「玄」字", "順治皇帝", "玄"), ("天皇が「吉」の字を", "明治天皇", "吉"), ("History of 吉", "George III of Britain", "吉"),
+])
+def test_a_title_names_no_ruler(page, ruler, char):
+    assert not fish_bot.names_ruler(page, ruler, char)
+
+
+def test_another_form_and_a_new_dialect_row_are_guarded_too(han):  # noqa: F811
+    han.pages_read = []
+    assert "altForms" in han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {"altForms": ["吉"]}})["error"]
+    han.disputed, asked = True, []
+    han.keeper_of = lambda table: asked.append(table)
+    assert "contradicted" in han.run("edit_han_dialect", {"patch": {"key": "冇", "varieties": ["官話"], "def": "x", "source": "書"}})["error"]
+    assert asked == [] and han.posted == []
+
+
+def test_two_that_waited_together_get_one_answer(table):
+    table.member("這是虛假信息", "$false", to="$added", sender=ROY)
+    table.member("還是不對", "$second", to="$added", sender=ROY, after=2)
+    table.wait(fish_bot.RELAY_WAIT + 3)
+    table.wait(30)
+    assert len(called(table.bot)) == 1 and fish_bot.LEFT_LINES["zh-Hant"] not in table.said
+
+
+def test_without_a_keeper_she_answers_and_changes_nothing(table):
+    table.store.db.execute("DELETE FROM relay_posts")
+    table.member("魚 這是虛假信息", "$false", to="$added", sender=ROY)
+    assert table.passed == [] and table.bot._disputed(ROOM, "$false")
+
+
+def test_somebody_else_and_another_question_stay_hers(table):
+    table.member("這是虛假信息", "$false", to="$added", sender=ROY)
+    table.take("$false")
+    count = len(table.passed)
+    table.member("謝謝，另外這個字怎麼讀", "$other", to="$added", sender=MISURA)
+    table.member("魚 Python 的 False 是甚麼？", "$python", sender=ROY)
+    assert len(table.passed) == count
+
+
+def test_a_contradiction_without_a_reply_mark_counts(table):
+    table.member("魚 你剛才加的避諱記錄是錯的", "$loose", sender=ROY)
+    assert table.passed[-1] == ("$loose", "$keeper")
+
+
+def test_a_dispute_outlives_a_restart(table, tmp_path):
+    table.member("這是虛假信息", "$false", to="$added", sender=ROY)
+    kept = json.loads(table.store.setting("disputes"))
+    assert fish_bot.Dispute(**kept[ROOM]).people == [ROY] and "$false" in kept[ROOM]["events"]
+
+
+@pytest.mark.parametrize("line, promise", [
+    ("這就移除", True), ("我現在把這條修正", True), ("我不會馬上改", False), ("I'm not changing it", False), ("I'm addressing this with the keeper", False),
+    ("担当が確認するまで直しません", False),
+])
+def test_what_promises_a_change(line, promise):
+    assert fish_bot.promises_change(line) is promise

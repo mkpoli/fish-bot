@@ -1401,7 +1401,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if moved and _WRONG_PLACE_RE.search(own) and not _NO_RIGHT_RE.search(own):
         faults.append(f"You call it a wrong choice that {moved[-1]['issue']} was opened there. The reason is that you have no right to open issues in "
                       f"{moved[-1]['meant_for']}. Say that, and that you should have said it before.")
-    if getattr(lookup, "disputed", False) and _WILL_CHANGE_RE.search(own):
+    if getattr(lookup, "disputed", False) and promises_change(own):
         faults.append("You were contradicted on this, and you may not change the table now. Promise no change: say once what the source shows and what "
                       "you do not know, and that the one who keeps the table checks it.")
     if (_NO_PLAN_RE.search(own) and _WORK_RE.search(own) and lookup is not None and getattr(lookup, "github", None) is not None
@@ -2024,15 +2024,21 @@ KEPT_TABLES: dict[str, re.Pattern[str]] = {
 }
 # How far back a post still shows which agent keeps a table, and how long a contradicted matter stays with it.
 KEEPER_MS = 7 * 86_400_000
-DISPUTE_SECONDS = 3600.0
+DISPUTE_MS = 3_600_000
 # One entry of a live table is changed once in this time.
 TABLE_WAIT_MS = 3_600_000
 _CONTRADICTS_RE = re.compile(
-    r"[虚虛]假|假(?:消息|信息|[資资][訊讯])|(?<![对對])不[对對](?!起)|(?<![没沒不])[错錯](?!字|别|別|開|开|過|过)|不是[这這][样樣]|胡[说說扯編编]|瞎[说說编編扯]|[乱亂][说說编編]|[骗騙]|有[误誤]|[摇搖][摆擺]|矛盾"
-    r"|違(?:う|い)|間違|嘘|틀[렸린]|아니(?:야|에요)|거짓|\bsai\b|\b(?:wrong|incorrect|false|untrue|made (?:it |that )?up)\b", re.IGNORECASE)
-_OWN_SLIP_RE = re.compile(r"我[^，。,.！？!?\n]{0,6}[错錯]")
+    r"[虚虛]假|假(?:消息|信息|[資资][訊讯])|(?<![对對])不[对對](?![起称稱应應等])|[错錯](?!字|别|別|[開开過过简簡])|不是[这這][样樣]|胡[說说扯編编]|瞎[說说编編扯]"
+    r"|[乱亂][说說编編]|[骗騙]|有[误誤]|[摇搖][摆擺]|自相矛盾|違う|違います|違って|間違|嘘|틀[렸린]|아니(?:야|에요)|거짓"
+    r"|\bsai (?:rồi|mà)\b|\b(?:wrong|incorrect|false|untrue|made (?:it |that )?up)\b(?! (?:positive|thread|room|window|chat|link))", re.IGNORECASE)
+# Words of the same kind that contradict nothing: a denial, a slip of one's own, a question.
+_NOT_WRONG_RE = re.compile(
+    r"[没沒无無][^，。,.！？!?\n你]{0,3}[错錯误誤]|不[错錯]|我(?:自己|[剛刚]才)?[說说打寫写記记搞弄看][错錯]|\b(?:not|never|nothing|isn't|wasn't|no) (?:\w+ ){0,2}(?:wrong|incorrect|false|untrue)"
+    r"|[^。！!\n]*(?:[?？]|[吗嗎](?=$|[\s。]))", re.IGNORECASE)
 _WILL_CHANGE_RE = re.compile(
-    r"(?:[这這现現]在?就|[马馬]上|已[经經]?在|我?[现現]在把|正在)[^。！？!?\n]{0,24}(?:改|撤|[删刪]|加|[补補]|拿掉)|直[すし]|外す|\b(?:i(?:'ll| will| am|'m)) [^.!?\n]{0,20}(?:chang|remov|correct|add)", re.IGNORECASE)
+    r"(?:[这這现現]在?就|[马馬]上|已[经經]?在|[现現]在把|正在)[^。！？!?，,\n]{0,24}(?:改|撤|[删刪]|加|[补補]|拿掉|移除|修正|更正)|直(?:す|し(?:ます|とく|ておく))|外(?:す|しま)"
+    r"|\bi(?:'ll| will| am|'m)\b[^.!?\n]{0,20}\b(?:chang|remov|correct|add(?:ing)?\b)", re.IGNORECASE)
+_NO_CHANGE_RE = re.compile(r"[不没沒勿別别]|ません|ない|前に|\bnot\b|n't", re.IGNORECASE)
 LEFT_LINES: dict[str, str] = {
     "zh-Hant": "這件事本鯨不再多說了，免得越說越亂。等負責這張表的夥伴核對過原書再答覆您～ 🐳",
     "zh-Hans": "这件事本鲸不再多说了，免得越说越乱。等负责这张表的伙伴核对过原书再答复您～ 🐳",
@@ -2051,14 +2057,34 @@ def kept_table(text: str) -> str:
 def contradicts(text: str) -> bool:
     """Whether a message, without what it quotes, says that something told before is wrong."""
     own = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
-    return bool(_CONTRADICTS_RE.search(_OWN_SLIP_RE.sub("", own)))
+    return bool(_CONTRADICTS_RE.search(_NOT_WRONG_RE.sub(" ", _LINK_RE.sub(" ", own))))
+
+
+def promises_change(text: str) -> bool:
+    """Whether a reply says that an entry is being changed."""
+    return any(_WILL_CHANGE_RE.search(part) and not _NO_CHANGE_RE.search(part) for part in re.split(r"[。！？!?，,；;\n]", text))
+
+
+def _page_words(value: Any, name: str = "") -> str:
+    """What a page itself says in a tool's answer: neither its address, nor what it was searched for, nor our notes."""
+    if name in ("url", "source", "query", "title", "note", "hint", "error", "final_url"):
+        return ""
+    if isinstance(value, dict):
+        return "\n".join(_page_words(item, str(key)) for key, item in value.items())
+    if isinstance(value, list):
+        return "\n".join(_page_words(item) for item in value)
+    return value if isinstance(value, str) else ""
+
+
+# What every ruler is called names none of them.
+_RULER_TITLE_RE = re.compile(r"皇帝|天皇|将军|將軍|大王|国王|國王|太子|皇后|\b(?:king|queen|emperor|empress|shogun|prince|lord)\b", re.IGNORECASE)
 
 
 def names_ruler(text: str, ruler: str, char: str = "") -> bool:
     """Whether a page names a ruler: a part of the name as the table has it, or the two characters it ends with. `char`
     must stand on it as well, outside that name."""
     page = _fold_holder(text)
-    parts = [part for part in re.split(r"[\W_]+", _fold_holder(ruler)) if len(part) > 1]
+    parts = [part for part in re.split(r"[\W_]+", _RULER_TITLE_RE.sub(" ", _fold_holder(ruler))) if len(part) > (3 if part.isascii() else 1)]
     names = {name for part in parts for name in (part, part if part.isascii() else part[-2:]) if name in page}
     for name in sorted(names, key=len, reverse=True):
         page = page.replace(name, " ")
@@ -3495,11 +3521,10 @@ class Dispute:
     """A matter of a live table that somebody contradicted: who and which messages belong to it, and how far it is."""
 
     table: str
-    post: str
-    until: float
-    people: set[str]
-    events: set[str]
-    answered: bool = False
+    until: int
+    people: list[str] = dataclasses.field(default_factory=list)
+    events: list[str] = dataclasses.field(default_factory=list)
+    answered_at: int = 0
     closed: bool = False
 
 
@@ -12533,7 +12558,7 @@ def _without_secrets(address: str) -> str:
 SOURCE_READERS = frozenset({"read_page", "read_pdf", "read_file", "lib_read_page"})
 _NAMES_SOURCE_RE = re.compile(r"出[處处処]|引文|[來来]源|典[據据拠]|[書书][證证証]|出典|《|第\s*[\d〇一二三四五六七八九十百]+\s*[頁页葉叶]|\bpp?\.?\s*\d|\bpage \d|\b(?:citation|cited|the source)\b(?! code)", re.IGNORECASE)
 # The fields that say whose taboo it is, of which character and by which source: only a page that says so bears them out.
-HAN_TABOO_CLAIMS = ("char", "tabooForm", "dynasty", "ruler", "kind", "citation")
+HAN_TABOO_CLAIMS = ("char", "tabooForm", "altForms", "dynasty", "ruler", "kind", "citation")
 HAN_TABOO_KINDS = ("stroke-omission", "component-omission", "component-substitution", "substitution", "decomposition", "blank")
 # Where a taken-out stroke or component sat, in a step of a taboo method.
 HAN_TABOO_PLACES = ("last", "last2", "first", "middle", "inner", "lower")
@@ -13443,7 +13468,7 @@ class Lookup:
         if not (isinstance(result, dict) and "error" in result):
             if name in SOURCE_READERS and not _OWN_PAGE_RE.search(str(args.get("url") or args.get("source") or "")):
                 self.source_opened = True
-                self.pages_read.append(json.dumps(result, ensure_ascii=False, default=str))
+                self.pages_read.append(_page_words(result))
             self.evidence.append(json.dumps(result, ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
             if name not in ("chat_overview", "recall"):
                 self.sources.append(json.dumps(_without_own_lines(result), ensure_ascii=False, default=str)[:MAX_TOOL_RESULT])
@@ -15048,20 +15073,21 @@ class Lookup:
             raise ValueError("enough has been changed on Han Input this hour; say so and offer to do it later")
         return self.han_input
 
-    def _leave_to_keeper(self, why: str) -> NoReturn:
-        """Refuse a change of the taboo table and leave it to the agent that keeps it."""
-        if self.agent_has is None and self.keeper_of is not None:
-            self.agent_has = self.keeper_of("taboo")
+    def _leave_to_keeper(self, why: str, table: str = "taboo") -> NoReturn:
+        """Refuse a change of a live table and leave it to the agent that keeps that table."""
+        if self.agent_has is None and self.keeper_of is not None and table in KEPT_TABLES:
+            self.agent_has = self.keeper_of(table)
         raise ValueError(f"not written: {why}. " + (
             "It goes to the one who keeps the table; your reply is not posted, so end the turn now" if self.agent_has is not None else
             "Say in one or two lines what the page shows and what is missing, and that nothing was entered; set \"issue\" to true so that it is checked"))
 
     def _table_entry_free(self, record: str) -> None:
         """Refuse a second change of an entry within the hour, and any change of a disputed matter."""
+        table = record.split("/", 1)[0]
         if self.disputed:
-            self._leave_to_keeper("somebody has just contradicted you on this")
+            self._leave_to_keeper("somebody has just contradicted you on this", table)
         if now_ms() - self.store.table_edited(record) < TABLE_WAIT_MS:
-            self._leave_to_keeper("you changed this entry less than an hour ago")
+            self._leave_to_keeper("you changed this entry less than an hour ago", table)
 
     def _han_input_saved(self, site: HanInput, name: str, page: str, record: str, base: int,
                          data: dict[str, Any], url: str) -> dict[str, Any]:
@@ -15205,8 +15231,7 @@ class Lookup:
                     and all(row[name] == record[name] for name in ("key", "def", "note")))
             if same and (row is not before or all(row[name] == record[name] for name in ("readings", "source"))):
                 return {"unchanged": f"row {row['id']} says this already"}
-        if before is not None:
-            self._table_entry_free(f"dialects/{row_id}")
+        self._table_entry_free(f"dialects/{row_id or 'new'}")
         url = f"{site.endpoint}/dialects" + (f"?c={ord(record['key']):x}" if len(record["key"]) == 1 else "")
         saved_as = row_id or f"new-{uuid.uuid4()}"
         answer = self._han_input_saved(site, "edit_han_dialect", "dialects", saved_as,
@@ -18104,7 +18129,7 @@ class Bot:
         self._left_alone: dict[tuple[str, str], int] = {}
         # Messages that were passed on and came back.
         self._hers: dict[str, None] = {}
-        self._disputes: dict[str, Dispute] = {}
+        self._disputes = {room: Dispute(**kept) for room, kept in json.loads(store.setting("disputes") or "{}").items()}
         self._sync_began = 0.0
         self._digest_changes: dict[tuple[str, tuple[str, ...]], list[dict[str, Any]]] = {}
         self._call_pause = CALL_PAUSE
@@ -18516,10 +18541,18 @@ class Bot:
         log.info("passed on in %s: %s goes on with %s", room_id, event_id, post)
         return True
 
-    def _disputed(self, room_id: str, event_id: str) -> bool:
-        """Whether a message belongs to a matter she was contradicted on."""
+    def _dispute(self, room_id: str) -> Dispute | None:
         dispute = self._disputes.get(room_id)
-        return dispute is not None and time.monotonic() < dispute.until and event_id in dispute.events
+        return dispute if dispute is not None and now_ms() < dispute.until else None
+
+    def _keep_disputes(self) -> None:
+        self._disputes = {room: dispute for room, dispute in self._disputes.items() if now_ms() < dispute.until}
+        self.store.set_setting("disputes", json.dumps({room: dataclasses.asdict(dispute) for room, dispute in self._disputes.items()}))
+
+    def _disputed(self, room_id: str, event_id: str = "") -> bool:
+        """Whether a message belongs to a matter she was contradicted on; without one, whether the room has such a matter."""
+        dispute = self._dispute(room_id)
+        return dispute is not None and (not event_id or event_id in dispute.events)
 
     def _keeper(self, room_id: str, event_id: str, sender: str, table: str) -> AgentHasIt | None:
         """The agent that keeps a live table, when it can be expected to answer."""
@@ -18527,41 +18560,46 @@ class Bot:
         return AgentHasIt(post) if post else None
 
     def _leave_dispute(self, room_id: str, event: dict[str, Any], call: Call | None, sender: str) -> bool:
-        """Pass on what contradicts her about a live table, and all that follows on it for an hour. When no agent takes
-        it she answers once, says once that she leaves it there, and is quiet about it after that."""
+        """Pass on what contradicts her about a live table, and what the same person adds within the hour. When no agent
+        takes it she answers once, says once that she leaves it there, and is quiet about it after that."""
         event_id, target = str(event["event_id"]), reply_target(event) or ""
-        body = str(event["content"].get("body") or "")
-        dispute, now = self._disputes.get(room_id), time.monotonic()
-        if dispute is not None and now >= dispute.until:
-            del self._disputes[room_id]
-            dispute = None
         if event_id in self._hers:
             return False
+        body, dispute = str(event["content"].get("body") or ""), self._dispute(room_id)
         above = self.store.db.execute("SELECT body, sender FROM events WHERE event_id=? AND room_id=?", (target, room_id)).fetchone() if target else None
-        about = kept_table(str(above["body"])) if above is not None and above["sender"] == self.user_id else ""
+        hers = above is not None and above["sender"] == self.user_id
+        about = kept_table(str(above["body"])) if hers else "" if target else kept_table(body)
         wrong = contradicts(body)
-        if dispute is not None and (target in dispute.events or wrong and (about == dispute.table or sender in dispute.people)
-                                    or sender in dispute.people and _only_calls(_mention_scan_text(body), self.user_id, self.config.display_name, self.config.aliases)):
+        if dispute is not None and (
+                wrong and about == dispute.table
+                or sender in dispute.people and (target in dispute.events
+                                                 or wrong and (hers or not target and len(_own_words(body)) <= 30)
+                                                 or _only_calls(_mention_scan_text(body), self.user_id, self.config.display_name, self.config.aliases))):
             pass
         elif wrong and about:
-            post = self.store.keeper_post(room_id, about, now_ms() - KEEPER_MS)
-            if not post:
-                return False
-            dispute = self._disputes[room_id] = Dispute(about, post, now + DISPUTE_SECONDS, set(), set())
+            dispute = self._disputes[room_id] = Dispute(about, now_ms() + DISPUTE_MS)
         else:
             return False
-        dispute.people.add(sender)
-        dispute.events |= {event_id, target} - {""}
-        dispute.until = now + DISPUTE_SECONDS
-        # The newest post of the keeper has the thread of now.
-        dispute.post = self.store.keeper_post(room_id, dispute.table, now_ms() - KEEPER_MS) or dispute.post
-        if self._hand_over(room_id, event, call, sender, again=True, post=dispute.post):
-            return True
-        if call is None or not dispute.answered:
+        dispute.people = list(dict.fromkeys([*dispute.people, sender]))
+        dispute.events = list(dict.fromkeys([*dispute.events, event_id, *([target] if about and target else [])]))
+        self._keep_disputes()
+        post = self.store.keeper_post(room_id, dispute.table, now_ms() - KEEPER_MS)
+        if not post:
+            # Nobody else would answer.
+            return False
+        return self._hand_over(room_id, event, call, sender, again=True, post=post) or self._left(room_id, event_id, call is not None)
+
+    def _left(self, room_id: str, event_id: str, called: bool, ts: int | None = None) -> bool:
+        """Whether a message of a dispute gets no answer of its own, because she has given her one. The first that comes
+        after it hears that she leaves the matter to the agent; one that came before it, at `ts`, has its answer."""
+        dispute = self._dispute(room_id)
+        if (dispute is None or event_id not in dispute.events or not dispute.answered_at
+                or not self.store.keeper_post(room_id, dispute.table, now_ms() - KEEPER_MS)):
             return False
         self.store.mark_handled(event_id, "left")
-        if not dispute.closed:
+        if called and not dispute.closed and (ts is None or ts > dispute.answered_at):
             dispute.closed = True
+            self._keep_disputes()
             key = hashlib.sha256(f"left {event_id}".encode()).hexdigest()[:36]
             try:
                 self._post(room_id, LEFT_LINES[self._language(room_id, event_id)], f"fish-lv-{key}", reply_to=event_id)
@@ -18594,6 +18632,8 @@ class Bot:
             while len(self._hers) > 200:
                 self._hers.pop(next(iter(self._hers)))
             log.info("no agent %s %s in %s; it is hers", "answered" if handed.taken else "took", event_id, handed.room_id)
+            if self._left(handed.room_id, event_id, handed.call is not None, handed.ts):
+                continue
             if handed.call is None:
                 self.store.mark_handled(event_id, "passed-back")
                 if self.store.setting(f"quiet:{handed.room_id}"):
@@ -20426,6 +20466,7 @@ class Bot:
                         for row in self.store.jobs(str(kept["event_id"]))]}
             if self.lookup is not None:
                 self.lookup.here = room_id
+                self.lookup.disputed = self._disputed(room_id, event_id if task in ("called", "follow") else "")
                 self.lookup.several_callers = several
                 direct = task in ("called", "follow", "catchup") and trigger is not None
                 # A catch-up answers every line of `asked`; any other turn its trigger and what follows it.
@@ -20473,7 +20514,6 @@ class Bot:
                     writer = str(events[trigger]["sender"])
                     self.lookup.agent_on = lambda codes: self._agent_on(room_id, event_id, writer, codes)
                     self.lookup.keeper_of = lambda table: self._keeper(room_id, event_id, writer, table)
-                    self.lookup.disputed = self._disputed(room_id, event_id)
                 acked = False
                 # Read here, since the line itself goes out from a timer, which may not read the database.
                 lang = self._language(room_id, event_id) if task == "called" else ""
@@ -21187,8 +21227,10 @@ class Bot:
         act = dataclasses.replace(act, say=tuple(self._in_one_script(room_id, event_id, act.say)))
         if self._disputed(room_id, event_id):
             # One answer, and nothing after it.
-            self._disputes[room_id].answered = True
             act = dataclasses.replace(act, say=act.say[:1], sticker="")
+            if act.say:
+                self._disputes[room_id].answered_at = now_ms()
+                self._keep_disputes()
         if act.react and act.react_to is not None and act.react_to < len(events):
             target = str(events[act.react_to]["event_id"])
             content = {"m.relates_to": {"rel_type": "m.annotation", "event_id": target, "key": act.react}}
