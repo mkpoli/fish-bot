@@ -1565,7 +1565,7 @@ ISSUE_STATE_TYPE = "io.github.mkpoli.fish_say.issue_state"
 # With `owner/name#number` for the repository the same event asks for a comment on that issue.
 _ASKS_NOTE_RE = re.compile(
     r"[加添附放][^，。！？!?\n]{0,12}|[补補](?:[充上到进進]|一)|[记記写寫](?:[到进進在上下]|一)|[注註][释釋解]|[评評][论論]|留言|反映|[报報][告到]|追記|書いて|書き込|追加"
-    r"|\b(?:add|note|comment|write|append|report|post)\b|추가|적어|댓글", re.IGNORECASE)
+    r"|\b(?:add|note|comment|write|append|report|post|record|put|log)\b|추가|적어|댓글", re.IGNORECASE)
 NOTE_LINES = {
     "zh-Hans": {"later": "这条要写到 {repo}，还没写上，写好就把链接给您～ 🐳", "opened": "之前说的那条写到 #{number} 了：{url}", "refused": "这条没能写到 {repo}：{why}"},
     "zh-Hant": {"later": "這條要寫到 {repo}，還沒寫上，寫好就把連結給您～ 🐳", "opened": "之前說的那條寫到 #{number} 了：{url}", "refused": "這條沒能寫到 {repo}：{why}"},
@@ -1771,6 +1771,8 @@ _ISSUE_LINK_RE = re.compile(r"https://github\.com/\S+/(?:issues|pull)/\d+")
 _NAMED_ISSUE_RE = re.compile(r"(?<![\w/&])#(\d{2,6})\b|\b(?:issue|PR)\s*#?\s*(\d{2,6})(?!\d)", re.IGNORECASE)
 
 
+# An issue in words: `owner/name#12`, `name#12`, `#12`, `issue 12`.
+_PLACE_RE = re.compile(r"(?:(?<![\w./-])([A-Za-z0-9][\w.-]*(?:/[A-Za-z0-9][\w.-]*)?))?#(\d{1,6})(?!\d)|\bissue\s*(\d{1,6})(?!\d)", re.IGNORECASE | re.ASCII)
 _ISSUE_OFFER_RE = re.compile(
     r"(?:[开開建提]|起票|立て|\b(?:open|file|create)\b)[^。！!?？\n]{0,16}(?:issue|[遗遺][书書]|イシュー|이슈)[^。！!\n]{0,16}[?？]"
     r"|(?:issue|イシュー|이슈)[^。！!?？\n]{0,8}(?:する|しておく|立て|作|올)[^。！!\n]{0,12}[?？]", re.IGNORECASE)
@@ -21705,22 +21707,33 @@ class Bot:
     def _linked_place(self, event_id: str) -> str:
         """The one issue of ours that a member's line names, or else the nearest line above it, as `owner/name#number`.
         Nothing when a line names several or the repository is not sure."""
+        numbers: set[str] = set()
         for _ in range(MATTER_DEPTH):
             row = self.store.db.execute("SELECT body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
             if row is None:
                 break
             body = _own_lines(str(row["body"]))
             places = {f"{repo}#{number}" for repo, number in re.findall(r"https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)", body)}
-            linked = {place.partition("#")[2] for place in places}
-            for named in _NAMED_ISSUE_RE.finditer(_ISSUE_LINK_RE.sub(" ", body)):
-                number = named[1] or named[2]
-                if number not in linked:
-                    known = [str(found["repo"]) for found in self.store.db.execute("SELECT DISTINCT repo FROM issues WHERE number=?", (int(number),))]
-                    places.add(f"{known[0]}#{number}" if len(known) == 1 else "")
+            if numbers:
+                # A bare number below means the issue of that number the talk is about, when a line above gives its link.
+                places = {place for place in places if place.partition("#")[2] in numbers}
+            else:
+                linked = {place.partition("#")[2] for place in places}
+                for repo, hashed, spoken in _PLACE_RE.findall(_ISSUE_LINK_RE.sub(" ", body)):
+                    ours = [name for name in self.config.issue_repos if repo and repo.casefold() in (name.casefold(), name.casefold().split("/")[1])]
+                    if repo and (ours or "/" in repo):
+                        places.add(f"{ours[0] if ours else repo}#{hashed}")
+                    elif (hashed or spoken) not in linked:
+                        numbers.add(hashed or spoken)
+                if len(places) + len(numbers) > 1:
+                    return ""
             if places:
                 place = places.pop()
                 return place if not places and place.partition("#")[0] in self.config.issue_repos else ""
             event_id = str(row["reply_to"] or "")
+        for number in numbers:
+            known = [str(found["repo"]) for found in self.store.db.execute("SELECT DISTINCT repo FROM issues WHERE number=?", (int(number),))]
+            return f"{known[0]}#{number}" if len(known) == 1 and known[0] in self.config.issue_repos else ""
         return ""
 
     def _note_on(self, room_id: str, event_id: str, place: str, decision: Decision, names: dict[str, str]) -> None:

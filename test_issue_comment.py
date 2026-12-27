@@ -72,6 +72,17 @@ def test_the_line_counts_before_the_one_above_it(room):
     assert [asked["repo"] for asked in room.asked] == ["mkpoli/ids-input#527", PLACE]
 
 
+@pytest.mark.parametrize("line, place", [
+    ("Add this to mkpoli/ids-input#527", "mkpoli/ids-input#527"), ("把這點補充到ids-input#7裡", "mkpoli/ids-input#7"),
+    ("Please record this on #526", PLACE), ("把這點補充到#526裡", PLACE), ("把這點補充到issue 526裡", PLACE)])
+def test_the_repository_comes_from_the_words_or_the_talk(room, line, place):
+    room.store.add_event("$above", ROOM, "@qq_2:example", room.now, f"看 {LINK}", "m.text", backfilled=False)
+    room.store.add_issue("mkpoli/ids-input", 526, "Other", "https://github.com/mkpoli/ids-input/issues/526", ROOM, "$old")
+    room.answers = [{}]
+    room.ask(line, reply_to="$above")
+    assert [asked["repo"] for asked in room.asked] == [place]
+
+
 def test_two_issues_in_one_line_are_not_guessed(room):
     room.ask(f"把這點補充到 {LINK} 和 #999")
     assert not [asked for asked in room.asked if "#" in asked["repo"]]
