@@ -44,8 +44,8 @@ def test_extract_urls_enforces_allowlist_ssrf_and_credentials():
     issue = {
         "body": (
             "Please fetch:\n"
-            "- https://guji.nlc.cn/resource/resourceDetail?id=1012130&type=ziyuan\n"
-            "- https://user:secret@guji.nlc.cn/resource/resourceDetail?id=999\n"
+            "- https://dl.ndl.go.jp/resource/resourceDetail?id=1012130&type=ziyuan\n"
+            "- https://user:secret@dl.ndl.go.jp/resource/resourceDetail?id=999\n"
             "- https://github.com/mkpoli/glyph-atlas/issues/2271\n"
             "- https://file.mkpo.li/abc\n"
             "- http://172.16.0.5/book\n"
@@ -57,40 +57,65 @@ def test_extract_urls_enforces_allowlist_ssrf_and_credentials():
     }
     urls = bw.extract_urls(issue, resolver=fake_public_dns)
     assert urls == [
-        "https://guji.nlc.cn/resource/resourceDetail?id=1012130&type=ziyuan",
+        "https://dl.ndl.go.jp/resource/resourceDetail?id=1012130&type=ziyuan",
         "https://dl.ndl.go.jp/pid/1234567",
     ]
     assert not bw.is_allowed_bookget_url(
-        "https://guji.nlc.cn/book",
+        "https://dl.ndl.go.jp/book",
         resolver=lambda _h: ["172.16.0.10"],
     )
     assert not bw.is_allowed_bookget_url(
-        "https://guji.nlc.cn/book",
+        "https://dl.ndl.go.jp/book",
         resolver=lambda _h: ["fc00::1"],
     )
 
 
-def test_extract_urls_downgrades_read_nlc_https_to_http_and_deduplicates():
+def test_books_of_the_national_library_of_china_are_refused(tmp_path: Path):
+    def runner(cfg, urls, dest, log_path):
+        ran.extend(urls)
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "0001.jpg").write_bytes(b"page")
+        return 0
+
+    cfg = bw.Config(out_dir=tmp_path / "out", state_dir=tmp_path / "state", min_free_gb=0)
+    for url in (
+        "https://guji.nlc.cn/resource/resourceDetail?id=1402677&type=ziyuan",
+        "http://read.nlc.cn/allSearch/searchDetail?fid=412000002824",
+        "https://READ.NLC.CN./x",
+        "https://nlc.cn/x",
+    ):
+        ran: list[str] = []
+        issue = {"number": 7, "title": "bookget: x", "body": url, "comments": [], "labels": [{"name": "bookget"}]}
+        hub = FakeHub([issue])
+        worker = bw.BookgetWorker(cfg, hub=hub, runner=runner, resolver=fake_public_dns)
+        assert worker.process_issue(issue) == "failed", url
+        assert ran == []
+        assert hub.labels_by_issue[7] == {"bookget-failed"}
+        assert "nlc.cn: the library forbids automated downloads" in hub.comments[-1][1]
+
+    # Another source in the same issue is still fetched, and the comment names the refused one.
+    ran = []
     issue = {
-        "body": (
-            "- https://read.nlc.cn/allSearch/searchDetail?searchType=all&showType=1&indexName=data_892&fid=412000002824\n"
-            "- http://read.nlc.cn/allSearch/searchDetail?searchType=all&showType=1&indexName=data_892&fid=412000002824\n"
-            "- https://guji.nlc.cn/resource/resourceDetail?id=1012130&type=ziyuan\n"
-        ),
+        "number": 8,
+        "title": "bookget: y",
+        "body": "https://guji.nlc.cn/book1 https://dl.ndl.go.jp/pid/222",
         "comments": [],
+        "labels": [{"name": "bookget"}],
     }
-    urls = bw.extract_urls(issue, resolver=fake_public_dns)
-    assert urls == [
-        "http://read.nlc.cn/allSearch/searchDetail?searchType=all&showType=1&indexName=data_892&fid=412000002824",
-        "https://guji.nlc.cn/resource/resourceDetail?id=1012130&type=ziyuan",
-    ]
+    hub = FakeHub([issue])
+    worker = bw.BookgetWorker(cfg, hub=hub, runner=runner, resolver=fake_public_dns)
+    assert worker.process_issue(issue) == "done"
+    assert ran == ["https://dl.ndl.go.jp/pid/222"]
+    assert "Nothing is taken from guji.nlc.cn" in hub.comments[-1][1]
+    for terms in (bw.REFUSED_TERMS_URL, bw.REFUSED_TERMS_URL.replace("https://guji", "http://GUJI")):
+        assert bw.refused_hosts({"body": f"See {terms}."}) == []
 
 
 def test_worker_retry_clears_failed_label_and_runs_per_url(tmp_path: Path):
     issue = {
         "number": 2271,
         "title": "bookget: 范文正公集",
-        "body": "https://guji.nlc.cn/resource/resourceDetail?id=1011084&type=ziyuan",
+        "body": "https://dl.ndl.go.jp/resource/resourceDetail?id=1011084&type=ziyuan",
         "comments": [],
         "labels": [{"name": "bookget"}, {"name": "bookget-failed"}],
     }
@@ -106,7 +131,7 @@ def test_worker_retry_clears_failed_label_and_runs_per_url(tmp_path: Path):
     cfg = bw.Config(out_dir=tmp_path / "out", state_dir=tmp_path / "state", min_free_gb=0)
     worker = bw.BookgetWorker(cfg, hub=hub, runner=fake_runner, resolver=fake_public_dns)
     assert worker.once() == 1
-    assert calls == [["https://guji.nlc.cn/resource/resourceDetail?id=1011084&type=ziyuan"]]
+    assert calls == [["https://dl.ndl.go.jp/resource/resourceDetail?id=1011084&type=ziyuan"]]
     assert hub.labels_by_issue[2271] == {"bookget-done"}
     assert "complete" in hub.comments[-1][1]
 
@@ -115,7 +140,7 @@ def test_worker_fails_on_partial_multi_url_and_sanitizes_comment(tmp_path: Path)
     issue = {
         "number": 2299,
         "title": "bookget: two books",
-        "body": "https://guji.nlc.cn/book1 https://dl.ndl.go.jp/pid/222",
+        "body": "https://dl.ndl.go.jp/book1 https://dl.ndl.go.jp/pid/222",
         "comments": [],
         "labels": [{"name": "bookget"}],
     }
@@ -143,14 +168,14 @@ def test_worker_exception_does_not_strand_working_and_recovers_stale(tmp_path: P
     issue = {
         "number": 2300,
         "title": "bookget: crash",
-        "body": "https://guji.nlc.cn/book1",
+        "body": "https://dl.ndl.go.jp/book1",
         "comments": [],
         "labels": [{"name": "bookget"}],
     }
     stale = {
         "number": 2301,
         "title": "bookget: stale",
-        "body": "https://guji.nlc.cn/book2",
+        "body": "https://dl.ndl.go.jp/book2",
         "comments": [],
         "labels": [{"name": "bookget-working"}],
         "updatedAt": (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=3)).isoformat(),
@@ -164,7 +189,48 @@ def test_worker_exception_does_not_strand_working_and_recovers_stale(tmp_path: P
     worker = bw.BookgetWorker(cfg, hub=hub, runner=crashing_runner, resolver=fake_public_dns)
     assert worker.once() == 1
     assert hub.labels_by_issue[2300] == {"bookget-failed"}
-    assert hub.labels_by_issue[2301] == {"bookget-failed"}
+    assert hub.labels_by_issue[2301] == {"bookget"}
+
+
+def test_interrupted_job_is_queued_again_until_the_retries_run_out(tmp_path: Path):
+    old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=8)).isoformat()
+    stale = {"number": 2901, "labels": [{"name": "bookget-working"}], "updatedAt": old}
+    cfg = bw.Config(out_dir=tmp_path / "out", state_dir=tmp_path / "state", min_free_gb=0, max_stall_retries=2)
+    for expected in ("bookget", "bookget", "bookget-failed"):
+        hub = FakeHub([], working=[stale])
+        worker = bw.BookgetWorker(cfg, hub=hub, resolver=fake_public_dns)
+        assert worker.recover_stale_working() == 1
+        assert hub.labels_by_issue[2901] == {expected}
+        assert len(hub.comments) == 1
+
+
+def test_interrupted_job_fails_when_the_count_cannot_be_stored(tmp_path: Path, monkeypatch):
+    old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=8)).isoformat()
+    hub = FakeHub([], working=[{"number": 2901, "labels": [{"name": "bookget-working"}], "updatedAt": old}])
+    cfg = bw.Config(out_dir=tmp_path / "out", state_dir=tmp_path / "state", min_free_gb=0)
+    worker = bw.BookgetWorker(cfg, hub=hub, resolver=fake_public_dns)
+
+    def full(data):
+        raise OSError("disk is full")
+
+    monkeypatch.setattr(worker, "_save_retries", full)
+    assert worker.recover_stale_working() == 1
+    assert hub.labels_by_issue[2901] == {"bookget-failed"}
+
+
+def test_failed_requeue_keeps_the_retry_and_the_run_going(tmp_path: Path):
+    old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=8)).isoformat()
+    hub = FakeHub([], working=[{"number": 2901, "labels": [{"name": "bookget-working"}], "updatedAt": old}])
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("GitHub is not answering")
+
+    hub.transition = refuse
+    cfg = bw.Config(out_dir=tmp_path / "out", state_dir=tmp_path / "state", min_free_gb=0)
+    worker = bw.BookgetWorker(cfg, hub=hub, resolver=fake_public_dns)
+    assert worker.recover_stale_working() == 0
+    assert worker._stall_count(2901) == 0
+    assert hub.comments == []
 
 
 def test_worker_reports_partial_files_on_timeout_and_rejects_incomplete_exit_zero(tmp_path: Path):
@@ -172,7 +238,7 @@ def test_worker_reports_partial_files_on_timeout_and_rejects_incomplete_exit_zer
     timeout_issue = {
         "number": 2301,
         "title": "bookget: 集韻",
-        "body": "https://guji.nlc.cn/resource/resourceDetail?id=1011216&type=ziyuan",
+        "body": "https://dl.ndl.go.jp/resource/resourceDetail?id=1011216&type=ziyuan",
         "comments": [],
         "labels": [{"name": "bookget"}],
     }
@@ -234,7 +300,7 @@ def test_worker_reports_partial_files_on_timeout_and_rejects_incomplete_exit_zer
     partial_issue = {
         "number": 2337,
         "title": "bookget: 全補切義玉篇廣韻",
-        "body": "https://guji.nlc.cn/resource/resourceDetail?id=1002618&type=ziyuan",
+        "body": "https://dl.ndl.go.jp/resource/resourceDetail?id=1002618&type=ziyuan",
         "comments": [],
         "labels": [{"name": "bookget"}],
     }
@@ -272,7 +338,7 @@ def test_worker_reports_partial_files_on_timeout_and_rejects_incomplete_exit_zer
 
 def test_worker_takes_one_issue_a_run_least_recently_touched_first(tmp_path: Path):
     def issue(number, updated):
-        return {"number": number, "title": f"bookget: {number}", "body": "https://guji.nlc.cn/x",
+        return {"number": number, "title": f"bookget: {number}", "body": "https://dl.ndl.go.jp/x",
                 "comments": [], "labels": [{"name": "bookget"}], "updatedAt": updated}
 
     listed = sorted(
@@ -296,13 +362,13 @@ def test_worker_takes_one_issue_a_run_least_recently_touched_first(tmp_path: Pat
 
 def test_extract_urls_ignores_wikimedia_comments():
     issue = {
-        "body": "https://guji.nlc.cn/resource/resourceDetail?id=1402677&type=ziyuan",
+        "body": "https://dl.ndl.go.jp/resource/resourceDetail?id=1402677&type=ziyuan",
         "comments": [
             {"body": "Fallback on Commons: https://commons.wikimedia.org/wiki/File:ZHSY000538.pdf"},
         ],
     }
     urls = bw.extract_urls(issue, resolver=fake_public_dns)
-    assert urls == ["https://guji.nlc.cn/resource/resourceDetail?id=1402677&type=ziyuan"]
+    assert urls == ["https://dl.ndl.go.jp/resource/resourceDetail?id=1402677&type=ziyuan"]
 
 
 def test_worker_retries_partial_stall_with_cooldown_and_yields_queue(tmp_path: Path, monkeypatch):
@@ -312,7 +378,7 @@ def test_worker_retries_partial_stall_with_cooldown_and_yields_queue(tmp_path: P
     stalled = {
         "number": 2901,
         "title": "bookget: 鮑氏國策",
-        "body": "https://guji.nlc.cn/resource/resourceDetail?id=1402677&type=ziyuan",
+        "body": "https://dl.ndl.go.jp/resource/resourceDetail?id=1402677&type=ziyuan",
         "comments": [],
         "labels": [{"name": "bookget"}],
         "updatedAt": "2026-12-20T01:00:00Z",
@@ -320,7 +386,7 @@ def test_worker_retries_partial_stall_with_cooldown_and_yields_queue(tmp_path: P
     other = {
         "number": 3000,
         "title": "bookget: 楝亭五種",
-        "body": "https://guji.nlc.cn/resource/resourceDetail?id=9999999&type=ziyuan",
+        "body": "https://dl.ndl.go.jp/resource/resourceDetail?id=9999999&type=ziyuan",
         "comments": [],
         "labels": [{"name": "bookget"}],
         "updatedAt": "2026-12-20T02:00:00Z",
