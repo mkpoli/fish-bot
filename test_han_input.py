@@ -9,7 +9,7 @@ import fish_bot
 ENTRY = {
     "id": "qing-xuan-old", "char": "玄", "tabooForm": "𢆯", "altForms": ["𬺤"], "formIds": {"𢆯": "⿱幺丨", "𬺤": "⿱亠公"},
     "evidence": "secondary", "dynasty": "qing", "ruler": "清聖祖玄燁（康熙）", "rulerEn": "Xuanye", "kind": "component-substitution",
-    "omissionZh": "舊本改寫字形", "omissionEn": "Reshaped", "sourceId": "zhang-1928", "citation": "張惟驤《歷代諱字譜》",
+    "omissionZh": "舊本改寫字形", "omissionEn": "Reshaped", "sourceId": "zhang-1928", "citation": "張惟驤《歷代諱字譜》卷上葉24下",
 }
 SHIPPED = {
     "data/taboo.json": json.dumps({"entries": [ENTRY]}, ensure_ascii=False),
@@ -371,13 +371,13 @@ def test_an_entry_comes_with_the_words_of_its_page(entry, labels, line):
 def test_the_words_credited_to_a_source_stay_until_it_is_opened(han):
     entry = han.run("han_input_entries", {"kind": "taboo", "query": "玄"})["entries"][0]
     assert entry["page_shows"]["避諱方式"] == ["改旁"]
-    edit = {"id": "qing-xuan-old", "rev": 0, "patch": {"ids": "⿱幺丨", "citation": "張惟驤《歷代諱字譜》：缺末兩筆"}}
+    edit = {"id": "qing-xuan-old", "rev": 0, "patch": {"ids": "⿱幺丨", "citation": "張惟驤《歷代諱字譜》p. 31：缺末兩筆"}}
     han.asked = "鱼，这个是缺了末两笔，更改IDS和避讳描述"
     assert "have not opened it" in han.run("edit_han_taboo", edit)["error"] and not han.posted
     han.asked = "鱼，出處應為 p. 31"
     assert han.run("edit_han_taboo", edit)["ok"] is True
     han.asked = ""
-    again = {"id": "qing-xuan-old", "rev": 1, "patch": {"citation": "張惟驤《歷代諱字譜》"}}
+    again = {"id": "qing-xuan-old", "rev": 1, "patch": {"citation": "張惟驤《歷代諱字譜》卷上葉24下"}}
     assert "error" in han.run("edit_han_taboo", again)
     han._run, run = (lambda name, args: {"text": "…"}), han._run
     han.run("read_page", {"url": "https://han.mkpo.li/taboo"})
