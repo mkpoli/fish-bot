@@ -4903,6 +4903,7 @@ class Store:
         self.db.execute("DELETE FROM picture_places WHERE event_id=?", (event_id,))
         self.db.execute("UPDATE handled SET outcome='redacted' WHERE event_id=? AND outcome='held'", (event_id,))
         self.db.execute("DELETE FROM deferred WHERE event_id=?", (event_id,))
+        self.db.execute("DELETE FROM elsewhere WHERE event_id=?", (event_id,))
         self.db.execute("DELETE FROM jobs WHERE event_id=? OR (source=? AND state='waiting')", (event_id, event_id))
         self.db.execute("DELETE FROM job_lists WHERE event_id=?", (event_id,))
         self.db.commit()
