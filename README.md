@@ -28,5 +28,6 @@ A message that is no reply to such a post can still go on with it: a reply furth
 ## Deployment
 
 - `fish-bot.service` runs `/opt/fish-bot/fish_bot.py` with `/etc/fish-bot/config.toml` and `/var/lib/fish-bot/`.
+- The data files `unicode-18.0.0.json.gz`, `ids-corpus.tsv.gz` and `ucv-parts.json` stand beside `fish_bot.py`.
 - Copy `config.example.toml` to `/etc/fish-bot/config.toml` and provision secret files with mode `0640` (`root:fish-bot`).
 - Run `python3 fish_bot.py --config /etc/fish-bot/config.toml --check` before restarting `fish-bot.service`.
