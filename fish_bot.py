@@ -1562,6 +1562,18 @@ UNRECORDED_LINES: dict[str, str] = {
 # one, naming the member's message and the repository, and events of the second carry its number.
 ISSUE_TYPE = "io.github.mkpoli.fish_say.issue"
 ISSUE_STATE_TYPE = "io.github.mkpoli.fish_say.issue_state"
+# With `owner/name#number` for the repository the same event asks for a comment on that issue.
+_ASKS_NOTE_RE = re.compile(
+    r"[加添附放][^，。！？!?\n]{0,12}|[补補](?:[充上到进進]|一)|[记記写寫](?:[到进進在上下]|一)|[注註][释釋解]|[评評][论論]|留言|反映|[报報][告到]|追記|書いて|書き込|追加"
+    r"|\b(?:add|note|comment|write|append|report|post)\b|추가|적어|댓글", re.IGNORECASE)
+NOTE_LINES = {
+    "zh-Hans": {"later": "这条要写到 {repo}，还没写上，写好就把链接给您～ 🐳", "opened": "之前说的那条写到 #{number} 了：{url}", "refused": "这条没能写到 {repo}：{why}"},
+    "zh-Hant": {"later": "這條要寫到 {repo}，還沒寫上，寫好就把連結給您～ 🐳", "opened": "之前說的那條寫到 #{number} 了：{url}", "refused": "這條沒能寫到 {repo}：{why}"},
+    "ja": {"later": "これは {repo} に書くよ。まだ書けてないから、書けたらリンクを貼るね～ 🐳", "opened": "前に言ってた件、#{number} に書いたよ：{url}", "refused": "この件は {repo} に書けなかったよ：{why}"},
+    "ko": {"later": "이건 {repo}에 적을 거예요. 아직 못 적었고, 적으면 링크를 드릴게요~ 🐳", "opened": "전에 말한 내용을 #{number}에 적었어요: {url}", "refused": "이건 {repo}에 적지 못했어요: {why}"},
+    "vi": {"later": "Việc này sẽ ghi vào {repo}. Chưa ghi được, ghi xong mình gửi link nha~ 🐳", "opened": "Việc nói lúc trước đã ghi vào #{number}: {url}", "refused": "Việc này chưa ghi được vào {repo}: {why}"},
+    "en": {"later": "This goes on {repo}. It isn't written yet, and you get the link once it is~ 🐳", "opened": "The note from before is on #{number}: {url}", "refused": "This could not be written on {repo}: {why}"},
+}
 # The pauses between looks for the answer, 20 seconds in all, before the room is told that it comes later.
 ISSUE_PAUSES = (1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0, 4.0, 4.0)
 ISSUE_AGAIN_SECONDS = 600
@@ -1580,6 +1592,14 @@ ELSEWHERE_LINES = {
                 "later": "This one goes straight into {repo}. The workshop is closed right now; it is opened there as soon as that opens, and you get the number then~ 🐳",
            "opened": "The issue from before is open: #{number}: {url}", "refused": "This one could not be opened in {repo} yet: {why}"},
 }
+
+
+def elsewhere_lines(repo: str, lang: str) -> dict[str, str]:
+    """What the room hears about an issue in another repository, or about a comment on one."""
+    if "#" in repo:
+        lines = NOTE_LINES.get(lang) or NOTE_LINES["en"]
+        return {**lines, "failed": lines["later"]}
+    return ELSEWHERE_LINES.get(lang) or ELSEWHERE_LINES["en"]
 
 
 _KEYED_LINK_RE = re.compile(r"https?://[^\s/@]+:[^\s/@]+@\S+|https?://\S*[?&](?:access_token|token|auth|key|api_?key|secret|pass(?:word|wd)|sig(?:nature)?|session|x-amz-[a-z]+)=\S*", re.IGNORECASE)
@@ -1713,7 +1733,12 @@ class Elsewhere:
             return
         state, number, url = content.get("state"), content.get("number"), content.get("url")
         if state == "opened":
-            if isinstance(number, int) and not isinstance(number, bool) and number > 0 and url == f"https://github.com/{row['repo']}/issues/{number}":
+            repo, _, on = str(row["repo"]).partition("#")
+            if on:
+                if number == int(on) and isinstance(url, str) and re.fullmatch(rf"https://github\.com/{re.escape(repo)}/issues/{on}#issuecomment-\d+", url):
+                    self.store.set_elsewhere(row["event_id"], row["repo"], state="opened", number=number, url=url)
+                    log.info("commented on %s for %s", row["repo"], row["event_id"])
+            elif isinstance(number, int) and not isinstance(number, bool) and number > 0 and url == f"https://github.com/{repo}/issues/{number}":
                 self.store.set_elsewhere(row["event_id"], row["repo"], state="opened", number=number, url=url)
                 self.store.add_issue(row["repo"], number, row["title"], url, room_id, row["event_id"])
                 log.info("opened %s#%s for %s", row["repo"], number, row["event_id"])
@@ -1728,7 +1753,7 @@ class Elsewhere:
     @staticmethod
     def later(row: sqlite3.Row, lang: str) -> str:
         """What the room hears when there is no number yet."""
-        lines = ELSEWHERE_LINES.get(lang) or ELSEWHERE_LINES["en"]
+        lines = elsewhere_lines(str(row["repo"]), lang)
         return lines[row["state"] if row["state"] in ("refused", "failed") else "later"].format(repo=row["repo"], why=row["why"])
 
 
@@ -3687,6 +3712,8 @@ class Call:
     sender: str = ""
     # The person has said yes to the issue, so how sure the desk is no longer matters.
     confirmed: bool = False
+    # The open issue a member asks to add something to, as `owner/name#number`.
+    linked: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -3703,6 +3730,7 @@ class Decision:
     repo: str = ""
     close_issue: int | None = None
     close_reason: str = ""
+    note: str = ""
 
 
 NO_DECISION = Decision(open=False, confidence=0.0, title="", body="", labels=(), reply="", reason="", duplicate_of=None)
@@ -6220,6 +6248,7 @@ def _decision_from_dict(data: dict[str, Any]) -> Decision:
         repo=str(data.get("repo") or "").strip(),
         close_issue=close_issue,
         close_reason=close_reason,
+        note=str(data.get("note") or "").strip()[:MAX_BODY],
     )
 
 
@@ -6239,7 +6268,7 @@ def parse_decision(raw: str, open_issues: Iterable[IssueRef], *, allowed_repos: 
     if repo and (not REPO.fullmatch(repo) or (allowed and repo not in allowed)):
         repo = ""
     decision = _decision_from_dict(data)
-    if not reply.strip() and not (allow_empty_reply and not decision.open and not comment.strip()):
+    if not reply.strip() and not ((allow_empty_reply or decision.note) and not decision.open and not comment.strip()):
         raise ValueError("reply is empty")
     if decision.open and (not title.strip() or not body.strip()):
         raise ValueError("an open decision needs a title and a body")
@@ -6339,6 +6368,8 @@ def format_context(room_name: str, room_topic: str, events: list[sqlite3.Row],
         messages.append(message)
     messages.reverse()
     call_obj: dict[str, Any] = {"mode": call.mode, "request": call.prompt[:MAX_PROMPT]}
+    if call.linked:
+        call_obj["linked_issue"] = call.linked
     if trigger_event_id and trigger_event_id in position:
         call_obj["trigger_index"] = position[trigger_event_id]
     repos = list(allowed_repos)
@@ -6423,6 +6454,7 @@ Return only JSON with this shape:
   "reason": "English, at most 200 characters",
   "duplicate_of": null or an integer issue number,
   "comment": "" or "English Markdown follow-up or closing note to post on duplicate_of or close_issue",
+  "note": "" or, only when call.linked_issue is given and the caller asks to add, report or write something there, "English Markdown for a comment on that issue: what they want recorded, short quotes in the original, people only as 'a member', no claim you cannot see in the messages". Then "open" is false and "duplicate_of" null. Asking about the issue or for work on it is no request for a comment.
   "repo": "" or "owner/name from allowed_repos — the project the wish is about. How the chat bot 大肥魚 or its agents behave = mkpoli/fish-bot, whatever page the example shows. Otherwise a link in the talk to one of our sites decides first. Then the subject: topic pages, tables and charts (樂譜, 度量衡, 避諱, 族名, 聲韻, 方言字, 訓讀, 諧聲, 本字, 略字, 部首, the converter, anything under han.mkpo.li, and a new page or chart of that kind) = mkpoli/han-input; records and search of 珍字集覽/珍字/rare.glyphatlas.org = mkpoli/unencoded-db; IDS lookup and IDS工坊/IDS Workshop/ids.mkpo.li = mkpoli/ids-input; 組字器 and how a composed glyph is drawn = mkpoli/han-compose; mkpoli/writing-fails for Writing fails/文字事故集/글자 참사집/writing-fails.mkpo.li, mkpoli/matrix-relay-hub for QQ/Discord/Telegram/WeCom bridges & parenbot, mkpoli/glyph-cutter for 切圖器, mkpoli/han2ids for han2ids, mkpoli/tangut-input or khitan-input or jurchen-input for those IMEs; leave empty ONLY when it belongs to {repo}: glyphatlas.org itself, its roadmap, books and crops, and ids-bot",
   "close_issue": null or an integer open issue number to close,
   "close_reason": "" or "completed" or "not_planned"
@@ -6498,6 +6530,7 @@ How you talk:
 - Lines from "agent (another worker posting on your account)" were written by agents who work for 殿下, never by you: do not say 「是本鯨」 about them, call their author 「負責的夥伴」 and leave their questions and promises to them. `room.agent_posts` lists what they posted lately in all rooms. Before you save, file or look into something, check whether one of those posts or an open issue already deals with that same item. When it does, give its link or say who has it, and do it only when what they did lacks something.
 - A scan, a PDF without text or a page you cannot open is work for an agent. Say once, in one short line, that you cannot read it and have passed it on, and set "issue" to true. Never ask people to type it out, and when it was passed on before, give that issue.
 - A wish for a file (PDF, xlsx, csv, txt) can be met: agents make it and send it to the room. Never say that it cannot be made or sent. Say in one short line that it is noted and passed on and that the file comes here, and set "issue" to true. Say that work has started only when `room.agent_posts` or an open issue shows it.
+- When somebody asks you to add, report or write something on an issue that is open, set "issue" to true and say in a few words that you write it there. The comment is written after your reply and its link follows; never say that it is written already.
 - Do not name the repository of an issue that is opened in this turn; its link follows your words. How you or the agents answer in chat is a matter of your own, also when the example is about one of the sites."""
 
 PERSONA_PROMPT = PERSONA_CORE + """
@@ -21664,6 +21697,34 @@ class Bot:
             event_id = str(row["reply_to"] or "")
         return number
 
+    def _linked_place(self, event_id: str) -> str:
+        """The issue of ours a line or its thread names, as `owner/name#number`; nothing when its repository is not sure."""
+        named = self._linked_issue(event_id)
+        found = re.fullmatch(r"#(\d+)(?:: https://github\.com/([\w.-]+/[\w.-]+)/issues/\d+)?", named)
+        if found is None or self.github is None:
+            return ""
+        repos = [found[2]] if found[2] else [str(row["repo"]) for row in self.store.db.execute("SELECT DISTINCT repo FROM issues WHERE number=?", (int(found[1]),))]
+        return f"{repos[0]}#{found[1]}" if len(repos) == 1 and repos[0] in (self.config.issue_repos or (self.github.repo,)) else ""
+
+    def _note_on(self, room_id: str, event_id: str, place: str, decision: Decision, names: dict[str, str], *, after_chat: bool) -> None:
+        """Write what a member wants recorded on an issue that is open, and give the link of the comment once it is there."""
+        assert self.github is not None
+        repo, _, number = place.partition("#")
+        room_name, _ = self._room(room_id)
+        body = comment_body(decision.note, room_id, room_name, local_day(now_ms()))
+        lead = "" if after_chat else without_claims(decision.reply).strip()[:MAX_REPLY - 400]
+        if repo == self.github.repo:
+            members = list(names.values())
+            text = f"#{number}: {self.github.comment_issue(int(number), nameless(body, members))}"
+        else:
+            lang = self._language(room_id, event_id)
+            row = self.elsewhere.open(room_id, event_id, place, f"Comment on #{number}", body, lang, names=names.values())
+            opened = row["state"] == "opened"
+            self.store.set_elsewhere(event_id, place, told="number" if opened else "given up" if row["state"] == "refused" else "later")
+            text = f"#{number}: {row['url']}" if opened else Elsewhere.later(row, lang)
+        self._tell(room_id, event_id, f"{lead}\n{text}".strip())
+        self.store.mark_handled(event_id, "commented")
+
     def _asked_lately(self, room_id: str) -> bool:
         """Whether she asked in the last hour what an issue should say. Asked again, the question only annoys."""
         lines = tuple(ISSUE_QUESTIONS["detail"].values())
@@ -21789,7 +21850,7 @@ class Bot:
             self.refresh(room_id, limit=50)
         except MatrixError as error:
             log.warning("refreshing %s: %s", room_id, error)
-        trigger = self.store.db.execute("SELECT ts, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
+        trigger = self.store.db.execute("SELECT ts, body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
         before = int(trigger["ts"]) if trigger and not quiet else now_ms() + 60_000
         limit = min(self.config.context_messages, 50) if call.mode == "noticed" else self.config.context_messages
         events = self.store.context(room_id, before, limit)
@@ -21823,6 +21884,8 @@ class Bot:
             decide_kw["trigger_event_id"] = event_id
         if replied_thread:
             decide_kw["replied_thread"] = replied_thread
+        if call.mode != "draft" and trigger is not None and _ASKS_NOTE_RE.search(_LINK_RE.sub(" ", _own_lines(str(trigger["body"])))):
+            call = dataclasses.replace(call, linked=self._linked_place(event_id))
         try:
             decision = primary.decide(room_name, room_topic, events, names, call, open_issues, **decide_kw)
         except ModelError as error:
@@ -21833,6 +21896,9 @@ class Bot:
                         "Gemini" if prefer_deepseek else "DeepSeek", error)
             decision = secondary.decide(room_name, room_topic, events, names, call, open_issues, **decide_kw)
         after_chat = getattr(self, "_after_chat_event", "") == event_id
+        if call.linked and decision.note:
+            self._note_on(room_id, event_id, call.linked, decision, names, after_chat=after_chat)
+            return
         if quiet:
             self._decide_quietly(room_id, event_id, decision, events, names, open_issues,
                                  after_chat=after_chat, direct=direct, promised=promised)
@@ -22173,7 +22239,7 @@ class Bot:
         now = now_ms()
         for row in self.store.elsewheres():
             event_id, repo, room_id = str(row["event_id"]), str(row["repo"]), str(row["room_id"])
-            lines = ELSEWHERE_LINES.get(str(row["lang"]) or self._language(room_id, event_id)) or ELSEWHERE_LINES["en"]
+            lines = elsewhere_lines(repo, str(row["lang"]) or self._language(room_id, event_id))
             if not row["told"] and not row["state"] or row["state"] == "unsent":
                 if now - int(row["sent_at"]) >= ISSUE_AGAIN_SECONDS * 1000:
                     self.elsewhere.send(event_id, repo)
