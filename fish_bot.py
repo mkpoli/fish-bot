@@ -760,7 +760,7 @@ _NO_ISSUE_RE = re.compile(
     r"|(?:issue|イシュー)[^。！!?？\n]{0,8}(?:いらない|不要|必要(?:は|も)?(?:ない|ありません))"
     r"|\b(?:no need|(?:do|does)(?: not|n['’]t) need)\b[^.!?\n]{0,30}\b(?:an? issue|(?:file|track) (?:it|this|that))\b", re.IGNORECASE)
 _NOTED_RE = re.compile(
-    r"[记記]下(?:[来來]?了|啦|[来來])|(?:本[鲸鯨]|我)[^，。！？\n]{0,6}(?:已[经經]?|先)(?:把[^，。！？\n]{0,8})?(?:[记記]下|[记記][录錄][了在到])|(?:本[鲸鯨]|我)[^，。！？：:\n]{0,6}[记記]下[：:]|\bnoted (?:it|this|that) down\b"
+    r"[记記]下(?:[来來]?了|啦|[来來])|(?:本[鲸鯨]|我)[^，。！？\n]{0,6}(?:已[经經]?|先)(?:把[^，。！？\n]{0,8})?(?:[记記]下|[记記][录錄][了在到])|(?:本[鲸鯨]|我)[^，。！？：:\n]{0,6}[记記]下[：:]|\bnoted (?:it|this|that) (?:down\b|(?:in|on|under) [^.!?\n]{0,20}#\d)"
     r"|(?:本[鲸鯨]|我)[^，。！？\n]{0,4}#\d+[^，。！？\n]{0,14}(?:[注註]明|[写寫]明|[补補]充|[补補加添]上)[^，。！？\n]{0,3}了", re.IGNORECASE)
 _DONE = (r"(?:已[经經]?[^，。！？\n]{0,8}(?:改|更正|修正|加|添|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)"
          r"|(?:改|加|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)(?:好|上|[进進]去?|完)[^，。！？\n]{0,6}[了啦])")
@@ -2343,11 +2343,13 @@ def _own_lines(text: str) -> str:
 
 
 # 「（鱼不用看这条）」: the writer wants the line left alone. Only as a note in brackets or as the whole line, since 「我说了鱼不用看这条，
-# 但鱼还是在传递」 is meant for her.
-_LEAVE = r"(?:大?[肥笨傻]?[鱼魚鯨鲸]|大肥)(?:姐姐|妹妹|们|們)?[，, ]?(?:你|您)?(?:就|都)?(?:不用|不必|不需要|[无無]需|不要|[别別]|勿)(?:再)?(?:看|[读讀]|理|管|回)[^（）()【】\[\]，。！？\n]{0,8}"
+# 但鱼还是在传递」 is meant for her. The note speaks of the line itself: 「鱼不用管这个了」 and 「鱼不用看这本书」 tell a tab what to do.
+_LEAVE = (r"(?:大?[肥笨傻]?[鱼魚鯨鲸]|大肥)(?:姐姐|妹妹|们|們)?[，, ]?(?:你|您)?(?:就|都)?(?:不用|不必|不需要|[无無]需|不要|[别別]|勿)(?:再)?"
+          r"(?:(?:看|[读讀])(?:我)?(?:[这這此上下][一两兩几幾]?(?:[条條则則句段]|消息|[讯訊]息|信息|[话話]))?|(?:理|管|回[复復覆]?)(?:我)?[这這此上下][一两兩几幾]?(?:[条條则則句段]|消息|[讯訊]息|信息|[话話]))"
+          r"(?:了|啦|哦|喔|哈|的|就好|就行)?")
 _LEFT_OUT_RE = re.compile(rf"[（(【\[]\s*{_LEAVE}[。！!～~]*\s*[）)】\]]|\A\s*{_LEAVE}[。！!～~]*\s*\Z", re.IGNORECASE)
-# How long after such a line a picture of the same person belongs to it, and how near one that was read before the line.
-LEFT_OUT_AFTER_MS, LEFT_OUT_NEAR_MS = 60_000, 10_000
+# How long after such a line a picture of the same person belongs to it, and how long before.
+LEFT_OUT_AFTER_MS, LEFT_OUT_BEFORE_MS = 60_000, 10_000
 LEFT_OUT = "left-out"
 
 
@@ -18469,7 +18471,7 @@ class Bot:
         self._relayed: dict[str, tuple[str, Held]] = {}
         self._relay_told: dict[tuple[str, str], float] = {}
         # When a person last asked that a line of theirs be left alone, by room.
-        self._left_out: dict[tuple[str, str], int] = {}
+        self._skip_asked: dict[tuple[str, str], int] = {}
         self._handed: dict[str, Handover] = {}
         self._receipt_at: float | None = None
         # When an agent last left a message of someone unanswered, so that the next one is hers at once.
@@ -18652,7 +18654,7 @@ class Bot:
                     if event.get("type") == ISSUE_STATE_TYPE:
                         self.elsewhere.hear(room_id, event)
                     self.ingest(room_id, event, backfilled=not live)
-                    if live:
+                    if live and (self.store.outcome(str(event.get("event_id"))) or ("",))[0] != LEFT_OUT:
                         self._heard_at = self._heard_in[room_id] = time.monotonic()
                         try:
                             self.meet(room_id, event)
@@ -18732,17 +18734,21 @@ class Bot:
             return True
         ts, person = ts if isinstance(ts, int) else now_ms(), (room_id, sender)
         if event.get("type") == "m.sticker" or content.get("msgtype") == "m.image":
-            asked = self._left_out.get(person)
+            asked = self._skip_asked.get(person)
             out = left_out(str(content["body"])) or (asked is not None and 0 <= ts - asked <= LEFT_OUT_AFTER_MS)
         elif out := left_out(str(content["body"])):
-            self._left_out[person] = max(ts, self._left_out.get(person, 0))
-            for row in self.store.db.execute("SELECT event_id FROM events WHERE room_id=? AND sender=? AND msgtype IN ('m.image','m.sticker') "
-                                             "AND ts BETWEEN ? AND ?", (room_id, sender, ts - LEFT_OUT_NEAR_MS, ts + LEFT_OUT_NEAR_MS)).fetchall():
+            self._skip_asked[person] = max(ts, self._skip_asked.get(person, 0))
+            # History is read backwards, so the pictures after the line can be there already.
+            for row in self.store.db.execute(
+                    "SELECT event_id FROM events e WHERE room_id=? AND sender=? AND msgtype IN ('m.image','m.sticker') AND ts BETWEEN ? AND ? "
+                    "AND NOT EXISTS(SELECT 1 FROM events t WHERE t.room_id=e.room_id AND t.sender=e.sender AND t.ts>? AND t.ts<=e.ts "
+                    "AND t.msgtype NOT IN ('m.image','m.sticker'))",
+                    (room_id, sender, ts - LEFT_OUT_BEFORE_MS, ts + LEFT_OUT_AFTER_MS, ts)).fetchall():
                 self.store.delete_event(row["event_id"])
                 self._drop_waiting(row["event_id"])
                 self.store.mark_handled(row["event_id"], LEFT_OUT)
-        elif ts >= self._left_out.get(person, ts + 1):
-            del self._left_out[person]
+        elif ts >= self._skip_asked.get(person, ts + 1):
+            del self._skip_asked[person]
         if out:
             self.store.mark_handled(event_id, LEFT_OUT)
         return out
