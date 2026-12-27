@@ -4600,10 +4600,6 @@ class Store:
             return ""
         return str(answers[0]["event_id"])
 
-    def agent_active(self, room_id: str, since_ts: int) -> bool:
-        return self.db.execute("SELECT 1 FROM events e JOIN relay_posts p USING(event_id) WHERE e.room_id=? AND e.ts>=? LIMIT 1",
-                               (room_id, since_ts)).fetchone() is not None
-
     def agent_post_on(self, room_id: str, codes: Iterable[str], since_ts: int) -> str:
         """The newest post of an agent in a room, since a time, that names one of these records."""
         wanted = {code.upper() for code in codes}
@@ -18273,16 +18269,13 @@ class Bot:
 
     def _agent_on(self, room_id: str, event_id: str, sender: str, codes: Sequence[str]) -> AgentHasIt | None:
         """Whether an agent has answered a message while its turn ran, or works on one of these records."""
-        since = now_ms() - MATTER_MS
-        if not self.store.agent_active(room_id, since):
-            return None
         try:
             self.refresh(room_id, limit=20)
         except MatrixError as error:
             log.info("looking for an agent's answer in %s: %s", room_id, error)
         if self.store.agent_answered(room_id, event_id, self.user_id):
             return AgentHasIt()
-        post = self.store.agent_post_on(room_id, codes, since) if codes and self._may_pass_on(room_id, event_id, sender) else ""
+        post = self.store.agent_post_on(room_id, codes, now_ms() - MATTER_MS) if codes and self._may_pass_on(room_id, event_id, sender) else ""
         return AgentHasIt(post) if post else None
 
     def _leave_to_agent(self, room_id: str, event: dict[str, Any], call: Call | None, sender: str, has: AgentHasIt) -> bool:

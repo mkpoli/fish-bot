@@ -507,3 +507,17 @@ def test_a_record_that_a_note_only_mentions_does_not_stop_a_write(dictionary):
     room.bot.gemini.act = act_
     room.hear(event("大肥魚，R+0B22 的出處加上與 R+0A19 同書", sender=OTHER, event_id="$own"), after=60)
     assert len(room.records.calls) == 1 and room.passed == [] and room.said == ["Done."]
+
+
+def test_the_first_post_of_an_agent_in_a_quiet_room_is_seen(dictionary):
+    room = dictionary
+
+    def answer():
+        room.now += 5_000
+        room.matrix._messages = {"chunk": [event("我來補", sender=USER, event_id="$agent", ts=room.now, **{
+            fish_bot.RELAY_KEY: True, "m.relates_to": {"m.in_reply_to": {"event_id": "$own"}}})]}
+
+    edits(room, answer)
+    room.hear(event("大肥魚，R+0A19 的出處改成難僻字字典", sender=OTHER, event_id="$own"), after=40 * 60)
+    assert called(room.bot) == ["called"] and room.records.calls == [] and room.said == []
+    assert room.store.outcome("$own")[0] == "relayed"
