@@ -4,7 +4,7 @@ the open issue, and said twice that she had added a note to it."""
 import pytest
 
 import fish_bot
-from test_fish_bot import act, decision, issue_room, sent_texts, talk_to
+from test_fish_bot import ROOM, act, decision, issue_room, sent_texts, talk_to
 
 LINK = "https://github.com/mkpoli/han-input/issues/526"
 QUESTION = fish_bot.ISSUE_QUESTIONS["detail"].values()
@@ -65,3 +65,35 @@ def test_her_own_words_about_a_missing_issue_go_too(tmp_path):
 def test_a_known_issue_without_a_comment_claims_none():
     assert fish_bot.without_notes("看過了。本鯨把建議補到526裡了。") == "看過了。"
     assert fish_bot.without_notes("表裡補到第三卷了。") == "表裡補到第三卷了。"
+
+
+@pytest.mark.parametrize("line", ["大肥魚，這個就是 issue 526 呀", "大肥魚，#526 的事", "大肥魚，issue526 怎麼辦"])
+def test_a_number_is_enough(tmp_path, line):
+    bot, matrix, _, _ = issue_room(tmp_path, desk=decision(open=False, reply=""), act_value=act("本鯨轉給殿下了。", issue=True))
+    talk_to(bot, line, "$l")
+    assert sent_texts(matrix) == ["#526"]
+
+
+def test_an_issue_far_up_the_thread_counts(tmp_path):
+    bot, _, store, _ = issue_room(tmp_path, desk=None, act_value=None)
+    for number in range(5):
+        store.add_event(f"$t{number}", "!r", "@a:example", number, f"看 {LINK}" if number == 0 else "這個", "m.text", backfilled=False,
+                        reply_to=f"$t{number - 1}" if number else "")
+    assert bot._linked_issue("$t4") == f"#526: {LINK}"
+
+
+def test_the_question_is_asked_once(tmp_path):
+    bot, matrix, store, _ = issue_room(tmp_path, desk=decision(open=False, reply=""), act_value=act("本鯨轉給殿下了。", issue=True))
+    talk_to(bot, "大肥魚，字圖太小了", "$one")
+    asked = sent_texts(matrix)[-1]
+    assert asked == fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hant"]
+    store.add_event("$asked", ROOM, bot.user_id, fish_bot.now_ms(), asked, "m.text", backfilled=False)
+    talk_to(bot, "大肥魚，頁面太慢了", "$two")
+    assert sent_texts(matrix)[-1] == fish_bot.UNRECORDED_LINES["zh-Hant"]
+
+
+@pytest.mark.parametrize("claim", ["记上了。", "已经记上了。", "已加进 issue 了。", "issue 开好了。", "本鲸已经加到 #556 了。"])
+def test_nothing_is_claimed_before_it_is_written(tmp_path, claim):
+    bot, matrix, _, _ = issue_room(tmp_path, desk=decision(open=False, reply=claim), act_value=act(f"看过了。{claim}", issue=True))
+    talk_to(bot, f"大肥魚，看看 {LINK}", "$l")
+    assert sent_texts(matrix) == ["看过了。"]

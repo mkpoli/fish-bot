@@ -1546,6 +1546,18 @@ ISSUE_QUESTIONS: dict[str, dict[str, str]] = {
 }
 
 
+ASK_AGAIN_MS = 3_600_000
+# Said in place of a question she has just asked.
+UNRECORDED_LINES: dict[str, str] = {
+    "zh-Hans": "这条本鲸看到了，还没有写进任何 issue。",
+    "zh-Hant": "這條本鯨看到了，還沒有寫進任何 issue。",
+    "ja": "読んだよ。まだどのissueにも書いてないよ。",
+    "ko": "봤어요. 아직 어느 이슈에도 적지 않았어요.",
+    "vi": "Mình đọc rồi, nhưng chưa ghi vào issue nào.",
+    "en": "I've read this. It isn't written in any issue yet.",
+}
+
+
 # Issues of the other repositories are opened by a program on a maintainer's computer: an event of the first type asks for
 # one, naming the member's message and the repository, and events of the second carry its number.
 ISSUE_TYPE = "io.github.mkpoli.fish_say.issue"
@@ -1731,6 +1743,7 @@ OWED_LINES = {
     "en": "The issue isn't open yet. I'll try again myself and post the link once it is.",
 }
 _ISSUE_LINK_RE = re.compile(r"https://github\.com/\S+/(?:issues|pull)/\d+")
+_NAMED_ISSUE_RE = re.compile(r"(?<![\w/&])#(\d{2,6})\b|\b(?:issue|PR)\s*#?\s*(\d{2,6})(?!\d)", re.IGNORECASE)
 
 
 _ISSUE_OFFER_RE = re.compile(
@@ -2257,6 +2270,14 @@ def contradicts(text: str) -> bool:
 # 「建議已經補到 #526 裡」 says that a comment was written, and 「還沒開成 issue」 that there is no issue.
 _NOTE_CLAIM_RE = re.compile(r"[补補](?:[到进進]|在)[^，。！？!?\n]{0,8}(?:issue|#?\d{2,})[^，。！？!?\n]*", re.IGNORECASE)
 _NO_ISSUE_YET_RE = re.compile(r"[^。！？!?\n]*(?:[还還][没沒]|尚未)[^，。！？!?\n]{0,4}[开開][^，。！？!?\n]{0,4}issue[^。！？!?\n]*[。！？!?～~]*", re.IGNORECASE)
+
+
+_WRITTEN_RE = re.compile(r"(?:[记記](?:上|好|下|[录錄])|issue[^，。！？!?\n]{0,6}[开開](?:好|出[来來]))了(?!吗|嗎|[?？])", re.IGNORECASE)
+
+
+def without_claims(text: str) -> str:
+    """A text without what it says was passed on, written down or opened. For a turn that recorded nothing."""
+    return "".join(part for part in re.split(r"(?<=[。！？!?\n])", without_promises(text)) if not _WRITTEN_RE.search(part))
 
 
 def without_notes(text: str) -> str:
@@ -20320,7 +20341,7 @@ class Bot:
         if act is not None and promises_handover(act.say):
             return False
         site = any(getattr(self.lookup, f"{name}_writes_succeeded", None) for name in ("library", "roadmap", "han_input", "compendium"))
-        if act is not None and (act.issue or act.pr or act.feedback) and says_noted("\n".join(act.say)) and not site:
+        if act is not None and (act.issue or act.pr or act.feedback) and (says_noted("\n".join(act.say)) or _WRITTEN_RE.search("\n".join(act.say))) and not site:
             # Only her own memory was written, and nobody works from that.
             return False
         return bool(
@@ -20459,7 +20480,7 @@ class Bot:
         reply = "" if kind == "retry" else decision.reply.strip()
         if not _asks(reply):
             lang = self._language(room_id, event_id)
-            wording = ISSUE_QUESTIONS[kind]
+            wording = UNRECORDED_LINES if kind == "detail" and self._asked_lately(room_id) else ISSUE_QUESTIONS[kind]
             question = (wording.get(lang) or wording["en"]).format(title=decision.title)
             # A reply that claims the issue is filed must not go out with the question.
             lead = "" if decision.open or promises_handover((reply,)) else reply[:MAX_REPLY - len(question) - 2]
@@ -21613,18 +21634,34 @@ class Bot:
                                timeout_ms=int(max(1.0, box[0]["due"] - time.monotonic() + 1.0) * 1000))
 
     def _linked_issue(self, event_id: str) -> str:
-        """The issue or pull request a member's line links to, also in what it answers, as number and link."""
-        row = self.store.db.execute("SELECT body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
-        above = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (row["reply_to"],)).fetchone() if row and row["reply_to"] else None
-        for line in (row, above):
-            if line is not None and (link := _ISSUE_LINK_RE.search(str(line["body"]))):
+        """The issue or pull request a member's line or its thread names: number and link, or the number alone."""
+        number = ""
+        for _ in range(MATTER_DEPTH):
+            row = self.store.db.execute("SELECT body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
+            if row is None:
+                break
+            if link := _ISSUE_LINK_RE.search(str(row["body"])):
                 return f"#{link[0].rsplit('/', 1)[-1]}: {link[0]}"
-        return ""
+            if not number and (named := _NAMED_ISSUE_RE.search(str(row["body"]))):
+                number = f"#{named[1] or named[2]}"
+            event_id = str(row["reply_to"] or "")
+        return number
+
+    def _asked_lately(self, room_id: str) -> bool:
+        """Whether she asked in the last hour what an issue should say. Asked again, the question only annoys."""
+        lines = tuple(ISSUE_QUESTIONS["detail"].values())
+        return any(any(line in str(row["body"]) for line in lines) for row in self.store.db.execute(
+            "SELECT body FROM events WHERE room_id=? AND sender=? AND ts>=?", (room_id, self.user_id, now_ms() - ASK_AGAIN_MS)))
+
+    def _detail_line(self, room_id: str, event_id: str) -> str:
+        """What goes out when nothing was recorded: the issue that is there, the question once, or that nothing was recorded."""
+        lang = self._language(room_id, event_id)
+        return self._linked_issue(event_id) or (UNRECORDED_LINES if self._asked_lately(room_id) else ISSUE_QUESTIONS["detail"])[lang]
 
     def _waits_for_link(self, act: Act) -> bool:
         """Whether a reply says that an issue is being opened, and the issue desk is about to see to it."""
         spoken_of = promises_handover(act.say) or bool(
-            (act.issue or act.pr or act.feedback) and says_noted("\n".join(act.say)) and not self._direct_write_handled(act))
+            (act.issue or act.pr or act.feedback) and (says_noted("\n".join(act.say)) or _WRITTEN_RE.search("\n".join(act.say))) and not self._direct_write_handled(act))
         return bool(self.github is not None and act.jobs is None and spoken_of and not offers_issue(act)
                     and not (self.lookup is not None and getattr(self.lookup, "bookget_issues_created", None))
                     and (act.issue or act.pr or act.proposal == "file" or self.config.file_feedback))
@@ -21643,7 +21680,7 @@ class Bot:
         if not linked:
             box[:] = [item for item in box if not item.get("noted")]
             for item in held:
-                item["content"]["body"] = without_promises(item["content"]["body"])
+                item["content"]["body"] = without_claims(item["content"]["body"])
                 if self._linked_issue(event_id):
                     item["content"]["body"] = _NO_ISSUE_YET_RE.sub("", item["content"]["body"]).strip()
             if not text and not stopping and not any(item["content"]["body"] for item in held):
@@ -21651,7 +21688,7 @@ class Bot:
                 # A picture alone in a running talk belongs to the talk, and nobody asked about an issue.
                 if (row is None or row["reply_to"] or _BARE_UPLOAD_RE.sub("", str(row["body"])).strip()
                         or self.store.question(room_id, str(row["sender"])) is not None):
-                    text = self._linked_issue(event_id) or ISSUE_QUESTIONS["detail"][self._language(room_id, event_id)]
+                    text = self._detail_line(room_id, event_id)
             log.info("a reply in %s goes out without its promise of an issue", room_id)
         empty = [item for item in held if not item["content"]["body"]]
         box[:] = [item for item in box if not any(item is gone for gone in empty)]
@@ -21920,7 +21957,7 @@ class Bot:
         if not decision.open:
             # Nothing was opened and no comment written, so the reply claims neither.
             claimed = decision.reply
-            decision = dataclasses.replace(decision, reply=without_promises(claimed))
+            decision = dataclasses.replace(decision, reply=without_claims(claimed))
             emptied = bool(claimed.strip()) and not decision.reply.strip()
             known = self._linked_issue(event_id)
             if known:
