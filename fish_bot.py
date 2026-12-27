@@ -2473,20 +2473,37 @@ _NO_ISSUE_YET_RE = re.compile(r"[^。！？!?\n]*(?:[还還][没沒]|尚未)[^�
 
 
 _WRITTEN_RE = re.compile(
-    r"(?:[记記](?:上|好|下|[录錄]|[进進]去?)|issue[^，。！？!?\n]{0,6}[开開](?:好|出[来來]))了(?!吗|嗎|[?？])"
+    r"(?:[记記](?:上|好|下|[录錄])|issue[^，。！？!?\n]{0,6}[开開](?:好|出[来來]))了(?!吗|嗎|[?？])"
+    r"|(?<![没沒未忘])[记記][进進]去?了(?!吗|嗎|呢|吧|[?？])"
     r"|(?<![没沒未])[补補写寫加记記](?:[到进進在上])[^，。！？!?\n]{0,14}#\d(?![^。！!\n]*[?？])"
     r"|\b(?:writing|wrote|written|adding|added|noted|recorded|commented)\b[^.!?\n]{0,40}#\d", re.IGNORECASE)
 
 
-# 「某某老師。」: a name with a title and nothing said to it.
-_BARE_ADDRESS_RE = re.compile(r"\s*@?[^\s，。！？!?、,]{1,24}?\s?(?:老[師师]|先生|さん|さま|様|님|선생님)[\s，。！？!?、,～~🐳]*")
+_THANKS_RE = re.compile(
+    r"(?:[好行嗯哦噢喔哈啊呀啦了的吧]|可以|[謝谢多感辛苦]|[您你]|收到|了解|明白|知道|没事|沒事|不用|算了|不急|老[師师]|大?肥?[魚鱼]|本?[鯨鲸]|ok(?:ay)?|thanks?|thank you|ありがとう(?:ございます)?|わかりました|고마워요?|감사합니다|네|\W|_)*",
+    re.IGNORECASE)
+
+
+def _tells_something(line: str) -> bool:
+    """Whether a member's line says something, and is no question, thanks, mere yes or withdrawal."""
+    return not re.search(r"算了|取消|不用|不必|不要做|[别別]做", line) and not _asks(line) and not _ASKING_RE.search(line) and not _THANKS_RE.fullmatch(line)
+
+
+# 「某某老師，」 at the head of a reply: a name with a title.
+_ADDRESS_RE = re.compile(r"\s*(@?[^\s，。！？!?、,]{1,24}?\s?(?:老[師师]|先生|さん|さま|様|님|선생님))[，,、。！!～~\s]")
 
 
 def without_claims(text: str) -> str:
-    """A text without what it says was passed on, written down or opened, or nothing when only an address is left. For a
-    turn that recorded nothing."""
+    """A text without what it says was passed on, written down or opened, or nothing when only the address of the reply
+    or an emoji is left. For a turn that recorded nothing."""
     left = "".join(part for part in re.split(r"(?<=[。！？!?\n])", without_promises(text)) if not _WRITTEN_RE.search(part))
-    return "" if left.strip() != text.strip() and (_BARE_ADDRESS_RE.fullmatch(left) or not re.search(r"\w", left)) else left
+    if left.strip() == text.strip():
+        return left
+    address = _ADDRESS_RE.match(text)
+    if address and text[address.end() - 1] in "。！!～~":
+        address = None
+    said = left.strip().removeprefix(address[1]) if address else left
+    return left if re.search(r"\w", said) else ""
 
 
 def without_notes(text: str) -> str:
@@ -22344,18 +22361,24 @@ class Bot:
         return row["state"] not in ("refused", "failed")
 
     def _adds_to_own_issue(self, room_id: str, event_id: str, decision: Decision, names: dict[str, str]) -> bool:
-        """Write a member's answer under the link of an issue she just opened for them on that issue, in their own words.
-        For a turn that said it was recorded while the desk wrote nothing. False when it is no such answer."""
-        row = self.store.db.execute("SELECT body, sender, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
-        if self.github is None or row is None or not row["reply_to"]:
+        """Write a member's answer to her link of an issue she just opened for them on that issue, in their own words. For
+        a turn that said it was recorded while the desk wrote nothing. False when it is no such answer; otherwise the room
+        has been told what came of it."""
+        row = self.store.db.execute("SELECT e.body, e.sender, above.body AS link FROM events e JOIN events above ON above.event_id=e.reply_to "
+                                    "WHERE e.event_id=? AND above.sender=?", (event_id, self.user_id)).fetchone()
+        if self.github is None or row is None:
             return False
         said = " ".join(_own_lines(str(row["body"])).split())
-        place = self._linked_place(event_id)
+        places, _, _ = named_issues(str(row["link"]), ())
         theirs = {f"{one['repo']}#{one['number']}" for one in self.store.talk_issues(room_id, now_ms() - ISSUE_TALK_MS) if one["sender"] == row["sender"]}
-        if place not in theirs or len(said) < 4 or _asks(said) or wants_one_issue(said, about_issue=True) or not self._still_open(place):
+        place = next(iter(places)) if len(places) == 1 else ""
+        if place not in theirs or not _tells_something(said) or wants_one_issue(said, about_issue=True) or not self._still_open(place):
             return False
-        note = f"The member who asked for this added in the room:\n\n> {said}"
-        return self._note_on(room_id, event_id, place, dataclasses.replace(decision, note=note), names)
+        # What is left of her reply goes out as well. The words stand in the line, since a second try leaves quoted lines out.
+        self._tell(room_id, event_id, decision.reply)
+        note = f"The member who asked for this added in the room: 「{said}」"
+        self._note_on(room_id, event_id, place, dataclasses.replace(decision, note=note), names)
+        return True
 
     def _issues_elsewhere(self, room_id: str, prompt: str, events: Sequence[sqlite3.Row]) -> tuple[tuple[str, str], ...]:
         """The open issues of the repositories a talk may be about, other than her own, whose list the desk has anyway."""
@@ -22584,6 +22607,9 @@ class Bot:
                 item["content"]["body"] = without_claims(item["content"]["body"])
                 if self._linked_issue(event_id):
                     item["content"]["body"] = _NO_ISSUE_YET_RE.sub("", item["content"]["body"]).strip()
+            if not all(item["content"]["body"] for item in held) and all(_ADDRESS_RE.fullmatch(item["content"]["body"]) for item in held if item["content"]["body"]):
+                for item in held:
+                    item["content"]["body"] = ""
             if not text and not stopping and not any(item["content"]["body"] for item in held):
                 row = self.store.db.execute("SELECT sender, body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
                 # A picture alone in a running talk belongs to the talk, and nobody asked about an issue.
@@ -22878,8 +22904,8 @@ class Bot:
             claimed = decision.reply
             decision = dataclasses.replace(decision, reply=without_claims(claimed))
             emptied = bool(claimed.strip()) and not decision.reply.strip()
-            if (claimed.strip() != decision.reply.strip() or self._awaiting.get(room_id) == event_id) and self._adds_to_own_issue(
-                    room_id, event_id, decision, names):
+            recorded = claimed.strip() != decision.reply.strip() or not claimed.strip() and self._awaiting.get(room_id) == event_id
+            if recorded and call.mode != "draft" and self._adds_to_own_issue(room_id, event_id, decision, names):
                 return
             known = self._linked_issue(event_id)
             if known:
