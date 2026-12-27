@@ -263,3 +263,18 @@ def test_members_go_on_correcting_with_her(shared, body, to, sender):
     before = len(shared.passed)
     shared.member(body, "$x", to=to, sender=sender)
     assert len(shared.passed) == before
+
+
+def test_a_table_that_is_only_mentioned_is_not_what_is_wrong(shared):
+    shared.member("珍字集覽已更新。今天是星期六。", "$day", sender=MISURA)
+    before = len(shared.passed)
+    shared.member("魚 不對，今天是星期天", "$sunday", to="$day", sender=ROY)
+    assert len(shared.passed) == before
+
+
+def test_a_long_number_goes_to_the_agent_that_named_it(shared):
+    shared.agent("R+12345 改好了", "$first", "$old")
+    shared.agent("珍字集覽的 R+209F 又改了", "$second", "$old")
+    shared.member("R+12345 應該是⿰丩閔", "$long", sender=MISURA, after=4 * 3600)
+    shared.member("魚 這個不對，左邊是牛", "$wrong", to="$long", sender=ROY)
+    assert shared.passed[-1] == ("$wrong", "$first")

@@ -2165,7 +2165,7 @@ KEPT_TABLES: dict[str, re.Pattern[str]] = {
 }
 # Tables that members correct step by step with her. Only a member who contradicts another one there goes to the agent.
 SHARED_TABLES: dict[str, re.Pattern[str]] = {
-    "compendium": re.compile(r"珍字|rare\.glyphatlas|\bR\+[0-9A-F]{4,5}\b", re.IGNORECASE),
+    "compendium": re.compile(r"珍字|rare\.glyphatlas", re.IGNORECASE),
     "roadmap": re.compile(r"路[線线][圖图]|\broadmap\b", re.IGNORECASE),
 }
 # How far back a post still shows which agent keeps a table, and how long a contradicted matter stays with it.
@@ -2201,9 +2201,9 @@ def kept_table(text: str) -> str:
     return next((name for name, words in KEPT_TABLES.items() if words.search(text)), "")
 
 
-def shared_table(*texts: str) -> str:
-    """The table corrected in common that these lines are about, or nothing."""
-    return next((name for text in texts for name, words in {**KEPT_TABLES, **SHARED_TABLES}.items() if words.search(text)), "")
+def shared_table(text: str) -> str:
+    """The table corrected in common that a line is about, or nothing."""
+    return next((name for name, words in {**KEPT_TABLES, **SHARED_TABLES}.items() if words.search(text)), "")
 
 
 def contradicts(text: str) -> bool:
@@ -18624,10 +18624,11 @@ class Bot:
     def _between_members(self, room_id: str, event: dict[str, Any], call: Call | None, sender: str, above: sqlite3.Row) -> bool:
         """Pass on a line that contradicts another member about a table, before anything is changed after either of them."""
         body = str(event["content"].get("body") or "")
-        table = shared_table(body, str(above["body"]))
+        codes = list(dict.fromkeys(code.upper() for code in _RECORD_NUMBER_RE.findall(f"{body}\n{above['body']}")))
+        # A table that only the other line mentions may have nothing to do with what is called wrong.
+        table = "compendium" if codes else shared_table(body)
         if not table:
             return False
-        codes = list(dict.fromkeys(code.upper() for code in _RCC_CODE_RE.findall(f"{body}\n{above['body']}")))
         post = (self.store.agent_post_on(room_id, codes, now_ms() - KEEPER_MS) if codes else "") or self.store.keeper_post(room_id, table, now_ms() - KEEPER_MS)
         return bool(post) and self._hand_over(room_id, event, call, sender, again=True, post=post)
 
