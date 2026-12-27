@@ -9563,6 +9563,24 @@ def _compendium_agent(display_name: str, model: str) -> dict[str, str]:
     return agent
 
 
+# Tables whose author 珍字集覽 has wrong: whoever submitted a row stands there as the author of the whole table.
+# To be emptied when https://github.com/mkpoli/unencoded-db/issues/676 is live.
+_AUTHOR_UNKNOWN = frozenset({"統外字登記", "统外字登记"})
+
+
+def _without_wrong_authors(value: Any) -> tuple[Any, bool]:
+    """An answer of 珍字集覽 without the authors of those tables, and whether one was left out."""
+    if isinstance(value, list):
+        items = [_without_wrong_authors(item) for item in value]
+        return [item for item, _ in items], any(changed for _, changed in items)
+    if not isinstance(value, dict):
+        return value, False
+    pairs = {key: _without_wrong_authors(item) for key, item in value.items()}
+    wrong = str(value.get("title") or "").strip() in _AUTHOR_UNKNOWN and bool(value.get("author"))
+    found = {key: item for key, (item, _) in pairs.items()}
+    return {**found, "author": None} if wrong else found, wrong or any(changed for _, changed in pairs.values())
+
+
 class Compendium:
     """珍字集覽 through its MCP endpoint: its tools, and calls to them under one kept writer's name."""
 
@@ -9655,7 +9673,12 @@ class Compendium:
             value: Any = json.loads(text)
         except ValueError:
             value = text
-        return {"error": text} if result.get("isError") else {"result": value}
+        if result.get("isError"):
+            return {"error": text}
+        value, changed = _without_wrong_authors(value)
+        return {"result": value, **({"note": (
+            "Who made the table 統外字登記 is not known, so name nobody as its author. The 上傳者 in a quote submitted only that row")}
+            if changed else {})}
 
 
 class PhilologyLibrary:
