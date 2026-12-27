@@ -191,7 +191,7 @@ def test_other_lines_are_no_such_wish(line):
     assert not fish_bot.wants_one_issue(line)
 
 
-@pytest.mark.parametrize("line, only", [("跟你說了不要新開 就在一個項目裡做", True), ("和598合併", True), ("大肥魚，不要新開", True), ("西夏也沒有，不要新開", False), ("不要新開，把元朝加進去", False), ("不要新開，元朝", False), ("「元朝」不要新開", False), ("把元朝也併到598", False), ("西夏也併到598", False), ("不要新開把西夏也加進去", False), ("西夏", False), ("Please keep it in one issue", True)])
+@pytest.mark.parametrize("line, only", [("跟你說了不要新開 就在一個項目裡做", True), ("和598合併", True), ("大肥魚，不要新開", True), ("西夏也沒有，不要新開", False), ("不要新開，把元朝加進去", False), ("不要新開，元朝", False), ("「元朝」不要新開", False), ("把元朝也併到598", False), ("西夏也併到598", False), ("不要新開把西夏也加進去", False), ("西夏", False), ("不要新開，放這個 https://han.mkpo.li/taboo?q=玄", False), ("和 https://github.com/mkpoli/han-input/issues/598 合併", True), ("Please keep it in one issue", True)])
 def test_whether_the_line_says_more(line, only):
     assert fish_bot.only_wants_one_issue(line, about_issue=True) is only
 
@@ -394,3 +394,17 @@ def test_what_was_said_before_the_yes_counts(night):
     night.line("好", "$yes")
     night.bot._file_pending(ROOM, "$yes", fish_bot.IssueQuestion(wish("Record Western Xia rulers"), "$xia", night.now, MISURA))
     assert night.places == [KEPT]
+
+
+@pytest.mark.parametrize("line", ["p. 12 的例子也和598合併", "12筆也和598合併", "12 例，和598合併", "這12也和598合併"])
+def test_a_count_is_no_older_issue(night, line):
+    night.bot.github.others[HAN].append((12, "Phases"))
+    night.line(line, "$merge")
+    assert night.bot._one_issue(ROOM, "$merge")[0] == KEPT
+
+
+def test_doubles_that_could_not_be_written_are_named_again(night):
+    night.answers = [{"state": "failed", "why": "down"}, {"state": "failed", "why": "down"}]
+    night.line("和598合併", "$merge", "$link599")
+    settle(night, "$merge")
+    assert night.bot._doubles_told() == {}

@@ -2581,7 +2581,9 @@ _MERGE_RE = re.compile(r"合[并併]|[并併](?:[到入進进成]|[在]一)|[归
 _NOT_MERGE_RE = re.compile(r"(?:不要|[别別]|不用|不必|不能|不[该該]|先不|\bnot\b|n['’]t\b)[^，。！？!?\n]{0,6}?(?:合|[并併]|[归歸]|merge)", re.IGNORECASE)
 _SAYS_ISSUE_RE = re.compile(rf"{_ISSUE_NAMED}|(?<!\w)#\d{{2,6}}(?!\d)", re.IGNORECASE)
 # An issue by its bare number, as in 「和598合併」, and no page, count or date.
-_BARE_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_.第-])(\d{2,6})(?![\d.%-]|\s?[頁页葉叶字個个年月日號号條条行卷次])")
+_BARE_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_.第-])(?<!\bp\s)(?<!\bp\.\s)(?<!\bpp\.\s)(\d{2,6})(?![\d.%-]|\s?[頁页葉叶字個个年月日號号條条行卷次筆笔例處处本部張张項项種种人位倍畫画])")
+# The same for an issue from before this talk: only where the number is what things are put into.
+_PUT_INTO_RE = re.compile(r"(?:[和跟與与到進进入]|\bwith|\binto)\s?#?(\d{2,6})(?!\d)")
 # What a line that only asks for one issue is made of.
 _ONLY_THAT_RE = re.compile(
     r"[就都請请把将將和跟與与的到入進进在成為为一個个条條起同裡里中內内面吧了嗎吗啊呀呢麼么可以能不這这些幾几它們们全你您說说過过要別别新開开另再又建立做記记放寫写處处理弄搞追蹤踪用項项目遺遗書书議议題题工單单合併并歸归多重次好啦嘛無无需必該该什何給给我大肥魚鱼老師师欸是]"
@@ -2603,7 +2605,9 @@ def wants_one_issue(text: str, *, about_issue: bool = False) -> bool:
 
 def only_wants_one_issue(text: str, *, about_issue: bool = False) -> bool:
     """Whether such a line says nothing besides. A line that says more goes to the issue desk as well."""
-    return wants_one_issue(text, about_issue=about_issue) and not re.search(r"\w", _ONLY_THAT_RE.sub(" ", _LINK_RE.sub(" ", _own_lines(text))))
+    # Another link is something the issue should hold.
+    own = re.sub(r"https://github\.com/[\w.-]+/[\w.-]+/issues/\d+\S*", " ", _own_lines(text), flags=re.ASCII)
+    return wants_one_issue(text, about_issue=about_issue) and not _LINK_RE.search(own) and not re.search(r"\w", _ONLY_THAT_RE.sub(" ", own))
 
 
 def same_subject(left: str, right: str) -> bool:
@@ -22218,7 +22222,7 @@ class Bot:
 
     def _note_on(self, room_id: str, event_id: str, place: str, decision: Decision, names: dict[str, str]) -> bool:
         """Have what a member wants recorded written on an open issue. The room hears the link once it is there. False
-        when it was refused."""
+        when it was refused or could not be written."""
         room_name, _ = self._room(room_id)
         lang = self._language(room_id, event_id)
         body = comment_body(decision.note, room_id, room_name, local_day(now_ms()))
@@ -22227,7 +22231,7 @@ class Bot:
         self.store.set_elsewhere(event_id, place, told="number" if opened else "given up" if row["state"] == "refused" else "later")
         self._tell(room_id, event_id, f"#{row['number']}: {row['url']}" if opened else Elsewhere.later(row, lang))
         self.store.mark_handled(event_id, "commented")
-        return row["state"] != "refused"
+        return row["state"] not in ("refused", "failed")
 
     def _issues_elsewhere(self, room_id: str, prompt: str, events: Sequence[sqlite3.Row]) -> tuple[tuple[str, str], ...]:
         """The open issues of the repositories a talk may be about, other than her own, whose list the desk has anyway."""
@@ -22256,9 +22260,9 @@ class Bot:
 
     def _issues_named(self, text: str, issues: Sequence[Mapping[str, Any]], *, links_only: bool = False) -> list[Mapping[str, Any]]:
         """Which issues a line names, by link or by number: those of the talk first, then older ones of the same repositories."""
-        def known(repo: str, number: int) -> Mapping[str, Any] | None:
+        def known(repo: str, number: int, *, older: bool = True) -> Mapping[str, Any] | None:
             row = next((row for row in reversed(issues) if int(row["number"]) == number and repo in ("", row["repo"])), None)
-            if row is not None:
+            if row is not None or not older:
                 return row
             for name in [repo] if repo else dict.fromkeys(str(row["repo"]) for row in reversed(issues)):
                 if self.github is None or name not in self.config.issue_repos:
@@ -22274,7 +22278,9 @@ class Bot:
                  + full.findall(_LINK_RE.sub(" ", text))]
         if not links_only:
             bare = full.sub(" ", _LINK_RE.sub(" ", text))
-            found += [known("", int(number)) for number in dict.fromkeys(re.findall(r"#(\d{1,6})(?!\d)", bare) + _BARE_NUMBER_RE.findall(bare))]
+            sharp, plain = re.findall(r"#(\d{1,6})(?!\d)", bare), _BARE_NUMBER_RE.findall(bare)
+            into = {*sharp, *_PUT_INTO_RE.findall(bare)}
+            found += [known("", int(number), older=number in into) for number in dict.fromkeys(sharp + plain)]
         return [row for row in found if row is not None]
 
     def _one_issue_wish(self, row: sqlite3.Row, issues: Sequence[sqlite3.Row]) -> tuple[bool, list[Mapping[str, Any]], list[Mapping[str, Any]]]:
