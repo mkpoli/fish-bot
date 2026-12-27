@@ -237,3 +237,44 @@ def test_each_person_gets_an_answer(table):
     count = len(table.passed)
     table.member("不對，今天是星期天", "$sunday", to="$saturday", sender=ROY)
     assert len(table.passed) == count and table.store.outcome("$sunday")[0] != "left"
+
+
+@pytest.fixture
+def shared(tmp_path, monkeypatch):
+    room = Talk(tmp_path, monkeypatch)
+    room.member("珍字集覽有新字嗎", "$old", sender=ROY)
+    room.agent("@Roysama老師，珍字集覽的 R+209F 改好了", "$keeper", "$old")
+    room.member("R+209F 應該是⿰丩閔", "$claim", sender=MISURA, after=4 * 3600)
+    room.fish("R+209F 現在記作⿰丩閔", "$hers", "$claim")
+    called(room.bot).clear()
+    return room
+
+
+def test_one_member_against_another_goes_to_the_agent_first(shared):
+    shared.member("魚 這個不對，左邊是牛", "$against", to="$claim", sender=ROY)
+    assert shared.passed[-1] == ("$against", "$keeper") and called(shared.bot) == []
+    assert ROOM not in shared.bot._disputes
+
+
+@pytest.mark.parametrize("body, to, sender", [
+    ("魚 這個不對，左邊是牛", "$hers", ROY), ("魚 這個不對，左邊是牛", "$claim", MISURA), ("魚 同意，改吧", "$claim", ROY),
+])
+def test_members_go_on_correcting_with_her(shared, body, to, sender):
+    before = len(shared.passed)
+    shared.member(body, "$x", to=to, sender=sender)
+    assert len(shared.passed) == before
+
+
+def test_a_table_that_is_only_mentioned_is_not_what_is_wrong(shared):
+    shared.member("珍字集覽已更新。今天是星期六。", "$day", sender=MISURA)
+    before = len(shared.passed)
+    shared.member("魚 不對，今天是星期天", "$sunday", to="$day", sender=ROY)
+    assert len(shared.passed) == before
+
+
+def test_a_long_number_goes_to_the_agent_that_named_it(shared):
+    shared.agent("R+12345 改好了", "$first", "$old")
+    shared.agent("珍字集覽的 R+209F 又改了", "$second", "$old")
+    shared.member("R+12345 應該是⿰丩閔", "$long", sender=MISURA, after=4 * 3600)
+    shared.member("魚 這個不對，左邊是牛", "$wrong", to="$long", sender=ROY)
+    assert shared.passed[-1] == ("$wrong", "$first")
