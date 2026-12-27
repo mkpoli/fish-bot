@@ -2182,6 +2182,8 @@ PLACE_ITEMS = 64
 RECEIPT_KEY = "io.github.mkpoli.fish_say.receipt"
 # On a line of hers that only says somebody else will answer, so that this answer is not taken for a second one.
 PLACEHOLDER_KEY = "io.github.mkpoli.fish_bot.placeholder"
+# On a post that comes by timer: the bridge to QQ sends it as it is, without a translation.
+SCHEDULED_KEY = "org.glyphatlas.scheduled"
 RELAY_WAIT = 15.0
 # A message that goes on with what an agent answered its sender is passed to that agent: an event of this type
 # names the message and the agent's post, and the receipt on the message says the agent has it. No post of the
@@ -19978,7 +19980,7 @@ class Bot:
             elif reached >= CROP_MILESTONE_STEP and reached > last:
                 b_cnt, c_cnt = _load_extras()
                 text = _format_crop_milestone(reached, total, books=b_cnt, characters=c_cnt)
-                self._post(room_id, text, f"fish-milestone-crops-{reached}")
+                self._post(room_id, text, f"fish-milestone-crops-{reached}", extra_content={SCHEDULED_KEY: True})
                 self.state.save_milestone("glyphatlas_crops", reached)
                 log.info("announced glyphatlas_crops milestone %d (total=%d) in %s", reached, total, room_id)
 
@@ -19993,7 +19995,7 @@ class Bot:
             elif day_reached > last_day:
                 b_cnt, c_cnt = _load_extras()
                 text = _format_date_milestone(day_reached, crops=total, books=b_cnt, characters=c_cnt)
-                self._post(room_id, text, f"fish-milestone-days-{day_reached}")
+                self._post(room_id, text, f"fish-milestone-days-{day_reached}", extra_content={SCHEDULED_KEY: True})
                 self.state.save_milestone("glyphatlas_days", day_reached)
                 log.info("announced glyphatlas_days milestone %d (elapsed=%d) in %s", day_reached, elapsed_days, room_id)
 
@@ -20005,7 +20007,7 @@ class Bot:
             elif years_reached > last_years:
                 b_cnt, c_cnt = _load_extras()
                 text = _format_date_milestone(years=years_reached, crops=total, books=b_cnt, characters=c_cnt)
-                self._post(room_id, text, f"fish-milestone-years-{years_reached}")
+                self._post(room_id, text, f"fish-milestone-years-{years_reached}", extra_content={SCHEDULED_KEY: True})
                 self.state.save_milestone("glyphatlas_years", years_reached)
                 log.info("announced glyphatlas_years milestone %d in %s", years_reached, room_id)
 
