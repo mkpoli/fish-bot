@@ -1626,13 +1626,17 @@ class Elsewhere:
         self.store.keep_elsewhere(event_id, repo, room_id, nameless(title, names, members)[:MAX_TITLE], nameless(body, names, members)[:MAX_BODY], lang)
         row = self._ask(event_id, repo)
         if row["state"] == "refused":
-            # Once more without what was quoted, and with nobody of the room named.
-            log.warning("an issue for %s was refused: %s", repo, row["why"])
-            plain = "\n".join(line for line in body.splitlines() if not line.startswith(">"))
-            self.store.keep_elsewhere(event_id, repo, room_id, nameless(title, [*names, *members])[:MAX_TITLE],
-                                      nameless(plain, [*names, *members])[:MAX_BODY], lang)
+            self.plainer(row)
             row = self._ask(event_id, repo)
         return row
+
+    def plainer(self, row: sqlite3.Row) -> None:
+        """Keep a refused text without what was quoted, and with nobody of the room named."""
+        event_id, repo, room_id = str(row["event_id"]), str(row["repo"]), str(row["room_id"])
+        log.warning("an issue for %s was refused: %s", repo, row["why"])
+        names = [*self.store.names_near(room_id, event_id), *self._members(room_id)]
+        plain = "\n".join(line for line in str(row["body"]).splitlines() if not line.startswith(">"))
+        self.store.keep_elsewhere(event_id, repo, room_id, nameless(str(row["title"]), names)[:MAX_TITLE], nameless(plain, names)[:MAX_BODY], str(row["lang"]))
 
     def _ask(self, event_id: str, repo: str) -> sqlite3.Row:
         if self.send(event_id, repo):
@@ -1674,7 +1678,7 @@ class Elsewhere:
 
     def hear(self, room_id: str, event: dict[str, Any]) -> None:
         """Keep what the computer reports about an issue."""
-        content, sent = event.get("content"), event.get("origin_server_ts")
+        content, told_by = event.get("content"), str(event.get("event_id") or "")
         if event.get("sender") != self.user_id or not isinstance(content, dict) or not all(isinstance(content.get(name), str) for name in ("event_id", "repo")):
             return
         row = self.store.elsewhere(content["event_id"], content["repo"])
@@ -1686,9 +1690,9 @@ class Elsewhere:
                 self.store.set_elsewhere(row["event_id"], row["repo"], state="opened", number=number, url=url)
                 self.store.add_issue(row["repo"], number, row["title"], url, room_id, row["event_id"])
                 log.info("opened %s#%s for %s", row["repo"], number, row["event_id"])
-        elif state in ("refused", "failed") and isinstance(sent, int) and sent >= int(row["sent_at"]):
-            # An answer to an earlier try says nothing about this one.
-            self.store.set_elsewhere(row["event_id"], row["repo"], state=state, why=_one_line(content.get("why"), 200))
+        elif state in ("refused", "failed") and told_by not in str(row["heard"]).split():
+            # The answer to an earlier try is still in the room and says nothing about this one.
+            self.store.set_elsewhere(row["event_id"], row["repo"], state=state, heard=f"{row['heard']} {told_by}".strip(), why=_one_line(content.get("why"), 200))
 
     @staticmethod
     def issue(row: sqlite3.Row) -> IssueRef:
@@ -4299,6 +4303,7 @@ class Store:
                 number INTEGER NOT NULL DEFAULT 0,
                 url TEXT NOT NULL DEFAULT '',
                 told TEXT NOT NULL DEFAULT '',
+                heard TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (event_id, repo)
             );
             CREATE TABLE IF NOT EXISTS handled (
@@ -12713,7 +12718,7 @@ def _read_token_file(path: Path | None) -> str:
 
 # Han Input (han.mkpo.li) keeps its taboo entries, split radicals and dialect characters as wiki records over the lists it ships.
 HAN_INPUT_REPO = "mkpoli/han-input"
-WAITING_NOTE = ("The issue is not open yet. Say that it is opened in {repo} as soon as the workshop is open and that its number comes then. "
+WAITING_NOTE = ("The issue is not open yet. Tell them this, in your own words: {line} "
                 "Do not set \"issue\" for the same thing.")
 HAN_INPUT_EDITS_PER_HOUR = 20
 HAN_INPUT_EDITS_PER_PERSON_PER_HOUR = 8
@@ -14772,7 +14777,7 @@ class Lookup:
         asked = self.store.elsewhere_with(digest)
         if asked is not None and asked["state"] != "opened":
             self.bookget_issues_created.append(0)
-            return {"ok": True, "status": "waiting", "repo": HAN_INPUT_REPO, "note": WAITING_NOTE.format(repo=HAN_INPUT_REPO)}
+            return {"ok": True, "status": "waiting", "repo": HAN_INPUT_REPO, "note": WAITING_NOTE.format(line=Elsewhere.later(asked, "en"))}
         if asked is not None:
             filed = {"issue": int(asked["number"]), "url": asked["url"], "repo": HAN_INPUT_REPO}
             self.picture_issues.append(filed)
@@ -14806,9 +14811,10 @@ class Lookup:
         form, page = ("" if field in read else said[field] for field in ("form", "page"))
         title = f"Taboo picture: {form or '?'} in {said['book']}{', ' + page if page else ''}"
         repo = HAN_INPUT_REPO
-        issue = self._open_elsewhere(str(row["event_id"]), repo, title, body)
+        event_id = str(row["event_id"])
+        issue = self._open_elsewhere(event_id, repo, title, body)
         if issue is None:
-            return {"ok": True, "status": "waiting", "repo": repo, "note": WAITING_NOTE.format(repo=repo)}
+            return {"ok": True, "status": "waiting", "repo": repo, "note": self._waits(event_id, repo)}
         filed = {"issue": issue.number, "url": issue.url, "repo": repo}
         self.picture_issues.append(filed)
         self._han_input_edits.append((time.monotonic(), self.caller))
@@ -14831,6 +14837,10 @@ class Lookup:
         self.bookget_issues_created.append(int(row["number"]))
         self.store.set_elsewhere(event_id, repo, told="number" if row["state"] == "opened" else "later")
         return Elsewhere.issue(row) if row["state"] == "opened" else None
+
+    def _waits(self, event_id: str, repo: str) -> str:
+        row = self.store.elsewhere(event_id, repo)
+        return WAITING_NOTE.format(line=Elsewhere.later(row, "en")) if row is not None else ""
 
     def _taboo_pictures(self) -> dict[str, dict[str, Any]]:
         """The issue each picture was filed under, by the SHA-256 of its file."""
@@ -14889,7 +14899,7 @@ class Lookup:
         repo = WRITING_FAILS_REPO
         issue = self._open_elsewhere(self.asked_in, repo, f"Example: {clean_title}", body)
         if issue is None:
-            return {"ok": True, "status": "waiting", "repo": repo, "note": WAITING_NOTE.format(repo=repo)}
+            return {"ok": True, "status": "waiting", "repo": repo, "note": self._waits(self.asked_in, repo)}
         return {"ok": True, "repo": repo, "issue": issue.number, "url": issue.url, "gallery_url": "https://writing-fails.mkpo.li/"}
 
     def begin_roadmap_turn(self, request: str, reply: str = "") -> None:
@@ -21485,6 +21495,8 @@ class Bot:
                 self.matrix.send(room_id, item["content"], item["key"], item["type"])
             except MatrixError as error:
                 log.warning("message in %s: %s", room_id, error)
+                for event_id in {lost["answers"] for lost in box if lost.get("answers")}:
+                    self.store.untold(event_id)
                 box.clear()
                 if item.get("first"):
                     self._undelivered.add(room_id)
@@ -21541,11 +21553,12 @@ class Bot:
         held = [item for item in held if item["content"]["body"]]
         if text and held and linked and len(split_message(f"{held[-1]['content']['body']}\n{text}")) == 1:
             held[-1]["content"]["body"] += f"\n{text}"
+            held[-1]["answers"] = event_id
         elif text:
             for number, part in enumerate(split_message(text[:MAX_REPLY])):
                 key = hashlib.sha256(f"held {event_id}".encode()).hexdigest()[:40]
                 box.append({"due": time.monotonic(), "content": {"msgtype": "m.text", "body": part},
-                            "key": f"fish-h{number}-{key}", "type": "m.room.message", "task": "held"})
+                            "key": f"fish-h{number}-{key}", "type": "m.room.message", "task": "held", "answers": event_id})
         if box:
             self._outbox[room_id] = box
         self.deliver(room_id, everything=True)
@@ -21970,6 +21983,10 @@ class Bot:
             if not row["told"] and not row["state"] or row["state"] == "unsent":
                 if now - int(row["sent_at"]) >= ISSUE_AGAIN_SECONDS * 1000:
                     self.elsewhere.send(event_id, repo)
+                continue
+            if row["state"] == "refused" and int(row["tries"]) < 2:
+                self.elsewhere.plainer(row)
+                self.elsewhere.send(event_id, repo)
                 continue
             if row["state"] == "refused":
                 log.error("no issue in %s for %s: %s", repo, event_id, row["why"])

@@ -44,7 +44,8 @@ class Room(Talk):
 
     def answer(self, asked, state="opened", number=501, sender=USER, **more):
         opened = {"number": number, "url": f"https://github.com/{asked['repo']}/issues/{number}"} if state == "opened" else {}
-        return {"type": fish_bot.ISSUE_STATE_TYPE, "sender": sender, "event_id": f"$i{number}{state}", "origin_server_ts": self.now,
+        self.count = getattr(self, "count", 0) + 1
+        return {"type": fish_bot.ISSUE_STATE_TYPE, "sender": sender, "event_id": f"$i{self.count}", "origin_server_ts": self.now,
                 "content": {"event_id": asked["event_id"], "repo": asked["repo"], "state": state, **opened, **more}}
 
     @property
@@ -223,9 +224,8 @@ def test_the_names_of_all_who_talk_go_whatever_they_are_called(room):
 
 def test_an_answer_to_the_first_try_does_not_settle_the_second(room):
     room.answers = [{"state": "refused", "why": "x"}]
-    room.now -= 1
     room.file()
-    assert sum(room.pauses) > 1
+    assert sum(room.pauses) == 21 and room.store.elsewhere("$ask", "mkpoli/han-input")["state"] == ""
 
 
 def test_a_number_that_did_not_reach_the_room_is_given_later(room, monkeypatch):
@@ -260,3 +260,31 @@ def test_a_failure_is_not_called_a_closed_workshop(room):
     room.answers = [{"state": "failed", "why": "GitHub cannot be asked now"}]
     room.file()
     assert "GitHub" in sent_texts(room.matrix)[0] and "工作坊" not in sent_texts(room.matrix)[0]
+
+
+def test_a_refusal_that_comes_later_gets_its_second_try(room):
+    room.store.db.execute("INSERT INTO people(room_id, user_id, display_name) VALUES(?, '@qq_9:example', '千千结')", (ROOM,))
+    room.file(body="千千结 found a wrong stroke.")
+    room.answers = [{}]
+    room.hear(room.answer(room.asked[0], state="refused", why="names the member"), after=60)
+    room.wait(60)
+    room.hear(*room.chunk, after=5)
+    room.wait(60)
+    assert len(room.asked) == 2 and "千千结" not in room.asked[1]["body"] and "#501" in sent_texts(room.matrix)[-1]
+
+
+def test_a_held_reply_that_is_lost_gives_the_number_later(room, monkeypatch):
+    room.answers, send = [{}], room.matrix.send
+    room.bot._awaiting[ROOM] = "$ask"
+    room.bot._outbox[ROOM] = [{"due": 0.0, "content": {"msgtype": "m.text", "body": "這就開一條 issue。"}, "key": "k", "type": "m.room.message", "task": "called", "held": True}]
+
+    def broken(room_id, content, key, event_type="m.room.message"):
+        if event_type == "m.room.message":
+            raise fish_bot.MatrixError(502, "down")
+        return send(room_id, content, key, event_type)
+
+    monkeypatch.setattr(room.matrix, "send", broken)
+    room.file()
+    monkeypatch.setattr(room.matrix, "send", send)
+    room.wait(60)
+    assert "#501" in sent_texts(room.matrix)[-1]

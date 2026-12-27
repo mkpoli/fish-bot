@@ -444,7 +444,7 @@ class PictureHub:
         self.created.append((content["repo"], content["title"], content["body"]))
         number = 3499 + len(self.created)
         if self.state:
-            self.chunk.insert(0, {"type": fish_bot.ISSUE_STATE_TYPE, "sender": "@fish:example", "origin_server_ts": fish_bot.now_ms(), "content": {
+            self.chunk.insert(0, {"event_id": f"$n{number}", "type": fish_bot.ISSUE_STATE_TYPE, "sender": "@fish:example", "origin_server_ts": fish_bot.now_ms(), "content": {
                 "event_id": content["event_id"], "repo": content["repo"], "state": self.state, "number": number, "why": "not on the list",
                 "url": f"https://github.com/{content['repo']}/issues/{number}"}})
 
@@ -574,7 +574,7 @@ def test_a_picture_goes_nowhere_else(desk, state):
     if state:
         assert "not on the list" in done["error"]
     else:
-        assert done["status"] == "waiting" and "as soon as the workshop is open" in done["note"]
+        assert done["status"] == "waiting" and "as soon as that opens" in done["note"]
         assert desk.bookget_issues_created, "the issue desk opens no second one"
 
 
