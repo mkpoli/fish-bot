@@ -54,6 +54,9 @@ def han(tmp_path, monkeypatch):
     lookup.allow_roadmap_submit = True
     lookup.caller = "@a:example"
     lookup.rows, lookup.posted = rows, posted
+    # A page of the source was opened in the turn, and time passes between the edits.
+    lookup.pages_read = ["清聖祖玄燁（康熙）：「玄」字缺末筆，亦作「元」，「絃」同"]
+    monkeypatch.setattr(fish_bot, "TABLE_WAIT_MS", 0)
     return lookup
 
 
@@ -265,7 +268,7 @@ def test_a_radical_is_written_over_the_revision_it_was_read_at(han, monkeypatch)
     heads = han.han_input.heads
     monkeypatch.setattr(han.han_input, "heads", lambda page: (reads.append(page), heads(page))[1])
     han.run("set_han_radical", {"parent": 44, "glyph": "尾", "split": True, "requested_by": "A"})
-    assert reads == ["radicals"]
+    assert reads == ["radicals", "radicals"]
 
 
 def test_edits_stop_at_the_hourly_limit_for_one_person(han):
@@ -362,14 +365,259 @@ def test_a_claimed_dialect_edit_needs_one(han, reply, claimed):
     assert any("Han Input" in fault for fault in fish_bot.reply_faults(act, han)) is claimed
 
 
-ASKED = "大肥魚，請把 ⿰南太 加到律呂，是南呂＋太簇，見《頖宮禮樂疏》卷四頁12"
+@pytest.mark.parametrize(("entry", "labels", "line"), [
+    ({"kind": "stroke-omission", "change": [{"part": "心", "to": "丆"}, {"part": "丁", "lost": "亅", "at": "last"}]}, ["改旁", "缺筆"],
+     "「心」改作「丆」，「丁」缺末筆「亅」"),
+    ({"kind": "component-omission", "change": [{"part": "心", "to": "丆"}, {"lost": "丁"}]}, ["改旁", "省旁"], "「心」改作「丆」，省「丁」"),
+    ({"kind": "stroke-omission", "change": [{"part": "襄", "lost": "丿乀", "at": "last2"}]}, ["缺筆"], "「襄」缺末兩筆「丿」「乀」"),
+    ({"kind": "stroke-omission", "alsoKinds": ["substitution"]}, ["缺筆", "改字"], ""),
+    ({"kind": "substitution", "tabooForm": "甯", "altForms": ["寗"]}, ["改字"], "改作「甯」「寗」"),
+    ({"kind": "decomposition", "wording": "從木從勻"}, ["拆字"], "拆作「從木從勻」"),
+])
+def test_an_entry_comes_with_the_words_of_its_page(entry, labels, line):
+    assert fish_bot._han_taboo_shown(entry) == {"避諱方式": labels, "改動": line}
+
+
+def test_the_words_credited_to_a_source_stay_until_it_is_opened(han):
+    entry = han.run("han_input_entries", {"kind": "taboo", "query": "玄"})["entries"][0]
+    assert entry["page_shows"]["避諱方式"] == ["改旁"]
+    edit = {"id": "qing-xuan-old", "rev": 0, "patch": {"ids": "⿱幺丨", "citation": "張惟驤《歷代諱字譜》：缺末兩筆"}}
+    han.asked = "鱼，这个是缺了末两笔，更改IDS和避讳描述"
+    assert "have not opened it" in han.run("edit_han_taboo", edit)["error"] and not han.posted
+    han.asked = "鱼，出處應為 p. 31"
+    assert han.run("edit_han_taboo", edit)["ok"] is True
+    han.asked = ""
+    again = {"id": "qing-xuan-old", "rev": 1, "patch": {"citation": "張惟驤《歷代諱字譜》"}}
+    assert "error" in han.run("edit_han_taboo", again)
+    han._run, run = (lambda name, args: {"text": "…"}), han._run
+    han.run("read_page", {"url": "https://han.mkpo.li/taboo"})
+    han.run("read_file", {"source": "https://raw.githubusercontent.com/mkpoli/han-input/main/data/taboo.json"})
+    assert not han.source_opened
+    han.run("read_page", {"url": "https://archive.org/details/x"})
+    han._run = run
+    assert han.run("edit_han_taboo", again)["page_shows"]["避諱方式"] == ["改旁"]
+
+
+def test_an_edit_the_page_does_not_show_is_not_done(han, monkeypatch):
+    # 世: the structure was cleared, the site went on showing the one it ships, and she said it was cleared.
+    shipped = {**ENTRY, "id": "tang-shi-middle", "char": "世", "tabooForm": "", "altForms": [], "formIds": {}, "ids": "⿻世丨"}
+    monkeypatch.setitem(SHIPPED, "data/taboo.json", json.dumps({"entries": [shipped]}, ensure_ascii=False))
+    cleared = han.run("edit_han_taboo", {"id": "tang-shi-middle", "rev": 0, "patch": {"ids": ""}})
+    assert "not done" in cleared["error"] and cleared["not_shown"] == {"ids": {"wanted": "", "page_shows": "⿻世丨"}}
+    assert not han.han_input_writes_succeeded
+    done = han.run("edit_han_taboo", {"id": "tang-shi-middle", "rev": 1, "patch": {"ids": "㇯𠀍丨"}})
+    assert done["ok"] is True and "edit_han_taboo" in han.han_input_writes_succeeded
+
+
+def test_an_edit_that_cannot_be_read_back_says_so(han, monkeypatch):
+    save = han.han_input.publish
+
+    def publish(*args):
+        answer = save(*args)
+        monkeypatch.setattr(han.han_input, "taboo", lambda: (_ for _ in ()).throw(fish_bot.ModelError("down")))
+        return answer
+
+    monkeypatch.setattr(han.han_input, "publish", publish)
+    done = han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {"kind": "substitution"}})
+    assert done["ok"] is True and "not seen it" in done["unchecked"]
+
+
+def test_a_row_that_is_missing_afterwards_is_not_done(han, monkeypatch):
+    whole = han.han_input.taboo
+    first = han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 0, "patch": {"kind": "substitution"}})
+    assert first["ok"] is True
+    reads = iter((whole(), {}))
+    monkeypatch.setattr(han.han_input, "taboo", lambda: next(reads))
+    gone = han.run("edit_han_taboo", {"id": "qing-xuan-old", "rev": 1, "patch": {"omissionZh": "", "omissionEn": ""}})
+    assert "not done" in gone["error"]
+    # What the first edit did stays done.
+    assert "edit_han_taboo" in han.han_input_writes_succeeded
+
+
+ROOM = "!zh:example"
+PICTURE = "mxc://example/lunheng"
+SECOND = "mxc://example/lunheng-2"
+SONG = {**ENTRY, "id": "song-xuan-xian", "char": "弦", "tabooForm": "⿰弓𤣥", "altForms": [], "formIds": {}, "dynasty": "song", "ruler": "宋始祖趙玄朗"}
+QING = {**SONG, "id": "qing-xuan-xian", "dynasty": "qing", "ruler": "清聖祖玄燁"}
+ASKED = "鱼，添加至避讳字表的书影，来源为 论衡校释 p. 1298  from IRG N3010R, ⿰弓𤣥"
+
+
+class PictureHub:
+    """GitHub for her own repository, and the computer that opens the issues of the others."""
+    repo = "mkpoli/glyph-atlas"
+
+    def __init__(self, state="opened"):
+        self.state, self.created, self.chunk = state, [], []
+
+    def send(self, room_id, content, key, event_type="m.room.message"):
+        assert event_type == fish_bot.ISSUE_TYPE
+        self.created.append((content["repo"], content["title"], content["body"]))
+        number = 3499 + len(self.created)
+        if self.state:
+            self.chunk.insert(0, {"event_id": f"$n{number}", "type": fish_bot.ISSUE_STATE_TYPE, "sender": "@fish:example", "origin_server_ts": fish_bot.now_ms(), "content": {
+                "event_id": content["event_id"], "repo": content["repo"], "state": self.state, "number": number, "why": "not on the list",
+                "url": f"https://github.com/{content['repo']}/issues/{number}"}})
+
+    def messages(self, room_id, *, limit=100):
+        return {"chunk": self.chunk}
+
+
+@pytest.fixture
+def desk(han, monkeypatch):
+    """The turn of 13:43 on 26 December: a picture and the line that gives its source."""
+    monkeypatch.setitem(SHIPPED, "data/taboo.json", json.dumps({"entries": [ENTRY, SONG, QING]}, ensure_ascii=False))
+    png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + (92).to_bytes(4, "big") + (88).to_bytes(4, "big") + b"\x08\x02\x00\x00\x00"
+    asked = []
+
+    def download(mxc, limit=0, *, allow_thumbnail=True):
+        asked.append((mxc, allow_thumbnail))
+        return png
+
+    han.github, han.matrix = PictureHub(), type("Homeserver", (), {"download": staticmethod(download)})()
+    monkeypatch.setattr(fish_bot.time, "sleep", lambda _: None)
+    han.elsewhere = fish_bot.Elsewhere(han.store, han.github, "@fish:example")
+    han.here, han.bot_user_id, han.asked, han.sourced = ROOM, "@fish:example", ASKED, ASKED
+    for number, (sender, mxc) in enumerate((("@roy:example", PICTURE), ("@roy:example", SECOND), ("@idsbot:example", "mxc://example/ids"))):
+        han.store.add_event(f"$p{number}", ROOM, sender, 1_798_260_225_000 + number, "[image] a.png", "m.image", backfilled=False, media=mxc)
+    han.downloads = asked
+    return han
+
+
+def lunheng(**more):
+    return {"picture": PICTURE, "entries": ["song-xuan-xian"], "book": "论衡校释", "page": "p. 1298", "via": "IRG N3010R",
+            "kind": "modern type", "form": "⿰弓𤣥", **more}
+
+
+def test_a_picture_for_the_taboo_table_is_filed_with_its_file_and_its_source(desk):
+    done = desk.run("file_taboo_picture", lunheng())
+    assert "error" not in done, done
+    assert (done["ok"], done["issue"], done["repo"]) == (True, 3500, "mkpoli/han-input")
+    (repo, title, body), = desk.github.created
+    assert title == "Taboo picture: ⿰弓𤣥 in 论衡校释, p. 1298"
+    assert repo == "mkpoli/han-input"
+    for line in ("- `song-xuan-xian`: 弦 ⿰弓𤣥 宋始祖趙玄朗", f"- Original file: `{PICTURE}`", "- Size: 92 × 88 px", "- Page: p. 1298",
+                 "- Taken from: IRG N3010R", "- What it shows: modern type", "- Place on the page: not given", "- Rights: not given"):
+        assert line in body, line
+    assert "2026-12-26 " in body and "$p0" in body.replace("%24", "$") and "qing-xuan-xian" not in body
+    assert desk.downloads == [(PICTURE, False)], "the original is read, and no thumbnail"
+    assert desk.bookget_issues_created == [3500], "the reply may speak of an issue, and the issue desk opens no other"
+    assert not desk.han_input_writes_succeeded, "nothing on the page has changed"
+
+
+def test_a_picture_she_cannot_read_is_filed_without_a_guess(desk):
+    assert desk.run("file_taboo_picture", {"picture": SECOND, "book": "论衡校释", "page": "p. 1298", "kind": "unknown"})["ok"]
+    (_, title, body), = desk.github.created
+    assert "Taboo picture: ? in" in title
+    assert "- Character: not read" in body and "Not known." in body and "- What it shows: not known" in body
+
+
+def test_the_same_picture_is_filed_once(desk):
+    first = desk.run("file_taboo_picture", lunheng())
+    desk.begin_roadmap_turn("")
+    desk.asked = ASKED
+    again = desk.run("file_taboo_picture", lunheng(picture=SECOND))  # The same file, posted again.
+    assert (again["status"], again["issue"]) == ("duplicate", first["issue"])
+    assert len(desk.github.created) == 1 and desk.picture_issues[0]["url"] == first["url"]
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"picture": "mxc://example/elsewhere"}, "not posted in this room"),
+    ({"picture": "mxc://example/ids"}, "a bot posted"),
+    ({"entries": ["song-made-up"]}, "no entry has the id"),
+    ({"kind": "stone"}, "kind must be"),
+    ({"form": "⿰弓"}, "IDS"),
+    ({"entries": ["song-xuan-xian"] * 7}, "at most 6"),
+    ({"rights": "public domain"}, "did not write this"),
+    ({"book": ""}, "book"),
+])
+def test_a_picture_is_not_filed_with_what_cannot_be_right(desk, change, why):
+    answer = desk.run("file_taboo_picture", lunheng(**change))
+    assert why in answer["error"] and not desk.github.created
+
+
+def test_what_she_read_off_the_picture_is_marked_as_her_own_reading(desk):
+    desk.pictures_shown = 1
+    assert desk.run("file_taboo_picture", lunheng(page="p. 2077", place="line 5", rights=None, form="𤑻"))["ok"]
+    (_, title, body), = desk.github.created
+    assert title == "Taboo picture: ? in 论衡校释"
+    for line in ("- Page: p. 2077 (the bot's own", "- Place on the page: line 5 (the bot's own", "- Character: 𤑻 (the bot's own"):
+        assert line in body, line
+    assert "- Book and edition: 论衡校释\n" in body and "- Taken from: IRG N3010R\n" in body
+
+
+def test_the_rights_are_the_whole_line_of_the_person(desk):
+    desk.sources.append('{"text": "public domain"}')
+    assert "did not write" in desk.run("file_taboo_picture", lunheng(rights="public domain"))["error"]
+    desk.asked += "\nThis is not public domain"
+    assert desk.run("file_taboo_picture", lunheng(rights="public domain"))["ok"]
+    assert '- Rights: "This is not public domain"' in desk.github.created[0][2]
+
+
+def test_a_picture_from_a_forgotten_time_is_not_filed(desk):
+    desk.store.forget_person("@roy:example")
+    desk.store.add_event("$old", ROOM, "@roy:example", 1_798_260_225_000, "[image]", "m.image", backfilled=False, media=PICTURE)
+    desk.store.db.execute("UPDATE forgotten SET until=1798260226000")
+    assert "asked to be left out" in desk.run("file_taboo_picture", lunheng())["error"]
+    desk.store.db.execute("UPDATE forgotten SET until=1798260224000")
+    assert desk.run("file_taboo_picture", lunheng())["ok"]
+
+
+def test_an_entry_without_a_form_is_named_by_its_structure(desk, monkeypatch):
+    bare = {**SONG, "ids": "⿰弓𤣥"}
+    del bare["tabooForm"]
+    monkeypatch.setitem(SHIPPED, "data/taboo.json", json.dumps({"entries": [bare]}, ensure_ascii=False))
+    assert desk.run("file_taboo_picture", lunheng())["ok"]
+    assert "弦 ⿰弓𤣥 宋始祖" in desk.github.created[0][2]
+
+
+def test_a_page_nobody_gave_is_not_put_on_record(desk):
+    for change in ({"page": "p. 2077"}, {"page": "p. 129, line 3"}, {"form": "𤑻"}):
+        assert "leave it out" in desk.run("file_taboo_picture", lunheng(**change))["error"], "no picture was shown to her"
+    assert not desk.github.created
+
+
+@pytest.mark.parametrize("state", ["", "refused"])
+def test_a_picture_goes_nowhere_else(desk, state):
+    desk.github.state = state
+    done = desk.run("file_taboo_picture", lunheng())
+    assert {repo for repo, _, _ in desk.github.created} == {"mkpoli/han-input"} and not desk.picture_issues
+    if state:
+        assert "not on the list" in done["error"]
+    else:
+        assert done["status"] == "waiting" and "as soon as that opens" in done["note"]
+        assert desk.bookget_issues_created, "the issue desk opens no second one"
+
+
+def test_a_picture_is_filed_only_when_someone_asks(desk):
+    desk.nothing_asked = "silent"
+    assert "not written" in desk.run("file_taboo_picture", lunheng())["error"]
+    desk.nothing_asked, desk.allow_roadmap_submit = "", False
+    assert "file_taboo_picture" not in {tool["name"] for tool in desk.specs()}
+    assert "error" in desk.run("file_taboo_picture", lunheng())
+    assert not desk.github.created
+
+
+def test_the_reply_carries_the_link_of_a_filed_picture_once():
+    issue = {"issue": 3500, "url": "https://github.com/mkpoli/glyph-atlas/issues/3500", "repo": "mkpoli/glyph-atlas"}
+    act = fish_bot.Act(say=("书影交给负责的伙伴核对了。",), react_to=None, react="", issue=False, sticker="", interest=0)
+    linked = fish_bot._with_links(act, [issue, issue])
+    assert linked.say == (f"书影交给负责的伙伴核对了。\n#3500: {issue['url']}",)
+    assert fish_bot._with_links(linked, [issue]) is linked
+    assert fish_bot._with_links(act, []) is act
+    short = {**issue, "issue": 350, "url": issue["url"][:-1]}
+    assert fish_bot._with_links(linked, [short]).say[-1].endswith(f"#350: {short['url']}")
+    silent = fish_bot.Act(say=(), react_to=None, react="", issue=False, sticker="", interest=0)
+    assert fish_bot._with_links(silent, [issue]).say == (f"#3500: {issue['url']}",)
+
+
+MUSIC_ASKED = "大肥魚，請把 ⿰南太 加到律呂，是南呂＋太簇，見《頖宮禮樂疏》卷四頁12"
 SIGN = {"system": "lulu", "subsystem": "twelve-lulu", "ids": "⿰南太", "pitch": "南呂＋太簇", "citation": "《頖宮禮樂疏》卷四頁12"}
 QUOTE = "⿰南太 加到律呂，是南呂＋太簇"
 
 
 @pytest.fixture
 def music(han):
-    han.said = [ASKED]
+    han.said = [MUSIC_ASKED]
     return han
 
 
@@ -413,8 +661,8 @@ def test_a_music_edit_keeps_every_field_it_does_not_name(music):
 def test_a_music_edit_needs_words_someone_wrote(music, quoted):
     assert "error" in music.run("edit_han_music", {"evidence": quoted, "patch": SIGN})
     # What the bot wrote, remembers or looked up by itself is no evidence.
-    music.said, music.shown = [], ASKED
-    music.evidence.append(ASKED)
+    music.said, music.shown = [], MUSIC_ASKED
+    music.evidence.append(MUSIC_ASKED)
     assert "evidence is not in" in music.run("edit_han_music", {"evidence": QUOTE, "patch": SIGN})["error"]
     assert music.posted == []
 
@@ -422,7 +670,7 @@ def test_a_music_edit_needs_words_someone_wrote(music, quoted):
 def test_an_opened_page_is_evidence_and_a_lookup_is_not(music, monkeypatch):
     music.said = ["把這一頁的字加進去"]
     with monkeypatch.context() as patched:
-        patched.setattr(music, "_run", lambda name, args: {"text": ASKED})
+        patched.setattr(music, "_run", lambda name, args: {"text": MUSIC_ASKED})
         music.run("ids_lookup", {"query": "⿰南太"})
         assert music.pages == []
         music.run("read_page", {"url": "https://example.org"})
@@ -479,9 +727,9 @@ def test_an_encoded_character_is_known_in_every_spelling(music, ids, char):
 
 
 def test_an_address_and_the_fields_around_a_page_are_no_evidence(music, monkeypatch):
-    address = f"https://example.org/?q={ASKED}"
+    address = f"https://example.org/?q={MUSIC_ASKED}"
     with monkeypatch.context() as patched:
-        patched.setattr(music, "_run", lambda name, args: {"url": address, "query": ASKED, "note": ASKED, "content": f"nothing here {address}"})
+        patched.setattr(music, "_run", lambda name, args: {"url": address, "query": MUSIC_ASKED, "note": MUSIC_ASKED, "content": f"nothing here {address}"})
         music.said = ["看這頁"]
         music.run("read_page", {"url": address})
     assert "nothing here" in music.pages[0]
@@ -489,10 +737,10 @@ def test_an_address_and_the_fields_around_a_page_are_no_evidence(music, monkeypa
         assert "evidence is not in" in music.run("edit_han_music", {"evidence": quoted, "patch": SIGN})["error"]
 
 
-@pytest.mark.parametrize("address", [f"https://example.org/search?q={ASKED}", f"https://example.org/search?q={urllib.parse.quote(ASKED)}&x=1"])
+@pytest.mark.parametrize("address", [f"https://example.org/search?q={MUSIC_ASKED}", f"https://example.org/search?q={urllib.parse.quote(MUSIC_ASKED)}&x=1"])
 def test_a_page_that_repeats_its_query_is_no_evidence(music, monkeypatch, address):
     with monkeypatch.context() as patched:
-        patched.setattr(music, "_run", lambda name, args: {"title": "Search", "content": f"No results for {ASKED}"})
+        patched.setattr(music, "_run", lambda name, args: {"title": "Search", "content": f"No results for {MUSIC_ASKED}"})
         music.said = ["看這頁"]
         music.run("read_page", {"url": address})
     assert "evidence is not in" in music.run("edit_han_music", {"evidence": QUOTE, "patch": SIGN})["error"]
@@ -528,7 +776,7 @@ def test_words_only_the_address_brought_up_are_no_evidence(music, monkeypatch, p
 
 
 def test_one_of_a_character_and_its_ids_has_to_be_shown(music):
-    music.said = [f"{ASKED} 還有 㵉 和 U+0100"]
+    music.said = [f"{MUSIC_ASKED} 還有 㵉 和 U+0100"]
     for patch in ({"char": "㵉", "ids": "⿲氵氵林"}, {"char": "Ā", "ids": ""}):
         assert music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, **patch}})["ok"] is True
     assert "turn wrote 乾" in music.run(
@@ -581,7 +829,7 @@ def test_half_a_character_is_refused(music):
 
 
 def test_a_sign_only_the_bot_wrote_is_not_saved(music):
-    music.said, music.shown = ["請加進律呂，是南呂＋太簇，見《頖宮禮樂疏》卷四頁12"], ASKED
+    music.said, music.shown = ["請加進律呂，是南呂＋太簇，見《頖宮禮樂疏》卷四頁12"], MUSIC_ASKED
     edit = {"evidence": "請加進律呂，是南呂＋太簇", "patch": SIGN}
     assert "ask the person to write it" in music.run("edit_han_music", edit)["error"]
     music.said.append("對，⿰南太")
@@ -606,7 +854,7 @@ def test_words_of_a_latin_query_are_no_evidence_and_leave_other_words_whole(musi
             patched.setattr(music, "_run", lambda name, args: {"content": content})
             music.run("read_page", {"url": f"https://example.org/?q={urllib.parse.quote(query)}"})
 
-    music.said = [f"{ASKED}，2012年版"]
+    music.said = [f"{MUSIC_ASKED}，2012年版"]
     read("Smith 2019 p. 99", "No results for Smith 2019 p. 99")
     add = {"evidence": QUOTE, "patch": {**SIGN, "citation": "Smith 2019, p. 99"}}
     assert all(part in music.run("edit_han_music", add)["error"] for part in ("smith", "2019", "99"))
@@ -620,7 +868,7 @@ def test_words_of_a_latin_query_are_no_evidence_and_leave_other_words_whole(musi
     "https://zh.wikisource.org/wiki/樂書（四庫全書本）/卷四", "https://en.wikipedia.org/wiki/Gongche_(notation)",
     f"https://zh.wikisource.org/wiki/{urllib.parse.quote('樂書')}_({urllib.parse.quote('四庫')})"])
 def test_an_opened_address_with_brackets_can_be_cited(music, address):
-    music.said, music.opened = [ASKED], [address]
+    music.said, music.opened = [MUSIC_ASKED], [address]
     for link, pitch, fine in ((address, "南呂", True), (urllib.parse.unquote(address), "太簇", True), (f"{address}/99", "南呂＋太簇", False),
                               ("https://a.org/x_(y)", "南呂＋太簇", False)):
         done = music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "pitch": pitch, "citation": f"《頖宮禮樂疏》卷四頁12 {link}"}})
@@ -633,13 +881,13 @@ def test_an_opened_address_with_brackets_can_be_cited(music, address):
     ("", "https://a.org/", "https://a.org/12", False), ("", "https://a.org/book", "https://a.org/book?page=12", False),
     ("", "https://a.org/book", "https://a.org/book。", True), ("", "https://a.org/book", "(https://a.org/book).", True)])
 def test_an_opened_address_vouches_for_that_link_alone(music, given, opened, cited, fine):
-    music.said, music.opened = [f"{ASKED} {given}"], [opened]
+    music.said, music.opened = [f"{MUSIC_ASKED} {given}"], [opened]
     done = music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "citation": f"《頖宮禮樂疏》卷四頁12 {cited}"}})
     assert (done.get("ok") is True) == fine, done
 
 
-@pytest.mark.parametrize("message", [f"請加 ⿰南太 到律呂，是南呂＋太簇，見 https://a.org/b，《頖宮禮樂疏》卷四頁12", f"{ASKED}，https://a.org/b，謝謝",
-                                     f"{ASKED} https://a.org/b？可以嗎",
+@pytest.mark.parametrize("message", [f"請加 ⿰南太 到律呂，是南呂＋太簇，見 https://a.org/b，《頖宮禮樂疏》卷四頁12", f"{MUSIC_ASKED}，https://a.org/b，謝謝",
+                                     f"{MUSIC_ASKED} https://a.org/b？可以嗎",
                                      "⿰南太 是南呂＋太簇，https://a.org/b：《頖宮禮樂疏》卷四頁12", "⿰南太 是南呂＋太簇，https://a.org/b,《頖宮禮樂疏》卷四頁12"])
 def test_a_link_ends_at_a_full_width_mark(music, message):
     music.said = [message]
@@ -663,7 +911,7 @@ def test_a_page_is_quoted_as_it_stands(music, monkeypatch):
     ("《頖宮禮樂疏》頁2", False), ("《頖宮禮樂疏》卷四p12", True), ("《頖宮禮樂疏》卷四p.12", True), ("《頖宮禮樂疏》卷四 十二頁", True),
     ("《頖宮禮樂疏》頁九", False), ("《頖宮禮樂疏》卷之四，頁12", True), ("《頖宮禮樂疏》卷四頁12 https://lib.example.org/工尺譜", True), ("《頖宮禮樂疏》卷四頁12 https://lib.example.org/9", False)])
 def test_a_citation_holds_only_what_was_given(music, citation, fine):
-    music.said = [f"{ASKED} 1993 12頁 https://a.org/99 九宮調用，又卷四 十二頁"]
+    music.said = [f"{MUSIC_ASKED} 1993 12頁 https://a.org/99 九宮調用，又卷四 十二頁"]
     music.opened = ["https://lib.example.org/%E5%B7%A5%E5%B0%BA%E8%AD%9C"]
     answer = music.run("edit_han_music", {"evidence": QUOTE, "patch": {**SIGN, "citation": citation}})
     assert (answer.get("ok") is True) == fine, answer

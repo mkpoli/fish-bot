@@ -45,7 +45,6 @@ DENIED_HOSTS = frozenset({
     "127.0.0.1",
 })
 ALLOWED_HOST_SUFFIXES = (
-    "nlc.cn",
     "ndl.go.jp",
     "digital.archives.go.jp",
     "kokusho.nijl.ac.jp",
@@ -88,7 +87,9 @@ ALLOWED_HOST_SUFFIXES = (
 )
 IGNORED_FILENAMES = frozenset({"bookget.log", "urls.txt", "manifest.json", "catalog.txt", ".DS_Store"})
 VOLUME_PAGES_RE = re.compile(r"\b\d+/\d+\s+volume,\s+(\d+)\s+pages\b")
-HTTP_ONLY_HOSTS = frozenset({"read.nlc.cn"})
+# The National Library of China forbids automated downloads and downloads of whole books.
+REFUSED_HOST_SUFFIXES = ("nlc.cn",)
+REFUSED_TERMS_URL = "https://guji.nlc.cn/popularization/popular_statement"
 MIN_FREE_GB = 10
 
 
@@ -190,7 +191,7 @@ def is_allowed_bookget_url(
         ip = None
     if ip is not None:
         return False  # require allowlisted domain names, never raw IPs
-    if not _host_matches_allowlist(host, allowed_suffixes):
+    if _host_matches_allowlist(host, REFUSED_HOST_SUFFIXES) or not _host_matches_allowlist(host, allowed_suffixes):
         return False
     if resolver is not None:
         try:
@@ -209,16 +210,20 @@ def is_allowed_bookget_url(
     return True
 
 
-def normalize_bookget_url(url: str) -> str:
-    """Downgrade known HTTP-only library hosts (e.g. read.nlc.cn, where port 443 times out) to http://."""
-    try:
-        parts = urllib.parse.urlsplit(url)
-    except ValueError:
-        return url
-    host = (parts.hostname or "").rstrip(".").lower()
-    if parts.scheme == "https" and host in HTTP_ONLY_HOSTS and parts.port is None:
-        return urllib.parse.urlunsplit(("http", parts.netloc, parts.path, parts.query, parts.fragment))
-    return url
+def refused_hosts(issue: dict[str, Any]) -> list[str]:
+    """Hosts named in the issue whose library does not allow this kind of download."""
+    texts = [str(issue.get("body") or "")]
+    texts += [str(c.get("body") or "") for c in issue.get("comments") or [] if isinstance(c, dict)]
+    hosts: set[str] = set()
+    for raw in URL_RE.findall("\n".join(texts)):
+        with contextlib.suppress(ValueError):
+            parts = urllib.parse.urlsplit(raw)
+            if parts.path.startswith(urllib.parse.urlsplit(REFUSED_TERMS_URL).path):
+                continue
+            host = (parts.hostname or "").rstrip(".").lower()
+            if _host_matches_allowlist(host, REFUSED_HOST_SUFFIXES):
+                hosts.add(host)
+    return sorted(hosts)
 
 
 def extract_urls(
@@ -234,7 +239,7 @@ def extract_urls(
     urls: list[str] = []
     for text in texts:
         for raw in URL_RE.findall(text):
-            cleaned = normalize_bookget_url(raw.rstrip(".,;:!?`'\"）)】》」』"))
+            cleaned = raw.rstrip(".,;:!?`'\"）)】》」』")
             if cleaned not in seen and is_allowed_bookget_url(cleaned, resolver=resolver):
                 seen.add(cleaned)
                 urls.append(cleaned)
@@ -367,6 +372,14 @@ class BookgetWorker:
             with contextlib.suppress(OSError):
                 self._save_retries(data)
 
+    def _restore_retry(self, number: int, entry: dict[str, Any] | None) -> None:
+        data = self._load_retries()
+        data.pop(str(number), None)
+        if entry is not None:
+            data[str(number)] = entry
+        with contextlib.suppress(OSError):
+            self._save_retries(data)
+
     def _stall_count(self, number: int) -> int:
         entry = self._load_retries().get(str(number))
         if not isinstance(entry, dict):
@@ -422,6 +435,15 @@ class BookgetWorker:
 
         try:
             urls = extract_urls(issue, resolver=self.resolver)
+            refused = refused_hosts(issue)
+            refusal = (
+                f"Nothing is taken from {', '.join(refused)}: the library forbids automated downloads and downloads of "
+                f"whole books ({REFUSED_TERMS_URL}). Another source with open terms is needed."
+                if refused
+                else ""
+            )
+            if not urls and refusal:
+                return self._fail(number, refusal, known)
             if not urls:
                 return self._fail(number, "no allowed downloadable source URLs found in this issue.", known)
 
@@ -482,7 +504,7 @@ class BookgetWorker:
                     self.config.repo,
                     number,
                     f"bookget download complete ({succeeded}/{len(urls)} URL(s), {total_new_files} new file(s), {size_mb:.1f} MB in {elapsed}s).\n"
-                    f"Saved under `bookget/issue-{number}-{slug}`.",
+                    f"Saved under `bookget/issue-{number}-{slug}`." + (f"\n{refusal}" if refusal else ""),
                 )
                 return "done"
 
@@ -513,7 +535,8 @@ class BookgetWorker:
             return self._fail(
                 number,
                 f"download incomplete ({succeeded}/{len(urls)} URL(s) succeeded, {total_new_files} new file(s), {size_mb:.1f} MB in {elapsed}s). "
-                f"Failures: {summary}. Full log saved locally on the worker.",
+                f"Failures: {summary}. Full log saved locally on the worker."
+                + (f" {refusal}" if refusal else ""),
                 known,
             )
         except Exception as err:
@@ -537,6 +560,24 @@ class BookgetWorker:
             if current - updated >= cutoff:
                 number = int(issue["number"])
                 known = _issue_label_names(issue) | {working_label}
+                # A restart of the computer ends a run without a word. Saved pages are kept, so queue the job again.
+                before = self._load_retries().get(str(number))
+                # The count is stored first: without it the job could be queued forever, so it fails below instead.
+                if self._stall_count(number) < self.config.max_stall_retries and self._record_stall(number):
+                    try:
+                        self._transition(number, self.config.label, known)
+                    except Exception:
+                        log.warning("could not queue #%s again; trying on the next run", number)
+                        self._restore_retry(number, before)
+                        continue
+                    with contextlib.suppress(Exception):
+                        self.hub.comment(
+                            self.config.repo,
+                            number,
+                            "bookget worker: the last run was cut off; queued again to continue.",
+                        )
+                    recovered += 1
+                    continue
                 self._fail(
                     number,
                     f"job exceeded {self.config.stale_minutes} minutes in `{working_label}` and was marked failed; re-add `{self.config.label}` to retry.",
