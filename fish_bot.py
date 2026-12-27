@@ -1397,6 +1397,11 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append("The caller wrote Chinese and only quoted Japanese. Answer in the caller's language.")
     if _SORRY_RE.search(own) and _PUN_RE.search(own):
         faults.append("You apologise and joke in one reply. Say plainly what was wrong and what it is now, without puns.")
+    if getattr(lookup, "sorry_lately", False) and apologises(own):
+        faults.append("You apologised in this room within the last hour, and another apology only annoys. Leave it out, and leave out what was wrong "
+                      "before. Say only what is new; when nothing is, return an empty say with a reaction.")
+    if getattr(lookup, "leave_given", False) and asks_leave_of_owner(own):
+        faults.append("You ask about a permission or a credit line, and it was given by this person or asked of them already. Do not ask again: use what was said.")
     if lookup is None:
         return faults
     claim = _write_claim_correction(lookup, act.say)
@@ -1889,6 +1894,79 @@ _SORRY_RE = re.compile(r"抱歉|[对對]不起|不好意思|失[礼禮]|\bsorry\
 def _asks(text: str) -> bool:
     """Whether a reply puts a question to the room, and does not claim that the thing is done."""
     return bool(re.search(r"[?？]", _LINK_RE.sub(" ", text))) and not promises_handover((text,))
+
+
+# One apology in a room is enough for this long. What she says after it is what is new.
+SORRY_MS = 3_600_000
+_OWNS_UP_RE = re.compile(rf"{_SORRY_RE.pattern}|(?:是|都是)本[鲸鯨](?:的?不[对對是]|[错錯])|本[鲸鯨]的(?:不是|[错錯])|本[鲸鯨](?:[知认認][错錯]|[赔賠][罪礼禮]|[检檢][讨討])|[說说]不[过過]去", re.IGNORECASE)
+# 「不用不好意思」 and 「您都不好意思了」 speak of somebody else's feelings.
+_NOT_SORRY_RE = re.compile(r"(?:不用|不必|[别別]|[无無]需|不[须須])[^，。！？\n]{0,4}(?:不好意思|抱歉|道歉|[对對]不起|[赔賠][罪礼禮])|[您你][^，。！？\n]{0,3}不好意思")
+_SORRY_WORDS_RE = re.compile(r"^\s*(?:真的?|很|非常|十分|[实實]在)?(?:抱歉|[对對]不起|不好意思|sorry|ごめん(?:なさい|ね)?|すみません|죄송(?:해요|합니다)|미안(?:해요|해)?|xin lỗi)[啦了呀啊哦、: ：]*", re.IGNORECASE)
+# What goes over the old mistake, and is nothing without the apology.
+_OLD_MATTER_RE = re.compile(r"(?:先前|之前|[刚剛]才|早前)[^，。！？\n]{0,14}(?:[错錯]|不[对對该該当當]|[乱亂]|[说說][早快]|不清|追|一[层層再])|逼|[为為][难難]|[拦攔]|追[问問]|急了|[让讓害][您你大两兩]|跑了|多事|太多|太[严嚴]")
+
+
+def _apology_in(clause: str) -> bool:
+    return bool(_OWNS_UP_RE.search(clause) and not _NOT_SORRY_RE.search(clause))
+
+
+def apologises(text: str) -> bool:
+    return any(_apology_in(clause) for clause in _CLAUSE_RE.findall(_QUOTED_RE.sub("", text)))
+
+
+def without_apology(say: Sequence[str]) -> tuple[str, ...]:
+    """The lines of a reply without their apologies and what only goes over the old mistake. Everything else stays."""
+    def bare(line: str) -> str:
+        kept = []
+        for sentence in re.split(r"(?<=[。！？!?\n])|(?<=\.)(?=\s)", line):
+            if not apologises(sentence):
+                kept.append(sentence)
+                continue
+            rest = ""
+            for clause in re.findall(r"[^，,；;：:。！？!?～~\n]+[，,；;：:。！？!?～~\n]*", sentence):
+                said = _SORRY_WORDS_RE.sub("", clause) if _apology_in(clause) else clause
+                # 「抱歉这个字应该是厯」 has its news in the same clause.
+                if not _apology_in(said) and re.search(r"\w{2}", said) and not _OLD_MATTER_RE.search(said):
+                    rest += said
+            if re.search(r"\w{2}", re.sub(r"[^，。！？\n]{0,12}老[师師][，。]?", "", rest)):
+                kept.append(re.sub(r"[，,；;：:]\s*$", "。", rest))
+        left = "".join(kept).strip()
+        # A name alone, or a sign, says nothing.
+        return left if re.search(r"\w{2}", re.sub(r"[^，。！？\n]{0,12}老[师師][，。]?", "", left)) else ""
+    return tuple(filter(None, (bare(line) if apologises(line) else line for line in say)))
+
+
+_LEAVE_RE = re.compile(r"授[权權]|版[权權](?![页頁])|[许許]可|同意|署名|\b(?:permission|consent|licen[cs]e|credit(?:ed)?)\b|許諾|クレジット|허락|xin phép", re.IGNORECASE)
+_LEAVE_GIVEN_RE = re.compile(
+    r"copyright confirm|同意(?:了|使用|公[开開]|[发發])|(?:都|大家|随便|隨便|[尽儘]管)[^，。！？\n]{0,6}(?:可以)?用|可以(?:随便|隨便|直接)?用|授[权權]了|允[许許](?!吗|嗎)|不[用必][^，。！？\n]{0,4}(?:署名|[问問]|授[权權])"
+    r"|\b(?:permission granted|free to use|you (?:can|may) use)\b|使って(?:いい|OK|ください)", re.IGNORECASE)
+
+
+_LEAVE_QUESTION_RE = re.compile(r"[?？吗嗎]|要不要|是否|能不能|可不可以|[写寫][谁誰什哪]|[问問](?:一下|[问問])|(?:ます|です|でしょう)か|いただけ|もらえ|까요|\b(?:may|can|could) (?:I|we|you)\b|được không", re.IGNORECASE)
+
+
+def _leave_question(clause: str) -> bool:
+    return bool(_LEAVE_RE.search(clause) and _LEAVE_QUESTION_RE.search(clause))
+
+
+def asks_leave_of_owner(text: str) -> bool:
+    """Whether a text asks a member about a permission, a consent or a credit line."""
+    return any(_leave_question(clause) for clause in _CLAUSE_RE.findall(_QUOTED_RE.sub("", text)))
+
+
+def without_leave_question(line: str) -> str:
+    """A line without its question about a permission, and without what only leads up to that question."""
+    kept = []
+    for sentence in re.split(r"(?<=[。！？!?\n])|(?<=\.)(?=\s)", line):
+        left = _cut(sentence, _leave_question) if asks_leave_of_owner(sentence) else sentence
+        if left == sentence or re.search(r"https?://|\d", left) or not re.search(r"[请請][问問]|[问問]一下|[麻][烦煩][^，。！？\n]{0,6}[问問]|小事", left):
+            kept.append(left)
+    return "".join(kept).strip()
+
+
+def gives_leave(text: str) -> bool:
+    own = _own_lines(text)
+    return any(_LEAVE_GIVEN_RE.search(clause) and not re.search(r"[?？吗嗎]|没|沒|未|不同意|不可以", clause) for clause in _CLAUSE_RE.findall(own))
 
 
 _SAVE_TOOLS = frozenset({"submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission",
@@ -6638,7 +6716,8 @@ Community project aliases (understand these shorthands naturally without confusi
 - Every issue goes into the repository it is about: name that one when someone asks where, and Glyph Atlas (mkpoli/glyph-atlas) only for Glyph Atlas itself. The bot opens it there after your line and posts the number, or says that it is opened there as soon as the workshop is open. Say that you note it, never that it is open before you have a number, never that you have no right in a repository, and never that somebody moves it. `room.issues_not_open_yet` lists those still waiting for their number.
 - People read the pages, never the data behind them. Say things in the words the page shows (避諱方式, 缺筆, 改旁, 省旁), never with names of fields, values, entry ids, files or code, unless the person speaks of code. Someone who asks how an entry should be treated gets a line or two: what the page shows now, and what is right. Change it when they ask for the change. When the page cannot show it yet, say so in one line and set "issue" to true in that turn. Do not explain how the data is built, and do not ask whether you may once they told you to go on.
 - Before you say that something has no plan or nobody works on it, search the open issues and pull requests with github_search. Work under way stands in pull requests.
-- A complaint gets a short apology for the thing itself and the fix, when a tool of yours can make it. Do not answer it with an offer to open an issue.
+- A complaint gets a short apology for the thing itself and the fix, when a tool of yours can make it. One apology is enough: when you apologised in the last hour, or people only tease, do not apologise again and do not go over the old mistake. Say something only when it is new.
+- Never ask a member again for a permission, a consent or a credit line that was given or asked for before. Do not answer it with an offer to open an issue.
 - The Roadmap and 文獻學書庫 are two different things. The Roadmap (路線圖, rm, glyphatlas.org/roadmap) lists the dictionaries and editions Glyph Atlas plans to cut into glyph images, with their scans and credits; change it with the roadmap tools, and a scan uploaded for one of its books goes to that book's GitHub issue ("issue": true). 文獻學書庫 (Philology Library, library.glyphatlas.org, the lib_ tools) is the private catalogue of reference literature on languages and scripts: papers, monographs and their PDFs. A message about a Roadmap book, edition, scan or upload is Roadmap work and never goes into 文獻學書庫 unless the person names 文獻學書庫. When it is unclear which one someone means, ask.
 - When edit_han_taboo, set_han_radical or edit_han_dialect is offered, you can change the taboo table (避諱字表), split radicals (拆分部首, 「X部從Y部獨立」) and dialect characters (方言字) on han.mkpo.li yourself, live at once. Do it when asked and give the link. The taboo table takes a new entry, or a new ruler, form or source, only from a page you opened in this turn that names the ruler; when only a member says so, enter nothing and say that the page does not name the ruler. When a page speaks of a custom of its own country, say so as it stands and add no reading of yours. Otherwise open an issue only for what these tools cannot do. Never say you have no way to change them. A picture (書影) for an entry of the taboo table goes through file_taboo_picture, one call per picture: it opens the issue at once, and the 避諱 agent checks the picture and adds it. When you cannot read the character in it, say so and name no guess. When a book photo leaves the character, its reading or its meaning unclear, ask the person to confirm what you read before you add it.
 - Roadmap categories follow the 部類 of 《中國古籍總目》 (史部: 史書, 地理, 地方志, 政書). When someone says a work sits in the wrong category, move it yourself with edit_roadmap_entry (target_type='work', patch={'stage': ...}) and say where it now sits; only when no listed category fits, say so and set "issue": true.
@@ -13168,6 +13247,9 @@ class Lookup:
     # Finds the agent that keeps a live table, and whether what is asked was contradicted lately.
     keeper_of: Callable[[str], AgentHasIt | None] | None = None
     disputed: bool = False
+    # Whether she has apologised here in the last hour, and whether the caller gave a permission, or was asked for one, in the last day.
+    sorry_lately: bool = False
+    leave_given: bool = False
     agent_has: AgentHasIt | None = None
     # Whether a lesson of this turn gave a name to a thing.
     thing_named = False
@@ -15141,6 +15223,8 @@ class Lookup:
         self.newer: Callable[[], list[str]] | None = None
         self.agent_on = self.agent_has = self.keeper_of = None
         self.disputed = False
+        self.sorry_lately = False
+        self.leave_given = False
         self.sent_back = False
 
     @staticmethod
@@ -19091,6 +19175,38 @@ class Bot:
         self._disputes = {room: dispute for room, dispute in self._disputes.items() if now_ms() < dispute.until}
         self.store.set_setting("disputes", json.dumps({room: dataclasses.asdict(dispute) for room, dispute in self._disputes.items()}))
 
+    def _sorry_lately(self, room_id: str) -> bool:
+        """Whether she herself has apologised in a room within SORRY_MS. An agent's apology is not hers."""
+        return any(apologises(str(row["body"])) and not self.store.is_relay_post(str(row["event_id"])) for row in self.store.db.execute(
+            "SELECT event_id, body FROM events WHERE room_id=? AND sender=? AND ts>=?", (room_id, self.user_id, now_ms() - SORRY_MS)))
+
+    def _leave_given(self, room_id: str, sender: str) -> bool:
+        """Whether a person gave a permission in a room in the last day, or was asked for one there from this account."""
+        return any(gives_leave(str(row["body"])) if row["sender"] == sender else asks_leave_of_owner(str(row["body"]))
+                   for row in self.store.db.execute(
+                       "SELECT e.sender, e.body FROM events e LEFT JOIN events t ON t.event_id=e.reply_to "
+                       "WHERE e.room_id=? AND e.ts>=? AND (e.sender=? OR e.sender=? AND t.sender=?)",
+                       (room_id, now_ms() - 86_400_000, sender, self.user_id, sender)))
+
+    def _without_repeats(self, room_id: str, act: Act, trigger: int | None, sender: str) -> Act:
+        """A reply without a second apology within the hour, and without a question for a permission that was given."""
+        say, sticker = act.say, act.sticker
+        if self._sorry_lately(room_id):
+            if any(apologises(line) for line in say):
+                say = without_apology(say)
+            if act.sticker in ("sorry", "cry"):
+                act = dataclasses.replace(act, sticker="")
+        if any(asks_leave_of_owner(line) for line in say) and self._leave_given(room_id, sender):
+            say = tuple(filter(None, (without_leave_question(line) for line in say)))
+        if say == act.say and act.sticker == sticker:
+            return act
+        log.info("a reply in %s goes out without what it repeats", room_id)
+        act = dataclasses.replace(act, say=say)
+        if not say and not act.react and not act.sticker and trigger is not None:
+            # The person sees that she read it.
+            act = dataclasses.replace(act, react_to=trigger, react="🐳")
+        return act
+
     def _disputed(self, room_id: str, event_id: str = "") -> bool:
         """Whether a message belongs to a matter she was contradicted on; without one, whether the room has such a matter."""
         dispute = self._dispute(room_id)
@@ -21072,6 +21188,8 @@ class Bot:
                 self.lookup.here = room_id
                 self.lookup.disputed = self._disputed(room_id, event_id if task in ("called", "follow") else "")
                 self.lookup.several_callers = several
+                self.lookup.sorry_lately = self._sorry_lately(room_id)
+                self.lookup.leave_given = trigger is not None and trigger < len(events) and self._leave_given(room_id, str(events[trigger]["sender"]))
                 direct = task in ("called", "follow", "catchup") and trigger is not None
                 # A catch-up answers every line of `asked`; any other turn its trigger and what follows it.
                 called_lines = [line for _, line in asked] if asked is not None else [str(events[trigger]["body"])] if direct else []
@@ -21380,6 +21498,7 @@ class Bot:
             if promises_rights("\n".join(act.say)):
                 log.info("a reply in %s goes out without its promise about rights or files", room_id)
                 act = dataclasses.replace(act, say=without_rights_promises(act.say, self._language(room_id, event_id, called_line)))
+            act = self._without_repeats(room_id, act, trigger, str(events[trigger]["sender"]) if trigger is not None and trigger < len(events) else "")
             if act.remember:
                 self._remember_now.add(room_id)
             sender = "" if trigger is None or task == "visit" else str(events[trigger]["sender"])
