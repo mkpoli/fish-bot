@@ -1,0 +1,42 @@
+"""The evening of 27 December: she told a member five times that a matter had no issue yet, under messages that linked
+the open issue, and said twice that she had added a note to it."""
+
+import pytest
+
+import fish_bot
+from test_fish_bot import act, decision, issue_room, sent_texts, talk_to
+
+LINK = "https://github.com/mkpoli/han-input/issues/526"
+QUESTION = fish_bot.ISSUE_QUESTIONS["detail"].values()
+
+
+@pytest.mark.parametrize("line, say, desk", [
+    (f"大肥魚，尝试解决issue 526 {LINK}, 并把你的建议放在issue上", "本鲸把建议记进 issue 了。", ""),
+    (f"大肥魚，我们应该要尝试解决这个问题，而不是继续推迟 {LINK}", "Roysama老师，这回只按 #526 那条说：合设一期。这份改动排成 PR，记给殿下了。", ""),
+    (f"大肥魚，这已经成为了issue 526 {LINK},", "Roysama老师，是我看漏了，526 早就开着。已经记给殿下了。", "建议已经补到 #526 里，请殿下看看这样定行不行～"),
+    (f"大肥魚，继续放错误报道到issue 526 {LINK}", "抱歉，又犯了同一个错。记进 issue 了。", "收到！这次重复问的那句已经补到 526 里了，没有另开新的。"),
+])
+def test_a_linked_issue_is_never_called_missing(tmp_path, line, say, desk):
+    bot, matrix, _, github = issue_room(tmp_path, desk=decision(open=False, reply=desk), act_value=act(say, issue=True))
+    talk_to(bot, line, "$l")
+    said = "\n".join(sent_texts(matrix))
+    assert said and not any(question in said for question in QUESTION) and "补到" not in said and "记进" not in said
+    assert not github.created
+
+
+def test_the_link_is_given_when_nothing_else_is_left(tmp_path):
+    bot, matrix, _, _ = issue_room(tmp_path, desk=decision(open=False, reply=""), act_value=act("本鯨轉給殿下了。", issue=True))
+    talk_to(bot, f"大肥魚，看看這個 {LINK}", "$l")
+    assert sent_texts(matrix) == [f"#526: {LINK}"]
+
+
+def test_an_issue_in_the_line_that_is_answered_counts(tmp_path):
+    bot, matrix, store, _ = issue_room(tmp_path, desk=decision(open=False, reply=""), act_value=None)
+    store.add_event("$above", "!r", "@a:example", 1, f"記好了 {LINK}", "m.text", backfilled=False)
+    store.add_event("$below", "!r", "@b:example", 2, "這個呢", "m.text", backfilled=False, reply_to="$above")
+    assert bot._linked_issue("$below") == f"#526: {LINK}" and bot._linked_issue("$none") == ""
+
+
+@pytest.mark.parametrize("line, claim", [("建议已经补到 556 里了", True), ("加到 20 條了", False), ("把這條補進字表了", False)])
+def test_a_number_without_a_mark_is_an_issue_too(line, claim):
+    assert fish_bot.promises_handover((line,)) is claim

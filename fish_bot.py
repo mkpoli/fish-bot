@@ -731,7 +731,7 @@ _NOT_A_CLAIM_RE = re.compile(
 _HANDOVER_RE = re.compile(
     r"(?:[记記][下录錄]?|[报報]|[转轉]|[反][馈饋]|[补補]|提交|交)(?:[来來]|[进進]|到|成)?[给給][^，。！？\n]{0,6}(?:殿下|[维維][护護])"
     r"|(?:[记記]|[写寫]|[补補]|[录錄]|加|[开開]|建|提)(?:[进進]|[开開]|好|到|成|了|[个個]|一|[条條]|\s){0,4}\s*(?:issue|[遗遺][书書])"
-    r"|(?:[挂掛补補记記写寫贴貼]|加)(?:[到进進上在入]|好|[给給])[^，。！？\n]{0,10}#\d{2,}"
+    r"|(?:[挂掛补補记記写寫贴貼]|加)(?:[到进進上在入]|好|[给給])[^，。！？\n]{0,10}(?:#\d{2,}|(?<!\d)\d{3,5}\s*[里裡])"
     r"|(?<![类類条條些種种]\s)(?<![类類条條些種种])issue\s?(?:只能先|[这這]就)[^，。！？\n]{0,4}[开開][在到]"
     r"|\b(?:filed|opened|logged|reported)\b[^.!?\n]{0,30}\b(?:issue|maintainers?)\b",
     re.IGNORECASE)
@@ -2137,6 +2137,8 @@ AGENT_POSTS_SHOWN = 8
 PLACES_KEY = "io.github.mkpoli.fish_say.places"
 PLACE_ITEMS = 64
 RECEIPT_KEY = "io.github.mkpoli.fish_say.receipt"
+# On a line of hers that only says somebody else will answer, so that this answer is not taken for a second one.
+PLACEHOLDER_KEY = "io.github.mkpoli.fish_bot.placeholder"
 RELAY_WAIT = 15.0
 # A message that goes on with what an agent answered its sender is passed to that agent: an event of this type
 # names the message and the agent's post, and the receipt on the message says the agent has it. No post of the
@@ -18865,7 +18867,7 @@ class Bot:
             self._keep_disputes()
             key = hashlib.sha256(f"left {event_id}".encode()).hexdigest()[:36]
             try:
-                self._post(room_id, LEFT_LINES[self._language(room_id, event_id)], f"fish-lv-{key}", reply_to=event_id)
+                self._post(room_id, LEFT_LINES[self._language(room_id, event_id)], f"fish-lv-{key}", reply_to=event_id, extra_content={PLACEHOLDER_KEY: True})
             except MatrixError as error:
                 log.warning("leaving a dispute in %s: %s", room_id, error)
         return True
@@ -21599,6 +21601,15 @@ class Bot:
             self.matrix.typing(room_id, self.user_id,
                                timeout_ms=int(max(1.0, box[0]["due"] - time.monotonic() + 1.0) * 1000))
 
+    def _linked_issue(self, event_id: str) -> str:
+        """The issue or pull request a member's line links to, also in what it answers, as number and link."""
+        row = self.store.db.execute("SELECT body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
+        above = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (row["reply_to"],)).fetchone() if row and row["reply_to"] else None
+        for line in (row, above):
+            if line is not None and (link := _ISSUE_LINK_RE.search(str(line["body"]))):
+                return f"#{link[0].rsplit('/', 1)[-1]}: {link[0]}"
+        return ""
+
     def _waits_for_link(self, act: Act) -> bool:
         """Whether a reply says that an issue is being opened, and the issue desk is about to see to it."""
         spoken_of = promises_handover(act.say) or bool(
@@ -21627,7 +21638,7 @@ class Bot:
                 # A picture alone in a running talk belongs to the talk, and nobody asked about an issue.
                 if (row is None or row["reply_to"] or _BARE_UPLOAD_RE.sub("", str(row["body"])).strip()
                         or self.store.question(room_id, str(row["sender"])) is not None):
-                    text = ISSUE_QUESTIONS["detail"][self._language(room_id, event_id)]
+                    text = self._linked_issue(event_id) or ISSUE_QUESTIONS["detail"][self._language(room_id, event_id)]
             log.info("a reply in %s goes out without its promise of an issue", room_id)
         empty = [item for item in held if not item["content"]["body"]]
         box[:] = [item for item in box if not any(item is gone for gone in empty)]
@@ -21890,6 +21901,15 @@ class Bot:
             self.store.mark_handled(event_id, "duplicate")
             return
         if not decision.open:
+            # Nothing was opened and no comment written, so the reply claims neither.
+            decision = dataclasses.replace(decision, reply=without_promises(decision.reply))
+            known = self._linked_issue(event_id)
+            if known:
+                # The issue is there, so she never asks what it should say. A reply of hers in the chat is enough.
+                if not after_chat and self._awaiting.get(room_id) != event_id:
+                    self._tell(room_id, event_id, known if _asks(decision.reply) or not decision.reply.strip() else decision.reply)
+                self.store.mark_handled(event_id, "declined")
+                return
             if (owed or call.confirmed or _asks(decision.reply)) and not says_no_issue(decision.reply):
                 self._ask_back(room_id, event_id, decision, "detail")
                 self.store.mark_handled(event_id, "asked")
