@@ -1560,6 +1560,12 @@ UNRECORDED_LINES: dict[str, str] = {
 }
 
 
+# When nothing is left of a reply to a line that reports nothing.
+SEEN_LINES: dict[str, str] = {
+    "zh-Hans": "看到啦～ 🐳", "zh-Hant": "看到啦～ 🐳", "ja": "見たよ～ 🐳", "ko": "봤어요~ 🐳", "vi": "Mình thấy rồi nha~ 🐳", "en": "Seen it~ 🐳",
+}
+
+
 # Issues of the other repositories are opened by a program on a maintainer's computer: an event of the first type asks for
 # one, naming the member's message and the repository, and events of the second carry its number.
 ISSUE_TYPE = "io.github.mkpoli.fish_say.issue"
@@ -2367,6 +2373,37 @@ def jokes_about_her(text: str) -> bool:
     """Whether a line only says something about her: it wants nothing and names no part of an entry or a book."""
     own = _own_lines(text)
     return bool(_ABOUT_HER_RE.search(own)) and not _WANTS_RE.search(own)
+
+
+# 「魚過載了？」, 「大肥魚你在嗎」: a short question about how she is.
+_ASKS_ABOUT_HER_RE = re.compile(
+    r"^\s*(?:(?:大?[肥笨傻蠢])?[魚鱼鯨鲸]|大肥)(?:姐姐|妹妹)?[，,、 ]*(?:[你您妳]|[是又怎])?(?:[^，,。！!?？\n]{0,10})(?:[?？]|[吗嗎呢吧][?？～~]*)\s*$")
+_CHANGES_RE = re.compile(
+    r"[改加添刪删補补換换移修撤]|合[併并]|更[新正]|去掉|拿掉|[顯显]示|支援|支持|直して|直す|追加|変え|消して|고쳐|추가|수정|바꿔|삭제|\b(?:add|fix|change|remove|delete|support|show|rename|merge|update|correct)\b"
+    r"|thêm|sửa|xóa|đổi", re.IGNORECASE)
+_FAULT_RE = re.compile(
+    r"[錯错][誤误]?|有[誤误]|[不沒没][對对匹符][應应配合]?|不[見见]|不能|不了|不出|不[顯显]|[沒没]有?[顯显反出]|[問问][題题]|壞|坏|[缺漏]|重[複复]|太[大小慢寬宽窄高低細细粗]|[亂乱][碼码]|[難难][看用]|看不|打不|奇怪|[應应][該该]|"
+    r"一直|卡[住死頓顿了]|[轉转]圈|崩|[閃闪]退|[很好][慢卡]|失[敗败效]|[沒没无無]反[應应]|[點点按][^，。！？\n]{0,4}[沒没]|"
+    r"ない|ません|おそい|遅い|않|못|느[려리]|멈|"
+    r"\b(?:crash\w*|stuck|hangs?|freez\w*|slow|blank|not|\w+n[’']t)\b|không|chậm|treo|hỏng|"
+    r"建[議议]|希望|最好|想要|[記记][一下錄录到進进住]|[報报][告錯错]|おかし|間違|できない|出ない|見え|ほしい|欲しい|壊れ|[오잘]류|안 ?[돼되보나]|이상|틀[렸린]|좋겠|"
+    r"\b(?:wrong|broken|bug|error|fails?|failed|missing|can(?:no|')t|doesn't|does not|should|wish|would like|too (?:small|big|slow|large)|report|suggest)\b|lỗi|sai|thiếu|không (?:được|thấy|mở)|nên", re.IGNORECASE)
+
+
+# What such a line is about when it is not about her: a page, a glyph, an entry.
+_THING_RE = re.compile(r"[字圖图頁页表鈕钮音旁網网站書书條条這这那此]|[欄栏][位目]|IDS|連結|链接|按[鈕钮]|功能|[介界]面", re.IGNORECASE)
+
+
+def asks_about_her(text: str) -> bool:
+    """Whether a line only asks how she is."""
+    own = _own_lines(text)
+    return bool(_ASKS_ABOUT_HER_RE.search(own)) and not _CHANGES_RE.search(own) and not _THING_RE.search(own) and not re.search(r"issue|https?://|#\d|R\+", own, re.IGNORECASE)
+
+
+def describes_matter(text: str) -> bool:
+    """Whether a line describes a fault or a wish, which an issue could hold."""
+    own = _LINK_RE.sub(" ", _own_lines(text))
+    return not asks_about_her(text) and bool(asks_for_issue(own) or _CHANGES_RE.search(own) or _FAULT_RE.search(own))
 
 
 def asks_for_issue(text: str) -> bool:
@@ -20611,7 +20648,28 @@ class Bot:
             self._listen(room_id, question.asked)
         return question
 
-    def _ask_back(self, room_id: str, event_id: str, decision: Decision | None, kind: str, *, source: str = "") -> None:
+    def _in_hand(self, room_id: str, event_id: str) -> bool:
+        """Whether an agent has a message or has answered it."""
+        if event_id in self._hers:
+            return False
+        return (event_id in self._handed or event_id in self._relayed
+                or (self.store.outcome(event_id) or ("",))[0] in ("handed", "handed-quietly", "handed-waiting", "relayed")
+                or self.store.agent_answered(room_id, event_id, self.user_id))
+
+    def _may_offer(self, room_id: str, event_id: str, kind: str, *, sure: bool = False) -> bool:
+        """Whether to ask about an issue: when a member describes a fault or a wish that no agent has in hand, or has
+        said yes already."""
+        if sure:
+            return True
+        if self._in_hand(room_id, event_id):
+            return False
+        row = self.store.db.execute("SELECT body, media FROM events WHERE event_id=?", (event_id,)).fetchone()
+        if row is None:
+            return True
+        # For `confirm` the desk has found a matter and written it down.
+        return not asks_about_her(str(row["body"])) if kind == "confirm" else describes_matter(str(row["body"]))
+
+    def _ask_back(self, room_id: str, event_id: str, decision: Decision | None, kind: str, *, source: str = "", sure: bool = False) -> None:
         """Ask the room about an issue that could not simply be opened, and wait for the answer. The issue
         came from the line `source` when that is not the line this answers."""
         decision = decision or NO_DECISION
@@ -20627,7 +20685,15 @@ class Bot:
             self._owe(room_id, event_id, decision, source or event_id)
             self._tell(room_id, event_id, OWED_LINES.get(lang) or OWED_LINES["en"], tag="owed")
             return
-        reply = "" if kind == "retry" else decision.reply.strip()
+        reply = decision.reply.strip()
+        if not self._may_offer(room_id, source or event_id, kind, sure=sure):
+            log.info("no issue offered in %s for %s", room_id, event_id)
+            offer = re.search(r"issue|イシュー|이슈", reply, re.IGNORECASE) or _asks(reply) and re.search(r"[记記]|殿下|[维維][护護]|残して|メモ|적어|ghi", reply)
+            if reply and not offer and not promises_handover((reply,)):
+                self._tell(room_id, event_id, reply)
+            elif self._awaiting.get(room_id) != event_id and getattr(self, "_after_chat_event", "") != event_id and not self._in_hand(room_id, event_id):
+                self._tell(room_id, event_id, SEEN_LINES[self._language(room_id, event_id)])
+            return
         if not _asks(reply):
             lang = self._language(room_id, event_id)
             wording = UNRECORDED_LINES if kind == "detail" and self._asked_lately(room_id) else ISSUE_QUESTIONS[kind]
@@ -21843,7 +21909,11 @@ class Bot:
     def _detail_line(self, room_id: str, event_id: str) -> str:
         """What goes out when nothing was recorded: the issue that is there, the question once, or that nothing was recorded."""
         lang = self._language(room_id, event_id)
-        return self._linked_issue(event_id) or (UNRECORDED_LINES if self._asked_lately(room_id) else ISSUE_QUESTIONS["detail"])[lang]
+        if known := self._linked_issue(event_id):
+            return known
+        if not self._may_offer(room_id, event_id, "detail"):
+            return "" if self._in_hand(room_id, event_id) else SEEN_LINES[lang]
+        return (UNRECORDED_LINES if self._asked_lately(room_id) else ISSUE_QUESTIONS["detail"])[lang]
 
     def _waits_for_link(self, act: Act) -> bool:
         """Whether a reply says that an issue is being opened, and the issue desk is about to see to it."""
@@ -22162,7 +22232,7 @@ class Bot:
                 return
             owed = owed or emptied and not after_chat
             if (owed or call.confirmed or _asks(decision.reply)) and not says_no_issue(decision.reply):
-                self._ask_back(room_id, event_id, decision, "detail")
+                self._ask_back(room_id, event_id, decision, "detail", sure=call.confirmed)
                 self.store.mark_handled(event_id, "asked")
                 return
             self._tell(room_id, event_id, decision.reply)
