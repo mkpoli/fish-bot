@@ -311,7 +311,7 @@ def test_the_title_and_the_body_are_kept_when_there_is_a_short_note_too(night):
 
 @pytest.mark.parametrize("left, right, same", [
     ("Fix search table sorting", "Add dynasty taboo table", False), ("修正避諱表缺字", "避諱表新增元朝", True), (TITLES[598], TITLES[600], True),
-    (TITLES[598], TITLES[599], True), ("Add dictionary entries", TITLES[599], False)])
+    (TITLES[598], TITLES[599], True), ("Add dictionary entries", TITLES[599], False), ("Rare character search: 排序功能", "IDS workshop 導出功能 bug", False)])
 def test_what_two_titles_share(left, right, same):
     assert fish_bot.same_subject(left, right) is same
 
@@ -340,8 +340,11 @@ def test_a_list_that_cannot_be_read_is_not_asked_for_again_at_once(monkeypatch):
 def test_a_wish_on_another_subject_in_the_same_line_gets_its_issue(night):
     night.line("和598合併，另外修一下樂譜播放沒有聲音", "$both", "$link599")
     night.desk("$both", wish("Fix silent score playback", separate=True))
-    assert night.places == [KEPT] and "#599" in night.asked[0]["body"] or len(night.places) == 2
-    assert any("silent score playback" in str(one) for one in [*night.bot.github.created, *night.asked])
+    comment, issue = night.asked
+    assert comment["repo"] == KEPT and "#599" in comment["body"] and "playback" not in comment["body"]
+    assert issue["repo"] == HAN and issue["title"] == "Fix silent score playback"
+    # Both links are said, each under its own transaction.
+    assert len(set(night.matrix.transactions)) == len(night.matrix.transactions)
 
 
 def test_a_closed_issue_is_not_offered_to_the_desk(night):
@@ -408,3 +411,23 @@ def test_doubles_that_could_not_be_written_are_named_again(night):
     night.line("和598合併", "$merge", "$link599")
     settle(night, "$merge")
     assert night.bot._doubles_told() == {}
+
+
+def test_a_number_belongs_to_the_repository_of_the_answered_issue(night):
+    night.now += 1000
+    night.store.add_issue("mkpoli/ids-input", 598, "Other", "https://github.com/mkpoli/ids-input/issues/598", ROOM, "$x")
+    night.line("和598合併", "$merge", "$link599")
+    assert night.bot._one_issue(ROOM, "$merge")[0] == KEPT
+
+
+def test_a_number_without_end_is_no_issue(night):
+    night.line(f"和 {HAN}#{'9' * 5000} 合併 https://github.com/{HAN}/issues/{'9' * 5000}", "$merge")
+    night.bot._one_issue(ROOM, "$merge")
+
+
+def test_a_late_wish_counts_for_its_own_three_hours(night):
+    night.now += fish_bot.ISSUE_TALK_MS - 600_000
+    night.line("不要新開，和598合併", "$told")
+    night.now += 1_800_000
+    night.line("元朝也要", "$yuan")
+    assert night.bot._one_issue(ROOM, "$yuan")[0] == KEPT
