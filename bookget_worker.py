@@ -538,13 +538,23 @@ class BookgetWorker:
                 number = int(issue["number"])
                 known = _issue_label_names(issue) | {working_label}
                 # A restart of the computer ends a run without a word. Saved pages are kept, so queue the job again.
-                if self._stall_count(number) < self.config.max_stall_retries and self._record_stall(number):
-                    self._transition(number, self.config.label, known)
-                    self.hub.comment(
-                        self.config.repo, number, "bookget worker: the last run was cut off; queued again to continue."
-                    )
-                    recovered += 1
-                    continue
+                if self._stall_count(number) < self.config.max_stall_retries:
+                    try:
+                        self._transition(number, self.config.label, known)
+                    except Exception:
+                        log.warning("could not queue #%s again; trying on the next run", number)
+                        continue
+                    # Without a stored count the job could be queued forever, so it fails below instead.
+                    if self._record_stall(number):
+                        with contextlib.suppress(Exception):
+                            self.hub.comment(
+                                self.config.repo,
+                                number,
+                                "bookget worker: the last run was cut off; queued again to continue.",
+                            )
+                        recovered += 1
+                        continue
+                    known = (known - {working_label}) | {self.config.label}
                 self._fail(
                     number,
                     f"job exceeded {self.config.stale_minutes} minutes in `{working_label}` and was marked failed; re-add `{self.config.label}` to retry.",

@@ -179,6 +179,21 @@ def test_interrupted_job_is_queued_again_until_the_retries_run_out(tmp_path: Pat
         assert len(hub.comments) == 1
 
 
+def test_failed_requeue_keeps_the_retry_and_the_run_going(tmp_path: Path):
+    old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=8)).isoformat()
+    hub = FakeHub([], working=[{"number": 2901, "labels": [{"name": "bookget-working"}], "updatedAt": old}])
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("GitHub is not answering")
+
+    hub.transition = refuse
+    cfg = bw.Config(out_dir=tmp_path / "out", state_dir=tmp_path / "state", min_free_gb=0)
+    worker = bw.BookgetWorker(cfg, hub=hub, resolver=fake_public_dns)
+    assert worker.recover_stale_working() == 0
+    assert worker._stall_count(2901) == 0
+    assert hub.comments == []
+
+
 def test_worker_reports_partial_files_on_timeout_and_rejects_incomplete_exit_zero(tmp_path: Path):
     # 1. Timeout (rc=124) after downloading partial pages must report actual new files/bytes, not 0.
     timeout_issue = {
