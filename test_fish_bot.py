@@ -189,6 +189,15 @@ class FakeGitHub:
     def open_issues(self):
         return self.issues
 
+    def list_age_ms(self, repo):
+        return 300_000
+
+    def open_in(self, repo):
+        """The open issues of another repository; one that is not set up cannot be read."""
+        if repo not in getattr(self, "others", {}):
+            raise fish_bot.GitHubError("no such list")
+        return self.others[repo]
+
     def add_label(self, number, label):
         if self.error is not None:
             raise self.error
