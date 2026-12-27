@@ -18914,6 +18914,10 @@ class Bot:
             if self._left(handed.room_id, event_id, handed.sender, handed.call is not None, handed.ts):
                 continue
             if handed.call is None:
+                if handed.taken and _picture(handed.event, self.user_id, self.config.ignored_senders) is not None:
+                    # A picture without a word, often a sticker. The agent has seen it and found nothing to answer.
+                    self.store.mark_handled(event_id, "left")
+                    continue
                 self.store.mark_handled(event_id, "passed-back")
                 if self.store.setting(f"quiet:{handed.room_id}"):
                     continue
