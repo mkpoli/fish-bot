@@ -37,6 +37,31 @@ def test_an_issue_in_the_line_that_is_answered_counts(tmp_path):
     assert bot._linked_issue("$below") == f"#526: {LINK}" and bot._linked_issue("$none") == ""
 
 
-@pytest.mark.parametrize("line, claim", [("建议已经补到 556 里了", True), ("加到 20 條了", False), ("把這條補進字表了", False)])
+@pytest.mark.parametrize("line, claim", [("建议已经补到 556 里了", True), ("加到 20 條了", False), ("資料寫在2026裡面的資料夾。", False), ("把航程加到100里。", False), ("把這條補進字表了", False)])
 def test_a_number_without_a_mark_is_an_issue_too(line, claim):
     assert fish_bot.promises_handover((line,)) is claim
+
+
+def test_a_claim_that_was_all_she_had_becomes_the_question(tmp_path):
+    bot, matrix, _, _ = issue_room(tmp_path, desk=decision(open=False, reply="本鯨轉給殿下了。"), act_value=act("", proposal="file"))
+    talk_to(bot, "大肥魚，幫我記這個錯誤", "$l")
+    assert sent_texts(matrix) == [fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hant"]]
+
+
+def test_the_desk_still_answers_after_the_chat(tmp_path):
+    bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=None)
+    store.add_event("$l", "!r", "@a:example", 1, f"看看 {LINK}", "m.text", backfilled=False)
+    bot._decide("!r", "$l", fish_bot.Call("auto", "x"), decision(open=False, reply="需要檢查候選順序。"), [], {}, [], after_chat=True)
+    assert sent_texts(matrix) == ["需要檢查候選順序。"]
+
+
+def test_her_own_words_about_a_missing_issue_go_too(tmp_path):
+    bot, matrix, _, _ = issue_room(tmp_path, desk=decision(open=False, reply=""),
+                                   act_value=act("這條我看過了。這件事還沒開成issue，您想改哪裡？本鯨轉給殿下了。", issue=True))
+    talk_to(bot, f"大肥魚，看看這個 {LINK}", "$l")
+    assert sent_texts(matrix) == ["這條我看過了。"]
+
+
+def test_a_known_issue_without_a_comment_claims_none():
+    assert fish_bot.without_notes("看過了。本鯨把建議補到526裡了。") == "看過了。"
+    assert fish_bot.without_notes("表裡補到第三卷了。") == "表裡補到第三卷了。"

@@ -731,7 +731,8 @@ _NOT_A_CLAIM_RE = re.compile(
 _HANDOVER_RE = re.compile(
     r"(?:[记記][下录錄]?|[报報]|[转轉]|[反][馈饋]|[补補]|提交|交)(?:[来來]|[进進]|到|成)?[给給][^，。！？\n]{0,6}(?:殿下|[维維][护護])"
     r"|(?:[记記]|[写寫]|[补補]|[录錄]|加|[开開]|建|提)(?:[进進]|[开開]|好|到|成|了|[个個]|一|[条條]|\s){0,4}\s*(?:issue|[遗遺][书書])"
-    r"|(?:[挂掛补補记記写寫贴貼]|加)(?:[到进進上在入]|好|[给給])[^，。！？\n]{0,10}(?:#\d{2,}|(?<!\d)\d{3,5}\s*[里裡])"
+    r"|(?:[挂掛补補记記写寫贴貼]|加)(?:[到进進上在入]|好|[给給])[^，。！？\n]{0,10}#\d{2,}"
+    r"|[补補记記挂掛贴貼](?:[到进進]|在)\s*\d{3,5}\s*[里裡](?!面)"
     r"|(?<![类類条條些種种]\s)(?<![类類条條些種种])issue\s?(?:只能先|[这這]就)[^，。！？\n]{0,4}[开開][在到]"
     r"|\b(?:filed|opened|logged|reported)\b[^.!?\n]{0,30}\b(?:issue|maintainers?)\b",
     re.IGNORECASE)
@@ -2251,6 +2252,16 @@ def contradicts(text: str) -> bool:
     """Whether a message, without what it quotes, says that something told before is wrong."""
     own = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
     return bool(_CONTRADICTS_RE.search(_NOT_WRONG_RE.sub(" ", _LINK_RE.sub(" ", own))))
+
+
+# 「建議已經補到 #526 裡」 says that a comment was written, and 「還沒開成 issue」 that there is no issue.
+_NOTE_CLAIM_RE = re.compile(r"[补補](?:[到进進]|在)[^，。！？!?\n]{0,8}(?:issue|#?\d{2,})[^，。！？!?\n]*", re.IGNORECASE)
+_NO_ISSUE_YET_RE = re.compile(r"[^。！？!?\n]*(?:[还還][没沒]|尚未)[^，。！？!?\n]{0,4}[开開][^，。！？!?\n]{0,4}issue[^。！？!?\n]*[。！？!?～~]*", re.IGNORECASE)
+
+
+def without_notes(text: str) -> str:
+    """A text without the sentences that say a note was added to an issue."""
+    return "".join(part for part in re.split(r"(?<=[。！？!?\n])", text) if not _NOTE_CLAIM_RE.search(part))
 
 
 def _own_lines(text: str) -> str:
@@ -21633,6 +21644,8 @@ class Bot:
             box[:] = [item for item in box if not item.get("noted")]
             for item in held:
                 item["content"]["body"] = without_promises(item["content"]["body"])
+                if self._linked_issue(event_id):
+                    item["content"]["body"] = _NO_ISSUE_YET_RE.sub("", item["content"]["body"]).strip()
             if not text and not stopping and not any(item["content"]["body"] for item in held):
                 row = self.store.db.execute("SELECT sender, body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
                 # A picture alone in a running talk belongs to the talk, and nobody asked about an issue.
@@ -21888,7 +21901,11 @@ class Bot:
                 self.store.mark_handled(event_id, "commented")
                 return
             link = f"#{duplicate.number}: {duplicate.url}"
-            dup_reply = decision.reply.strip()
+            dup_reply = without_notes(decision.reply).strip()
+            if self._awaiting.get(room_id) == event_id:
+                for item in self._outbox.get(room_id, []):
+                    if item.get("held"):
+                        item["content"]["body"] = without_notes(item["content"]["body"])
             room_name, _ = self._room(room_id)
             lang = self._language(room_id, event_id, call.prompt)
             dup_text = link if after_chat else (f"{dup_reply[:MAX_REPLY - len(link) - 2]}\n\n{link}".strip() if dup_reply else {
@@ -21902,14 +21919,19 @@ class Bot:
             return
         if not decision.open:
             # Nothing was opened and no comment written, so the reply claims neither.
-            decision = dataclasses.replace(decision, reply=without_promises(decision.reply))
+            claimed = decision.reply
+            decision = dataclasses.replace(decision, reply=without_promises(claimed))
+            emptied = bool(claimed.strip()) and not decision.reply.strip()
             known = self._linked_issue(event_id)
             if known:
-                # The issue is there, so she never asks what it should say. A reply of hers in the chat is enough.
-                if not after_chat and self._awaiting.get(room_id) != event_id:
-                    self._tell(room_id, event_id, known if _asks(decision.reply) or not decision.reply.strip() else decision.reply)
+                # The issue is there, so she never asks what it should say.
+                if decision.reply.strip() and not _asks(decision.reply):
+                    self._tell(room_id, event_id, decision.reply)
+                elif not after_chat and self._awaiting.get(room_id) != event_id:
+                    self._tell(room_id, event_id, known)
                 self.store.mark_handled(event_id, "declined")
                 return
+            owed = owed or emptied and not after_chat
             if (owed or call.confirmed or _asks(decision.reply)) and not says_no_issue(decision.reply):
                 self._ask_back(room_id, event_id, decision, "detail")
                 self.store.mark_handled(event_id, "asked")
