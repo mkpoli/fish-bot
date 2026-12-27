@@ -40,3 +40,14 @@ def test_other_faults_and_pages_stay_as_they_are(tmp_path, monkeypatch):
     assert "note" not in read(tmp_path, monkeypatch, fish_bot.ModelError("https://zhuanlan.example.org/p/1 answered 404"))
     page = {"title": "網站的安全驗證", "content": "安全驗證的歷史。" * 200}
     assert read(tmp_path, monkeypatch, page)["title"] == "網站的安全驗證"
+
+
+@pytest.mark.parametrize("title, content", [("[Twitter] a", "Just a moment: 当前环境异常 is what it says"), ("Notes", "Attention required: this reading was corrected."), ("公告", "某站提示環境異常，已修好。")])
+def test_a_short_text_about_such_a_check_is_read(title, content):
+    assert not fish_bot.shows_human_check({"title": title, "content": content})
+
+
+def test_a_check_behind_a_script_page_is_seen(tmp_path, monkeypatch):
+    shell = {"title": "", "content": "Please enable JavaScript"}
+    found = read(tmp_path, monkeypatch, shell, {"title": "Just a moment...", "content": "Performing security verification. " * 4, "rendered": True})
+    assert found["note"] == fish_bot.REFUSED_PAGE_NOTE

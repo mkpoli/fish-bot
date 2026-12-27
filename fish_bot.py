@@ -11994,7 +11994,9 @@ _CHALLENGE_MARKERS = (
     "security verification",
 )
 # What a site shows in place of the page when it takes the reader for a program.
-_HUMAN_CHECK_RE = re.compile(r"[环環]境[异異]常|完成[验驗][证證]后?|安全[验驗][证證]|" + "|".join(map(re.escape, _CHALLENGE_MARKERS)), re.IGNORECASE)
+_HUMAN_CHECK_RE = re.compile(
+    r"[当當]前[环環]境[异異]常|[请請]?完成(?:安全)?[验驗][证證]后?[即可继繼]|[请請]完成安全[验驗][证證]|verify(?:ing)? (?:that )?you are (?:a )?human"
+    r"|checking your browser|performing security verification", re.IGNORECASE)
 REFUSED_PAGE_NOTE = (
     "This site refuses programs. Say once, in one short line, that the page does not open for you and is passed on, and set "
     "\"issue\" to true. Do not ask the member to paste or retype it. The issue must give the link, say that the site refuses "
@@ -12005,8 +12007,9 @@ REFUSED_PAGE_NOTE = (
 
 def shows_human_check(page: dict[str, Any]) -> bool:
     """Whether a page holds nothing but a check for humans."""
-    content = str(page.get("content") or "")
-    return len(content) < 600 and bool(_HUMAN_CHECK_RE.search(f"{page.get('title') or ''}\n{content}"))
+    title, content = str(page.get("title") or ""), str(page.get("content") or "")
+    return len(content) < 600 and not title.startswith("[Twitter]") and bool(
+        _HUMAN_CHECK_RE.search(content) or title.casefold().startswith(("just a moment", "attention required! | cloudflare")))
 
 
 _RARE_RECORD_PATH = re.compile(r"^/(?:[A-Za-z-]+/)?(R\+[0-9A-Fa-f]{4,})/?$")
@@ -14390,13 +14393,13 @@ class Lookup:
                                     if re.search(r"answered (?:401|403)$", str(primary_err)):
                                         return {"url": url, "error": str(primary_err), "note": REFUSED_PAGE_NOTE}
                                     raise primary_err from None
-                    if shows_human_check(page):
-                        return {"url": url, "error": "the site shows a check for humans in place of the page", "note": REFUSED_PAGE_NOTE}
                     if not page.get("rendered") and _looks_like_js_shell(url, page):
                         with contextlib.suppress(ModelError):
                             rendered = _fetch_rendered_page(url)
                             if len(rendered.get("content") or "") > len(page.get("content") or ""):
                                 page = rendered
+                if shows_human_check(page):
+                    return {"url": url, "error": "the site shows a check for humans in place of the page", "note": REFUSED_PAGE_NOTE}
             except (ModelError, TimeoutError) as fetch_err:
                 if host and _is_timeout_error(fetch_err):
                     self._host_timeouts[host] = self._host_timeouts.get(host, 0) + 1
