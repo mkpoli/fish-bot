@@ -124,3 +124,11 @@ def test_a_number_alone_is_known_by_the_issues_she_opened(room):
     room.answers = [{}]
     room.ask("大肥魚，把這點補充到 #526")
     assert room.asked[0]["repo"] == PLACE
+
+
+def test_the_comment_that_is_sent_opens_with_her_name(room):
+    room.store.db.execute("INSERT INTO people(room_id, user_id, display_name) VALUES(?, ?, '大肥魚')", (ROOM, room.bot.user_id))
+    room.store.add_event("$hers", ROOM, room.bot.user_id, room.now, "在這裡～", "m.text", backfilled=False)
+    room.answers = [{}]
+    room.ask(f"大肥魚，把這點補充到 {LINK}")
+    assert room.asked[0]["body"].startswith(fish_bot.COMMENT_OPENING)
