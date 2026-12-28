@@ -30,6 +30,10 @@ def ask(bot, line, name="$call"):
     ("鱼，早稻田那个你也可以挂上", "某某 老师，早稻田那部也挂上了：《附释文互注礼部韵略》", "entered"),
     ("肥鱼，怎么没收 ⿺𰻞也", "某某 老师，本鲸查过啦，珍字集覽里确实还没有这条记录", "not found"),
     ("鱼，那这个有打算优化/改进之类吗", "某某老师，本鲸翻了一圈 ids-input、han-compose 和 glyph-atlas 的 issue，都没找到关于 ㇯ 的改进条目", "not found"),
+    ("what about this one", "Nothing found in the archive.", "not found"),
+    ("這個字呢", "查過《康熙字典》，裡面沒有這個字。", "not found"),
+    ("thanks, can you look up 𠮷?", "I couldn't find 𠮷.", "not found"),
+    ("「飯」字的古音是什麼？", "查了三處都沒找到。", "not found"),
     ("魚 找一下例子", "某某老師，本鯨查到了：三門灣鄉音裡有這個字", "source found"),
     ("鱼，还有吗", "某某老师，本鲸翻了一遍，又找到两条同一批的占位记录，释义都没找到", "source found"),
     ("大肥鱼，前情提要", "欢迎来到 Glyph Atlas 社区✨ 我们是一群喜欢东亚古文字的朋友，收集抄本与刻本里的字形，既有汉字、罕字和未编码字形，也聊西夏文。那部书已上线了。", ""),
@@ -44,7 +48,7 @@ def test_every_sticker_of_the_table_exists():
     assert {name for *_, names in fish_bot.STICKER_EVENTS for name in names} | set(fish_bot.WAIT_STICKERS) <= known
 
 
-@pytest.mark.parametrize("line", ["不是那個意思", "大肥魚 ） (￣ー￣)", "这个还是混乱的，鱼", "又错了，笨鱼", "鱼，你能不能问下我的版权", "你还用的繁体回答", "大肥魚 stop spamming", "大肥魚，別發表情了", "大肥魚，你的貼圖有版權問題"])
+@pytest.mark.parametrize("line", ["不是那個意思", "大肥魚 ） (￣ー￣)", "这个还是混乱的，鱼", "又错了，笨鱼", "鱼，你能不能问下我的版权", "你还用的繁体回答", "大肥魚 stop spamming", "大肥魚 That's not great, you broke the link.", "大肥魚，別發表情了", "大肥魚，你的貼圖有版權問題"])
 def test_no_sticker_under_a_complaint_or_a_question_of_rights(tmp_path, line):
     bot, matrix, store = make_bot(tmp_path, act=act("已经改好了", sticker="yay"))
     uploaded(store)
