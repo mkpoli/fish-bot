@@ -11620,6 +11620,9 @@ def test_the_receipt_of_an_edit_tells_a_part_from_the_whole_book():
     changed = fish_bot._roadmap_edition("edit_roadmap_entry", {**args, "edition_match": "明刻本（隸書序）", "patch": {"part": "隸書跋"}},
                                         {"live_now": [whole, {**part, "part": "隸書跋"}]})
     assert (changed["edition"], changed["holder"], changed["link"]) == ("明刻本（隸書跋）", "乙館", "https://a.example/part")
+    unnamed = fish_bot._roadmap_edition("edit_roadmap_entry", {**args, "edition_match": "明刻本（隸書序）", "patch": {"part": ""}},
+                                        {"live_now": [whole, {**part, "part": ""}]})
+    assert (unnamed["edition"], unnamed["holder"]) == ("明刻本（3-8）", "乙館")
     assert receipt(op="add_edition", patch={"edition": "明刻本", "part": "隸書序"}) == ("明刻本（隸書序）", "乙館", "https://a.example/part")
 
 
