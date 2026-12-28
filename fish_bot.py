@@ -1827,7 +1827,9 @@ GUANGYUN_VOLUMES = (
     ("入聲", "屋沃燭覺質術櫛物迄月沒曷末黠鎋屑薛藥鐸陌麥昔錫職德緝合盍葉怗洽狎業乏"))
 _RHYME_PLACES = {rhyme: (volume, place) for volume, (_, rhymes) in enumerate(GUANGYUN_VOLUMES, 1) for place, rhyme in enumerate(rhymes, 1)}
 _RHYME_LIKE = str.maketrans("眞襉號葢冩琹", "真襇号蓋寫琴")
-_RHYME_NAMED_RE = re.compile(r"(?:第?[一二三四五六七八九十廿卅0-9]+)?(?P<rhyme>[㐀-鿿])(?:第[一二三四五六七八九十廿卅0-9]+|韻)")
+# 真韻 and 去聲代第十九; 小韻, 合韻, 用韻 and 有韻 are words of their own as often.
+_RHYME_NAMED_RE = re.compile(r"(?P<rhyme>[㐀-鿿])韻|(?:(?<=聲)|(?<![㐀-鿿]))(?P<counted>[㐀-鿿])第[一二三四五六七八九十廿卅0-9]")
+_RHYME_WORDS = set("小合用有等之今")
 # 徒耐切, and none of 完整切字, 對齊已切換, which are talk about cutting.
 _FANQIE_RE = re.compile(r"(?P<two>[㐀-鿿]{2})切(?![字換换分割片出成下框圖图])")
 _VOLUME_RE = re.compile(r"卷(?P<number>[一二三四五1-5])(?![十0-9])|(?P<tone>[上下]平|[上去入](?=聲))聲?")
@@ -1839,7 +1841,7 @@ def guangyun() -> dict[str, list[tuple[str, str, str, str, str]]]:
     try:
         with gzip.open(GUANGYUN_FILE, "rt", encoding="utf-8") as handle:
             return {char: [tuple(entry) for entry in entries] for char, entries in json.load(handle).items()}
-    except OSError as error:
+    except (OSError, EOFError, ValueError) as error:
         log.warning("the 《廣韻》 cannot be read: %s", error)
         return {}
 
@@ -1887,7 +1889,7 @@ def false_rhyme_places(text: str) -> list[str]:
         if "廣韻" not in sentence or re.search(r"集韻|切韻|唐韻|禮部韻|平水|五音|正韻|玉篇|王[三一二]|[沒無不非誤錯]", sentence):
             continue
         body = sentence.replace("廣韻", "　　")
-        rhymes = list(dict.fromkeys(match["rhyme"] for match in _RHYME_NAMED_RE.finditer(body) if match["rhyme"] in _RHYME_PLACES))
+        rhymes = list(dict.fromkeys(rhyme for match in _RHYME_NAMED_RE.finditer(body) if (rhyme := match["rhyme"] or match["counted"]) in _RHYME_PLACES and rhyme not in _RHYME_WORDS))
         spelled = [match["two"] for match in _FANQIE_RE.finditer(body)]
         for shown in spelled:
             fanqie = "".join(chars.get(char, char) for char in shown)
@@ -1903,7 +1905,7 @@ def false_rhyme_places(text: str) -> list[str]:
             volumes.add(tones[match["tone"]] if match["tone"] else int(match["number"]) if match["number"].isdigit() else "一二三四五".index(match["number"]) + 1)
         for rhyme in rhymes if len(rhymes) == 1 else []:
             volume, _ = _RHYME_PLACES[rhyme]
-            if volumes and volumes != {volume}:
+            if volumes and volume not in volumes:
                 faults.append(f"{rhyme}韻 stands in 卷{'一二三四五'[volume - 1]}, {GUANGYUN_VOLUMES[volume - 1][0]}")
     return list(dict.fromkeys(faults))
 
