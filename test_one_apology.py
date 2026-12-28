@@ -39,7 +39,7 @@ def test_nothing_but_an_apology_becomes_a_reaction(tmp_path):
 def test_a_second_sorry_sticker_alone_becomes_a_reaction(tmp_path):
     bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=act(sticker="sorry"))
     store.add_event("$before", ROOM, bot.user_id, fish_bot.now_ms() - 60_000, FIRST, "m.text", backfilled=False)
-    bot._stickers_now = lambda _room: ("sorry",)
+    bot._stickers_now = lambda _room, _said="": ("sorry",)
     talk_to(bot, "大肥鱼，知识肥鱼", "$l")
     assert sent_texts(matrix) == []
     assert [content["m.relates_to"]["key"] for _, kind, content in matrix.events if kind == "m.reaction"] == ["🐳"]
