@@ -1676,10 +1676,14 @@ def _sentence_count(text: str) -> int:
     return sum(len(re.findall(r"\w", part)) >= 5 for part in parts)
 
 
-_DOES_NOT_KNOW_PARTNERS_RE = re.compile(
-    r"(?:[没沒](?:有)?|未曾?)[问問][过過]?(?:[他她它]们|[他她它]們|伙伴|夥伴)|不敢[乱亂][说說猜]|(?:聞|き)いたことがない|물어본 적|chưa hỏi (?:họ|các bạn)|\bnever asked them\b|\bhaven['’]t asked them\b", re.IGNORECASE)
-_ABOUT_PARTNERS_RE = re.compile(
-    r"[✴🐋✨🌀⚡🔮🟣🌙🐱🎨💠🫧🌱🔴🧪📨]|[记記][号號]|符[号號]|[标標][志誌]|[图圖][标標]|表情|投票|伙伴|夥伴|後綴|后缀|[结結]尾|記号|マーク|絵文字|기호|표시|이모지|ký hiệu|biểu tượng|\b(?:sign|symbol|mark|emoji|icon|vote)s?\b", re.IGNORECASE)
+_NEVER_ASKED_RE = re.compile(
+    r"(?:[没沒](?:有)?|未曾?)[问問][过過]?(?:[他她它][们們]|伙伴|夥伴)|물어본 적|chưa hỏi (?:họ|các bạn)|\b(?:never|haven['’]t|did(?:n['’]t| not)) ask(?:ed)? them\b|彼らに(?:聞|き)いて(?:い)?ない", re.IGNORECASE)
+_NO_IDEA_RE = re.compile(r"不知道|不清楚|不敢[乱亂确確][说說猜定]|不太?[确確]定|わからない|分からない|知らない|모르겠|không (?:biết|rõ)|\b(?:don['’]t know|not sure|no idea)\b", re.IGNORECASE)
+_POST_SIGN = "[✴🐋✨🌀⚡🔮🟣🌙🐱🎨💠🫧🌱🔴🧪📨🐳]"
+_ASKS_ABOUT_SIGN_RE = re.compile(
+    rf"{_POST_SIGN}.{{0,20}}(?:什[么麼]|甚麼|啥|[谁誰]|哪|意思|何|誰|なに|뭐|무엇|무슨|누구|là gì|nghĩa|mean|who|what)|(?:什[么麼]|甚麼|啥|what|who|mean).{{0,20}}{_POST_SIGN}"
+    r"|(?:末尾|[结結]尾|帖子|[发發]帖|消息|最後|最后|文末|投稿|글 끝|cuối (?:bài|tin)|at the end|(?:your|the) (?:posts?|messages?)).{0,20}(?:[记記符][号號]|[图圖][标標]|表情|マーク|記号|絵文字|기호|표시|이모지|ký hiệu|biểu tượng|sign|symbol|emoji|icon)"
+    r"|(?:[记記符][号號]|[图圖][标標]|表情|マーク|記号|絵文字|기호|표시|이모지|ký hiệu|biểu tượng|sign|symbol|emoji|icon).{0,20}(?:末尾|[结結]尾|文末|at the end)", re.IGNORECASE | re.DOTALL)
 
 
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
@@ -1704,7 +1708,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
                       "note it, without the word issue and without a title. Only for a doubtful remark ask, in one short plain question, whether to note it down.")
     if len(asked.strip()) <= 60 and _WHAT_FOR_RE.search(asked) and _sentence_count(own) > 1:
         faults.append("The member asks what something is for. Answer with one short sentence and nothing else.")
-    if _DOES_NOT_KNOW_PARTNERS_RE.search(own) and _ABOUT_PARTNERS_RE.search(asked):
+    if _ASKS_ABOUT_SIGN_RE.search(asked) and (_NEVER_ASKED_RE.search(own) or _NO_IDEA_RE.search(own)):
         faults.append("You say that you do not know or did not ask how the partners post. You do know it: answer from the rules about posts under your account "
                       f"in one plain sentence. The signs: {', '.join(f'{mark} {name}' for name, mark in PARTNER_MARKS.items())}, 🐳 you yourself.")
     pulls = allowed_pulls(request)
