@@ -6251,10 +6251,6 @@ def test_site_state_rare_public_search_and_glyphatlas_roadmap(tmp_path, monkeypa
 
 
 def test_submit_roadmap_iiif_rights_gate_duplicate_and_submission(tmp_path, monkeypatch):
-    assert fish_bot._is_open_iiif_rights("https://creativecommons.org/publicdomain/mark/1.0/") == (True, "open")
-    assert fish_bot._is_open_iiif_rights("https://creativecommons.org/licenses/by/4.0/") == (True, "open")
-    assert fish_bot._is_open_iiif_rights("All-Rights-Reserved") == (False, "restrictive")
-    assert fish_bot._is_open_iiif_rights("") == (False, "unclear")
 
     calls = []
 
@@ -6302,7 +6298,6 @@ def test_submit_roadmap_iiif_rights_gate_duplicate_and_submission(tmp_path, monk
     lookup.roadmap_writes_succeeded.add("old")
     lookup.begin_roadmap_turn("next turn")
     assert lookup.roadmap_writes_succeeded == set()
-    assert fish_bot._is_open_iiif_rights("https://dl.ndl.go.jp/ja/help_iiif#api-%E3%81%AE%E5%88%A9%E7%94%A8%E3%81%AB%E3%81%A4%E3%81%84%E3%81%A6") == (True, "open")
     assert calls[-1] == (
         "/api/roadmap/submissions",
         "bot-secret",
