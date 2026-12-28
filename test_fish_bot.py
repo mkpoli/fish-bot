@@ -2497,12 +2497,11 @@ def test_lookups_stop_after_a_few_rounds(tmp_path, monkeypatch):
     assert "tools" not in bodies[-1] and "tools" in bodies[-2]
 
 
-def test_a_lookup_refuses_bad_arguments_and_keeps_to_its_budget(tmp_path):
-    lookup = fish_bot.Lookup(FakeWeb(), None, fish_bot.Store(tmp_path / "chat.sqlite3"), owner="mkpoli", per_hour=2)
+def test_a_lookup_refuses_bad_arguments(tmp_path):
+    lookup = fish_bot.Lookup(FakeWeb(), None, fish_bot.Store(tmp_path / "chat.sqlite3"), owner="mkpoli")
     assert "error" in lookup.run("read_page", '{"url": "file:///etc/passwd"}')
     assert "error" in lookup.run("web_search", "not json")
     assert "error" in lookup.run("github_read", '{"repo": "mkpoli/glyph-atlas"}')
-    assert "budget" in lookup.run("web_search", '{"query": "x"}')["error"]
     page = fish_bot.Lookup(FakeWeb(), None, fish_bot.Store(tmp_path / "other.sqlite3"), owner="mkpoli").run(
         "read_page", '{"url": "https://example.org"}')
     assert page["cut"] and len(page["text"]) < fish_bot.MAX_TOOL_RESULT
@@ -2563,9 +2562,9 @@ def test_the_recall_tool_searches_every_room(tmp_path):
 
 def test_config_reads_the_lookup_table(tmp_path):
     path = tmp_path / "config.toml"
-    path.write_text("[lookup]\nenabled = false\nper_hour = 30\n", encoding="utf-8")
+    path.write_text("[lookup]\nenabled = false\n", encoding="utf-8")
     config = fish_bot.Config.load(path)
-    assert (config.lookup_enabled, config.lookup_per_hour) == (False, 30)
+    assert config.lookup_enabled is False
 
 
 def test_characters_are_described_from_the_current_database():
@@ -2649,9 +2648,9 @@ def test_the_facts_she_starts_from_agree_with_the_database():
         assert data.since(block[0]) == version
 
 
-def test_the_unicode_tool_costs_no_budget_and_its_answers_reach_her(tmp_path):
+def test_the_unicode_tool_answers(tmp_path):
     lookup = fish_bot.Lookup(None, None, fish_bot.Store(tmp_path / "chat.sqlite3"), owner="mkpoli", rooms=lambda: set(),
-                             per_hour=0, memory=False)
+                             memory=False)
     assert lookup.run("unicode", {"query": "Extension J"})["blocks"][0]["assigned"] == 4298
     assert lookup.run("unicode", {})["unicode"] == "18.0"
 
@@ -2670,15 +2669,13 @@ def test_without_its_unicode_data_she_does_not_start(tmp_path, monkeypatch):
         fish_bot.main(["--config", str(config), "--db", str(tmp_path / "chat.sqlite3")])
 
 
-def test_the_characters_tool_costs_no_budget(tmp_path):
-    lookup = fish_bot.Lookup(FakeWeb(), None, fish_bot.Store(tmp_path / "chat.sqlite3"), owner="mkpoli", per_hour=0)
+def test_the_characters_tool_answers(tmp_path):
+    lookup = fish_bot.Lookup(FakeWeb(), None, fish_bot.Store(tmp_path / "chat.sqlite3"), owner="mkpoli")
     assert lookup.run("characters", {"text": "字"})["characters"][0]["code_point"] == "U+5B57"
-    assert "budget" in lookup.run("web_search", {"query": "x"})["error"]
 
 
 def test_default_quotas_are_unlimited_unless_explicitly_configured(tmp_path):
     cfg = fish_bot.Config(user_id=USER)
-    assert cfg.lookup_per_hour is None
     assert cfg.max_chats_per_hour == 0
     assert cfg.max_chats_per_user_per_hour == 0
     assert cfg.max_drafts_per_day == 0
@@ -2690,11 +2687,9 @@ def test_default_quotas_are_unlimited_unless_explicitly_configured(tmp_path):
     assert fish_bot.DRAFTS_PER_PERSON == 0
 
     lookup = fish_bot.Lookup(FakeWeb(), None, fish_bot.Store(tmp_path / "unlimited.sqlite3"), owner="mkpoli")
-    assert lookup.per_hour is None
     for _ in range(125):
         res = lookup.run("web_search", {"query": "古本節用集の研究"})
         assert "error" not in res
-    assert lookup._used == []
 
     # Setting a global draft cap does not secretly impose a 1/person cap.
     draft_cfg = fish_bot.Config(user_id=USER, max_drafts_per_day=10)
@@ -2708,19 +2703,6 @@ def test_default_quotas_are_unlimited_unless_explicitly_configured(tmp_path):
     # Default TranslateService (max_per_hour=0) is unlimited.
     svc = fish_bot.TranslateService(None, None, token="tok")
     assert all(svc._take_slot() for _ in range(150))
-
-    # TOML lookup.per_hour rejects booleans/floats and treats <=0 as unlimited.
-    (tmp_path / "tok").write_text("secret")
-    (tmp_path / "key").write_text("secret")
-    base_toml = '[matrix]\ntoken_file = "tok"\n[gemini]\napi_key_file = "key"\n'
-    for bad in ("false", "0.5"):
-        bad_path = tmp_path / f"bad-{bad}.toml"
-        bad_path.write_text(base_toml + f"[lookup]\nper_hour = {bad}\n")
-        with pytest.raises(TypeError, match="lookup.per_hour"):
-            fish_bot.Config.load(bad_path)
-    zero_path = tmp_path / "zero.toml"
-    zero_path.write_text(base_toml + "[lookup]\nper_hour = 0\n")
-    assert fish_bot.Config.load(zero_path).lookup_per_hour is None
 
 
 def test_no_recall_tool_while_memory_is_off(tmp_path):
@@ -2745,12 +2727,12 @@ def test_learn_memory_save_list_recall_forget_and_guardrails(tmp_path):
     )
     store.db.commit()
 
-    lookup = fish_bot.Lookup(FakeWeb(), None, store, owner="mkpoli", rooms=lambda: {ROOM}, per_hour=0, memory=True)
+    lookup = fish_bot.Lookup(FakeWeb(), None, store, owner="mkpoli", rooms=lambda: {ROOM}, memory=True)
     lookup.here = ROOM
     lookup.caller = "@allen:example"
     lookup.allow_roadmap_submit = True
 
-    # 1. Save shorthand & fact (costs 0 lookup budget even with per_hour=0).
+    # 1. Save shorthand & fact.
     res1 = lookup.run("learn_memory", {
         "action": "save",
         "topic": "rm-roadmap",
@@ -2792,7 +2774,6 @@ def test_learn_memory_save_list_recall_forget_and_guardrails(tmp_path):
     events = store.context(ROOM, fish_bot.now_ms() + 1000, 10)
     recalled = bot.recall(ROOM, events, {"@allen:example": "allen"})
     assert [x["kind"] for x in recalled["learned"]] == ["shorthand", "fact"]
-    lookup.per_hour = None
     tool_recalled = lookup.run("recall", {"query": "集韵"})
     assert any(x["topic"] == "集韵宋刻本" for x in tool_recalled.get("learned", []))
     other_lookup = fish_bot.Lookup(FakeWeb(), None, store, owner="mkpoli", rooms=lambda: {"!other:example"}, memory=True)
@@ -2944,7 +2925,7 @@ def test_members_are_filtered_by_name():
 
 def test_room_tools_are_local_and_free(tmp_path):
     lookup = fish_bot.Lookup(FakeWeb(), None, fish_bot.Store(tmp_path / "chat.sqlite3"), owner="mkpoli",
-                             per_hour=0, community=community())
+                             community=community())
     lookup.here = ROOM
     assert "rooms" in [tool["name"] for tool in lookup.specs()]
     assert lookup.run("room_info", {})["first_to_join"][0]["name"] == "ops"
@@ -4672,12 +4653,12 @@ class FakeResponse:
         return False
 
 
-def compendium_lookup(tmp_path, monkeypatch, *, may_write=True, writes=(10, 4)):
+def compendium_lookup(tmp_path, monkeypatch, *, may_write=True):
     server = FakeCompendium()
     monkeypatch.setattr(fish_bot.urllib.request, "urlopen", server)
     store = fish_bot.Store(tmp_path / "chat.sqlite3")
     lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", memory=False,
-                             compendium=fish_bot.Compendium("https://rare.example/mcp", store), compendium_writes=writes)
+                             compendium=fish_bot.Compendium("https://rare.example/mcp", store))
     lookup.offer_compendium, lookup.may_write, lookup.caller, lookup.here = True, may_write, "@asker:example", ROOM
     return lookup, server, store
 
@@ -4711,19 +4692,13 @@ def test_every_addition_carries_one_kept_name(tmp_path, monkeypatch):
     assert "你家胡妹" in row["arguments"]
 
 
-def test_nothing_is_added_unasked_or_past_the_limits(tmp_path, monkeypatch):
+def test_nothing_is_added_unasked_and_many_may_be_added(tmp_path, monkeypatch):
     lookup, server, store = compendium_lookup(tmp_path, monkeypatch, may_write=False)
     assert "only when someone asks" in lookup.run("rare_add_sighting", {"record": "1"})["error"]
     lookup.may_write = True
-    lookup.compendium_writes = (3, 2)
-    for number in range(2):
+    for number in range(60):
         assert "result" in lookup.run("rare_add_sighting", {"record": str(number)})
-    assert "this hour" in lookup.run("rare_add_sighting", {"record": "9"})["error"]
-    lookup.caller = "@other:example"
-    assert "result" in lookup.run("rare_add_sighting", {"record": "3"})
-    assert "this hour" in lookup.run("rare_add_sighting", {"record": "4"})["error"]
-    assert [method for method, *_ in server.requests].count("tools/call") == 3
-    assert store.compendium_writes(0) == 3
+    assert [method for method, *_ in server.requests].count("tools/call") == 60
     lookup.offer_compendium = False
     assert "error" in lookup.run("rare_get_record", {"record": "1"})
 
@@ -4740,8 +4715,8 @@ def test_the_same_addition_is_made_once_whatever_retries_it(tmp_path, monkeypatc
     assert "result" in lookup.run("rare_add_sighting", {"record": "R+0001"})
 
 
-def test_an_addition_whose_answer_is_lost_still_counts(tmp_path, monkeypatch):
-    lookup, server, store = compendium_lookup(tmp_path, monkeypatch, writes=(1, 1))
+def test_an_addition_whose_answer_is_lost_is_written_down_as_lost(tmp_path, monkeypatch):
+    lookup, server, store = compendium_lookup(tmp_path, monkeypatch)
     lookup.compendium.tools()
 
     def lost(request, timeout=None):
@@ -4751,9 +4726,7 @@ def test_an_addition_whose_answer_is_lost_still_counts(tmp_path, monkeypatch):
 
     monkeypatch.setattr(fish_bot.urllib.request, "urlopen", lost)
     assert "could not be reached" in lookup.run("rare_add_sighting", {"record": "1"})["error"]
-    assert "this hour" in lookup.run("rare_add_sighting", {"record": "2"})["error"]
     assert store.db.execute("SELECT outcome FROM compendium_writes").fetchone()["outcome"].startswith("lost")
-    lookup.compendium_writes = (5, 5)
     monkeypatch.setattr(fish_bot.urllib.request, "urlopen", server)
     assert "result" in lookup.run("rare_add_sighting", {"record": "1"})
 
@@ -4838,7 +4811,7 @@ def asked_bot(tmp_path, monkeypatch, lines):
     server = FakeCompendium()
     monkeypatch.setattr(fish_bot.urllib.request, "urlopen", server)
     bot.lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", memory=False,
-                                 compendium=fish_bot.Compendium("https://rare.example/mcp", store), compendium_writes=(10, 10))
+                                 compendium=fish_bot.Compendium("https://rare.example/mcp", store))
     start = fish_bot.now_ms() - 60_000 * len(lines)
     called = ""
     for number, (sender, line, reply_to) in enumerate(lines):
@@ -5090,10 +5063,10 @@ def test_a_model_that_refuses_the_compendiums_tools_answers_without_them(tmp_pat
 
 def test_the_compendium_is_configured_by_its_endpoint(tmp_path):
     path = tmp_path / "config.toml"
-    path.write_text('[compendium]\nendpoint = "https://rare.glyphatlas.org/mcp"\nwrites_per_hour = 5\n')
+    path.write_text('[compendium]\nendpoint = "https://rare.glyphatlas.org/mcp"\n')
     config = fish_bot.Config.load(path)
-    assert (config.compendium_endpoint, config.compendium_writes_per_hour, config.compendium_token_file) == (
-        "https://rare.glyphatlas.org/mcp", 5, None)
+    assert (config.compendium_endpoint, config.compendium_token_file) == (
+        "https://rare.glyphatlas.org/mcp", None)
     path.write_text('[compendium]\nendpoint = "http://rare.glyphatlas.org/mcp"\n')
     with pytest.raises(ValueError):
         fish_bot.Config.load(path)
@@ -6883,10 +6856,6 @@ def test_roadmap_tbd_reply_images_and_title_dedupe(tmp_path):
     pics = bot.pictures(events, 1, reply_to="$old_img", trigger=1)
     assert pics == [(1, "data:image/png;base64,OLD")]
 
-    # 4. Compendium write defaults are unlimited (0 = no hourly cap for our own site).
-    assert bot.config.compendium_writes_per_hour == 0
-    assert bot.config.compendium_writes_per_person_per_hour == 0
-
 
 def test_read_page_js_shell_falls_back_to_browser_reader(tmp_path, monkeypatch):
     _, _, store = make_bot(tmp_path / "js-reader")
@@ -8518,7 +8487,6 @@ def test_lookup_chat_overview_is_free_and_respects_all_rooms_flag(tmp_path):
     both = lookup.run("chat_overview", {"hours": 24})
     assert both["total_messages"] == 2
     assert [r["room"] for r in both["rooms"]] == ["中文", "開發"]
-    assert lookup._used == []  # Local SQLite read does not consume hourly external lookup budget
 
     single = lookup.run("chat_overview", {"hours": 24, "all_rooms": False})
     assert single["total_messages"] == 1
@@ -12014,7 +11982,7 @@ def test_compendium_validates_ids_before_add_and_edit(tmp_path, monkeypatch):
     assert "extra trailing" in bad["error"]
     assert "Do NOT silently guess" in bad["error"]
     assert not any(m == "tools/call" for m, _, _ in server.requests)
-    assert store.compendium_writes(0) == 0
+    assert store.db.execute("SELECT COUNT(*) FROM compendium_writes").fetchone()[0] == 0
 
     # Empty list, non-list, invisible char in custom component, and mixed valid+invalid lists are also rejected.
     for bad_ids in ([], "⿱二山", ["⿱二山", "⿱二"], ["⿰#(\u200b)木"], [123]):

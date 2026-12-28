@@ -261,13 +261,9 @@ def test_a_radical_is_written_over_the_revision_it_was_read_at(han, monkeypatch)
     assert reads == ["radicals", "radicals"]
 
 
-def test_edits_stop_at_the_hourly_limit_for_one_person(han):
-    for number in range(fish_bot.HAN_INPUT_EDITS_PER_PERSON_PER_HOUR):
-        han.run("set_han_radical", {"parent": number + 1, "glyph": "尾", "split": True, "requested_by": "A"})
-    refused = han.run("set_han_radical", {"parent": 44, "glyph": "尾", "split": True, "requested_by": "A"})
-    assert "this hour" in refused["error"]
-    han.caller = "@b:example"
-    assert han.run("set_han_radical", {"parent": 44, "glyph": "尾", "split": True, "requested_by": "B"})["ok"] is True
+def test_many_edits_of_one_person_all_go_through(han):
+    for number in range(60):
+        assert han.run("set_han_radical", {"parent": number + 1, "glyph": "尾", "split": True, "requested_by": "A"})["ok"] is True
 
 
 def test_a_refused_edit_is_reported_and_does_not_count_as_done(han, monkeypatch):

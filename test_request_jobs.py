@@ -290,10 +290,10 @@ def test_two_people_have_lists_that_take_turns(room):
 
 
 def test_a_request_takes_no_more_than_the_limit(room):
-    here = room(([], listed(*(f"书{number}" for number in range(1, 24)))))
+    here = room(([], listed(*(f"书{number}" for number in range(1, fish_bot.JOBS_MAX + 4)))))
     here.call()
     assert len(here.store.jobs("$ask")) == fish_bot.JOBS_MAX
-    assert "一次最多收 20 件，后面这些没有收进来：书21，书22，书23" in here.said[0]
+    assert "一次最多收 200 件，后面这些没有收进来：书201，书202，书203" in here.said[0]
 
 
 def test_jobs_wait_when_the_week_has_no_money_left(room):
