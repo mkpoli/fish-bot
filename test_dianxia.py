@@ -5,7 +5,7 @@ import time
 import pytest
 
 import fish_bot
-from test_fish_bot import ROOM, act, issue_room, sent_texts
+from test_fish_bot import ROOM, act, issue_room, make_bot, sent_texts
 
 
 @pytest.mark.parametrize("before, after", [
@@ -82,3 +82,36 @@ def test_many_quotations_take_no_time():
     begun = time.monotonic()
     fish_bot.as_dianxia("「甲」" * 8000 + "站长 " * 8000)
     assert time.monotonic() - begun < 1.5
+
+
+HERS = "@qq_9:example"
+
+
+@pytest.fixture
+def hers(tmp_path):
+    bot, matrix, store = make_bot(tmp_path)
+    store.dianxia = frozenset({HERS})
+    for account, name in ((HERS, "小胡"), ("@qq_8:example", "殿下"), ("@qq_7:example", "千千结")):
+        store.set_display_name(ROOM, account, name)
+    return bot, store
+
+
+def test_every_account_of_hers_is_known_by_the_account_alone(hers):
+    bot, store = hers
+    assert bot._names(ROOM, [HERS, "@qq_8:example", "@qq_7:example"]) == {HERS: "殿下", "@qq_8:example": "一位成員", "@qq_7:example": "千千结"}
+    assert store.canonical_name("殿下") == "殿下"
+
+
+def test_her_decision_is_no_policy_of_a_member(hers):
+    bot, store = hers
+    store.add_event("$rule", ROOM, HERS, 1_000, "自造字要有證據", "m.text", backfilled=False)
+    bot.elsewhere.send = lambda *_: False
+    row = bot.elsewhere.open(ROOM, "$rule", "mkpoli/unencoded-db", "Policy of 小胡", "小胡 set the rule, 千千结老师 asked. See https://example.org/小胡", "zh-Hant", names=["殿下", "千千结"])
+    assert row["title"] == "Policy of 殿下" and row["body"].startswith("殿下 set the rule, a member asked.") and row["body"].endswith("/小胡")
+
+
+def test_the_accounts_come_from_the_settings_and_must_be_accounts(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('[matrix]\nhomeserver = "https://example.org"\n[bot]\nuser_id = "@fish:example.org"\ndianxia = ["mkpoli"]\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="bot.dianxia"):
+        fish_bot.Config.load(path)
