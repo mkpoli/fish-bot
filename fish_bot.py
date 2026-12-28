@@ -515,6 +515,14 @@ COMPENDIUM_NOT = re.compile(r"(?:不要|不用|不必|[別别勿甭])(?:再|[幫
                             r"|[該该]不[該该]|やめて|しないで|入れないで|消さないで|戻さないで|しなくて(?:も)?(?:いい|よい|結構|大丈夫)"
                             r"|\b(?:don['’]?t|do not|never|no need to)\s+(?!forget\b)(?:\w+\s+){0,2}?(?:add|create|record|log|put|edit|change|fix|correct|update|remove|delete|hide|unhide|merge|unmerge|restore|revert|resolve|redact|comment)\b",
                             re.IGNORECASE)
+_BOOK_TITLE_RE = re.compile(r"《[^《》\n]*》|〈[^〈〉\n]*〉")
+
+
+def _told_not_to_write(line: str) -> bool:
+    """Whether a line says to leave the compendium alone. The title of a book, 《不要寫怪字》, says nothing of the kind."""
+    return bool(COMPENDIUM_NOT.search(_BOOK_TITLE_RE.sub("", line)))
+
+
 # Of several callers answered at once, the one whose words ask to write to the compendium is the one it counts against.
 COMPENDIUM_ADD = re.compile(r"[加添補补收錄录登改刪删]|寫入|写入|入珍|加珍|收珍|入[庫库]|入一下|入吧|新建|開一條|开一条|建[條条]目|新增|追加|更正|修[正訂订]|[訂订]正|移除|合[併并]|撤銷|撤销|還原|还原|復原|复原|回[滾滚退]|隱[藏匿]|隐[藏匿]|解除隱藏|解除隐藏|遮蔽|處理舉報|处理举报|留言"
                             r"|\b(?:add|create|write|record|log|edit|fix|change|update|remove|delete|hide|unhide|merge|unmerge|restore|revert|resolve|redact|comment)\b",
@@ -2151,7 +2159,7 @@ def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None
         lines = newer() if newer is not None else []
         if lines:
             lookup.asked += "\n" + "\n".join(lines)
-            if any(COMPENDIUM_NOT.search(line) for line in lines):
+            if any(_told_not_to_write(line) for line in lines):
                 lookup.may_write = False
             elif getattr(lookup, "nothing_asked", "") and lookup.unasked_with is not None:
                 lookup.nothing_asked = lookup.unasked_with(lines)
@@ -3209,7 +3217,7 @@ def _own_words(line: str) -> str:
 
 
 def _asks_write(line: str) -> bool:
-    if COMPENDIUM_NOT.search(line):
+    if _told_not_to_write(line):
         return False
     words = _own_words(line)
     # A record's number alone says where a picture goes; beside other words, those must ask.
@@ -20133,7 +20141,7 @@ class Bot:
         theirs = [(index, row) for index, row in lately if row["sender"] in callers]
         still_open: list[str] = []
         for _, row in theirs:
-            if COMPENDIUM_NOT.search(str(row["body"])):
+            if _told_not_to_write(str(row["body"])):
                 still_open.clear()
             elif int(row["ts"]) > self.store.last_compendium_write(room_id, str(row["sender"])):
                 still_open.append(str(row["body"]))
@@ -21755,12 +21763,12 @@ class Bot:
                 callers = {sender for sender, _ in asked}
                 after = [(str(row["sender"]), str(row["body"])) for row in events[(trigger or 0) + 1:]
                          if direct and row["sender"] in callers]
-                withdrawn = {sender for sender, line in after if COMPENDIUM_NOT.search(line)}
+                withdrawn = {sender for sender, line in after if _told_not_to_write(line)}
                 # 珍字集覽 is offered on every direct turn, so that a request needs no set phrase such as
                 # 「入珍」. A line that says not to add or edit shuts the writes, and a write that nothing
                 # in the caller's lines asks for is refused when it is tried (Lookup._unasked).
                 newest = dict(asked)
-                willing = [sender for sender, line in newest.items() if not COMPENDIUM_NOT.search(line) and sender not in withdrawn]
+                willing = [sender for sender, line in newest.items() if not _told_not_to_write(line) and sender not in withdrawn]
                 asking = [sender for sender in willing if any(COMPENDIUM_ADD.search(line) for who, line in [*asked, *after] if who == sender)]
                 caller_text = "\n".join(line for _, line in [*asked, *after])
                 self.lookup.offer_compendium = direct
