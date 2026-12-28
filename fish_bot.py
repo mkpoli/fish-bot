@@ -2464,6 +2464,8 @@ _CLOSED_PAGE_RE = re.compile(r"/(?:admin|account|login|log-in|signin|sign-in|log
 # How long a page waits for the one before it, and how often it asks.
 # How long one page takes that is read before this one.
 LOOK_AHEAD_SECONDS = 70.0
+# No page is waited for longer, since nothing else is answered meanwhile.
+LOOK_LONGEST = 300.0
 LOOK_TAKEN_SECONDS, LOOK_SECONDS, LOOK_PAUSE = 20.0, 75.0, 1.0
 LOOK_KEPT_SECONDS = 600.0
 LOOK_OFF_SECONDS = 300.0  # the computer is not asked again for so long after it did not answer, since every room waits meanwhile
@@ -2540,7 +2542,7 @@ class Looks:
         except MatrixError as error:
             raise ModelError(f"the page could not be asked for: {error}") from None
         taken, ahead, until = False, -1, started + LOOK_TAKEN_SECONDS
-        while time.monotonic() < until:
+        while time.monotonic() < min(until, started + LOOK_LONGEST):
             time.sleep(LOOK_PAUSE)
             answer = _errand_answer(self.matrix, self.user_id, room_id, event_id, LOOK_STATE_TYPE, "look_id", look_id, "looking")
             if answer is None:
@@ -2556,9 +2558,11 @@ class Looks:
                     raise ModelError("the reading failed")
                 return {**answer, "png": _errand_picture(self.matrix, answer)} if picture else answer
             waits = answer.get("ahead")
-            waits = waits if isinstance(waits, int) and 0 < waits < 100 else 0
+            waits = waits if type(waits) is int and waits > 0 else 0
             if waits != ahead:
                 ahead, until = waits, time.monotonic() + LOOK_AHEAD_SECONDS * waits + LOOK_SECONDS
+        if ahead > 0:
+            raise ModelError("other pages are still being read before this one")
         self.off_until = time.monotonic() + LOOK_OFF_SECONDS
         raise ModelError("the page took too long" if taken else "the computer that reads pages is off")
 
@@ -15669,7 +15673,7 @@ class Lookup:
                 result = self._library(name.removeprefix("lib_"), args)
             else:
                 result = self._run(name, args)
-            if writes and self.asked_in and isinstance(result, dict) and not {"error", "already_added"} & set(result) and result.get("ok") is not False:
+            if writes and self.asked_in and isinstance(result, dict) and not {"error", "already_added", "unchanged"} & set(result) and result.get("ok") is not False:
                 self._edits_from[self.asked_in] = self._edits_from.pop(self.asked_in, 0) + 1
                 while len(self._edits_from) > 500:
                     self._edits_from.pop(next(iter(self._edits_from)))
@@ -24145,16 +24149,20 @@ class Bot:
         if self.lookup.left_to_list == HAN_TABOO_LIST and act is not None:
             self._leave_job(kept, job)
             return
-        if self.lookup.stopped and not self.lookup.saved:
+        finished = act is not None and act.job_state in ("saved", "exists")
+        if self.lookup.stopped and not finished:
             self._fail_job(kept, job, act.job_reason if act is not None else "")
             return
-        if self.lookup.paused and not self.lookup.saved and (act is None or act.job_state not in ("saved", "exists")):
+        if self.lookup.paused and not finished:
             since = self._paused_since.setdefault((event_id, number), now_ms())
             if now_ms() - since < JOB_PAUSED_FOR * 1000:
                 log.info("job %d of %s waits: a site asked for a pause", number, event_id)
-                self.store.set_job(event_id, number, tries=tries - 1, due=now_ms() + JOB_PAUSE_SECONDS * 1000)
+                self.store.set_job(event_id, number, tries=tries - 1)
+                # The others would meet the same pause, one after another.
+                self.store.hold_jobs(now_ms() + JOB_PAUSE_SECONDS * 1000)
                 return
-        self._paused_since.pop((event_id, number), None)
+        else:
+            self._paused_since.pop((event_id, number), None)
         if act is not None:
             reason = act.job_reason
             if saved and act.job_state != "failed" and (act.job_state == "saved" or self.lookup.saved or not job["reason"]):

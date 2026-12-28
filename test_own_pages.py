@@ -186,6 +186,11 @@ def test_a_page_waits_as_long_as_there_are_others_before_it(lookup, monkeypatch)
     with pytest.raises(fish_bot.ModelError, match="too long"):
         fish_bot.Looks(Room({"state": "looking", "ahead": 1}, {"state": "looking"}), USER).look(ROOM, "$w", LINK)
     assert clock[0] < 1199 + 85
+    # A long line does not hold the bot up for good, and does not mean that the computer is off.
+    started, looks = clock[0], fish_bot.Looks(Room({"state": "looking", "ahead": 200}), USER)
+    with pytest.raises(fish_bot.ModelError, match="before this one"):
+        looks.look(ROOM, "$w", LINK)
+    assert clock[0] - started < fish_bot.LOOK_LONGEST + 5 and looks.off_until == 0
 
 
 @pytest.mark.parametrize("why, words", [("limit", "forty pages"), ("invalid", "older than ten minutes")])

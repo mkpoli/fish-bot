@@ -79,6 +79,29 @@ def test_a_job_that_was_asked_to_wait_goes_on_by_itself(room, monkeypatch):  # n
     assert here.said[-1].startswith("1 件都做完了")
 
 
+def test_a_pause_holds_every_job_and_ends_after_two_days(room, monkeypatch):  # noqa: F811
+    here = room(([], listed("甲", "乙")), *(failing("這個小時的次數到上限") for _ in range(12)))
+    act = here.model.act
+    tried = []
+
+    def turn(*args, lookup=None, **kwargs):
+        if job := kwargs.get("room_facts", {}).get("this_job"):
+            lookup.paused = True
+            tried.append(job)
+        return act(*args, lookup=lookup, **kwargs)
+
+    here.call()
+    monkeypatch.setattr(here.model, "act", turn)
+    here.clock += 400_000
+    here.bot.run_jobs()
+    here.bot.run_jobs()
+    assert len(tried) == 1 and here.states() == ["waiting", "waiting"]
+    for _ in range(9):
+        here.clock += fish_bot.JOB_PAUSED_FOR * 1000 + 1
+        here.bot.run_jobs()
+    assert set(here.states()) == {"failed"}
+
+
 def test_a_message_that_leads_to_two_hundred_changes_is_stopped(han, caplog):  # noqa: F811
     han.asked_in = "$ask"
     for number in range(fish_bot.EDITS_PER_MESSAGE):
