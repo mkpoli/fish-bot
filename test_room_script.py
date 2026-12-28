@@ -62,7 +62,7 @@ def test_the_promise_is_not_remembered():
 @pytest.mark.parametrize("text", [
     "千千结指出Roadmap目前只能用繁体搜索，简体搜不到繁体条目；大肥魚已记录为glyph-atlas issue #2588。",
     "这里不会只用简体，本鲸看您用哪种。", "避諱表的書名一律用繁體。", "本鲸刚才全用繁体写了，抱歉。", "渚 只用简体写。", fish_bot.ANY_SCRIPT_LINE,
-    "本鲸查到这本书只用繁体。", "这个网站只用繁体显示回复。", "回复时不要只用简体。",
+    "本鲸查到这本书只用繁体。", "我只用简体检索就找到了这本书。", "这个网站只用繁体显示回复。", "回复时不要只用简体。",
 ])
 def test_what_sets_no_script_stays(text):
     assert not fish_bot.sets_one_script(text) and fish_bot.without_script_rule(text) == text
@@ -115,3 +115,7 @@ def test_traditional_uses_the_words_of_the_mainland():
 
 def test_what_follows_a_promise_stays():
     assert fish_bot.without_script_rule("本鯨以後只用繁體，另外 #123 好了。") == "另外 #123 好了。"
+
+
+def test_a_book_on_the_standard_is_no_wish():
+    assert not fish_bot.wishes_one_standard("大肥魚找到一本規範字字典。")

@@ -26,7 +26,7 @@ def test_every_form_belongs_to_its_character_and_is_common():
 
 
 @pytest.mark.parametrize("exact", [
-    "https://glyphatlas.org/zh-Hant/個/國?這個=關係", "R+136C", "U+8AAA 說", "⿰亻國", "「這個對於說」", "《國語關係》", "`這個 說明`", "'明天再來'", "一、明天再來", "① 第一條記錄", "（一）第一條記錄", "同意/反對", "反對：請停止", "清刊本，國圖藏", "德川吉宗", "王國維",
+    "https://glyphatlas.org/zh-Hant/個/國?這個=關係", "R+136C", "U+8AAA 說", "⿰亻國", "「這個對於說」", "《國語關係》", "`這個 說明`", "'明天再來'", "一、明天再來", "時間,明天,兩個", "| 時間 | 兩個 |", "① 第一條記錄", "（一）第一條記錄", "同意/反對", "反對：請停止", "清刊本，國圖藏", "德川吉宗", "王國維",
     "《廣韻》德紅切", "#3500", "1. 國語關係 兩冊", "贊成／反對：這個還沒決定，請回覆「贊成」",
 ])
 def test_data_stays_exact(exact):
@@ -95,7 +95,7 @@ def test_a_link_does_not_freeze_its_line():
 
 @pytest.mark.parametrize(("request_", "say", "exact"), [
     ("點的字形怎麼分析？", "點是上下結構，這個很清楚。", "點是上下"), ("", "這個字寫作 個，不是箇。", "個，不是箇"), ("", "那个字是 裡，不是另一個。", " 裡，"),
-    ("你說的對字呢", "應該是對。", "是對。"), ("", "這個字的編碼是 U+9EDE：點。", "：點。"), ("", "这是 查、査 的区别，后来分开了。", " 查、査 "), ("", "这是 點/奌 的区别，后来分开了。", " 點/奌 "),
+    ("個怎麼寫？", "這個字是個，不是人。", "是個，不是"), ("你說的對字呢", "應該是對。", "是對。"), ("", "這個字的編碼是 U+9EDE：點。", "：點。"), ("", "这是 查、査 的区别，后来分开了。", " 查、査 "), ("", "这是 點/奌 的区别，后来分开了。", " 點/奌 "),
     ("", "距离这里还有五公里，走了三里路，万里长城。", "五公里，走了三里路"), ("", "皇后面前的这个房间，时间还早。", "皇后面前"),
 ])
 def test_what_is_talked_about_stays(request_, say, exact):
@@ -107,3 +107,7 @@ def test_what_is_talked_about_stays(request_, say, exact):
 def test_a_bare_name_stays(name):
     for number in range(30):
         assert name in fish_bot.written_forms().vary(f"{name}剛剛說這裡沒問題，年初回來再看。", f"k{number}", names=[name])
+
+
+def test_a_bare_name_stays_when_the_script_is_turned():
+    assert fish_bot.in_writers_script(["陳時間剛剛說這裡沒問題。"], "这条还没查过吗", names=["陳時間"]) == ["陳時間刚刚说这里没问题。"]

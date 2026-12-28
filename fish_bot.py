@@ -1004,7 +1004,7 @@ def _vow_in(clause: str) -> bool:
 
 # Nobody sets one script for a room, and she promises none: variety of written forms is welcome.
 _ONE_SCRIPT = (r"(?:只|全|都|[统統]一|一律|[统統][统統]|必[须須])(?:[会會要]|[应應][该該]?|能)?(?:使)?[用写寫说說发發回](?:成)?(?:[简簡繁正][体體]|[简簡繁]中)"
-               r"(?![写寫说說发發回]了)")
+               r"(?![写寫说說发發回]了|字?[^，。！？\n]{0,2}(?:[检檢]索|搜|查|找|就))")
 # What still belongs to the rule after its clause: 「，书名也一样」.
 _RULE_REST = r"[^，。！？!?\n]*(?:，[^，。！？!?\n]*(?:[书書]名|也(?:一[样樣]|[照用])|不再)[^，。！？!?\n]*)*"
 _GAP = r"[^。！？!?\n不没沒别別]"
@@ -1027,7 +1027,7 @@ def _script_rules(text: str) -> list[tuple[int, int]]:
 
 
 # A wish about the forms she writes in: 「大肥魚要用規範字」, 「別用異體字」.
-_FORM_WISH_RE = re.compile(r"(?:大肥[鱼魚]|本[鲸鯨]|回[复復覆答]|房[间間]|群|[频頻]道|[这這][里裡])[^。！？\n]{0,24}(?:(?:[规規][范範]|[标標][准準]|通行)(?:漢字|汉字|字|[写寫]法)"
+_FORM_WISH_RE = re.compile(r"(?:大肥[鱼魚]|本[鲸鯨]|回[复復覆答]|房[间間]|群|[频頻]道|[这這][里裡])[^。！？\n]{0,24}(?:[用写寫按照守][^。！？\n]{0,4}(?:[规規][范範]|[标標][准準]|通行)(?:漢字|汉字|字|[写寫]法)"
                            r"|(?:(?:不要|[别別不])再?|停止|避免|少)(?:使?用|[写寫]|[混夹夾])[^。！？\n]{0,6}(?:[异異][体體]|俗字|[简簡繁]))")
 
 
@@ -10492,7 +10492,8 @@ def in_writers_script(texts: Sequence[str], request: str = "", *, earlier: Itera
             out.append(text)
             continue
         parts, at = [], 0
-        for start, end in _joined([*_as_written(text, words, names), *_exact_lines(text)]):
+        for start, end in _joined([*_as_written(text, words, names), *_exact_lines(text), *(
+                found.span() for name in names if len(re.findall(_LONE, name)) > 2 for found in re.finditer(re.escape(name), text))]):
             parts += [scripts.write(text[at:start], script), text[start:end]]
             at = end
         out.append("".join([*parts, scripts.write(text[at:], script)]))
@@ -10526,7 +10527,9 @@ _FORM_TALK_RE = re.compile(r"[异異][体體]|[简簡]化|[繁简簡正][体體]
 # A vote, a command, and an entry of a list, which is a title or a record as somebody gave it.
 _EXACT_LINE_RE = re.compile(
     r"投票|表[决決]|(?:同意|[贊赞]成|反[对對])\s*[：:／/、，]|[／/]\s*(?:同意|[贊赞]成|反[对對])|回[复復覆]\s*[：:「“『]|(?:^|\s)[/!！][a-z]+"
-    r"|^\s*(?:\d+[.、．)）]|[（(][\d一二三四五六七八九十]+[）)]|[一二三四五六七八九十]{1,3}[、.．]|[①-⑳㈠-㈩]|[-・•*·])")
+    r"|^\s*(?:\d+[.、．)）]|[（(][\d一二三四五六七八九十]+[）)]|[一二三四五六七八九十]{1,3}[、.．]|[①-⑳㈠-㈩]|[-・•*·])"
+    # A row of a table.
+    r"|\t|^\s*\|.*\||^[^，。！？\n]*[^\s，。！？]+,[^\s，。！？][^，。！？\n]*$")
 
 
 def _exact_lines(text: str) -> list[tuple[int, int]]:
@@ -10541,7 +10544,7 @@ def _exact_lines(text: str) -> list[tuple[int, int]]:
 
 # A character a message is about: 「點的字形」, 「你說的對字」, or one that stands alone.
 _DISCUSSED_RE = re.compile(rf"{_LONE}(?=的(?:字[形源音義义]|[写寫]法|[异異][体體]|本字|[简簡繁][体體]|部首|[读讀]音|[缺]?[笔筆][画畫顺順]))|(?:(?<=[的是「『“])|(?:(?<=^)|(?<=\s))){_LONE}(?=字)"
-                           rf"|(?<!{_LONE}){_LONE}(?!{_LONE})")
+                           rf"|{_LONE}(?=怎[么麼])|(?<=[是作為为]){_LONE}(?=[，。、；！？\s]|$)|(?<!{_LONE}){_LONE}(?!{_LONE})")
 
 
 class WrittenForms:
