@@ -174,6 +174,22 @@ def test_what_the_server_sends_helps_when_the_computer_is_off(lookup, monkeypatc
     assert "審閱者" in page["text"] and "made in the browser" in page["note"]
 
 
+def test_a_page_waits_for_the_one_before_it(lookup, monkeypatch):
+    waited = []
+    monkeypatch.setattr(fish_bot.time, "sleep", waited.append)
+    room = Room({"state": "failed", "why": "busy"}, {"state": "failed", "why": "busy"}, done())
+    lookup.looks = fish_bot.Looks(room, USER)
+    assert "R+06B2" in lookup.run("read_page", {"url": LINK})["text"]
+    assert len({asked["look_id"] for asked, _ in room.asked}) == 3 and waited.count(fish_bot.LOOK_AGAIN) == 2
+
+
+@pytest.mark.parametrize("why, words", [("limit", "within the hour"), ("invalid", "older than ten minutes")])
+def test_a_refusal_says_what_it_is(lookup, why, words):
+    looks = fish_bot.Looks(Room({"state": "failed", "why": why}), USER)
+    with pytest.raises(fish_bot.ModelError, match=words):
+        looks.look(ROOM, "$w", LINK)
+
+
 def test_the_server_is_asked_when_the_browser_gets_an_error(lookup, monkeypatch):
     lookup.looks = fish_bot.Looks(Room(done(status=503)), USER)
     monkeypatch.setattr(fish_bot, "_fetch_page_text", lambda url, **_: {"title": "略字", "content": "一條\n" * 200, "links": []})
