@@ -2857,6 +2857,10 @@ def _roadmap_edition(tool: str, args: dict[str, Any], result: dict[str, Any]) ->
     found = [entry for entry in live or [] if is_it(entry)]
     # Under one name the whole book and each of its parts are told apart by the part.
     meant = _edition_label({"edition": edition, "part": patch.get("part"), "pages": patch.get("pages")}) if edition else match
+    limits = {key: str(patch[key] or "") for key in ("part", "pages") if key in patch}
+    if limits and not edition:
+        # The write changed the part itself, so the edition is the one that has the new part now.
+        found = [entry for entry in found if all(str(entry.get(key) or "") == value for key, value in limits.items())] or found
     found = [entry for entry in found if _edition_label(entry) == meant] or found
     now = found[0] if len(found) == 1 else {}
     # A write that changed several editions at once names them all, without the link of any one.
