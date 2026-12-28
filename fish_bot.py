@@ -1182,13 +1182,14 @@ def without_rights_promises(say: Sequence[str], lang: str) -> tuple[str, ...]:
 # 「本鲸的权限只覆盖 glyph-atlas」: what her own account may do is no matter for a member. It was wrong as well.
 _OWN_RIGHT_RE = re.compile(
     r"(?:本[鲸鯨]|大?肥[鱼魚]|我|[机機]器人)[^。！？!?\n]{0,30}(?:[没沒]有?|[无無]|不[够夠]|只|[仅僅])[^。！？!?\n]{0,20}(?:[权權]限|[权權](?=[改合开開]))"
-    r"|[权權]限[^。！？!?\n]{0,10}(?:只|[仅僅]|不[够夠到]|[够夠]不)|権限[^。！？!?\n]{0,12}(?:な[いく]|ありません|だけ|のみ)|권한[^.!?\n]{0,8}(?:없|만)|không có quyền"
+    r"|[权權]限[^。！？!?\n]{0,10}(?:只|[仅僅])[^。！？!?\n]{0,8}(?:glyph|[仓倉])|権限[^。！？!?\n]{0,12}(?:な[いく]|ありません|だけ|のみ)[^。！？!?\n]{0,12}(?:マージ|リポ|issue|イシュー)"
+    r"|(?:제|저는|병합)[^.!?\n]{0,20}권한[^.!?\n]{0,8}(?:없|만)|\b(?:mình|tôi)\b[^.!?\n]{0,20}không có quyền"
     r"|\b(?:I|my|bot)\b[^.!?\n]{0,40}(?:\b(?:no|lack|not|without|only)|n['’]t)\b[^.!?\n]{0,30}\b(?:permissions?|(?:write |merge )rights?)\b|\bmy (?:permissions?|rights) only\b", re.IGNORECASE)
 _PULL_RE = re.compile(r"#\d+|github\.com/[\w.-]+/[\w.-]+/pull/\d+", re.IGNORECASE)
 _ALLOWS_RE = re.compile(
     r"(?<!不)可以(?=\s*(?:[的了啦吧喔哦呀啊吗嗎～~!！?？。，,、；;)）]|合|上[线線]|但|不[过過]|如果|$))|(?<!不)同意|批准|[赞贊]成|[没沒][问問][题題]|通[过過]|合[并併]吧"
-    r"|\b(?:approved?|lgtm|merge (?:it|them|this)|(?:is|are|looks?) (?:ok|okay|fine|good))\b|👍|賛成|いいです|좋아요|đồng ý", re.IGNORECASE | re.MULTILINE)
-_MERGING_RE = re.compile(r"(?:正在|[这這]就|[马馬]上|就去|[帮幫][您你])[^。！？!?\n]{0,10}(?:合[并併]|上[线線])|\b(?:is|are) being merged\b|\bmerging\b|\bwill merge\b", re.IGNORECASE)
+    r"|(?:#\d+|/pull/\d+)\s*[:：,，]?\s*(?:yes|yep|ok|okay|好的?|行|はい|네)(?!\w)|\b(?:approved?|lgtm|merge (?:it|them|this)|(?:is|are|looks?) (?:ok|okay|fine|good))\b|👍|賛成|いいです|좋아요|đồng ý", re.IGNORECASE | re.MULTILINE)
+_MERGING_RE = re.compile(r"(?:正在|[这這]就|[马馬]上|就去|[帮幫][您你])[^。！？!?\n]{0,10}(?:合[并併]|上[线線])|\b(?:is|are) being merged\b|\bI(?:['’]m| am)(?: now)? merging\b|\bI(?:['’]ll| will) merge\b", re.IGNORECASE)
 _WAITS_FOR_OWNER_RE = re.compile(
     r"(?:等|待|交[给給]|[转轉][给給]|[报報][给給])[^。！？!?\n]{0,6}殿下|殿下[^。！？!?\n]{0,10}(?:[决決]定|[点點][头頭]|批准|同意|[处處]理|拍板|合[并併])"
     r"|\b(?:waits?|waiting|up) (?:for|to) the (?:owner|maintainer)", re.IGNORECASE)
@@ -1219,6 +1220,11 @@ def only_allows(line: str) -> bool:
     return bool(allowed_pulls(line)) and not describes_matter(rest)
 
 
+def _wrong_after_yes(sentence: str) -> bool:
+    """Whether a sentence claims to merge what a member allowed, or lets it wait for the owner without a reason."""
+    return bool(_MERGING_RE.search(sentence) or _WAITS_FOR_OWNER_RE.search(sentence) and not _OWNERS_MATTER_RE.search(sentence))
+
+
 def without_own_rights(say: Sequence[str], line: str, lang: str) -> tuple[str, ...]:
     """The lines of a reply without what they say of her permissions. After a member allowed a pull request she also neither
     claims to merge it nor lets it wait for the owner: the vote counts the member's word, and here she says how."""
@@ -1227,7 +1233,7 @@ def without_own_rights(say: Sequence[str], line: str, lang: str) -> tuple[str, .
     def drops(sentence: str) -> bool:
         if _OWN_RIGHT_RE.search(sentence):
             return True
-        return bool(pulls) and not _OWNERS_MATTER_RE.search(sentence) and bool(_MERGING_RE.search(sentence) or _WAITS_FOR_OWNER_RE.search(sentence))
+        return bool(pulls) and _wrong_after_yes(sentence)
 
     left = tuple(filter(None, ("".join(part for part in _sentences(text) if not drops(part)).strip() for text in say)))
     if left == tuple(say):
@@ -1607,10 +1613,10 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
                       "note it, without the word issue and without a title. Only for a doubtful remark ask, in one short plain question, whether to note it down.")
     if len(asked.strip()) <= 60 and _WHAT_FOR_RE.search(asked) and _sentence_count(own) > 1:
         faults.append("The member asks what something is for. Answer with one short sentence and nothing else.")
-    if says_own_right(own) and not re.search(r"[权權]限|権限|권한|permission|quyền", asked, re.IGNORECASE):
+    pulls = allowed_pulls(request)
+    if says_own_right(own) and (not re.search(r"[权權]限|権限|권한|permission|quyền", asked, re.IGNORECASE) or pulls):
         faults.append("You speak of your own permissions. Leave that out: say that the matter is noted and who works on it, or answer the question.")
-    if (pulls := allowed_pulls(request)) and any(
-            (_MERGING_RE.search(part) or _WAITS_FOR_OWNER_RE.search(part)) and not _OWNERS_MATTER_RE.search(part) for part in _sentences(own)):
+    if pulls and any(map(_wrong_after_yes, _sentences(own))):
         faults.append(f"A member allows a pull request. Never say that you merge it or that it waits for 殿下: say in one line how it counts, a line with only 「{pulls[0]} 可以」.")
     if _SORRY_RE.search(own) and _PUN_RE.search(own):
         faults.append("You apologise and joke in one reply. Say plainly what was wrong and what it is now, without puns.")
@@ -22733,7 +22739,7 @@ class Bot:
             if any(sets_one_script(line) for line in act.say):
                 act = dataclasses.replace(act, say=tuple(filter(None, map(without_script_rule, act.say))) or (ANY_SCRIPT_LINE,))
             said_to = "" if trigger is None or trigger >= len(events) else str(events[trigger]["body"])
-            if act.say and not re.search(r"[权權]限|権限|권한|permission|quyền", said_to, re.IGNORECASE):
+            if act.say and (allowed_pulls(said_to) or not re.search(r"[权權]限|権限|권한|permission|quyền", said_to, re.IGNORECASE)):
                 say = without_own_rights(act.say, said_to, self._language(room_id, event_id, called_line))
                 if not say and says_own_right("\n".join(act.say)) and not (act.issue or act.feedback or act.react or act.sticker):
                     say = (SEEN_LINES[self._language(room_id, event_id, called_line)],)

@@ -28,7 +28,7 @@ def test_the_old_answer_goes_back_and_never_out(tmp_path):
 
 @pytest.mark.parametrize("line", [
     "本鲸在那边没有开 issue 的权限，只能先开在 mkpoli/glyph-atlas", "本鯨在 jurchen-input 那邊沒有開 issue 的權限", "大肥魚無權改已收錄條目",
-    "本鲸的权限只覆盖 glyph-atlas", "I don't have permission to merge there.", "権限がないのでマージできません",
+    "本鲸的权限只覆盖 glyph-atlas", "I don't have permission to merge there.", "権限がないのでマージできません", "저는 병합 권한이 없어요",
 ])
 def test_her_own_permissions_are_no_subject(line):
     assert fish_bot.says_own_right(line)
@@ -36,7 +36,7 @@ def test_her_own_permissions_are_no_subject(line):
 
 
 @pytest.mark.parametrize("line", [
-    "这本书需机构权限才能看", "那個字的權威出處是《說文》", "The site needs a login.", "本鲸查到了，这一页没有这个字", "《明史》「無權臣」一句",
+    "这本书需机构权限才能看", "这本书的访问权限不够，需要联系图书馆。", "那個字的權威出處是《說文》", "The site needs a login.", "本鲸查到了，这一页没有这个字", "《明史》「無權臣」一句",
 ])
 def test_other_talk_of_rights_stays(line):
     assert not fish_bot.says_own_right(line) and fish_bot.without_own_rights((line,), "看看", "zh-Hans") == (line,)
@@ -84,3 +84,11 @@ def test_long_text_is_read_at_once(text):
     fish_bot.only_allows(text)
     fish_bot.without_own_rights((text,), text, "zh-Hans")
     assert time.perf_counter() - start < 1
+
+
+def test_a_reason_excuses_a_wait_and_no_claim_to_merge():
+    said = fish_bot.without_own_rights(("正在合并 #464，没有任何费用。",), YES, "zh-Hans")
+    assert "正在合并" not in "".join(said)
+    line = "Merging combines the changes from two branches."
+    assert fish_bot.without_own_rights((line,), "#464 可以；解释一下 merging 是什么意思", "en") == (line,)
+    assert "own permissions" in faults("本鲸没有合并的权限。", "#464 可以，权限够吗？")
