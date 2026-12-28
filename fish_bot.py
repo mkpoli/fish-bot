@@ -1078,6 +1078,8 @@ _WAYS_RE = re.compile(r"腔|[语語][气氣]|口吻|文[风風]|口[气氣]|[说
 _TO_HER_RE = re.compile(r"你|您|[鱼魚鲸鯨肥]|\byou\b", re.IGNORECASE)
 _WHAT_SHE_SAID_RE = re.compile(r"(?:你|您|大?肥[鱼魚])[^，。！？!?\n]{0,4}(?:[刚剛]才|[刚剛][刚剛]|之前|早先|先前|昨天|上次|[当當][时時]|明明)[^，。！？!?\n]{0,8}(?:[说說][过過的]?|[写寫]|答[应應]|[发發]|改)")
 _DISBELIEF_RE = re.compile(r"不信|[骗騙]人|撒[谎謊]|胡[说說扯]|瞎[说說扯]|不[对對是](?:吧|[啊呀吗嗎]|$)|[错錯]了|明明|你就是|不是[这這][样樣]|\b(?:don'?t believe|not true|liar?|wrong)\b", re.IGNORECASE)
+# Of these, what a sentence of hers about herself speaks of; the 寫法 of a character and a sign she recognises are none.
+_MANNER_RE = re.compile(r"腔|[语語][气氣]|口吻|文[风風]|口[气氣]|[认認]人|[认認][错錯]人|(?:[这這那][么麼样樣]|如此)(?:[写寫说說回答]|[对對])|\b(?:tone|style|manner)\b", re.IGNORECASE)
 # 「只對渚老師才那樣寫」, 「一直都是平常話」, 「認人沒認錯」: she clears herself.
 _CLEARS_HERSELF_RE = re.compile(
     r"(?<!不)(?:只|[仅僅]|光)(?!是(?![对對给給回在]))[^，。！？!?\n]{0,14}(?:才|[对對给給回]|[条條]|[这這那][么麼样樣]|[写寫说說])|(?:一直|[从從][来來]|向[来來]|始[终終])(?:都)?(?:是|[没沒不])|[从從](?:[没沒]|未)"
@@ -1096,7 +1098,7 @@ def asks_of_her_ways(lines: Sequence[str]) -> bool:
 
 def clears_herself(text: str) -> bool:
     """Whether a text of hers says of her own ways that they are in order, or only so and so."""
-    return any(_WAYS_RE.search(one) and _OF_HERSELF_RE.search(one) and _CLEARS_HERSELF_RE.search(one) and not _OWNS_IT_RE.search(one) for one in _sentences(_QUOTED_RE.sub("", text)))
+    return any(_MANNER_RE.search(one) and _OF_HERSELF_RE.search(one) and _CLEARS_HERSELF_RE.search(one) and not _OWNS_IT_RE.search(one) for one in _sentences(_QUOTED_RE.sub("", text)))
 
 
 def without_clearing_herself(say: Iterable[str]) -> tuple[str, ...]:
@@ -23141,7 +23143,9 @@ class Bot:
         asked = asks_of_her_ways(lines)
         cleared = [row for row in rows if 0 <= ts - int(row["ts"]) <= OWN_WAYS_MS and clears_herself(str(row["body"]))]
         # Somebody else's first question is no doubt; the same member's second one is.
-        doubted = bool(cleared and any(_DISBELIEF_RE.search(_own_lines(line)) for line in lines)
+        since = min((int(row["ts"]) for row in cleared), default=0)
+        after = [str(row["body"]) for row in events[:trigger + 1] if str(row["sender"]) == asker and since <= int(row["ts"])]
+        doubted = bool(cleared and any(_DISBELIEF_RE.search(_own_lines(line)) for line in after)
                        or asked and any(row["receiver_id"] == asker for row in cleared))
         return [{"time": stamp(int(row["ts"])), "to": str(row["receiver"] or ""), "body": str(row["body"])[:400]} for row in rows], asked or doubted, doubted
 
