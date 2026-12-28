@@ -3803,7 +3803,7 @@ def test_a_reply_to_a_line_cut_for_length_carries_its_text(tmp_path, monkeypatch
 def test_persona_asks_for_the_task_now_in_one_language():
     prompt = fish_bot.PERSONA_PROMPT
     assert "There is no later turn" in prompt
-    assert "Keep each message in that one language and script" in prompt
+    assert "Keep each message in that one language, apart" in prompt
     assert "only when the chat, your memory or a lookup in this turn shows it" in prompt
     assert "or as long as a translation or summary someone asked for needs" in fish_bot.LOOKUP_REMINDER
 
@@ -14560,16 +14560,16 @@ MIXED_COMPLAINT = "大笨鱼你能不能不要一半简体一半繁体，要么�
 @pytest.mark.parametrize(("request_", "say", "sent"), [
     ("鱼，添加至避讳字表的书影，来源为 论衡校释 p. 1298  from IRG N3010R, ⿰弓𤣥",
      "Roysama 老师，⿰弓𤣥就是「弦」缺笔那条，出处里已经写着 IRG N3010R 引《論衡校釋》p. 1298，由负责的夥伴转到 han-input。",
-     "Roysama 老师，⿰弓𤣥就是「弦」缺笔那条，出处里已经写着 IRG N3010R 引《论衡校释》p. 1298，由负责的伙伴转到 han-input。"),
+     "Roysama 老师，⿰弓𤣥就是「弦」缺笔那条，出处里已经写着 IRG N3010R 引《論衡校釋》p. 1298，由负责的夥伴转到 han-input。"),
     ("> 由負責的夥伴轉過去，這條還沒開\n\n加issue了吗", "還沒有，本鯨現在開。", "还没有，本鲸现在开。"),
     ("看来鱼很喜欢 夥伴 不喜欢 伙伴，简繁混用", "刚才又写成了夥伴，應該是伙伴。", "刚才又写成了夥伴，应该是伙伴。"),
     (MIXED_COMPLAINT, "是本鲸的错，說好的全简体卻又混進了繁體。", "是本鲸的错，说好的全简体却又混进了繁体。"),
     ("這個字怎麼讀", "老师，以后在里面看着，头发、皇后、公里、合作伙伴、平台。", "老師，以後在裡面看著，頭髮、皇后、公里、合作夥伴、平台。"),
-    ("這個字怎麼讀", "這個字姓范、姓余，皇后的后，伙伴們看着，卷上有表。", "這個字姓范、姓余，皇后的后，夥伴們看著，卷上有表。"),
-    ("这个字呢", "乾隆本覆宋，魏徵、馮家昇，回覆說乾淨，王力著《漢語史》，看著，編著。", "乾隆本覆宋，魏徵、冯家昇，回复说干净，王力著《汉语史》，看着，编著。"),
+    ("這個字怎麼讀", "這個字姓范、姓余，皇后的后，伙伴們看着，卷上有表。", "這個字姓范、姓余，皇后的后，伙伴們看着，卷上有表。"),
+    ("这个字呢", "乾隆本覆宋，魏徵、馮家昇，回覆說乾淨，王力著《漢語史》，看著，編著。", "乾隆本覆宋，魏徵、冯家昇，回复说干净，王力著《漢語史》，看着，编著。"),
     ("这个字呢", "說（U+8AAA）、「說」和 說、説、話 在 https://x.org/說 裡，見《漢字の現在》和 @說:x.org。",
      "說（U+8AAA）、「說」和 說、説、話 在 https://x.org/說 里，见《漢字の現在》和 @說:x.org。"),
-    ("这个字呢", "王力著的《漢語史》，此人著了三本書，張三著並校，寫著者，開著的，看著的。", "王力著的《汉语史》，此人著了三本书，张三著并校，写著者，开着的，看着的。"),
+    ("这个字呢", "王力著的《漢語史》，此人著了三本書，張三著並校，寫著者，開著的，看著的。", "王力著的《漢語史》，此人著了三本书，张三著并校，写著者，开着的，看着的。"),
     ("大家覺得這裏的衆多字形爲何不同", "不同的寫法。", "不同的寫法。"),
     ("這個字怎麼讀", "皇后的后，姓范。", "皇后的后，姓范。"),
     ("你为什么老用繁体回我？", "對不起，這是疏忽。", "对不起，这是疏忽。"),
@@ -14595,16 +14595,16 @@ MIXED_COMPLAINT = "大笨鱼你能不能不要一半简体一半繁体，要么�
     ("怎么用日语说确认？", "確認・編輯・調整・選擇", "確認・編輯・調整・選擇"),
     ("これは何と読む？", "これは說と同じだよ", "これは說と同じだよ"),
     ("what is this", "It is 說, an old form.", "It is 說, an old form."),
-    ("ok", "这个是對的，不过这里没写", "这个是对的，不过这里没写"),
+    ("ok", "这个是對的，不过这里没写", "这个是對的，不过这里没写"),
 ])
 def test_a_reply_is_in_the_callers_script(request_, say, sent):
-    assert fish_bot.in_one_script([say], request_) == [sent]
-    assert fish_bot.in_one_script([sent], request_) == [sent]
+    assert fish_bot.in_writers_script([say], request_) == [sent]
+    assert fish_bot.in_writers_script([sent], request_) == [sent]
 
 
 def test_names_and_other_languages_keep_their_characters():
-    said = fish_bot.in_one_script(["說文老師，這條還沒寫。", "この説はまだ書いていません。"], "这条呢", names=["說文", "x", "還沒"])
-    assert fish_bot.in_one_script(["まくぽり老师，這條還沒寫。"], "这条呢", names=["まくぽり"]) == ["まくぽり老师，这条还没写。"]
+    said = fish_bot.in_writers_script(["說文老師，這條還沒寫。", "この説はまだ書いていません。"], "这条呢", names=["說文", "x", "還沒"])
+    assert fish_bot.in_writers_script(["まくぽり老师，這條還沒寫。"], "这条呢", names=["まくぽり"]) == ["まくぽり老师，这条还没写。"]
     assert said == ["說文老师，这条还没写。", "この説はまだ書いていません。"]
 
 
