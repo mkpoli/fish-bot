@@ -371,7 +371,7 @@ def test_reads_the_jobs_of_an_answer(value, jobs):
     ("等您再叫本鲸一声，本鲸就立刻补上", True), ("麻烦再叫本鲸一次就帮你挂上", True), ("please ping me once more", True),
     ("他说「再叫我一次」是什么意思？", False), ("這個字叫一聲調", False),
     ("链接本鲸发主页，要看哪一本的细节再叫本鲸 🐳", False), ("有別的想查再叫我一聲", False),
-    ("Ping me again if you want more. If you want details, call me again", True), ("If you want details, call me again", False),
+    ("Ping me again if you want more. If you want details, call me again", False), ("If you want details, call me again", False),
     ("时间用完了。要看剩下的两本，再叫本鲸一声", True), ("还没查完，想看结果再叫我一次", True),
     ("甲已挂上，其他两本再叫本鲸一声，本鲸就帮你挂上", True), ("想看乙的细节再叫本鲸一声，乙还没查完", True),
     ("If you want details, see the link. To save the second book, call me again.", True), ("四本都查完了，要看细节再叫本鲸", False),
@@ -503,3 +503,28 @@ def test_a_turn_that_saved_does_not_start_over_without_its_pictures(room, monkey
         model.act("Room", "", [message_row("[image] x.png")], {}, task="called", trigger=0, bot_user_id="@fish:example",
                   images=[(0, "data:image/png;base64,AA")], lookup=lookup)
     assert len(asked) == 1
+
+
+# Lines the bot has posted, without the names of members.
+@pytest.mark.parametrize("line", [
+    "好～那本鲸就照这样办，老师有事再喊我一声 🐳", "好喔，那本鯨就先躺平休息了～需要的時候再喊我一聲就好 🐳",
+    "凡例譜系那邊還有得補，看到怪例再叫我。", "這些我轉給維護者，要正式開 issue 追蹤就再叫我一聲🐳",
+    "宫内厅的金州本还没列进去。要收的话你在 roadmap 页提一下，或者再叫我一声我来开 issue～", "那得另開一條，再叫我一聲就好🐳",
+    "記到 #1706 裡了～要切圖的時候再喊我一聲就好🐳", "等入库排上你再叫我看。", "补好的那几条本鲸就不动了，等老师看到了再叫本鲸 🐳",
+    "这个 ID 本鲸已经替您记下来，等传满 100% 您再喊一声就好 🐳", "站上没有这个字的记录，要看别的字再叫本鲸 🐳",
+    "要看哪本的细节再叫我一声，我来得及的话就帮您查。", "珍字集覽還沒有收錄這個字，有需要再叫本鯨 🐳",
+    "All four have scans. Call me again any time you want a closer look.", "Whenever you need more, ping me again!",
+])
+def test_an_ordinary_closing_line_is_no_unfinished_work(line):
+    assert not fish_bot._asks_to_be_called([line])
+
+
+@pytest.mark.parametrize("line", [
+    "這輪我改不動，你再叫我一次，我就把框重切。", "這次我手上沒帶收錄的工具，你再喊我一聲「大肥魚，把它加進珍字集覽」。",
+    "这一轮只能先介绍到这儿，等您再叫本鲸一声，本鲸就把版本挑好挂进路线图～ 🐳", "麻烦您再叫本鲸一次，我这回一定真的建好 🐳",
+    "這一輪時間到頭了還沒掛上去，您再叫本鯨一聲就補 🐳", "您再叫本鲸一声，本鲸马上把《崇玄历》按史志补挂上去。",
+    "还没挂上去～再叫本鲸一声。", "这个需要分两步，您再叫本鲸一声，本鲸就把乙挂上。", "這四部只來得及掛上，您再叫本鯨一聲。",
+    "这轮手里只有查看的工具，没有新建和修改记录的工具。您再叫本鲸一声，本鲸就照您说的拆：R+0E06 只留一条出处。",
+])
+def test_a_line_that_leaves_work_is_known(line):
+    assert fish_bot._asks_to_be_called([line])
