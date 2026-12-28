@@ -3741,7 +3741,7 @@ VIETNAMESE = re.compile("[ăđơưĂĐƠƯ\u1ea0-\u1ef9]")
 # carry their network in their Matrix ID; the QQ bridge makes a QQ member's account the first time
 # they speak, since QQ's bot API cannot list a group, so QQ counts only people who have spoken.
 ROOM_FACTS_SECONDS = 600
-PLATFORMS = (("@qq_", "QQ"), ("@discord_", "Discord"), ("@telegram_", "Telegram"), ("@irc_", "IRC"))
+PLATFORMS = (("@qq_", "QQ"), ("@discord_", "Discord"), ("@telegram_", "Telegram"), ("@irc_", "IRC"), ("@wecom_", "WeCom"))
 MEMBER_COVERAGE = ("Counts and lists come from Matrix. Every QQ person here has spoken at least once "
                    "since the QQ bridge started; QQ group members who never spoke are missing, so the QQ "
                    "group itself has more people. Discord and Telegram people appear once their bridge "
@@ -7153,7 +7153,7 @@ class Store:
 
     def keep_elsewhere(self, event_id: str, repo: str, room_id: str, title: str, body: str, lang: str) -> None:
         self.db.execute("INSERT INTO elsewhere(event_id, repo, room_id, title, body, lang, created_at) VALUES(?,?,?,?,?,?,?) "
-                        "ON CONFLICT(event_id, repo) DO UPDATE SET title=excluded.title, body=excluded.body", (event_id, repo, room_id, as_dianxia(title), as_dianxia(body), lang, now_ms()))
+                        "ON CONFLICT(event_id, repo) DO UPDATE SET title=excluded.title, body=excluded.body", (event_id, repo, room_id, without_account_ids(as_dianxia(title)), without_account_ids(as_dianxia(body)), lang, now_ms()))
         self.db.commit()
 
     def set_elsewhere(self, event_id: str, repo: str, **values: Any) -> None:
@@ -20140,18 +20140,21 @@ def call_of(event: dict[str, Any], user_id: str, display_name: str,
 
 
 # A person's account in the chat: @name:server, or the ID a bridge makes, with or without @ and server.
-_ACCOUNT_ID = (r"(?:(?<![\w.@/])@[\w.=+-]+:[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?"
-               r"|(?<![\w/])@?(?:(?:discord|telegram)_\d{5,}|(?:qq|wecom)_[0-9a-f]{12,}|@(?:qq|discord|telegram|wecom|irc)_[\w.=+-]+)(?!\w))")
-_ACCOUNT_LINK_RE = re.compile(r"\[([^\]\n]*)\]\(https://matrix\.to/#/(?:@|%40)[^)\s]*\)", re.IGNORECASE)
-_BARE_ACCOUNT_LINK_RE = re.compile(r"[ \t]*<?https://matrix\.to/#/(?:@|%40)[^\s)>]*>?", re.IGNORECASE)
-_ACCOUNT_IN_BRACKETS_RE = re.compile(rf"[ \t]*(?:\(\s*`?{_ACCOUNT_ID}`?\s*\)|（\s*`?{_ACCOUNT_ID}`?\s*）)", re.IGNORECASE)
-_ACCOUNT_RE = re.compile(rf"[ \t]*(?:`{_ACCOUNT_ID}`|{_ACCOUNT_ID})", re.IGNORECASE)
+_SERVER = r":[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?"
+_ACCOUNT_ID = (rf"(?:(?<![a-z0-9_.@/=#])@[a-z0-9_.=+-]+{_SERVER}"
+               rf"|(?<![a-z0-9_/=#@])(?:@?(?:(?:discord|telegram)_\d{{5,}}|(?:qq|wecom)_[0-9a-f]{{12,}})|@(?:qq|discord|telegram|wecom|irc)_[a-z0-9_.=+-]+)"
+               rf"(?:{_SERVER})?(?![a-z0-9_]))")
+_ACCOUNT_URL = r"https?://matrix\.to/#/(?:@|%40)[^\s()<>]*"
+_GAP = r"(?:(?<![ \t])[ \t]+)?"
+_ACCOUNT_LINK_RE = re.compile(rf"!?\[([^\[\]\n]*)\]\({_ACCOUNT_URL}\)", re.IGNORECASE)
+_ACCOUNT_IN_BRACKETS_RE = re.compile(rf"{_GAP}(?:\(\s?(?:`?{_ACCOUNT_ID}`?|<?{_ACCOUNT_URL}>?)\s?\)|（\s?(?:`?{_ACCOUNT_ID}`?|<?{_ACCOUNT_URL}>?)\s?）)",
+                                     re.IGNORECASE)
+_ACCOUNT_RE = re.compile(rf"{_GAP}(?:<{_ACCOUNT_URL}>|(?<![/=]){_ACCOUNT_URL}|`{_ACCOUNT_ID}`|{_ACCOUNT_ID})", re.IGNORECASE)
 
 
 def without_account_ids(text: str) -> str:
     """A text for GitHub without the chat accounts of people. Their names stay."""
-    text = _BARE_ACCOUNT_LINK_RE.sub("", _ACCOUNT_LINK_RE.sub(r"\1", text))
-    return _ACCOUNT_RE.sub("", _ACCOUNT_IN_BRACKETS_RE.sub("", text))
+    return _ACCOUNT_RE.sub("", _ACCOUNT_IN_BRACKETS_RE.sub("", _ACCOUNT_LINK_RE.sub(r"\1", text)))
 
 
 def issue_body(decision: Decision, room_id: str, room_name: str, events: list[sqlite3.Row],
