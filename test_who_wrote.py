@@ -86,3 +86,10 @@ def test_a_bare_question_takes_its_subject_from_the_line_above(tmp_path):
     arrive(bot, {**event("鱼，问你伙伴啊，进度", sender="@r:example", event_id="$q"),
                  "content": {"msgtype": "m.text", "body": "鱼，问你伙伴啊，进度", "m.relates_to": {"m.in_reply_to": {"event_id": "$hers"}}}})
     assert [one["body"] for one in bot.gemini.room_facts["agent_posts_on_this"]] == [made]
+
+
+def test_a_comment_opens_with_who_wrote_it():
+    body = fish_bot.comment_body("The export is asked for again.", "!r:x", "中文", "2026-12-29")
+    assert body.startswith("**From 大肥魚, the bot of the chat, for a member there:**\n\nThe export is asked for again.")
+    assert fish_bot.comment_body(body, "!r:x", "中文", "2026-12-29") == body
+    assert fish_bot.for_github(body) == body and fish_bot.written_by("mkpoli", body) == fish_bot.HER_NOTE
