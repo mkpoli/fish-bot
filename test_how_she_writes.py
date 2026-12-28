@@ -87,7 +87,7 @@ def test_a_tale_is_told_only_when_asked_for():
     assert fish_bot.without_act(["查到了，在《廣韻》。欲知后事，且听下回分解。"]) == ("查到了，在《廣韻》。",)
     assert not fish_bot.puts_on_an_act(["《三國演義》每回末尾都有「且聽下回分解」。"], "這句出自哪裏")
     core = fish_bot.PERSONA_PROMPT
-    assert '"manner"' not in core and "Nothing changes your words after you wrote them" in core and "each time, so write plainly" not in core
+    assert '"manner"' not in core and "the log shows you the plain text" in core and "each time, so write plainly" not in core
 
 
 def test_the_newest_edit_counts_in_any_order(tmp_path):
