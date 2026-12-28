@@ -117,7 +117,9 @@ JST = datetime.timezone(datetime.timedelta(hours=9), "JST")
 # writes there what has arrived.
 TELL_KEY = "io.github.mkpoli.fish_say.tell"
 TOLD_KEY = "io.github.mkpoli.fish_say.told"
-FILTER = json.dumps({"account_data": {"types": [TOLD_KEY]}, "room": {"timeline": {"limit": 50}, "state": {"limit": 0}, "ephemeral": {"limit": 0}}})
+# How far the jobs of the agents are, one line each, written there by the same computer.
+JOBS_KEY = "io.github.mkpoli.fish_say.jobs"
+FILTER = json.dumps({"account_data": {"types": [TOLD_KEY, JOBS_KEY]}, "room": {"timeline": {"limit": 50}, "state": {"limit": 0}, "ephemeral": {"limit": 0}}})
 SYNC_TIMEOUT_MS = 30_000
 SYNC_READ_TIMEOUT = SYNC_TIMEOUT_MS / 1000 + 15
 REFRESH_SECONDS = 3600
@@ -2041,6 +2043,8 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append("You say that 殿下 was told, but the message has not arrived yet. Say that it is on its way to 殿下.")
     elif can_tell and not told and (not getattr(lookup, "told_before", False) or _ASKS_TELL_RE.search(_own_lines(request))) and _claims(_SAYS_TOLD_RE, own):
         faults.append("You say that 殿下 was told, but nothing was sent. Call tell_dianxia now when the member wants 殿下 to know this, or leave the sentence out.")
+    if getattr(lookup, "unconfirmed", False) and _NOT_MADE_RE.search(own):
+        faults.append("You say that a job is not made or not begun, but nobody confirmed that. Say what the last line shows, with its time, and that the agent was asked.")
     if can_tell and _CANNOT_TELL_RE.search(own):
         faults.append("You say that you cannot message 殿下. You can: call tell_dianxia now when the member wants 殿下 to know this, or leave the sentence out.")
     if not (act.issue or act.feedback or act.pr or act.proposal == "file" or told
@@ -2804,6 +2808,112 @@ class Changes:
         elif state in ("refused", "failed") and told_by not in str(row["heard"]).split():
             # The answer to an earlier try is still in the room and says nothing about this one.
             self.store.set_change(row["change_id"], state=state, why=_one_line(content.get("why"), 200), heard=f"{row['heard']} {told_by}".strip()[-2000:])
+
+
+PROGRESS_TYPE = "io.github.mkpoli.fish_say.progress"
+PROGRESS_STATE_TYPE = "io.github.mkpoli.fish_say.progress_state"
+# A line on a job that goes on is good for so long. What is sent or stopped does not age.
+LINE_FRESH_MS = 2 * 3_600_000
+# The board is written anew every six hours at least. An older one comes from a computer that is off.
+BOARD_OFF_MS = 7 * 3_600_000
+PROGRESS_WAIT_MS, PROGRESS_LATE_MS = 600_000, 86_400_000
+PROGRESS_PAUSES = (1.0, 1.0, 2.0, 2.0)
+_JOB_ENDS = ("sent", "stopped")
+# A line is read out in a room: one with a path, a pane, a key or an amount of money is left out.
+_PRIVATE_LINE_RE = re.compile(r"(?:^|[\s(（])(?:~|\.{1,2})?/(?:[\w.-]+/)+|/home/|\bw\d+[0-9A-Z]*:p\w+|\b(?:token|secret|password|api[_ ]?key)\b|[$¥€£]\s?\d|\d\s?(?:USD|JPY|dollars?|美元|美金|円)", re.IGNORECASE)
+_NOT_MADE_RE = re.compile(r"(?:[還还]|根本|都)?(?:[沒没]有?|未|尚未)(?:人)?(?:做|[開开]始|[動动]工|[動动])|没做|まだ(?:作|始)|(?:not|n[’']t) (?:been )?(?:made|started|done|begun)|시작(?:하지|도) (?:않|안)", re.IGNORECASE)
+PROGRESS_LINES = {
+    "zh-Hans": {"answered": "刚才问的进度：{line}（{at}）", "silent": "那件事还没问到新消息，手头最后的记录是：{line}（{at}，还没确认）", "nothing": "那件事还没问到消息，有了再跟您说～"},
+    "zh-Hant": {"answered": "剛才問的進度：{line}（{at}）", "silent": "那件事還沒問到新消息，手頭最後的記錄是：{line}（{at}，還沒確認）", "nothing": "那件事還沒問到消息，有了再跟您說～"},
+    "ja": {"answered": "さっきの進み具合だよ：{line}（{at}）", "silent": "新しい返事はまだ来てないの。最後の記録は：{line}（{at}、未確認）", "nothing": "まだ返事が来てないの。来たら知らせるね～"},
+    "ko": {"answered": "아까 물어보신 진행 상황이에요: {line} ({at})", "silent": "새 소식은 아직 없어요. 마지막 기록은 {line} ({at}, 미확인)", "nothing": "아직 답이 없어요. 오면 알려 드릴게요~"},
+    "vi": {"answered": "Tiến độ vừa hỏi: {line} ({at})", "silent": "Chưa có tin mới. Ghi chép cuối: {line} ({at}, chưa xác nhận)", "nothing": "Chưa có tin, có mình báo nha~"},
+    "en": {"answered": "How far it is: {line} ({at})", "silent": "No fresh word yet. The last note says: {line} ({at}, not confirmed)", "nothing": "No word on that yet, I'll say when there is~"},
+}
+
+
+class Progress:
+    """How far a job of the agents is. The board stands in the account's own data; an old line is asked about by an event,
+    which carries no word of the member, and the answer comes in another one."""
+
+    def __init__(self, store: Store, matrix: Any, user_id: str) -> None:
+        self.store, self.matrix, self.user_id = store, matrix, user_id
+
+    def hear_board(self, content: Any) -> None:
+        """Keep the newest board. Its lines are data that is read out, so each is cleaned."""
+        at, jobs = (content.get("at"), content.get("jobs")) if isinstance(content, dict) else (None, None)
+        if type(at) is not int or not isinstance(jobs, list) or at <= int((self.board() or {}).get("at", 0)):
+            return
+        kept = []
+        for job in jobs[:400]:
+            if not isinstance(job, dict) or not isinstance(job.get("id"), str) or not re.fullmatch(r"[\w.:-]{1,80}", job["id"]):
+                continue
+            state, line_at = job.get("state"), job.get("at")
+            kept.append({"id": job["id"], "title": self.line(job.get("title")), "line": self.line(job.get("line")), "state": state if state in ("waiting", "running", "ready", *_JOB_ENDS) else "",
+                         "at": line_at if type(line_at) is int else 0, **{name: _one_line(job.get(name), 200) for name in ("ref", "ref_state", "event_id", "room_id")}})
+        self.store.set_setting("jobs_board", json.dumps({"at": at, "jobs": kept}, ensure_ascii=False))
+
+    @staticmethod
+    def line(value: Any) -> str:
+        text = _one_line(value, 200)
+        return "" if _PRIVATE_LINE_RE.search(text) or LESSON_INJECTION_RE.search(text) else text
+
+    def board(self) -> dict[str, Any]:
+        try:
+            return json.loads(self.store.setting("jobs_board") or "{}")
+        except ValueError:
+            return {}
+
+    def find(self, about: str, ref: str, thread: Iterable[str]) -> list[dict[str, Any]]:
+        """The jobs a question can mean: by number, by the message they began with, or by their words, best first."""
+        jobs, thread = self.board().get("jobs", []), set(thread)
+        if ref:
+            return [job for job in jobs if job["ref"].casefold() == ref.casefold()]
+        if here := [job for job in jobs if job["event_id"] and job["event_id"] in thread]:
+            return here
+        asked = _pieces(about)
+        scored = sorted(((len(asked & (named := _pieces(job["title"] + " " + job["line"]))) / max(1, min(len(asked), len(named))), job["at"], n) for n, job in enumerate(jobs)), reverse=True)
+        return [jobs[n] for score, _, n in scored if score >= 0.5 and score >= 0.8 * scored[0][0]][:4]
+
+    def ask(self, event_id: str, room_id: str, lang: str, job: dict[str, Any] | None, ref: str) -> sqlite3.Row:
+        """Ask the agent and wait shortly. The row says what is known by then."""
+        if self.store.progress_ask(event_id) is None:
+            self.store.keep_progress(event_id, room_id, lang, job or {}, ref)
+            content = {"event_id": event_id, **({"job": job["id"]} if job else {"ref": ref} if ref else {})}
+            try:
+                self.matrix.send(room_id, content, f"fish-pg-{hashlib.sha256(event_id.encode()).hexdigest()[:40]}", PROGRESS_TYPE)
+            except MatrixError as error:
+                log.warning("asking how far a job is: %s", error.status)
+            for pause in PROGRESS_PAUSES:
+                time.sleep(pause)
+                self._look(room_id)
+                if self.store.progress_ask(event_id)["state"] in ("answered", "silent", "gone"):
+                    break
+        return self.store.progress_ask(event_id)
+
+    def _look(self, room_id: str) -> None:
+        try:
+            found = self.matrix.messages(room_id, limit=30)
+        except MatrixError as error:
+            log.info("looking for an answer in %s: %s", room_id, error.status)
+            return
+        for event in reversed(found.get("chunk") or []):
+            if isinstance(event, dict) and event.get("type") == PROGRESS_STATE_TYPE:
+                self.hear(room_id, event)
+
+    def hear(self, room_id: str, event: dict[str, Any]) -> None:
+        """Keep what the computer reports about a question. An answer counts for a day, also after a silence."""
+        content = event.get("content")
+        if event.get("sender") != self.user_id or not isinstance(content, dict) or not isinstance(content.get("event_id"), str):
+            return
+        row, state = self.store.progress_ask(content["event_id"]), content.get("state")
+        if row is None or row["room_id"] != room_id or row["state"] == "answered" or now_ms() - int(row["asked_at"]) > PROGRESS_LATE_MS:
+            return
+        if state == "answered" and (line := self.line(content.get("line"))):
+            at, job_state = content.get("at"), content.get("job_state")
+            self.store.set_progress(row["event_id"], state="answered", line=line, line_at=at if type(at) is int else now_ms(), job_state=job_state if isinstance(job_state, str) else "")
+        elif state in ("silent", "gone"):
+            self.store.set_progress(row["event_id"], state=state)
 
 
 # A whole text is drawn by a fixed program on a maintainer's computer. An event of the first type carries the text, and events
@@ -3753,7 +3863,7 @@ BROKE = {lang: lines[0] for lang, lines in BROKE_LINES.items()}
 SLOW_ACK_TOOLS = frozenset({
     "web_search", "read_page", "search_rare_catalog", "search_wikimedia", "chat_overview",
     "github_search", "github_read", "github_item", "change_issue",
-    "screenshot_page", "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "file_taboo_picture", "queue_bookget", "submit_writing_fail", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram", "text_picture", "tell_dianxia",
+    "screenshot_page", "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "file_taboo_picture", "queue_bookget", "submit_writing_fail", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram", "text_picture", "tell_dianxia", "job_progress",
 })
 WORKING_ACK_COOLDOWN = 120.0
 WORKING_ACK_DELAY = 15.0
@@ -5352,6 +5462,7 @@ class Config:
     text_pages: bool = False
     read_own_pages: bool = False
     tell_dianxia: bool = False
+    job_progress: bool = False
     deepseek_model: str = DEEPSEEK_MODEL
     github_token_file: Path | None = Path("/etc/fish-bot/github-token")
     github_repo: str = "mkpoli/glyph-atlas"
@@ -5467,6 +5578,9 @@ class Config:
         tell_dianxia = raw.get("tell_dianxia", cls.tell_dianxia)
         if not isinstance(tell_dianxia, bool):
             raise TypeError("tell_dianxia must be true or false")
+        job_progress = raw.get("job_progress", cls.job_progress)
+        if not isinstance(job_progress, bool):
+            raise TypeError("job_progress must be true or false")
         file_receiver_cfg = raw.get("file_receiver") or {}
         if not isinstance(file_receiver_cfg, dict):
             raise TypeError("file_receiver must be a table")
@@ -5606,6 +5720,7 @@ class Config:
             text_pages=text_pages,
             read_own_pages=read_own_pages,
             tell_dianxia=tell_dianxia,
+            job_progress=job_progress,
             codex_vision_url=codex_vision_url,
             codex_vision_token_file=path_field(codex_vision, "token_file", cls.codex_vision_token_file),
             codex_vision_bin=codex_vision_bin,
@@ -6730,6 +6845,8 @@ class Store:
         self.db.execute("CREATE TABLE IF NOT EXISTS tells(id TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 1, sent_version INTEGER NOT NULL DEFAULT 0, "
                         "event_id TEXT NOT NULL, room_id TEXT NOT NULL, room TEXT NOT NULL, sender TEXT NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL, wanted TEXT NOT NULL, "
                         "links TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '[]', more INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, changed_at INTEGER NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS progress_asks(event_id TEXT PRIMARY KEY, room_id TEXT NOT NULL, lang TEXT NOT NULL, title TEXT NOT NULL, ref TEXT NOT NULL, "
+                        "ref_state TEXT NOT NULL, job_state TEXT NOT NULL, line TEXT NOT NULL, line_at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT '', said TEXT NOT NULL DEFAULT '', asked_at INTEGER NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS tell_asks(event_id TEXT PRIMARY KEY, tell_id TEXT NOT NULL, version INTEGER NOT NULL, room_id TEXT NOT NULL, sender TEXT NOT NULL, "
                         "lang TEXT NOT NULL, said TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS names_borne(user_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(user_id, name))")
@@ -6958,6 +7075,7 @@ class Store:
         self.db.execute("DELETE FROM elsewhere WHERE created_at < ?", (before_ts,))
         self.drop_tells("changed_at < ? AND sent_version>=version", now_ms() - TELL_OPEN_MS)
         self.db.execute("DELETE FROM issue_changes WHERE created_at < ?", (before_ts,))
+        self.db.execute("DELETE FROM progress_asks WHERE asked_at < ?", (now_ms() - 2 * PROGRESS_LATE_MS,))
         self.db.execute("DELETE FROM compendium_writes WHERE at < ?", (before_ts,))
         self.db.execute("DELETE FROM job_lists WHERE closed_at > 0 AND closed_at < ?", (before_ts,))
         self.db.execute("DELETE FROM jobs WHERE event_id NOT IN (SELECT event_id FROM job_lists)")
@@ -7230,6 +7348,7 @@ class Store:
         self.db.execute("DELETE FROM deferred WHERE event_id=?", (event_id,))
         self.db.execute("DELETE FROM elsewhere WHERE event_id=?", (event_id,))
         self.db.execute("DELETE FROM issue_changes WHERE event_id=?", (event_id,))
+        self.db.execute("DELETE FROM progress_asks WHERE event_id=?", (event_id,))
         self.db.execute("DELETE FROM jobs WHERE event_id=? OR (source=? AND state='waiting')", (event_id, event_id))
         self.db.execute("DELETE FROM job_lists WHERE event_id=?", (event_id,))
         self.withdraw_tell(event_id)
@@ -8106,6 +8225,23 @@ class Store:
         """The issues whose number the room has not been given."""
         return self.db.execute("SELECT * FROM elsewhere WHERE told<>'number' AND (told<>'given up' OR state='opened') AND (?='' OR room_id=?) ORDER BY created_at, rowid",
                                (room_id, room_id)).fetchall()
+
+    def keep_progress(self, event_id: str, room_id: str, lang: str, job: dict[str, Any], ref: str) -> None:
+        self.db.execute("INSERT OR IGNORE INTO progress_asks(event_id, room_id, lang, title, ref, ref_state, job_state, line, line_at, asked_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (event_id, room_id, lang, job.get("title", ""), job.get("ref") or ref, job.get("ref_state", ""), job.get("state", ""), job.get("line", ""), job.get("at", 0), now_ms()))
+        self.db.commit()
+
+    def progress_ask(self, event_id: str) -> sqlite3.Row | None:
+        """A question how far a job is."""
+        return self.db.execute("SELECT * FROM progress_asks WHERE event_id=?", (event_id,)).fetchone()
+
+    def progress_open(self) -> list[sqlite3.Row]:
+        """The questions whose askers may still hear more."""
+        return self.db.execute("SELECT * FROM progress_asks WHERE said!='answered' AND asked_at>=? ORDER BY asked_at", (now_ms() - PROGRESS_LATE_MS,)).fetchall()
+
+    def set_progress(self, event_id: str, **values: Any) -> None:
+        self.db.execute(f"UPDATE progress_asks SET {', '.join(f'{name}=?' for name in values)} WHERE event_id=?", (*values.values(), event_id))
+        self.db.commit()
 
     def keep_change(self, change_id: str, event_id: str, room_id: str, place: str, act: str, wanted: str) -> None:
         self.db.execute("INSERT OR IGNORE INTO issue_changes(change_id, event_id, room_id, place, act, wanted, created_at) VALUES(?,?,?,?,?,?,?)",
@@ -10663,7 +10799,7 @@ class Model:
 DEEPSEEK_FREE_TOOLS = frozenset({
     "characters", "unicode", "rhyme_book", "ids_lookup", "component_variants", "item_place", "search_chat", "chat_overview", "recall", "site_state", "screenshot_page", "show_glyph_images", "show_rare_evidence",
     "rooms", "room_info", "members", "web_search", "read_page", "github_search", "github_read", "github_item", "change_issue",
-    "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "file_taboo_picture", "queue_bookget", "submit_writing_fail", "user_identity", "answer_wish", "learn_memory", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram", "text_picture", "tell_dianxia",
+    "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "file_taboo_picture", "queue_bookget", "submit_writing_fail", "user_identity", "answer_wish", "learn_memory", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram", "text_picture", "tell_dianxia", "job_progress",
     "search_rare_catalog", "search_wikimedia",
 })
 DEEPSEEK_THINKING_TASKS = frozenset({"called", "follow", "catchup"})
@@ -16186,6 +16322,9 @@ class Lookup:
         # Tells 殿下 something in private, when that is switched on, and how it went in this turn.
         self.tells: Tells | None = None
         self.told_dianxia, self.told_before = "", False
+        # Says how far a job is, when that is switched on, and whether what it said in this turn is confirmed.
+        self.progress: Progress | None = None
+        self.unconfirmed = False
         # Our own pages read lately, with the time they were read.
         self.own_pages: dict[str, tuple[float, dict[str, Any]]] = {}
         self.on_drawing: Callable[[], None] | None = None
@@ -16635,6 +16774,17 @@ class Lookup:
                     "joins": {"type": "string", "description": "The id from room.told_dianxia when this adds to a matter that is there already."},
                 },
                 ["what", "wanted"],
+            ))
+        if self.progress is not None:
+            tools.append(_tool(
+                "job_progress",
+                "How far is a job that agents work on: whether it is made, sent, waiting or stopped. Call it whenever somebody asks how far something is, whether it is "
+                "done, or when it comes, before you say anything about it. The agent is asked when its last line is old.",
+                {
+                    "about": {"type": "string", "description": "What the job is about, in the words the talk has for it: the book, the page, the feature."},
+                    "ref": {"type": "string", "description": "The issue or pull request, such as mkpoli/glyph-atlas#12, when the talk names one."},
+                },
+                ["about"],
             ))
         if self.pages is not None:
             tools.append(_tool(
@@ -17407,6 +17557,8 @@ class Lookup:
             return self._item_place(text("item", limit=20, required=False), text("crop", limit=200, required=False))
         if name == "tell_dianxia":
             return self._tell_dianxia(args)
+        if name == "job_progress":
+            return self._job_progress(args)
         if name == "learn_memory":
             if not self.memory:
                 raise ValueError("memory is off")
@@ -18289,7 +18441,7 @@ class Lookup:
         self.han_input_writes_succeeded = set()
         self.compendium_writes_succeeded: set[str] = set()
         self.local_writes_succeeded = set()
-        self.told_dianxia = ""
+        self.told_dianxia, self.unconfirmed = "", False
         self.received_files_inspected = False
         self.searches_unfinished = []
         self.paused = self.stopped = False
@@ -21038,6 +21190,36 @@ class Lookup:
             result["render_url"] = f"{base}/{urllib.parse.quote(query)}"
         return result
 
+    def _job_progress(self, args: dict[str, Any]) -> dict[str, Any]:
+        if self.progress is None or not self.here or not self.asked_in:
+            raise ValueError("nobody can be asked from here")
+        about, ref = _one_line(args.get("about"), 200), str(args.get("ref") or "").strip()
+        if ref and not re.fullmatch(r"[\w.-]+/[\w.-]+#\d{1,7}", ref):
+            ref = ""
+        row = self.store.db.execute("SELECT reply_to, body FROM events WHERE event_id=?", (self.asked_in,)).fetchone()
+        jobs = self.progress.find(about, ref, [event for event in (self.asked_in, str(row["reply_to"] or "") if row else "") if event])
+        if len(jobs) > 1:
+            return {"which": [{"title": job["title"], "ref": job["ref"], "state": job["state"]} for job in jobs], "note": "More than one job fits. Ask in one short line which is meant."}
+        job, now = jobs[0] if jobs else None, now_ms()
+        known = {name: job[name] for name in ("title", "state", "line", "ref", "ref_state") if job[name]} if job else {}
+        if job and job["line"]:
+            known["line_written"] = stamp(job["at"])
+            if job["state"] in _JOB_ENDS or now - job["at"] < LINE_FRESH_MS:
+                return {**known, "confirmed": True, "note": "Say it in your own words with the time of the line. Merged is not live, and only \"sent\" means it is there. Promise no date."}
+        if now - int(self.progress.board().get("at", 0)) > BOARD_OFF_MS:
+            self.unconfirmed = True
+            return {**known, "confirmed": False, "note": "The agents cannot be reached at the moment. Say what the last line and the issue show, with the time, as not confirmed. "
+                    "Never say that it is not made or not begun: that is not known."}
+        asked = self.progress.ask(self.asked_in, self.here, _reply_language(str(row["body"]) if row else ""), job, ref)
+        if asked["state"] == "answered":
+            self.store.set_progress(self.asked_in, said="answered")
+            return {**known, "line": asked["line"], "line_written": stamp(int(asked["line_at"])), "state": asked["job_state"], "confirmed": True,
+                    "note": "Fresh from the agent. Say it in your own words with the time. Merged is not live. Promise no date."}
+        self.unconfirmed = True
+        self.store.set_progress(self.asked_in, said=asked["said"] or "asked")
+        return {**known, "confirmed": False, "note": "The agent was asked just now, and the answer follows here by itself. Say so in one short line, with the last line and its time as not confirmed "
+                "when there is one, and look at the issue when there is a ref. Never say that it is not made or not begun: that is not known."}
+
     def _tell_dianxia(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.tells is None or not self.allow_roadmap_submit or not (self.here and self.caller and self.asked_in):
             raise ValueError("a message to 殿下 is only sent when a member speaks to you directly")
@@ -22177,6 +22359,7 @@ class Bot:
             self.lookup.bot_user_id = config.user_id
             self.lookup.looks = Looks(matrix, config.user_id) if config.read_own_pages else None
             self.lookup.tells = Tells(self.store, matrix, config.user_id) if config.tell_dianxia else None
+            self.lookup.progress = Progress(self.store, matrix, config.user_id) if config.job_progress else None
         self._drafts_due = 0.0
         # Whether issues can be opened in a repository, for each one GitHub gave an answer about.
         self.elsewhere = Elsewhere(store, matrix, config.user_id)
@@ -22293,6 +22476,11 @@ class Bot:
         self.refresh_identities()
         if self.tells is not None:
             self.tells.look()
+        if self.progress is not None:
+            try:
+                self.progress.hear_board(self.matrix.account_data(self.user_id, JOBS_KEY))
+            except MatrixError as error:
+                log.warning("reading the jobs of the agents: %s", error.status)
         since = self.state.load()
         if since is None:
             since = self.initial_sync()
@@ -22357,6 +22545,8 @@ class Bot:
         for event in events if isinstance(events, list) else ():
             if isinstance(event, dict) and event.get("type") == TOLD_KEY and self.tells is not None:
                 self.tells.hear(event.get("content"))
+            elif isinstance(event, dict) and event.get("type") == JOBS_KEY and self.progress is not None:
+                self.progress.hear_board(event.get("content"))
 
     def cycle(self, since: str, timeout_ms: int = SYNC_TIMEOUT_MS) -> str:
         """Wait for the next events, answer them, and keep the token the next cycle resumes from."""
@@ -22389,6 +22579,8 @@ class Bot:
                         self.elsewhere.hear(room_id, event)
                     elif isinstance(event, dict) and event.get("type") == CHANGE_STATE_TYPE:
                         self.changes.hear(room_id, event)
+                    elif isinstance(event, dict) and event.get("type") == PROGRESS_STATE_TYPE and self.progress is not None:
+                        self.progress.hear(room_id, event)
                 if live:
                     self._process_inbox_room(room_id, room)
                 continue
@@ -22412,6 +22604,8 @@ class Bot:
                         self.elsewhere.hear(room_id, event)
                     elif event.get("type") == CHANGE_STATE_TYPE:
                         self.changes.hear(room_id, event)
+                    elif event.get("type") == PROGRESS_STATE_TYPE and self.progress is not None:
+                        self.progress.hear(room_id, event)
                     self.ingest(room_id, event, backfilled=not live)
                     if live and (self.store.outcome(str(event.get("event_id"))) or ("",))[0] != LEFT_OUT:
                         self._heard_at = self._heard_in[room_id] = time.monotonic()
@@ -23744,6 +23938,10 @@ class Bot:
         except Exception as error:
             # Only the kind: the text of an error can hold what a member wrote.
             log.error("saying what reached 殿下: %s", type(error).__name__)
+        try:
+            self.tell_progress()
+        except Exception:
+            log.exception("following up the questions how far a job is")
         try:
             self.tell_elsewhere()
         except Exception:
@@ -27075,6 +27273,30 @@ class Bot:
         lead = "" if after_chat else without_promises(decision.reply.strip())[:MAX_REPLY - 400]
         self._tell(room_id, event_id, f"{lead}\n{Elsewhere.later(row, lang)}".strip())
         return None
+
+    @property
+    def progress(self) -> Progress | None:
+        return getattr(self.lookup, "progress", None)
+
+    def tell_progress(self) -> None:
+        """Give the answers of the agents under the questions, and after ten minutes without one the last line, once."""
+        if self.progress is None:
+            return
+        now = now_ms()
+        for row in self.store.progress_open():
+            event_id, room_id = str(row["event_id"]), str(row["room_id"])
+            state = "answered" if row["state"] == "answered" else "silent" if row["said"] in ("", "asked") and (
+                row["state"] in ("silent", "gone") or now - int(row["asked_at"]) >= PROGRESS_WAIT_MS) else ""
+            if not state or room_id not in self.active_rooms or self._outbox.get(room_id) or (now - int(row["asked_at"]) > 3_600_000 and not agents_may_answer(now)):
+                continue
+            lines = PROGRESS_LINES.get(str(row["lang"])) or PROGRESS_LINES["en"]
+            text = lines[state if row["line"] else "nothing"].format(line=row["line"], at=stamp(int(row["line_at"])))
+            try:
+                self._post(room_id, text, f"fish-pg-{hashlib.sha256(f'{state} {event_id}'.encode()).hexdigest()[:40]}", reply_to=event_id)
+            except MatrixError as error:
+                log.warning("saying how far a job is in %s: %s", room_id, error)
+                continue
+            self.store.set_progress(event_id, said=state)
 
     @property
     def tells(self) -> Tells | None:

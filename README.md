@@ -24,6 +24,8 @@ Pages of the project's own sites are read as a visitor sees them, with the filte
 
 With `tell_dianxia = true` a member's matter can go to 殿下 in private. The bot writes it into its own account data (`io.github.mkpoli.fish_say.tell`), which no room gets; the listener of fish-say sends it and notes in `io.github.mkpoli.fish_say.told` what has arrived. The receiver and the key are known to the listener alone.
 
+With `job_progress = true` she says how far a job of the agents is. The listener writes one line per job into `io.github.mkpoli.fish_say.jobs`; a line older than two hours is asked about by an event `io.github.mkpoli.fish_say.progress`, and the answer comes in `io.github.mkpoli.fish_say.progress_state`.
+
 ## Posts by agents
 
 Agents post on the same account with [fish-say](https://github.com/mkpoli/fish-say). When its listener runs, their posts carry `io.github.mkpoli.fish_say.relay`. A direct reply to such a post waits up to 15 seconds for a reaction on it carrying `io.github.mkpoli.fish_say.receipt`:
