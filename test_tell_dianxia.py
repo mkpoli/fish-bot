@@ -123,7 +123,7 @@ def test_the_same_matter_stands_once_with_its_notes(room):
     joined = room.tell(sender=OTHER, what="另一位也這麼覺得", joins=first["id"])
     assert joined["id"] == first["id"]
     item = room.matrix.written[-1]["items"] or room.matrix.written[-2]["items"]
-    assert item[0]["version"] == 3 and len(item[0]["notes"]) == 2 and item[0]["notes"][-1].endswith("另一位也這麼覺得")
+    assert item[0]["version"] == 3 and len(item[0]["notes"]) == 2 and item[0]["notes"][-1].endswith("另一位也這麼覺得（看是否改寫）")
     assert room.tell(sender=OTHER, what="完全另外一件事：請問群的名字")["id"] != first["id"]
 
 
@@ -132,15 +132,52 @@ def test_a_flood_is_gathered_and_nothing_is_lost(room):
     texts = ["首頁", "字體太小", "書架排序", "拼音標錯", "地圖白屏", "漏掉一頁", "想看目錄", "搜索很慢"]
     ids = [room.tell(what=text)["id"] for text in texts]
     assert len(set(ids)) == fish_bot.TELL_PER_HOUR and len(set(ids[4:])) == 1
-    assert [note.rpartition("：")[2] for note in room.items[-1]["notes"]] == texts[5:]
+    assert [note.partition("：")[2].partition("（")[0] for note in room.items[-1]["notes"]] == texts[5:]
 
 
-def test_many_notes_are_counted(room):
+def test_a_full_matter_goes_on_in_a_second_one(room):
     room.matrix.on = False
     first = room.tell()["id"]
-    for number in range(13):
-        room.tell(what=f"補充{number}", joins=first)
-    assert room.items[0]["more"] == 3 and len(room.items[0]["notes"]) == 10 and room.items[0]["notes"][-1].endswith("補充12")
+    ids = [room.tell(what=f"補充{number}", joins=first)["id"] for number in range(13)]
+    assert ids[:5] == [first] * 5
+    texts = json.dumps(room.items, ensure_ascii=False)
+    assert all(f"補充{number}" in texts for number in range(13)) and all(item["more"] == 0 and len(item["notes"]) <= 10 for item in room.items)
+
+
+def test_a_long_note_is_kept_whole(room):
+    room.matrix.on = False
+    first = room.tell()["id"]
+    text = "".join(chr(0x4E00 + number) for number in range(400))
+    room.tell(what=text, joins=first)
+    assert text in "".join(room.items[0]["notes"]) and all(len(note) <= 200 for note in room.items[0]["notes"])
+
+
+def test_deleting_the_first_message_keeps_what_others_added(room):
+    room.matrix.on = False
+    first = room.tell()["id"]
+    room.tell(sender=OTHER, what="另一位也這麼覺得", joins=first)
+    room.store.delete_event("$ask1")
+    room.bot.tell_arrivals()
+    (item,) = room.items
+    assert item["event_id"] == "$ask2" and item["what"].startswith("另一位也這麼覺得") and item["notes"] == [] and item["version"] == 3
+    assert room.store.tell_ask("$ask1") is None and room.store.tell_ask("$ask2") is not None
+
+
+def test_forgetting_a_member_takes_only_their_notes(room):
+    room.matrix.on = False
+    first = room.tell()["id"]
+    room.tell(sender=OTHER, what="另一位也這麼覺得", joins=first)
+    room.store.forget_person(OTHER)
+    room.bot.tell_arrivals()
+    assert room.items[0]["notes"] == [] and room.items[0]["what"].startswith(WHAT)
+
+
+def test_a_computer_that_is_off_holds_up_only_the_first(room):
+    room.matrix.on = False
+    room.tell()
+    room.pauses.clear()
+    room.tell(what="完全另外一件事：請問群的名字")
+    assert sum(room.pauses) <= 1
 
 
 def test_the_list_grows_in_time_and_keeps_its_size(room):
@@ -188,7 +225,7 @@ def test_the_log_has_no_words_of_the_matter(room, caplog):
 
 @pytest.mark.parametrize("say, state, bad", [
     ("我已經私信告訴殿下了", "on its way", True), ("已经告诉殿下啦", "on its way", True), ("這件事正在去殿下那裡的路上", "on its way", False),
-    ("我已經私信告訴殿下了", "told", False), ("我没办法直接私信殿下", "", True), ("I've told 殿下 already", "on its way", True)])
+    ("我已經私信告訴殿下了", "told", False), ("已經私信告訴殿下了", "", True), ("已通知殿下", "on its way", True), ("我跟殿下說了", "on its way", True), ("殿下には伝えておきました", "on its way", True), ("我没办法直接私信殿下", "", True), ("I've told 殿下 already", "on its way", True)])
 def test_what_she_says_of_it_is_true(room, say, state, bad):
     room.lookup.told_dianxia = state
     faults = fish_bot.reply_faults(act(say), room.lookup, request="魚，跟殿下說一聲")

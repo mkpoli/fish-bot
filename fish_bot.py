@@ -2036,9 +2036,12 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append("You say 文献学書庫 was changed, but no lib_ write tool succeeded in this turn. Make the change now, "
                       "or say that it is not done.")
     told = getattr(lookup, "told_dianxia", "")
+    can_tell = getattr(lookup, "tells", None) is not None and may_write
     if told == "on its way" and _claims(_SAYS_TOLD_RE, own):
         faults.append("You say that 殿下 was told, but the message has not arrived yet. Say that it is on its way to 殿下.")
-    if getattr(lookup, "tells", None) is not None and may_write and _CANNOT_TELL_RE.search(own):
+    elif can_tell and not told and not getattr(lookup, "told_before", False) and _claims(_SAYS_TOLD_RE, own):
+        faults.append("You say that 殿下 was told, but nothing was sent. Call tell_dianxia now when the member wants 殿下 to know this, or leave the sentence out.")
+    if can_tell and _CANNOT_TELL_RE.search(own):
         faults.append("You say that you cannot message 殿下. You can: call tell_dianxia now when the member wants 殿下 to know this, or leave the sentence out.")
     if not (act.issue or act.feedback or act.pr or act.proposal == "file" or told
             or getattr(lookup, "bookget_issues_created", None)) and (
@@ -2459,12 +2462,12 @@ TELL_LINES = {
     "en": {"told": "The matter from before has reached 殿下 by private message~ 🐳", "late": "The message to 殿下 has not arrived yet. It is sent again by itself, and I'll tell you when it is there~"},
 }
 _TELL_HOSTS_RE = re.compile(r"https://(?:matrix\.to|github\.com|(?:[\w-]+\.)*(?:glyphatlas\.org|mkpo\.li))(?:[/?#]\S*)?", re.ASCII)
-_TELLS = r"(?:告[訴诉]|[轉转]告|[轉转][給给]|[轉转][達达]|[傳传][達达]|[稟禀][報报]|私信|[說说]|[發发][給给]|[報报]告)"
+_TELLS = r"(?:告[訴诉]|[轉转]告|[轉转][給给]|[轉转][達达]|[傳传][達达]|[稟禀][報报]|私信|[說说]|[發发][給给]|[報报]告|通知|[回匯汇][報报])"
 # 「已經告訴殿下了」 says that it has arrived.
 _SAYS_TOLD_RE = re.compile(
     rf"(?:已[經经]?|[剛刚]才?)[^。！？!?，,\n]{{0,8}}{_TELLS}[^。！？!?，,\n]{{0,6}}殿下|{_TELLS}(?:了|[過过])?殿下(?:[啦了]|[過过])"
-    r"|殿下(?:已[經经]?)?(?:知道|收到|看到)(?:了|啦)|殿下に(?:は)?[^。\n]{0,10}(?:伝えた|伝えました|届いた|届きました|送った|送りました)|殿下\)?께[^.\n]{0,10}(?:전했|보냈)|đã (?:báo|nhắn|chuyển)[^.\n]{0,20}殿下"
-    r"|\b(?:told|informed|notified|messaged)\s+殿下|殿下 (?:has been (?:told|informed)|knows)|\b(?:passed|sent)\b[^.\n]{0,20}\bto 殿下", re.IGNORECASE)
+    r"|[跟和向][^。！？!?，,\n]{0,4}殿下(?:[說说][過过]?|[報报]告|[講讲])(?:了|啦|[過过])|殿下(?:已[經经]?)?(?:知道|收到|看到)(?:了|啦)|殿下に(?:は)?[^。\n]{0,10}(?:伝えた|伝えました|伝えておき(?:ました|まし|た)|伝えておいた|届いた|届きました|送った|送りました)|殿下\)?께[^.\n]{0,10}(?:전했|전달했|보냈|알렸)|đã (?:báo|nhắn|chuyển)[^.\n]{0,20}殿下"
+    r"|\b(?:told|informed|notified|messaged)\s+殿下|殿下 (?:has been (?:told|informed)|knows)|\b(?:passed|sent)\b[^.\n]{0,20}\bto 殿下|\bsent 殿下|(?:have|[’']ve|already) let 殿下 know", re.IGNORECASE)
 _CANNOT_TELL_RE = re.compile(
     r"(?:[沒没無无]法|不能|[沒没][辦办]法|不[會会]|[沒没]有?[^。\n]{0,4}(?:渠道|管道|途[徑径]))[^。！？!?\n]{0,10}(?:私信|私聊|[聯联][繫系絡络]|直接(?:告[訴诉]|找|跟))[^。！？!?\n]{0,6}殿下|私信不了殿下"
     r"|\b(?:can(?:no|')t|unable to)\b[^.\n]{0,20}\b(?:message|contact|reach|DM)\b[^.\n]{0,8}殿下|殿下に[^。\n]{0,10}(?:送れない|連絡できない)", re.IGNORECASE)
@@ -2490,12 +2493,16 @@ class Tells:
                 raise ValueError("what must say in two or three plain sentences what it is about")
             links = list(dict.fromkeys(link for link in links if len(link) <= 400 and _TELL_HOSTS_RE.fullmatch(link) and not _KEYED_LINK_RE.search(link)))[:TELL_LINKS]
             matter = self._same(room_id, sender, what, joins)
+            if matter is not None and (len(json.loads(matter["notes"])) + len(self._notes(who, what, wanted)) > TELL_NOTES
+                                       or len({*json.loads(matter["links"]), *links}) > TELL_LINKS):
+                matter = None  # It is full. What does not fit starts a matter of its own, so that nothing falls out.
+            waiting = any(row["sent_version"] < row["version"] for row in self.store.tells(0))
             if matter is None:
                 self.store.new_tell(secrets.token_hex(8), event_id, room_id, room, sender, who, f"{what} 原話：「{own}」" if own else what, wanted, links, lang)
             else:
-                self.store.join_tell(str(matter["id"]), event_id, room_id, self._clean(f"{who}：{what}", TELL_NOTE), links, lang)
+                self.store.join_tell(str(matter["id"]), event_id, room_id, sender, who, self._notes(who, what, wanted), links, lang)
             self.publish()
-            for pause in TELL_PAUSES:
+            for pause in TELL_PAUSES[:1] if waiting else TELL_PAUSES:  # The computer is off, and one look shows whether it is back.
                 time.sleep(pause)
                 self.look()
                 if self.store.tell_ask(event_id)["arrived"]:
@@ -2505,6 +2512,12 @@ class Tells:
         ask = self.store.tell_ask(event_id)
         self.store.set_tell_said(event_id, "told" if ask["arrived"] else "waits")
         return {"id": str(ask["tell_id"]), "state": "told" if ask["arrived"] else "on its way"}
+
+    @staticmethod
+    def _notes(who: str, what: str, wanted: str) -> list[str]:
+        """The words of a further note, in as many pieces as they need."""
+        text = f"{who}：{what}" + (f"（{wanted}）" if wanted else "")
+        return [text[at:at + TELL_NOTE] for at in range(0, len(text), TELL_NOTE)]
 
     def _same(self, room_id: str, sender: str, what: str, joins: str) -> sqlite3.Row | None:
         """The open matter a wish belongs to: the one named, one of the same member in nearly the same words, or the last
@@ -2519,7 +2532,7 @@ class Tells:
             old = _pieces(str(row["what"]).partition(" 原話：")[0])
             if new and old and len(new & old) >= 0.6 * min(len(new), len(old)):
                 return row
-        lately = [row for row in mine if int(row["created_at"]) > now - 3_600_000]
+        lately = [row for row in mine if int(row["created_at"]) > now - TELL_LATE_MS]
         return lately[-1] if len(lately) >= TELL_PER_HOUR else None
 
     def publish(self) -> None:
@@ -2530,7 +2543,7 @@ class Tells:
             if int(row["sent_version"]) >= int(row["version"]):
                 continue
             item = {**{name: row[name] for name in ("id", "version", "event_id", "room_id", "room", "who", "what", "wanted", "more")},
-                    "links": json.loads(row["links"]), "notes": json.loads(row["notes"])}
+                    "links": json.loads(row["links"]), "notes": [note["text"] for note in json.loads(row["notes"])]}
             size += len(json.dumps(item).encode())
             if items and size > TELL_BYTES:
                 break
@@ -6712,7 +6725,7 @@ class Store:
         self.db.execute("CREATE TABLE IF NOT EXISTS tells(id TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 1, sent_version INTEGER NOT NULL DEFAULT 0, "
                         "event_id TEXT NOT NULL, room_id TEXT NOT NULL, room TEXT NOT NULL, sender TEXT NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL, wanted TEXT NOT NULL, "
                         "links TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '[]', more INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, changed_at INTEGER NOT NULL)")
-        self.db.execute("CREATE TABLE IF NOT EXISTS tell_asks(event_id TEXT PRIMARY KEY, tell_id TEXT NOT NULL, version INTEGER NOT NULL, room_id TEXT NOT NULL, "
+        self.db.execute("CREATE TABLE IF NOT EXISTS tell_asks(event_id TEXT PRIMARY KEY, tell_id TEXT NOT NULL, version INTEGER NOT NULL, room_id TEXT NOT NULL, sender TEXT NOT NULL, "
                         "lang TEXT NOT NULL, said TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS names_borne(user_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(user_id, name))")
         columns = {row["name"] for row in self.db.execute("PRAGMA table_info(events)")}
@@ -7214,8 +7227,7 @@ class Store:
         self.db.execute("DELETE FROM issue_changes WHERE event_id=?", (event_id,))
         self.db.execute("DELETE FROM jobs WHERE event_id=? OR (source=? AND state='waiting')", (event_id, event_id))
         self.db.execute("DELETE FROM job_lists WHERE event_id=?", (event_id,))
-        self.db.execute("DELETE FROM tell_asks WHERE event_id=?", (event_id,))
-        self.drop_tells("event_id=?", event_id)
+        self.withdraw_tell(event_id)
 
     def tells(self, since: int) -> list[sqlite3.Row]:
         """The matters for 殿下 that changed since then, oldest first."""
@@ -7225,20 +7237,38 @@ class Store:
         now = now_ms()
         self.db.execute("INSERT INTO tells(id, event_id, room_id, room, sender, who, what, wanted, links, created_at, changed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                         (tell_id, event_id, room_id, room, sender, who, what, wanted, json.dumps(links), now, now))
-        self.db.execute("INSERT INTO tell_asks(event_id, tell_id, version, room_id, lang, created_at) VALUES(?,?,1,?,?,?)", (event_id, tell_id, room_id, lang, now))
+        self.db.execute("INSERT INTO tell_asks(event_id, tell_id, version, room_id, sender, lang, created_at) VALUES(?,?,1,?,?,?,?)", (event_id, tell_id, room_id, sender, lang, now))
         self.db.commit()
 
-    def join_tell(self, tell_id: str, event_id: str, room_id: str, note: str, links: list[str], lang: str) -> None:
-        """Add a note to a matter, which is then sent again. The newest stands last, and those beyond the kept ones are counted."""
+    def join_tell(self, tell_id: str, event_id: str, room_id: str, sender: str, who: str, notes: list[str], links: list[str], lang: str) -> None:
+        """Add what a message says to a matter, which is then sent again. The newest stands last."""
         row, now = self.db.execute("SELECT * FROM tells WHERE id=?", (tell_id,)).fetchone(), now_ms()
-        notes = [*json.loads(row["notes"]), note]
-        more = int(row["more"]) + max(0, len(notes) - TELL_NOTES)
-        links = list(dict.fromkeys([*json.loads(row["links"]), *links]))[:TELL_LINKS]
-        self.db.execute("UPDATE tells SET version=version+1, notes=?, more=?, links=?, changed_at=? WHERE id=?",
-                        (json.dumps(notes[-TELL_NOTES:], ensure_ascii=False), more, json.dumps(links), now, tell_id))
-        self.db.execute("INSERT INTO tell_asks(event_id, tell_id, version, room_id, lang, created_at) VALUES(?,?,?,?,?,?)",
-                        (event_id, tell_id, int(row["version"]) + 1, room_id, lang, now))
+        kept = [*json.loads(row["notes"]), *({"event": event_id, "sender": sender, "who": who, "text": note} for note in notes)]
+        self.db.execute("UPDATE tells SET version=version+1, notes=?, links=?, changed_at=? WHERE id=?",
+                        (json.dumps(kept, ensure_ascii=False), json.dumps(list(dict.fromkeys([*json.loads(row["links"]), *links]))), now, tell_id))
+        self.db.execute("INSERT INTO tell_asks(event_id, tell_id, version, room_id, sender, lang, created_at) VALUES(?,?,?,?,?,?,?)",
+                        (event_id, tell_id, int(row["version"]) + 1, room_id, sender, lang, now))
         self.db.commit()
+
+    def withdraw_tell(self, event_id: str) -> None:
+        """Take out what one message brought. What others added to its matter stays, and the first of them opens it then."""
+        ask = self.db.execute("SELECT tell_id FROM tell_asks WHERE event_id=?", (event_id,)).fetchone()
+        self.db.execute("DELETE FROM tell_asks WHERE event_id=?", (event_id,))
+        row = self.db.execute("SELECT * FROM tells WHERE id=?", (ask["tell_id"],)).fetchone() if ask else None
+        if row is None:
+            return
+        notes = [note for note in json.loads(row["notes"]) if note["event"] != event_id]
+        if row["event_id"] == event_id and not notes:
+            self.drop_tells("id=?", row["id"])
+            return
+        if row["event_id"] == event_id:
+            first = notes[0]
+            what = "".join(note["text"] for note in notes if note["event"] == first["event"]).removeprefix(f"{first['who']}：")
+            notes = [note for note in notes if note["event"] != first["event"]]
+            self.db.execute("UPDATE tells SET event_id=?, sender=?, who=?, what=?, wanted='' WHERE id=?", (first["event"], first["sender"], first["who"], what[:TELL_WHAT], row["id"]))
+        self.db.execute("UPDATE tells SET version=version+1, notes=? WHERE id=?", (json.dumps(notes, ensure_ascii=False), row["id"]))
+        self.db.commit()
+        self.set_setting("tell_due", "1")
 
     def tell_ask(self, event_id: str) -> sqlite3.Row | None:
         return self.db.execute("SELECT a.*, t.sent_version>=a.version AS arrived FROM tell_asks a JOIN tells t ON t.id=a.tell_id WHERE a.event_id=?", (event_id,)).fetchone()
@@ -8244,7 +8274,8 @@ class Store:
         self.db.execute("DELETE FROM deferred WHERE sender=?", (user_id,))
         self.db.execute("DELETE FROM jobs WHERE event_id IN (SELECT event_id FROM job_lists WHERE sender=?)", (user_id,))
         self.db.execute("DELETE FROM job_lists WHERE sender=?", (user_id,))
-        self.drop_tells("sender=?", user_id)
+        for ask in self.db.execute("SELECT event_id FROM tell_asks WHERE sender=?", (user_id,)).fetchall():
+            self.withdraw_tell(str(ask["event_id"]))
         episodes = [int(row["id"]) for row in self.db.execute(
             "SELECT episodes.id FROM episodes, json_each(episodes.people) WHERE json_each.value=?", (user_id,))]
         self._delete_episodes(episodes)
@@ -16149,7 +16180,7 @@ class Lookup:
         self.looks: Looks | None = None
         # Tells 殿下 something in private, when that is switched on, and how it went in this turn.
         self.tells: Tells | None = None
-        self.told_dianxia = ""
+        self.told_dianxia, self.told_before = "", False
         # Our own pages read lately, with the time they were read.
         self.own_pages: dict[str, tuple[float, dict[str, Any]]] = {}
         self.on_drawing: Callable[[], None] | None = None
@@ -24872,6 +24903,8 @@ class Bot:
                 facts = {**facts, "issues_not_open_yet": waiting[-5:]}
             if self.lookup is not None:
                 self.lookup.elsewhere, self.lookup.changes, self.lookup.asked_in = self.elsewhere, self.changes, event_id
+            if self.tells is not None:
+                self.lookup.told_before = any(row["room_id"] == room_id and row["sent_version"] for row in self.store.tells(now_ms() - TELL_OPEN_MS))
             if self.tells is not None and (told := [row for row in self.store.tells(now_ms() - TELL_OPEN_MS) if row["room_id"] == room_id]):
                 facts = {**facts, "told_dianxia": [
                     {"id": row["id"], "asked_by": row["who"], "about": str(row["what"])[:120], "minutes_ago": (now_ms() - int(row["created_at"])) // 60_000,
