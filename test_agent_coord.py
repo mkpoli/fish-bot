@@ -5,6 +5,9 @@ from pathlib import Path
 from typing import Any
 
 import agent_coord as c
+import pytest
+
+FROM_CHAT = "Details\n\n---\nFrom the Matrix discussion in [#中文](https://matrix.to/#/!room:example) on 2026-12-27."
 
 
 class FakeHub:
@@ -27,7 +30,7 @@ class FakeHub:
         self.labelled.append((repo, number, label))
 
 
-def make_issue(number: int, *, title: str = "Fix bug", body: str = "Details", author: str = "mkpoli",
+def make_issue(number: int, *, title: str = "Fix bug", body: str = FROM_CHAT, author: str = "mkpoli",
                labels: list[str] | None = None) -> dict[str, Any]:
     return {
         "number": number,
@@ -143,8 +146,31 @@ def test_triage_routes_live_ops_wrong_repo_and_open_ended_issues():
     assert c.triage_issue("mkpoli/glyph-atlas", {"title": "Update rare.glyphatlas.org R+148E to U+314A9"}, "fish-pr") == ("live_ops", "live-ops")
     assert c.triage_issue("mkpoli/glyph-atlas", {"title": "Support linking one evidence to multiple rare.glyphatlas.org entries"}, "fish-pr") == ("wrong_repo", "wrong-repo")
     assert c.triage_issue("mkpoli/glyph-atlas", {"title": "Evaluate 明内府本《说文解字五音韵谱》 for roadmap"}, "fish-pr") == ("needs_spec", "needs-spec")
-    assert c.triage_issue("mkpoli/glyph-atlas", {"title": "Avoid IME conflict for Next shortcut in glyph review"}, "fish-pr") == ("label", "fish-pr")
-    assert c.triage_issue("mkpoli/unencoded-db", {"title": "Support linking one evidence to multiple rare.glyphatlas.org entries"}, "fish-pr") == ("label", "fish-pr")
+    book = {"title": "廣韻（元刻本）", "body": FROM_CHAT, "labels": [{"name": "book scan-working"}]}
+    assert c.triage_issue("mkpoli/glyph-atlas", book, "fish-pr") == ("triaged_skip", "")
+    assert c.triage_issue("mkpoli/glyph-atlas", {"title": "Avoid IME conflict for Next shortcut in glyph review", "body": FROM_CHAT}, "fish-pr") == ("label", "fish-pr")
+    assert c.triage_issue("mkpoli/unencoded-db", {"title": "Support linking one evidence to multiple rare.glyphatlas.org entries", "body": FROM_CHAT}, "fish-pr") == ("label", "fish-pr")
+
+
+@pytest.mark.parametrize("body, action", [
+    ("Details", "own_work"),
+    ("", "own_work"),
+    ("The footer reads: From the Matrix discussion in [#中文](x)", "own_work"),
+    ("The mark `<!-- from-chat 0123 -->` is written below it.", "own_work"),
+    (FROM_CHAT, "label"),
+    (FROM_CHAT.replace("\n", "\r\n") + " Participants: someone.\r\n\r\nEdited later.", "label"),
+    ("Details\n\n<!-- from-chat df0b39b1b8c24ab58133d93ac249ca94 -->\n", "label"),
+])
+def test_only_an_issue_from_the_chat_gets_a_draft_by_itself(body, action):
+    assert c.triage_issue("mkpoli/han-compose", {"title": "Serif: 口 touches the ㇏", "body": body}, "fish-pr")[0] == action
+
+
+def test_an_issue_opened_for_ones_own_work_is_left_alone_and_a_label_put_by_hand_stays(tmp_path):
+    cfg = make_config(tmp_path)
+    hub = FakeHub({"mkpoli/glyph-atlas": [make_issue(1, body="Details"), make_issue(2, body="Details", labels=["fish-pr"])]})
+    for skipped in (2, 0):
+        assert c.Coordinator(cfg, hub).once(auto_seed=False) == {"labelled": 0, "seeded": 0, "skipped": skipped}
+    assert hub.labelled == []
 
 
 def test_collect_project_agents_strictly_filters_to_configured_repos(tmp_path):

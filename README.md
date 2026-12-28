@@ -14,6 +14,14 @@ uv run pytest -q
 
 People ask 大肥魚 for an issue in their own words. She opens it at once; when she is unsure, she asks one question and a plain answer (「好」, 「不用」) settles it. After half an hour the answer has to name her or reply to her; after a day the question lapses. `!fish` only calls her, like her name.
 
+Her token opens issues in `github.repo` only. For the other repositories she sends an event of type `io.github.mkpoli.fish_say.issue`; the listener of fish-say on the maintainer's computer opens the issue there and answers with `io.github.mkpoli.fish_say.issue_state`. While that computer is off the request waits, and the room gets the number when it comes. Members are not named in an issue.
+
+On a member's word she also changes what stands already: title, text and labels of an issue she wrote, one of her comments, closing and opening again. She asks for it with an event of type `io.github.mkpoli.fish_say.issue_change`, and the listener answers with `io.github.mkpoli.fish_say.issue_change_state` and the link. A text of somebody else, or one that was changed by hand since, stays as it is.
+
+What she says about the 《廣韻》 (volume, rhyme, 反切) is held against `guangyun.json.gz` before it is sent. `make_guangyun.mjs` builds that file from the tables of nk2028.
+
+Pages of the project's own sites are read as a visitor sees them, with the filters in the address. Sites whose server sends whole pages are fetched directly. With `read_own_pages = true` the others are asked for with an event `io.github.mkpoli.fish_say.look`, and the listener of fish-say opens them in a headless browser and answers with the text. Without an answer it uses what the server sends, marked as incomplete, and notes the wish when that is too little.
+
 ## Posts by agents
 
 Agents post on the same account with [fish-say](https://github.com/mkpoli/fish-say). When its listener runs, their posts carry `io.github.mkpoli.fish_say.relay`. A direct reply to such a post waits up to 15 seconds for a reaction on it carrying `io.github.mkpoli.fish_say.receipt`:

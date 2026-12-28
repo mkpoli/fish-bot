@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Route new GitHub issues across Philology repositories to fish-pr.
 
-Runs on a systemd user timer. For each newly opened issue by a trusted author that is not already
-tracked by fish-pr or an open pull request, adds the `fish-pr` label (up to a weekly cap) so
+Runs on a systemd user timer. For each newly opened issue that a trusted author filed from the chat and
+that is not already tracked by fish-pr or an open pull request, adds the `fish-pr` label (up to a weekly cap) so
 `pr_worker.py` spawns an isolated sandboxed worker in a fresh worktree and opens a draft PR for
 human review.
 
@@ -34,7 +34,12 @@ TRANSIENT_GH_RE = re.compile(r"TLS handshake timeout|EOF|connection reset|502|50
 RARE_RECORD_RE = re.compile(r"\bR\+[0-9A-F]{4}\b", re.IGNORECASE)
 RARE_SITE_RE = re.compile(r"rare\.glyphatlas\.org|珍字集[覽览]", re.IGNORECASE)
 OPEN_ENDED_TITLE_RE = re.compile(r"^(?:consider|evaluate|discuss|question)\b", re.IGNORECASE)
-SKIP_TRIAGE_LABELS = frozenset({"needs-spec", "wontfix", "live-ops", "wrong-repo"})
+# What the programs that file an issue for someone in the chat write below it. An issue without either was
+# opened by whoever is going to work on it.
+FROM_CHAT_RE = re.compile(r"^From the Matrix discussion in \[|^<!-- from-chat [0-9a-f]{32} -->\s*$", re.MULTILINE)
+# Books are fetched by a program of their own, whatever the issue is called.
+SKIP_TRIAGE_LABELS = frozenset({"needs-spec", "wontfix", "live-ops", "wrong-repo",
+                                "book scan", "book scan-working", "book scan-done", "book scan-failed"})
 
 
 def triage_issue(repo_name: str, issue: dict[str, Any], default_label: str) -> tuple[str, str]:
@@ -52,6 +57,8 @@ def triage_issue(repo_name: str, issue: dict[str, Any], default_label: str) -> t
         return "wrong_repo", "wrong-repo"
     if OPEN_ENDED_TITLE_RE.search(title.strip()):
         return "needs_spec", "needs-spec"
+    if not FROM_CHAT_RE.search(body):
+        return "own_work", ""
     return "label", default_label
 
 

@@ -256,7 +256,7 @@ def test_small_talk_gets_no_question_about_an_issue(tmp_path, line, reply, desk_
     assert not fish_bot.promises_handover([reply])
     bot, matrix, _, github = issue_room(tmp_path, desk=decision(open=False, reply=desk_reply), act_value=act(reply))
     talk_to(bot, line, "$talk")
-    assert sent_texts(matrix) == fish_bot.in_one_script([reply], line) and not github.created
+    assert sent_texts(matrix) == fish_bot.in_writers_script([reply], line) and not github.created
 
 
 def test_a_reply_that_settles_it_gets_no_question(tmp_path):

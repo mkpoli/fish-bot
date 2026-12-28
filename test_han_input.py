@@ -9,7 +9,7 @@ import fish_bot
 ENTRY = {
     "id": "qing-xuan-old", "char": "玄", "tabooForm": "𢆯", "altForms": ["𬺤"], "formIds": {"𢆯": "⿱幺丨", "𬺤": "⿱亠公"},
     "evidence": "secondary", "dynasty": "qing", "ruler": "清聖祖玄燁（康熙）", "rulerEn": "Xuanye", "kind": "component-substitution",
-    "omissionZh": "舊本改寫字形", "omissionEn": "Reshaped", "sourceId": "zhang-1928", "citation": "張惟驤《歷代諱字譜》",
+    "omissionZh": "舊本改寫字形", "omissionEn": "Reshaped", "sourceId": "zhang-1928", "citation": "張惟驤《歷代諱字譜》卷上葉24下",
 }
 SHIPPED = {
     "data/taboo.json": json.dumps({"entries": [ENTRY]}, ensure_ascii=False),
@@ -44,6 +44,9 @@ def han(tmp_path, monkeypatch):
     lookup.allow_roadmap_submit = True
     lookup.caller = "@a:example"
     lookup.rows, lookup.posted = rows, posted
+    # A page of the source was opened in the turn, and time passes between the edits.
+    lookup.pages_read = ["清聖祖玄燁（康熙）：「玄」字缺末筆，亦作「元」，「絃」同"]
+    monkeypatch.setattr(fish_bot, "TABLE_WAIT_MS", 0)
     return lookup
 
 
@@ -258,13 +261,9 @@ def test_a_radical_is_written_over_the_revision_it_was_read_at(han, monkeypatch)
     assert reads == ["radicals", "radicals"]
 
 
-def test_edits_stop_at_the_hourly_limit_for_one_person(han):
-    for number in range(fish_bot.HAN_INPUT_EDITS_PER_PERSON_PER_HOUR):
-        han.run("set_han_radical", {"parent": number + 1, "glyph": "尾", "split": True, "requested_by": "A"})
-    refused = han.run("set_han_radical", {"parent": 44, "glyph": "尾", "split": True, "requested_by": "A"})
-    assert "this hour" in refused["error"]
-    han.caller = "@b:example"
-    assert han.run("set_han_radical", {"parent": 44, "glyph": "尾", "split": True, "requested_by": "B"})["ok"] is True
+def test_many_edits_of_one_person_all_go_through(han):
+    for number in range(60):
+        assert han.run("set_han_radical", {"parent": number + 1, "glyph": "尾", "split": True, "requested_by": "A"})["ok"] is True
 
 
 def test_a_refused_edit_is_reported_and_does_not_count_as_done(han, monkeypatch):
@@ -368,13 +367,13 @@ def test_an_entry_comes_with_the_words_of_its_page(entry, labels, line):
 def test_the_words_credited_to_a_source_stay_until_it_is_opened(han):
     entry = han.run("han_input_entries", {"kind": "taboo", "query": "玄"})["entries"][0]
     assert entry["page_shows"]["避諱方式"] == ["改旁"]
-    edit = {"id": "qing-xuan-old", "rev": 0, "patch": {"ids": "⿱幺丨", "citation": "張惟驤《歷代諱字譜》：缺末兩筆"}}
+    edit = {"id": "qing-xuan-old", "rev": 0, "patch": {"ids": "⿱幺丨", "citation": "張惟驤《歷代諱字譜》p. 31：缺末兩筆"}}
     han.asked = "鱼，这个是缺了末两笔，更改IDS和避讳描述"
     assert "have not opened it" in han.run("edit_han_taboo", edit)["error"] and not han.posted
     han.asked = "鱼，出處應為 p. 31"
     assert han.run("edit_han_taboo", edit)["ok"] is True
     han.asked = ""
-    again = {"id": "qing-xuan-old", "rev": 1, "patch": {"citation": "張惟驤《歷代諱字譜》"}}
+    again = {"id": "qing-xuan-old", "rev": 1, "patch": {"citation": "張惟驤《歷代諱字譜》卷上葉24下"}}
     assert "error" in han.run("edit_han_taboo", again)
     han._run, run = (lambda name, args: {"text": "…"}), han._run
     han.run("read_page", {"url": "https://han.mkpo.li/taboo"})
@@ -430,18 +429,23 @@ ASKED = "鱼，添加至避讳字表的书影，来源为 论衡校释 p. 1298  
 
 
 class PictureHub:
+    """GitHub for her own repository, and the computer that opens the issues of the others."""
     repo = "mkpoli/glyph-atlas"
 
-    def __init__(self, refuses=("mkpoli/han-input",), says="POST /issues answered 403: Resource not accessible"):
-        self.refuses, self.says, self.created = refuses, says, []
+    def __init__(self, state="opened"):
+        self.state, self.created, self.chunk = state, [], []
 
-    def create_issue(self, title, body, labels, *, repo=None):
-        repo = repo or self.repo
-        if repo in self.refuses:
-            raise fish_bot.GitHubError(self.says)
-        self.created.append((repo, title, body))
+    def send(self, room_id, content, key, event_type="m.room.message"):
+        assert event_type == fish_bot.ISSUE_TYPE
+        self.created.append((content["repo"], content["title"], content["body"]))
         number = 3499 + len(self.created)
-        return fish_bot.IssueRef(number=number, title=title, labels=(), url=f"https://github.com/{repo}/issues/{number}")
+        if self.state:
+            self.chunk.insert(0, {"event_id": f"$n{number}", "type": fish_bot.ISSUE_STATE_TYPE, "sender": "@fish:example", "origin_server_ts": fish_bot.now_ms(), "content": {
+                "event_id": content["event_id"], "repo": content["repo"], "state": self.state, "number": number, "why": "not on the list",
+                "url": f"https://github.com/{content['repo']}/issues/{number}"}})
+
+    def messages(self, room_id, *, limit=100):
+        return {"chunk": self.chunk}
 
 
 @pytest.fixture
@@ -456,6 +460,8 @@ def desk(han, monkeypatch):
         return png
 
     han.github, han.matrix = PictureHub(), type("Homeserver", (), {"download": staticmethod(download)})()
+    monkeypatch.setattr(fish_bot.time, "sleep", lambda _: None)
+    han.elsewhere = fish_bot.Elsewhere(han.store, han.github, "@fish:example")
     han.here, han.bot_user_id, han.asked, han.sourced = ROOM, "@fish:example", ASKED, ASKED
     for number, (sender, mxc) in enumerate((("@roy:example", PICTURE), ("@roy:example", SECOND), ("@idsbot:example", "mxc://example/ids"))):
         han.store.add_event(f"$p{number}", ROOM, sender, 1_798_260_225_000 + number, "[image] a.png", "m.image", backfilled=False, media=mxc)
@@ -471,10 +477,10 @@ def lunheng(**more):
 def test_a_picture_for_the_taboo_table_is_filed_with_its_file_and_its_source(desk):
     done = desk.run("file_taboo_picture", lunheng())
     assert "error" not in done, done
-    assert (done["ok"], done["issue"], done["repo"]) == (True, 3500, "mkpoli/glyph-atlas")
+    assert (done["ok"], done["issue"], done["repo"]) == (True, 3500, "mkpoli/han-input")
     (repo, title, body), = desk.github.created
-    assert title == "[han-input] Taboo picture: ⿰弓𤣥 in 论衡校释, p. 1298"
-    assert body.startswith("> Target repository: `mkpoli/han-input`")
+    assert title == "Taboo picture: ⿰弓𤣥 in 论衡校释, p. 1298"
+    assert repo == "mkpoli/han-input"
     for line in ("- `song-xuan-xian`: 弦 ⿰弓𤣥 宋始祖趙玄朗", f"- Original file: `{PICTURE}`", "- Size: 92 × 88 px", "- Page: p. 1298",
                  "- Taken from: IRG N3010R", "- What it shows: modern type", "- Place on the page: not given", "- Rights: not given"):
         assert line in body, line
@@ -519,7 +525,7 @@ def test_what_she_read_off_the_picture_is_marked_as_her_own_reading(desk):
     desk.pictures_shown = 1
     assert desk.run("file_taboo_picture", lunheng(page="p. 2077", place="line 5", rights=None, form="𤑻"))["ok"]
     (_, title, body), = desk.github.created
-    assert title == "[han-input] Taboo picture: ? in 论衡校释"
+    assert title == "Taboo picture: ? in 论衡校释"
     for line in ("- Page: p. 2077 (the bot's own", "- Place on the page: line 5 (the bot's own", "- Character: 𤑻 (the bot's own"):
         assert line in body, line
     assert "- Book and edition: 论衡校释\n" in body and "- Taken from: IRG N3010R\n" in body
@@ -556,13 +562,16 @@ def test_a_page_nobody_gave_is_not_put_on_record(desk):
     assert not desk.github.created
 
 
-def test_a_picture_goes_to_han_input_when_the_token_may_file_there(desk):
-    desk.github = PictureHub(refuses=())
-    assert desk.run("file_taboo_picture", lunheng())["repo"] == "mkpoli/han-input"
-    assert desk.github.created[0][1].startswith("Taboo picture:")
-    desk.store.set_setting("taboo-pictures", "")
-    desk.github = PictureHub(says="POST /issues answered 502: Bad Gateway")
-    assert "502" in desk.run("file_taboo_picture", lunheng(picture=SECOND))["error"], "a passing fault moves no issue"
+@pytest.mark.parametrize("state", ["", "refused"])
+def test_a_picture_goes_nowhere_else(desk, state):
+    desk.github.state = state
+    done = desk.run("file_taboo_picture", lunheng())
+    assert {repo for repo, _, _ in desk.github.created} == {"mkpoli/han-input"} and not desk.picture_issues
+    if state:
+        assert "not on the list" in done["error"]
+    else:
+        assert done["status"] == "waiting" and "as soon as that opens" in done["note"]
+        assert desk.bookget_issues_created, "the issue desk opens no second one"
 
 
 def test_a_picture_is_filed_only_when_someone_asks(desk):
