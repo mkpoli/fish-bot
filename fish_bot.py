@@ -112,7 +112,11 @@ JST = datetime.timezone(datetime.timedelta(hours=9), "JST")
 
 # The timeline the bot reads. Room state and ephemeral events are of no use; 100 events leave room
 # for a burst without holding a sync request open for long.
-FILTER = json.dumps({"room": {"timeline": {"limit": 50}, "state": {"limit": 0}, "ephemeral": {"limit": 0}}})
+# An agent who is about to write in her name asks what she knows of a member and a matter. Question and answer stand in the
+# account data, which nobody but this account can read.
+BRIEF_KEY = "io.github.mkpoli.fish_say.brief"
+BRIEF_ANSWER_KEY = "io.github.mkpoli.fish_say.brief_answer"
+FILTER = json.dumps({"account_data": {"types": [BRIEF_KEY]}, "room": {"timeline": {"limit": 50}, "state": {"limit": 0}, "ephemeral": {"limit": 0}}})
 SYNC_TIMEOUT_MS = 30_000
 SYNC_READ_TIMEOUT = SYNC_TIMEOUT_MS / 1000 + 15
 REFRESH_SECONDS = 3600
@@ -3414,6 +3418,21 @@ WAIT_LINES: dict[str, str] = {
 }
 # Her lines about a matter an agent has. They carry the agents' mark, so that a reply to them reaches the agent, and answer nothing.
 OWN_LINES = (*RELAY_LINES.values(), *WAIT_LINES.values())
+# Lines that say nothing on the matter itself.
+FIXED_LINES = tuple(dict.fromkeys((*OWN_LINES, *WORKING_LINES.values(), *SEEN_LINES.values())))
+# A question for a brief counts so long, and an answer stands so long.
+BRIEF_SECONDS = 60
+BRIEF_CHARS = 600
+BRIEF_ITEMS = 5
+BRIEF_PAIRS = 6
+BRIEF_DAYS = 30
+_FOLLOWS_LATER_RE = re.compile(
+    r"(?:上[線线]|改好|[寫写]好|[開开]好|做好|查[過过到完]|修好|[補补]好|到時|到时|有[結结]果|[傳传]完|[對对核][過过完])[^。！？!?\n，,]{0,8}[，,]?(?:本[鯨鲸]|我[們们]?)?(?:就|再|[會会])[^。！？!?\n]{0,10}(?:告[訴诉]|回[復复覆]|[給给][您你]|[說说]|[發发]|[貼贴]|回[報报])"
+    r"|(?:查|看|[問问]|[對对核])[^。！？!?\n]{0,8}(?:再|就)(?:來|来|回|告[訴诉])|(?:知らせ|報告し|お伝えし|載せ)(?:るね|ます)|알려 ?(?:드릴|줄)|(?:báo|gửi)[^.!?\n]{0,20}(?:sau|khi)"
+    r"|\b(?:will|I'll|we'll) (?:tell|let you know|report|post|send)\b|\byou get the (?:number|link)\b", re.IGNORECASE)
+_SETS_RIGHT_RE = re.compile(
+    r"(?:不是|[並并]非)[^。！？!?\n]{1,40}(?:是|而)|[應应][該该]?是|[错錯][了啦的]|不[對对]|有[誤误]|搞[错錯混]|[說说寫写認认看][错錯]|更正|改成|違う|間違|じゃなく|ではなく|正しくは|틀렸|아니라|잘못"
+    r"|không phải|\bsai\b|\b(?:wrong|incorrect|actually|should be|not (?:a|the)\b[^.!?\n]{1,40}\bbut)\b", re.IGNORECASE)
 LEFT_LINES: dict[str, str] = {
     "zh-Hant": "這件事本鯨不再多說了，免得越說越亂。等負責這張表的夥伴核對過原書再答覆您～ 🐳",
     "zh-Hans": "这件事本鲸不再多说了，免得越说越乱。等负责这张表的伙伴核对过原书再答复您～ 🐳",
@@ -5564,6 +5583,19 @@ class Matrix:
         return self.call("GET", "/_matrix/client/v3/sync", params=params,
                          timeout=(timeout_ms / 1000 + 15) if timeout_ms else 60)
 
+    def account_data(self, user_id: str, kind: str) -> dict[str, Any]:
+        """One entry of the account's own data, empty when there is none."""
+        try:
+            answer = self.call("GET", f"/_matrix/client/v3/user/{urllib.parse.quote(user_id, safe='')}/account_data/{kind}")
+        except MatrixError as error:
+            if error.status == 404:
+                return {}
+            raise
+        return answer if isinstance(answer, dict) else {}
+
+    def set_account_data(self, user_id: str, kind: str, content: dict[str, Any]) -> None:
+        self.call("PUT", f"/_matrix/client/v3/user/{urllib.parse.quote(user_id, safe='')}/account_data/{kind}", body=content)
+
     def joined_rooms(self) -> set[str]:
         answer = self.call("GET", "/_matrix/client/v3/joined_rooms")
         rooms = answer.get("joined_rooms") or []
@@ -6342,6 +6374,51 @@ class Store:
     def is_relay_post(self, event_id: str | None) -> bool:
         return bool(event_id) and self.db.execute(
             "SELECT 1 FROM relay_posts WHERE event_id=?", (event_id,)).fetchone() is not None
+
+    def exchanges(self, room_id: str, sender: str, own: str, until_ts: int, count: int) -> list[dict[str, Any]]:
+        """The last messages of a person in a room that this account answered, the newest last, with who answered."""
+        rows = self.db.execute(
+            "SELECT m.event_id, m.ts, m.body, a.body AS answer, p.event_id AS agent FROM events a JOIN events m ON m.event_id=a.reply_to "
+            "LEFT JOIN relay_posts p ON p.event_id=a.event_id WHERE a.room_id=? AND a.sender=? AND m.sender=? AND m.ts<? "
+            f"AND a.body NOT IN ({','.join('?' * len(FIXED_LINES))}) ORDER BY m.ts DESC, a.ts LIMIT ?",
+            (room_id, own, sender, until_ts, *FIXED_LINES, 4 * count)).fetchall()
+        found: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            by = "agent" if row["agent"] else "bot"
+            one = found.setdefault(str(row["event_id"]), {"at": int(row["ts"]), "member": str(row["body"])[:BRIEF_CHARS], "answer": "", "by": by})
+            if one["by"] == by:
+                one["answer"] = f"{one['answer']}\n{row['answer']}".strip()[:BRIEF_CHARS]
+        return list(reversed(list(found.values())[:count]))
+
+    def open_promises(self, room_id: str, sender: str, own: str, since_ts: int) -> list[dict[str, Any]]:
+        """What was promised to a person in a room and has not come: a post that says something follows, with no later post
+        on the same message, and the issues whose number is still owed."""
+        rows = self.db.execute(
+            "SELECT a.ts, a.body, a.reply_to, a.event_id, m.body AS asked FROM events a JOIN events m ON m.event_id=a.reply_to "
+            "WHERE a.room_id=? AND a.sender=? AND m.sender=? AND a.ts>=? ORDER BY a.ts", (room_id, own, sender, since_ts)).fetchall()
+        last = {str(row["reply_to"]): str(row["event_id"]) for row in rows}
+        said = {str(row["event_id"]): "".join(one for one in re.split(r"(?<=[。！？!?\n])", _QUOTED_RE.sub("", str(row["body"]))) if _FOLLOWS_LATER_RE.search(one)).strip() for row in rows}
+        found = [{"at": int(row["ts"]), "text": f"「{_own_lines(str(row['asked'])).strip()[:80]}」: {said[str(row['event_id'])][:BRIEF_CHARS]}"} for row in rows
+                 if said[str(row["event_id"])] and last[str(row["reply_to"])] == row["event_id"]
+                 and self.db.execute("SELECT 1 FROM events WHERE reply_to=? AND sender=?", (row["event_id"], own)).fetchone() is None]
+        found += [{"at": int(row["created_at"]), "text": f"{row['repo']}: {row['title']}"[:BRIEF_CHARS]} for row in self.elsewheres(room_id)
+                  if self.db.execute("SELECT 1 FROM events WHERE event_id=? AND sender=?", (row["event_id"], sender)).fetchone()]
+        return sorted(found, key=lambda one: one["at"])[-BRIEF_ITEMS:]
+
+    def corrections(self, room_id: str, sender: str, own: str, since_ts: int) -> list[dict[str, Any]]:
+        """What a person said back to a post of this account that sets something right."""
+        rows = self.db.execute(
+            "SELECT m.ts, m.body FROM events m JOIN events a ON a.event_id=m.reply_to WHERE m.room_id=? AND m.sender=? AND a.sender=? AND m.ts>=? "
+            "ORDER BY m.ts DESC LIMIT 400", (room_id, sender, own, since_ts)).fetchall()
+        said = [{"at": int(row["ts"]), "text": _own_lines(str(row["body"])).strip()[:BRIEF_CHARS]} for row in rows if _SETS_RIGHT_RE.search(_own_lines(str(row["body"])))]
+        return list(reversed(said[:BRIEF_ITEMS]))
+
+    def own_voice(self, room_id: str, own: str, count: int) -> list[str]:
+        """Her last posts in a room, without those of agents and without fixed lines."""
+        rows = self.db.execute(
+            "SELECT body FROM events WHERE room_id=? AND sender=? AND msgtype='m.text' AND event_id NOT IN (SELECT event_id FROM relay_posts) "
+            f"AND body NOT IN ({','.join('?' * len(FIXED_LINES))}) ORDER BY ts DESC LIMIT ?", (room_id, own, *FIXED_LINES, 3 * count)).fetchall()
+        return [str(row["body"])[:BRIEF_CHARS] for row in reversed([row for row in rows if not _ISSUE_LINK_RE.search(str(row["body"]))][:count])]
 
     def agent_answers(self, room_id: str, sender: str, since_ts: int, until_ts: int) -> list[sqlite3.Row]:
         """What agents answered one person in a room, the newest first, without the lines that only pass a message on.
@@ -7660,11 +7737,12 @@ class Store:
 
     def recall(self, subjects: Iterable[str], terms: list[str], *, room_id: str, before_ts: int,
                rooms: Iterable[str], facts: int = MEMORY_FACTS,
-               episodes: int = MEMORY_EPISODES) -> tuple[list[sqlite3.Row], list[sqlite3.Row]]:
+               episodes: int = MEMORY_EPISODES, trace: bool = True) -> tuple[list[sqlite3.Row], list[sqlite3.Row]]:
         """The facts and earlier episodes most worth bringing to a turn, by relevance, recency and
         importance with equal weight. Facts about the people talking count as half relevant, at most
         a few each, and the newest episodes are always candidates so "what happened lately" has an
-        answer. Episodes the turn can already read, and those of rooms no longer read, are left out."""
+        answer. Episodes the turn can already read, and those of rooms no longer read, are left out. Without `trace`
+        nothing records that the facts were read."""
         now = now_ms()
         wanted = set(subjects)
         fact_hits = self._matches("fact", terms, 50)
@@ -7689,7 +7767,7 @@ class Store:
                 continue
             per_subject[subject] = per_subject.get(subject, 0) + 1
             chosen.append(row)
-        if chosen:
+        if chosen and trace:
             self.db.execute(f"UPDATE facts SET recalled_at=? WHERE id IN ({','.join('?' * len(chosen))})",
                             (now, *(int(row["id"]) for row in chosen)))
             self.db.commit()
@@ -8141,6 +8219,27 @@ How you talk:
 - When somebody asks you to add, report or write something on an issue or a pull request, open or closed, in any repository of ours, set "issue" to true and say in a few words that you write it there. They need not know its number: 「加到講避諱的那條」 is enough. You can write on all of them, also on several at once: never say that you cannot write on GitHub or that somebody else has to. The comment is written after your reply and its link follows; never say that it is written already.
 - Members need not know what an issue is. Say 「記下了」 in plain words, and use the word issue only when they used it. Never show them its English title. When someone asks what a thing is for (an issue, a button, a field), answer with one short sentence.
 - Do not name the repository of an issue that is opened in this turn; its link follows your words. How you or the agents answer in chat is a matter of your own, also when the example is about one of the sites."""
+
+# The short form of the rules above for a partner who writes in her name.
+BRIEF_RULES = (
+    "The owner is 殿下 in every language; never 站主, 站長 or owner.",
+    "Members are 老師/老师 with 您 in Chinese, by the name they use themselves. Guess no pronouns and use no nickname.",
+    "简体, 繁體 and 異體 are mixed on purpose; never promise one script and never correct a form for being another one.",
+    "Mainland words in Traditional too: 軟件, 網絡, 信息, 默認, 視頻, 鏈接.",
+    "One apology is enough: none again within the hour, and no going over the old mistake.",
+    "Say only what is new after a first answer. Never say that something is done, open or noted before it is.",
+    "Never ask for a permission, and name the source of a claim.",
+    "One short bubble in the language of the message, no markdown; the answer first, the joke after.",
+)
+_TOOL_WORDS_RE = re.compile(r"\b[a-z]+_[a-z_]+\b|`|\"(?:issue|feedback|manner|memory|react)\"|\bJSON\b|\btools?\b|\blookup\b", re.IGNORECASE)
+
+
+def brief_character() -> str:
+    """Who she is and how she talks, without the lines on her tools."""
+    parts = re.search(r"\nWho you are:\n(.*?)\n\nHow you talk:\n(.*?)(?:\nHow posts under|\Z)", PERSONA_CORE, re.DOTALL)
+    assert parts is not None
+    return "\n".join(line for part in parts.groups() for line in part.splitlines() if line.strip() and not _TOOL_WORDS_RE.search(line))
+
 
 PERSONA_CORE += """
 How posts under your account work. You know this well: a question about a sign, a vote or a post of the partners is answered from it in a short plain sentence, never with 「我沒問過他們」 or a guess. Never add a path, a command, a key or the name of a work place.
@@ -20876,6 +20975,7 @@ class Bot:
         # When a job was first asked to wait by a site.
         self._paused_since: dict[tuple[str, int], int] = {}
         self._jobs_due = 0.0
+        self._brief_timer: threading.Timer | None = None
         self._outbox: dict[str, list[dict[str, Any]]] = {}
         self._undelivered: set[str] = set()
         self._pace = 1.0
@@ -20964,6 +21064,10 @@ class Bot:
             self.ensure_stickers()
         except MatrixError as error:
             log.warning("stickers: %s", error)
+        with contextlib.suppress(MatrixError):
+            if self.matrix.account_data(self.user_id, BRIEF_ANSWER_KEY):
+                # One from before the restart.
+                self._empty_brief()
         self.join_rooms()
         self.prune()
         self.refresh_identities()
@@ -21028,6 +21132,8 @@ class Bot:
         """Wait for the next events, answer them, and keep the token the next cycle resumes from."""
         self._sync_began = time.monotonic()
         response = self.matrix.sync(since, timeout_ms=timeout_ms)
+        if isinstance(response, dict) and response.get("account_data"):
+            self._hear_brief(response)
         self.process(response)
         token = self._token(response)
         self.state.save(token)
@@ -22645,8 +22751,8 @@ class Bot:
                 log.warning("DeepSeek could not remember, asking Gemini: %s", error)
         return self.gemini.remember(*args, **kwargs)
 
-    def recall(self, room_id: str, events: list[sqlite3.Row], names: dict[str, str]) -> dict[str, Any]:
-        """What she remembers that bears on the last lines of a room."""
+    def recall(self, room_id: str, events: list[sqlite3.Row], names: dict[str, str], *, trace: bool = True) -> dict[str, Any]:
+        """What she remembers that bears on the last lines of a room. Without `trace` nothing records that it was read."""
         if not self.config.memory_enabled:
             return {}
         left_out = self._left_out()
@@ -22655,7 +22761,7 @@ class Bot:
         terms = memory_terms(" ".join(str(row["body"]) for row in events[-8:]))
         before = int(events[0]["ts"]) if events else now_ms()
         facts, episodes = self.store.recall(subjects[:20], terms, room_id=room_id, before_ts=before,
-                                            rooms=self.active_rooms)
+                                            rooms=self.active_rooms, trace=trace)
 
         def label(subject: str) -> str:
             if subject == "self":
@@ -22678,6 +22784,65 @@ class Bot:
                                   "summary": without_script_rule(self.store.normalize_aliases(str(episode["summary"])))}
                                  for episode in episodes]
         return memory
+
+    def brief(self, asked: dict[str, Any]) -> dict[str, Any]:
+        """What she knows before an agent answers a member in her name."""
+        room_id, event_id = str(asked.get("room_id")), str(asked.get("event_id"))
+        row = self.store.db.execute("SELECT * FROM events WHERE room_id=? AND event_id=?", (room_id, event_id)).fetchone()
+        if row is None:
+            return {"why": "the message is not in her log"}
+        sender, ts = str(row["sender"]), int(row["ts"])
+        found: dict[str, Any] = {"character": brief_character(), "rules": list(BRIEF_RULES), "voice": self.store.own_voice(room_id, self.user_id, 5),
+                                 **{part: [] for part in ("notes", "earlier", "exchanges", "promises", "corrections")}}
+        if sender == self.user_id or sender in self._left_out():
+            return found
+        events = self.store.db.execute("SELECT * FROM (SELECT * FROM events WHERE room_id=? AND ts<=? ORDER BY ts DESC LIMIT ?) ORDER BY ts",
+                                       (room_id, ts, self.config.context_messages)).fetchall()
+        memory = self.recall(room_id, events, self._names(room_id, {str(one["sender"]) for one in events}), trace=False)
+        since = now_ms() - BRIEF_DAYS * 86_400_000
+        return {**found, "notes": memory.get("notes", []), "earlier": memory.get("earlier", []),
+                "exchanges": self.store.exchanges(room_id, sender, self.user_id, ts, BRIEF_PAIRS),
+                "promises": self.store.open_promises(room_id, sender, self.user_id, since),
+                "corrections": self.store.corrections(room_id, sender, self.user_id, since)}
+
+    def _hear_brief(self, response: dict[str, Any]) -> None:
+        """Answer an agent's question for a brief. No text of one is logged."""
+        data = response.get("account_data") if isinstance(response, dict) else None
+        for event in (data.get("events") or []) if isinstance(data, dict) else []:
+            asked = event.get("content") if isinstance(event, dict) and event.get("type") == BRIEF_KEY else None
+            if not isinstance(asked, dict) or not isinstance(asked.get("id"), str) or not isinstance(asked.get("at"), int):
+                continue
+            if not -BRIEF_SECONDS * 1000 <= now_ms() - asked["at"] <= BRIEF_SECONDS * 1000 or asked.get("room_id") not in self.active_rooms:
+                continue
+            try:
+                answer = self.brief(asked)
+            except Exception as error:
+                # The text of the error may hold what a member wrote.
+                log.error("no brief in %s: %s", asked["room_id"], type(error).__name__)
+                answer = {"why": "it could not be put together"}
+            try:
+                self.matrix.set_account_data(self.user_id, BRIEF_ANSWER_KEY, {"id": asked["id"], **answer})
+            except MatrixError as error:
+                log.warning("a brief in %s was not written: %s", asked["room_id"], error.status)
+            log.info("a brief in %s for %s", asked["room_id"], asked.get("event_id"))
+            self._brief_ends(BRIEF_SECONDS)
+
+    def _brief_ends(self, seconds: float) -> None:
+        """Empty the answer after a while, also when a turn is running then."""
+        if self._brief_timer is not None:
+            self._brief_timer.cancel()
+        self._brief_timer = threading.Timer(seconds, self._empty_brief)
+        self._brief_timer.daemon = True
+        self._brief_timer.start()
+
+    def _empty_brief(self) -> None:
+        for wait in (0, 5, 30):
+            time.sleep(wait)
+            try:
+                self.matrix.set_account_data(self.user_id, BRIEF_ANSWER_KEY, {})
+                return
+            except MatrixError as error:
+                log.warning("a brief was not emptied: %s", error.status)
 
     def digest(self) -> None:
         """Once a day, from the configured hour, post the digest to one room that has not had it yet."""
