@@ -78,3 +78,20 @@ def test_the_desks_own_offer_is_put_in_plain_words(tmp_path, reply):
     bot, matrix, _, _ = issue_room(tmp_path, desk=decision(title=TITLE, confidence=0.4, reply=reply), act_value=act("嗯～", issue=True))
     talk_to(bot, "大肥鱼，这个排法挺特别的", "$1")
     assert sent_texts(matrix)[-1] == fish_bot.ISSUE_QUESTIONS["confirm"]["zh-Hans"]
+
+
+def test_a_noted_matter_is_not_asked_about_any_more(tmp_path):
+    bot, matrix, _, github = issue_room(tmp_path, desk=decision(title=TITLE, confidence=0.55, reply="这页确实打不开。要开个issue吗？"), act_value=act("", issue=True))
+    talk_to(bot, "大肥鱼，这页打不开", "$w")
+    said = "\n".join(sent_texts(matrix))
+    assert len(github.created) == 1 and "这页确实打不开" in said and "吗" not in said
+
+
+def test_an_offer_to_explain_an_issue_is_no_offer_to_open_one():
+    assert "without the word issue" not in faults("Do you want me to explain the issue?", "What does HTTP 404 mean?")
+    assert "without the word issue" in faults("Shall I open an issue for this?", "the page is broken")
+
+
+def test_english_sentences_count_too():
+    assert "one short sentence" in faults("It saves your draft. You can reload later. Shall I note this down?", "What is this button for?")
+    assert "one short sentence" not in faults("It saves your draft.", "What is this button for?")
