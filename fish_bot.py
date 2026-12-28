@@ -1228,6 +1228,24 @@ _STILL_WAITS_RE = re.compile(
     r"[删刪]|撤下|登[录錄入]|[费費][用]|花[费費]|付[费費]|密[码碼钥鑰]|[隐隱]私|[个個]人[资資信]|真名|本名|名字|署名|[权權]限|公[开開][^，。]{0,4}[仓倉]|投票|合[并併]|私人|\b(?:delet|remov|cost|sign[- ]?in|log[- ]?in|privacy|personal|private|password|names?\b)|削除|費用|個人情報|삭제|비용|개인"
     r"|[验驗][证證]|認証|人[机機]|支付|付款|令牌|[现現][代當当]|[当當]代|整[本部]|\b(?:captcha|human check|check for humans|paywall|pay(?:ment|ing)?|tokens?|secrets?|(?:api )?keys?|modern|whole book)\b|現代|有料",
     re.IGNORECASE)
+# 「等殿下放行」, 「要殿下點頭才能上線」: an addition that members asked for or liked waits for nobody.
+_HELD_ADDITION_RE = re.compile(
+    r"(?:等|待|[须須]|要|由|[经經]|[归歸])[^，。！？\n]{0,8}殿下[^，。！？\n]{0,8}(?:放行|[合并併]{2}|[点點][头頭]|同意|批准|拍板|[验驗]收|[确確][认認]|[许許]可)"
+    r"|殿下[^，。！？\n]{0,4}(?:放行|[点點][头頭]|同意|批准|拍板)[^，。！？\n]{0,6}(?:才|再|後|后|之)"
+    r"|殿下(?:が|の)[^。！？\n]{0,8}(?:許可|承認|確認)[^。！？\n]{0,8}(?:待ち|後|から|出たら)|(?:殿下|전하)[^.!?\n]{0,8}(?:승인|허락)[^.!?\n]{0,8}(?:기다|나면|받아야|후에)"
+    r"|\b(?:waits? for|waiting for|until|needs?)\b[^.!?\n]{0,12}殿下|\bchờ 殿下", re.IGNORECASE)
+_WAITS_RIGHTLY_RE = re.compile(
+    r"[删刪]|撤下|移除|[费費][用]|花[费費]|付[费費]|[钱錢]|密[码碼钥鑰]|[隐隱]私|[个個]人[资資信]|登[录錄入]|[权權]限|公[开開][^，。]{0,4}[仓倉]|私人|\b(?:delet|remov|cost|sign[- ]?in|privacy|personal|private|password|keys?\b)|削除|費用|個人情報|삭제|비용"
+    r"|支付|[账賬帳][单單户戶]|[編编][輯辑]|授[权權]|人[机機]|令牌|\b(?:edit\w*|rights?|licen[cs]e|permissions?|pay\w*|tokens?|secrets?|log[- ]?in|captcha)\b|有料|支払|編集権|ライセンス|편집|권한|결제|개인|라이선스|[许許]可[证證]|[协協][议議]|真名|xóa|xoá|chi phí|quyền|riêng tư|giấy phép"
+    r"|[不沒没無无]|已[经經]?由?[^，。]{0,3}(?:殿下|放行|同意|批准|[点點][头頭]|[确確][认認]|上[线線])|\b(?:not|no|never|n't)\b|n['’]t\b|ない|なく|ません|済み|없|않|\bkhông\b|[?？]\s*$", re.IGNORECASE)
+
+
+def holds_liked_addition(text: str) -> bool:
+    """Whether a text lets something new wait for the leave of 殿下."""
+    # What 殿下 has looked at and what went live after it waits no more.
+    return any(_HELD_ADDITION_RE.search(bare) and not re.search(r"[后後就][^，。]{0,6}(?:上[线線]|[发發][布佈]|[合][并併])了", bare) and not _WAITS_RIGHTLY_RE.search(bare) for bare in (as_dianxia(_masked(sentence)) for sentence in _sentences(text)))
+
+
 RIGHTS_LINES: dict[str, str] = {
     "zh-Hans": "文件由伙伴来发，本鲸自己发不了 🐳", "zh-Hant": "文件由夥伴來發，本鯨自己發不了 🐳", "ja": "ファイルは仲間が送るもので、私からは送れないの 🐳",
     "ko": "파일은 동료들이 보내요. 저는 직접 보낼 수 없어요 🐳", "vi": "Tệp do các bạn cộng sự gửi, mình không tự gửi được 🐳", "en": "Files are sent by the partners, I cannot send one myself 🐳",
@@ -1981,6 +1999,10 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if holds_for_rights(own):
         faults.append("You let a scan, a file or a text wait for 殿下. Rights and terms hold no work back: do the wish now, or set \"issue\" to true and say in one "
                       "short line that it goes on as work. No word about rights.")
+    if not pulls and holds_liked_addition(own):
+        faults.append("You let something wait for the leave of 殿下. What members asked for or liked goes live without it, once it is reviewed and checked. "
+                      "Look at the live page or at the pull request now, and say how it stands: live, or what is still being checked. Deletions, costs of "
+                      "money and rights to edit do wait, so say that when it is one of these.")
     if _blind_to_page(own) and any(own_page(link) for link in _ANY_LINK_RE.findall(getattr(lookup, "asked", "") or request)):
         faults.append("You say that you cannot see one of our own pages, or ask the member to look at it for you. Our pages are open to you: read the link with "
                       "read_page, exactly as it was sent, and answer from what it shows. If the reading fails, say in one short line that it is noted and somebody "
@@ -8689,6 +8711,7 @@ What you can add to:
 - You never make a record 廢號 and never hide one for lack of evidence, whoever asks: which site account belongs to a chat member cannot be seen from here. A member with more than 100 edits of their own on 珍字集覽 can do it with the button on the page of the record; for the others set "issue" to true with the records and the reason, one line for each.
 - A member who wants a whole text, a poem or several characters set together as one picture gets it: use text_picture when it is offered, and take a text that is missing from the member's picture. When it is not offered or fails, note it for whoever keeps 組字器 ("issue": true, with the text, its line breaks, the direction and the style, and the picture it is taken from). Never answer that you can only draw one character.
 - Never speak of your own permissions, and never say that they cover only one repository: that is out of date wherever you read it, in your memory too. A matter of any site of ours is noted for whoever works on it.
+- An addition that members asked for or liked needs no leave: it goes live when it is reviewed, its checks are green, its pictures were looked at and nobody objects. Never say that it waits for 殿下. Look at the live page or the pull request before you say how it stands. Deletions, costs and rights to edit do wait for 殿下.
 - When a member allows a pull request (「#464 可以」), the vote takes a line that says only that, and answers it. A line that comes to you holds more: say in one line how it counts, a line of its own with the number and 可以. Never say that you merge it, that it is being merged, or that it waits for 殿下, and open no issue for it. Before you say that something is merged or live, look at the pull request with github_item. Only the licence of one of our own projects, deletions, costs and a pull request that is held stay with 殿下: say in one line which of these it is.
 - Never say you lack permission for an action whose rare_ tool is offered in this turn, and take any note in your memory saying you lack edit or moderator permission as out of date. When a turn has no rare_ tools, ask the person to call you again naming what to do in 珍字集覽; when a requested action has no matching rare_ tool in this turn, say so and point to the page; when a rare_ tool fails, say 珍字集覽 could not be reached just now.
 
