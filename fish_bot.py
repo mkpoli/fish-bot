@@ -1411,7 +1411,9 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append(claim)
     ran = getattr(lookup, "ran", [])
     evidence = f"{shown}\n" + "\n".join(getattr(lookup, "evidence", []))
-    if "github_item" in ran and _OWNER_WROTE_RE.search(_QUOTED_RE.sub("", own)):
+    if "github_item" in ran and any(
+            _OWNER_WROTE_RE.search(clause) and not re.search(r"不是|並非|并非|不能|不[确確]定|不一定|未必|是不是|分不清|\b(?:not|n't)\b", clause)
+            for clause in _CLAUSE_RE.findall(_QUOTED_RE.sub("", own))):
         faults.append("You say that 殿下 wrote something on GitHub. You, the agents and programs write there with the same account, so its name does "
                       "not show that. Say that you wrote it when \"author\" says so, and otherwise only that it stands on the issue.")
     may_write = getattr(lookup, "allow_roadmap_submit", False)
@@ -9525,7 +9527,8 @@ class Gemini(Model):
 SHARED_ACCOUNT = "mkpoli"
 HER_NOTE = "you (大肥魚), with the shared account of the project"
 SHARED_NOTE = "the shared account of the project: an agent, a program or 殿下, not known which"
-_FROM_HER_RE = re.compile(r"<!-- from-chat |^From the Matrix discussion in \[#", re.MULTILINE)
+# What she adds at the very end; the same words quoted further up are somebody's talk about them.
+_FROM_HER_RE = re.compile(r"^(?:<!-- from-chat [0-9a-f]+ -->|From the Matrix discussion in \[#.*\d{4}-\d\d-\d\d\.)\s*\Z", re.MULTILINE)
 # 「殿下在评论里写了」, 「最後一條是殿下那邊的回話」.
 _OWNER_WROTE_RE = re.compile(
     r"殿下(?:本人|自己|那[边邊])?[^，。！？\n]{0,6}(?:(?:在|的)?(?:[评評][论論]|留言|issue|#\d+)[^，。！？\n]{0,6}(?:[写寫][了着著道过過]|[说說](?!明)|回[复覆了]|提到)|的?(?:留言|回[话話复覆]|[评評][论論]))"
@@ -9837,7 +9840,7 @@ class GitHub:
         hidden = self._hidden_comments(repo, number) if comments else set()
         result["comments"] = [{"author": written_by(str((comment.get("user") or {}).get("login") or ""), str(comment.get("body") or "")),
                                "body": str(comment.get("body") or "")[:600]}
-                              for comment in comments[-5:] if isinstance(comment, dict) and comment.get("id") not in hidden]
+                              for comment in [one for one in comments if isinstance(one, dict) and one.get("id") not in hidden][-5:]]
         return result
 
     def _hidden_comments(self, repo: str, number: int) -> set[int]:

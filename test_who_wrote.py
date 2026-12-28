@@ -41,8 +41,30 @@ def test_an_outdated_comment_is_left_out(monkeypatch):
 @pytest.mark.parametrize("line, wrong", [
     ("unencoded-db #682 还开着，殿下在评论里写了「In work」", True), ("最后一条还是殿下那边的回话：这轮不改代码", True), ("殿下在 #682 說過先不做", True),
     ("殿下的留言說文件還沒好", True), ("#682 還開著，底下的留言說文件還沒好", False), ("這條留給殿下決定", False), ("殿下說明天再看", False),
-    ("可以在 #682 留言給殿下", False), ("本鯨在 #682 留了一條", False)])
+    ("可以在 #682 留言給殿下", False), ("本鯨在 #682 留了一條", False), ("不能確定這是殿下的留言。", False), ("這不是殿下的留言，是本鯨寫的。", False)])
 def test_words_on_an_issue_are_not_given_to_the_owner(tmp_path, line, wrong):
     found = faults(checked_lookup(tmp_path, ran=("github_item",)), line)
     assert any("same account" in fault for fault in found) is wrong
     assert not any("same account" in fault for fault in faults(checked_lookup(tmp_path, ran=("site_state",)), line))
+
+
+def test_a_quoted_mark_is_no_mark():
+    assert fish_bot.written_by("mkpoli", "Please remove the `<!-- from-chat ` marker from the template.") == fish_bot.SHARED_NOTE
+    assert fish_bot.written_by("mkpoli", HERS + "\n\nThat was wrong.") == fish_bot.SHARED_NOTE
+    assert fish_bot.written_by("mkpoli", fish_bot.comment_body("Noted.", "!r:x", "中文", "2026-12-28")) == fish_bot.HER_NOTE
+
+
+def test_hidden_comments_do_not_crowd_out_the_others(monkeypatch):
+    github = fish_bot.GitHub("token", "mkpoli/glyph-atlas")
+    comments = [{"id": number, "user": {"login": "x"}, "body": f"c{number}"} for number in range(1, 7)]
+
+    def call(method, path, body=None, accept="", timeout=None):
+        if path == "/graphql":
+            return {"data": {"repository": {"issueOrPullRequest": {"comments": {"nodes": [{"databaseId": one, "isMinimized": one > 1} for one in range(1, 7)]}}}}}
+        if "/comments" in path:
+            page = int(path.rsplit("page=", 1)[1])
+            return comments[page * 5 - 5:page * 5]
+        return {"title": "t", "comments": 6}
+
+    monkeypatch.setattr(github, "_call", call)
+    assert [one["body"] for one in github.item("mkpoli/glyph-atlas", 7)["comments"]] == ["c1"]
