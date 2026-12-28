@@ -150,3 +150,40 @@ def test_an_item_there_already_is_told_with_its_edition_at_the_end_of_a_list(roo
 
 def test_a_bare_link_follows_the_name():
     assert report(done("甲", submitted("甲", "", "", "https://a.example/1"))).splitlines()[1] == "1. 甲 https://a.example/1"
+
+
+def test_a_part_of_the_label_or_an_old_address_names_the_edition_that_is_there_now():
+    now = {"edition": "清刊本（八冊）", "holder": "甲館", "href": "https://a.example/new"}
+    line = "1. 甲：清刊本（八冊），甲館 https://a.example/new"
+    assert report(done("甲", edited("甲", op="patch", match="清刊本", live=[now]))).splitlines()[1] == line
+    assert report(done("甲", edited("甲", href="https://a.example/new", op="patch", match="https://a.example/old", live=[now]))).splitlines()[1] == line
+
+
+def test_removing_by_any_address_or_with_the_whole_work():
+    add = {"target_type": "edition", "work_title": "甲", "op": "add_edition", "patch": {"edition": "清刊本", "href": "https://a.example/view", "iiif": "https://a.example/iiif"}}
+    added = fish_bot._saved_entry("edit_roadmap_entry", add, {"ok": True, "override": add, "live_now": []})
+    assert "清刊本" in report(done("甲", added))
+    assert "清刊本" not in report(done("甲", added, edited("甲", op="delete", match="https://a.example/iiif")))
+    assert "清刊本" not in report(done("甲", added, edited("甲", op="delete", target="work")))
+
+
+def test_a_change_to_one_edition_leaves_another_without_a_scan():
+    told = report(done("甲", edited("甲", "明刊本"), edited("甲", "清刊本", href="https://a.example/1"), edited("甲", op="delete", match="宋刊本")))
+    assert "明刊本：没有找到公开的扫描" in told and "清刊本 https://a.example/1" in told
+
+
+def test_a_manifest_alone_is_a_scan():
+    now = {"edition": "清抄本", "iiif": "https://example.org/manifest"}
+    assert report(done("甲", edited("甲", op="patch", match="清抄本", live=[now]))).splitlines()[1] == "1. 甲：清抄本 https://example.org/manifest"
+
+
+def test_a_scan_without_a_label_and_the_first_of_several_volumes():
+    assert report(done("甲", submitted("甲", "", "甲館", "https://a.example/1"))).splitlines()[1] == "1. 甲：甲館 https://a.example/1"
+    args = {"title": "甲", "edition": "清刊本（三冊）", "url": "https://a.example/1"}
+    entry = fish_bot._saved_entry("submit_roadmap_iiif", args, {"ok": True, "item": {"id": "x", **args}, "volumes": {"linked": 1, "only_named_in_note": 2}})
+    assert report(done("甲", entry)).splitlines()[1] == "1. 甲：清刊本（三冊），链接只到第一册 https://a.example/1"
+
+
+@pytest.mark.parametrize("url", ["https://library.mkpo.li/r/1", "https://me:pass@a.example/1", "https://a.example/1?%74oken=x", "https://a.example/1?token=x"])
+def test_private_addresses_stay_out(url):
+    assert url not in report(done("甲", edited("甲", "清刊本", href=url)))

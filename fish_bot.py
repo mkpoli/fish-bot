@@ -2050,42 +2050,53 @@ _NO_EDITION_RE = re.compile(r"[(（\[]?\s*(?:版本|edition)?\s*(?:待定|未定
 
 def _public_link(*urls: Any) -> str:
     """The first address people can open, written so that a chat app links all of it."""
-    url = next((str(url) for url in urls if str(url or "").startswith("https://") and not _KEYED_URL_RE.search(str(url))), "")
+    url = next((str(url) for url in urls if re.match(r"https://(?!library\.)[^/@?#]+(?:[/?#]|$)", str(url or ""))
+                and not _KEYED_URL_RE.search(urllib.parse.unquote(str(url)))), "")
     # 《》 and the like end a link early; characters alone do not, and stay readable.
     return urllib.parse.quote(url, safe="%/:?#[]@!$&'()*+,;=~") if re.search(r"[^\w!-~]", url) else url
 
 
-def _roadmap_edition(tool: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, str]:
-    """What a write to the Roadmap did to an edition: its name, holder and link, the one it replaces or removes, and
-    `scan`, which is `no` when the Roadmap links no scan for it. The name is empty when no edition is left."""
+def _roadmap_edition(tool: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """What a write to the Roadmap did to an edition: its name, holder and link; `also`, its other address; `id`, its
+    submission; `work`, the curated work it belongs to; `replaces`, how the write names the edition it changes or
+    removes; `gone`, what it removed; and `scan`, which is `no` when the Roadmap links no scan for it."""
+    out: dict[str, Any] = {"edition": "", "holder": "", "link": "", "also": "", "id": "", "work": "", "replaces": "", "gone": "", "scan": "", "first_only": False}
     if tool == "delete_roadmap_submission":
-        return {"edition": "", "holder": "", "link": "", "replaces": str(args.get("id") or ""), "scan": ""}
+        return {**out, "replaces": str(args.get("id") or ""), "gone": "edition"}
     if tool != "edit_roadmap_entry":
         item = next((result[key] for key in ("item", "duplicate") if isinstance(result.get(key), dict)), {})
-        link = _public_link(item.get("source_url"), args.get("url"), item.get("manifest_url"))
-        return {"edition": str(item.get("edition") or args.get("edition") or item.get("title") or args.get("title") or "").strip(),
-                "holder": str(item.get("holder") or args.get("holder") or "").strip(), "link": link,
-                "replaces": str(item.get("id") or ""), "scan": "yes" if link else ""}
+        link, number = _public_link(item.get("source_url"), args.get("url"), item.get("manifest_url")), str(item.get("id") or "")
+        return {**out, "edition": str(item.get("edition") or args.get("edition") or "").strip(),
+                "holder": str(item.get("holder") or args.get("holder") or "").strip(), "link": link, "also": _public_link(item.get("manifest_url")),
+                "id": number, "replaces": number, "scan": "yes" if link else "", "first_only": bool(result.get("volumes"))}
     override = result.get("override") if isinstance(result.get("override"), dict) else {}
     patch = override.get("patch") if isinstance(override.get("patch"), dict) else args.get("patch")
     patch = patch if isinstance(patch, dict) else {}
     live = [entry for entry in result["live_now"] if isinstance(entry, dict)] if isinstance(result.get("live_now"), list) else None
+    out["work"] = str(args.get("work_title") or "").strip()
     if args.get("target_type") != "edition":
-        return {"edition": "", "holder": "", "link": "", "replaces": "", "scan": "" if live is None else "yes" if any(entry.get("href") for entry in live) else "no"}
+        return {**out, "gone": "work" if args.get("op") == "delete" else "",
+                "scan": "" if live is None else "yes" if any(entry.get("href") or entry.get("iiif") for entry in live) else "no"}
     match = str(args.get("edition_match") or "").strip()
     if args.get("op") == "delete":
-        return {"edition": "", "holder": "", "link": "", "replaces": match, "scan": ""}
+        return {**out, "replaces": match, "gone": "edition"}
     edition = str(patch.get("edition") or "").strip()
-    now = next((entry for entry in live or [] if edition and entry.get("edition") == edition
-                or not edition and match and match in (entry.get("edition"), entry.get("href"))), {})
+
+    def is_it(entry: dict[str, Any]) -> bool:
+        """Whether an edition as it stands now is the one this write changed."""
+        name, addresses = str(entry.get("edition") or ""), {str(entry.get(key) or "") for key in ("href", "iiif")} - {""}
+        return name == edition if edition else bool(match and match in name or addresses & {match, str(patch.get("href") or ""), str(patch.get("iiif") or "")})
+
+    found = [entry for entry in live or [] if is_it(entry)]
+    now = found[0] if len(found) == 1 else {}
     edition = edition or str(now.get("edition") or match)
-    link = _public_link(patch.get("href"), patch.get("iiif"), now.get("href"))
-    return {"edition": "" if _NO_EDITION_RE.fullmatch(edition) or edition.startswith("https://") else edition,
-            "holder": str(patch.get("holder") or now.get("holder") or "").strip(), "link": link, "replaces": match,
-            "scan": "yes" if link else "no" if now or args.get("op") == "add_edition" else ""}
+    link = _public_link(patch.get("href"), now.get("href"), patch.get("iiif"), now.get("iiif"))
+    return {**out, "edition": "" if _NO_EDITION_RE.fullmatch(edition) or edition.startswith("https://") else edition,
+            "holder": str(patch.get("holder") or now.get("holder") or "").strip(), "link": link, "also": _public_link(patch.get("iiif"), now.get("iiif")),
+            "replaces": match, "scan": "yes" if link else "no" if now or args.get("op") == "add_edition" else ""}
 
 
-def _saved_entry(tool: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, str]:
+def _saved_entry(tool: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     """One write as it is reported: what was saved, and where people can open it."""
     text = json.dumps(result, ensure_ascii=False, default=str)
     codes = [code.upper() for code in _RCC_CODE_RE.findall(json.dumps(args, ensure_ascii=False, default=str) + text)]
@@ -2150,35 +2161,35 @@ JOB_LINES: dict[str, dict[str, str]] = {
         "start": "收到，一共 {count} 件，本鯨一件一件做，全部做完再一起回報 🐳",
         "over": "一次最多收 {limit} 件，後面這些沒有收進來：{names}",
         "done": "{count} 件都做完了 🐳", "part": "做完了 {done} 件，有 {failed} 件沒做成 🐳",
-        "none": "這 {failed} 件都沒做成 🐳", "exists": "本來就有", "no_scan": "沒有找到公開的掃描", "more": "另有 {count} 個版本，見路線圖",
+        "none": "這 {failed} 件都沒做成 🐳", "exists": "本來就有", "no_scan": "沒有找到公開的掃描", "first_only": "連結只到第一冊", "more": "另有 {count} 個版本，見路線圖",
         "failed": "沒做成：", "why": "試了 {tries} 次都斷在半路", "off": "好，剩下的不做了 🐳", "rest": "這條請求裡還沒存好的部分", "colon": "：", "comma": "，",
     },
     "zh-Hans": {
         "start": "收到，一共 {count} 件，本鲸一件一件做，全部做完再一起回报 🐳",
         "over": "一次最多收 {limit} 件，后面这些没有收进来：{names}",
         "done": "{count} 件都做完了 🐳", "part": "做完了 {done} 件，有 {failed} 件没做成 🐳",
-        "none": "这 {failed} 件都没做成 🐳", "exists": "本来就有", "no_scan": "没有找到公开的扫描", "more": "另有 {count} 个版本，见路线图",
+        "none": "这 {failed} 件都没做成 🐳", "exists": "本来就有", "no_scan": "没有找到公开的扫描", "first_only": "链接只到第一册", "more": "另有 {count} 个版本，见路线图",
         "failed": "没做成：", "why": "试了 {tries} 次都断在半路", "off": "好，剩下的不做了 🐳", "rest": "这条请求里还没存好的部分", "colon": "：", "comma": "，",
     },
     "ja": {
         "start": "全部で{count}件ですね。1件ずつ進めて、終わったらまとめて報告します 🐳",
         "over": "一度に受けられるのは{limit}件までなので、次の分は入っていません：{names}",
         "done": "{count}件すべて終わりました 🐳", "part": "{done}件終わりました。{failed}件はできませんでした 🐳",
-        "none": "{failed}件ともできませんでした 🐳", "exists": "登録済み", "no_scan": "公開画像は見つかりませんでした", "more": "ほか{count}件はロードマップにあります",
+        "none": "{failed}件ともできませんでした 🐳", "exists": "登録済み", "no_scan": "公開画像は見つかりませんでした", "first_only": "リンクは第1冊のみ", "more": "ほか{count}件はロードマップにあります",
         "failed": "できなかったもの：", "why": "{tries}回試しましたが、途中で止まりました", "off": "わかりました、残りはやめておきます 🐳", "rest": "この依頼でまだ保存していない分", "colon": "：", "comma": "、",
     },
     "ko": {
         "start": "모두 {count}건이네요. 하나씩 처리하고 다 끝나면 한꺼번에 알려 드릴게요 🐳",
         "over": "한 번에 {limit}건까지 받을 수 있어서 다음은 빠졌어요: {names}",
         "done": "{count}건 모두 끝났어요 🐳", "part": "{done}건 끝났고 {failed}건은 못 했어요 🐳",
-        "none": "{failed}건 모두 못 했어요 🐳", "exists": "이미 있음", "no_scan": "공개된 스캔을 찾지 못했어요", "more": "그 밖의 {count}개는 로드맵에 있어요",
+        "none": "{failed}건 모두 못 했어요 🐳", "exists": "이미 있음", "no_scan": "공개된 스캔을 찾지 못했어요", "first_only": "링크는 첫 책만", "more": "그 밖의 {count}개는 로드맵에 있어요",
         "failed": "못 한 것:", "why": "{tries}번 해 봤지만 도중에 멈췄어요", "off": "알겠어요, 나머지는 그만할게요 🐳", "rest": "이 요청에서 아직 저장하지 못한 부분", "colon": ": ", "comma": ", ",
     },
     "en": {
         "start": "Got it, {count} in all. I'll do them one at a time and report when they're all done 🐳",
         "over": "I take at most {limit} at once, so these are not on the list: {names}",
         "done": "All {count} done 🐳", "part": "{done} done, {failed} not 🐳",
-        "none": "None of the {failed} worked out 🐳", "exists": "already there", "no_scan": "no scan found", "more": "{count} more on the Roadmap",
+        "none": "None of the {failed} worked out 🐳", "exists": "already there", "no_scan": "no scan found", "first_only": "the link opens the first volume only", "more": "{count} more on the Roadmap",
         "failed": "Not done:", "why": "{tries} tries all broke off", "off": "Okay, I'll leave the rest 🐳", "rest": "what this request still needs saved", "colon": ": ", "comma": ", ",
     },
 }
@@ -2201,31 +2212,40 @@ _ROADMAP_JOB_RE = re.compile(r"路[線线][圖图]|ロードマップ|로드맵|
 EDITIONS_SHOWN = 6
 
 
-def _editions_left(entries: Sequence[dict[str, str]]) -> list[dict[str, str]]:
+def _editions_left(entries: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """The editions a job left on the Roadmap, each once and as it was written last."""
-    left: list[dict[str, str]] = []
+    left: list[dict[str, Any]] = []
     for entry in entries:
         if "edition" not in entry:
             continue
-        # A later write names an edition by its submission, its label or part of it, or its address.
-        if gone := entry["replaces"]:
-            left = [one for one in left if one["replaces"] != gone and gone not in one["edition"] and _public_link(gone) != one["link"]]
-        if entry["edition"]:
+        if entry["gone"] == "work":
+            # What members submitted stands on its own and stays when the curated work goes.
+            left = [one for one in left if one["work"] != entry["work"]]
+        elif named := entry["replaces"]:
+            # A write names an edition by its submission, its label or part of it, or one of its addresses.
+            address = _public_link(named)
+            left = [one for one in left if not (named == one["id"] or named in one["edition"] and (not entry["work"] or one["work"] in ("", entry["work"]))
+                                                or address and address in (one["link"], one["also"]))]
+        if not entry["gone"] and (entry["edition"] or entry["link"]):
             left = [one for one in left if (one["edition"], one["holder"], one["link"]) != (entry["edition"], entry["holder"], entry["link"])]
             left.append(entry)
     return left
 
 
-def _edition_lines(job: sqlite3.Row, entries: Sequence[dict[str, str]], text: dict[str, str]) -> list[str]:
+def _edition_lines(job: sqlite3.Row, entries: Sequence[dict[str, Any]], text: dict[str, str]) -> list[str]:
     """The editions of one job with their holders and links, or that no scan was found when one was asked for."""
     name = job["name"].strip("《》「」『』")
     wanted = bool(_WANTS_SCAN_RE.search(f"{job['name']} {job['task']}"))
     lines = []
     for entry in _editions_left(entries):
-        label = text["comma"].join(part for part in ("" if name.endswith(entry["edition"]) else entry["edition"].removeprefix(name).strip(), entry["holder"]) if part)
+        edition = entry["edition"]
+        label = text["comma"].join(part for part in (
+            "" if edition and name.endswith(edition) else edition.removeprefix(name).strip(), entry["holder"], text["first_only"] if entry["first_only"] else "") if part)
         lines.append(f"{label} {entry['link']}".strip() if entry["link"] else
                      f"{label}{text['colon']}{text['no_scan']}" if wanted and entry["scan"] == "no" else label)
-    if not lines and wanted and any(entry.get("scan") == "no" for entry in entries) and not any(entry.get("scan") == "yes" for entry in entries[-1:]):
+    lines = [line for line in lines if line]
+    scans = [entry["scan"] for entry in entries if entry.get("scan")]
+    if not lines and wanted and scans and scans[-1] == "no":
         return [text["no_scan"]]
     if lines[EDITIONS_SHOWN:]:
         lines[EDITIONS_SHOWN:] = [text["more"].format(count=len(lines) - EDITIONS_SHOWN)]
@@ -16172,7 +16192,7 @@ class Lookup:
             "roadmap_url": roadmap_url,
         }
 
-    def roadmap_editions(self, name: str) -> list[dict[str, str]]:
+    def roadmap_editions(self, name: str) -> list[dict[str, Any]]:
         """The editions the Roadmap has of a work, in the form of saved entries, for a report that it was there already."""
         base = (self.roadmap_endpoint or "https://glyphatlas.org").rstrip("/")
         wanted = {_fold_cjk(part.strip("《》「」『』")) for part in (name, name.split()[0] if name.split() else "")} - {""}
@@ -16190,8 +16210,10 @@ class Lookup:
             if _fold_cjk(str(row.get("title") or "")) in wanted:
                 link = _public_link(row.get("href"), row.get("source_url"), row.get("iiif"), row.get("manifest_url"))
                 found.append({"tool": "", "title": "", "page": f"{base}/roadmap", "result": "", "link": link, "holder": str(row.get("holder") or ""),
-                              "edition": "" if _NO_EDITION_RE.fullmatch(edition) else edition, "replaces": "", "scan": "yes" if link else "no"})
-        return found
+                              "edition": "" if _NO_EDITION_RE.fullmatch(edition) else edition, "also": "", "id": "", "work": "", "replaces": "",
+                              "gone": "", "scan": "yes" if link else "no", "first_only": False})
+        # Submissions beyond the first hundred were not read, so nothing is said about a scan that is not among these.
+        return found if any(row["link"] for row in found) else [{**row, "scan": ""} for row in found]
 
     def _live_editions(self, base: str, title: str) -> list[dict[str, str]] | str:
         """The editions of a work as the Roadmap shows them after an edit, so a reply quotes that and not the chat."""
@@ -16201,7 +16223,7 @@ class Lookup:
             log.info("reading the Roadmap after an edit: %s", error)
             return "not read; look it up with site_state before you say what the entry shows"
         overrides = [ov for ov in data.get("overrides") or [] if isinstance(ov, dict)] if isinstance(data, dict) else []
-        return [{key: entry[key] for key in ("edition", "holder", "href", "brief", "status") if entry.get(key)}
+        return [{key: entry[key] for key in ("edition", "holder", "href", "iiif", "brief", "status") if entry.get(key)}
                 for entry in _apply_roadmap_overrides(self._roadmap_entries(), overrides) if entry.get("title") == title][:8]
 
     def _han_input_entries(self, kind: str, query: str) -> dict[str, Any]:
@@ -22489,7 +22511,9 @@ class Bot:
                 log.info("job %d of %s saved: %s", number, event_id, job["name"])
                 return
             if act.job_state == "exists" and self.lookup.ran:
-                there = _ROADMAP_JOB_RE.search(f"{job['name']} {job['task']}") and self.lookup.roadmap_editions(str(job["name"])) or self.lookup.existing[:1]
+                there = self.lookup.roadmap_editions(str(job["name"])) if _ROADMAP_JOB_RE.search(f"{job['name']} {job['task']}") else []
+                if self.lookup.existing and not any(entry["link"] for entry in there):
+                    there = self.lookup.existing[:1]
                 self.store.set_job(event_id, number, state="exists", reason="", saved=json.dumps(there, ensure_ascii=False))
                 log.info("job %d of %s was there already: %s", number, event_id, job["name"])
                 return
