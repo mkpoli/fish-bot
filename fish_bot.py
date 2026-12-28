@@ -11534,8 +11534,8 @@ def wish_in(line: str) -> dict[str, str] | None:
         return {"fun": "none", "manner": ""}
     found = _ONE_WISH_RE.fullmatch(own)
     named = found["script"] if found else ""
-    # 「不要對我用簡體」 and 「以後對他們用簡體」 are left to her own reading.
-    if not named and not re.search(r"[不别別勿]|[对對跟和](?!我(?!们|們))", own) and (match := _WISH_FOR_GOOD_RE.search(own)):
+    # 「不要對我用簡體」 and 「以後對他們用簡體」 are left to her own reading, and nobody sets a script for a room.
+    if not named and not re.search(r"[不别別勿]|[对對跟和](?!我(?!们|們))|房[间間]|群|[频頻]道|大家|[这這][里裡]", own) and (match := _WISH_FOR_GOOD_RE.search(own)):
         named = match["script"] or match["other"]
     return {"script": "zh-Hans" if named[0] in "简簡" else "zh-Hant"} if named else None
 

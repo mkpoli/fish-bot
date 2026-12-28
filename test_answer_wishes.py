@@ -14,7 +14,7 @@ A, B, OWNER = "@alice:example", "@qq_7:example", "@owner:example"
     ("大肥鱼，以后都用繁体回答我吧", {"script": "zh-Hant"}), ("大肥魚，正經點", {"fun": "none", "manner": ""}), ("大肥鱼，正常点", {"fun": "none", "manner": ""}),
     ("大肥魚，別這樣說話", {"fun": "none", "manner": ""}), ("大肥鱼，好好说话！", {"fun": "none", "manner": ""}), ("大肥鱼，恢复原样吧", {"fun": "", "manner": ""}),
     ("大肥鱼，把这句转成繁体", None), ("大肥鱼，这本书用繁体写的吗", None), ("大肥魚，「說簡體」是什麼意思", None), ("大肥鱼，正常点的字形有吗", None),
-    ("大肥鱼，不要对我用简体", None), ("大肥鱼，以后对他们用简体", None), ("早上好", None)])
+    ("大肥鱼，不要对我用简体", None), ("大肥鱼，以后对他们用简体", None), ("大肥鱼，以后这个房间只用简体", None), ("早上好", None)])
 def test_what_a_line_says_of_her_answers(line, wish):
     assert fish_bot.wish_in(line) == wish
 

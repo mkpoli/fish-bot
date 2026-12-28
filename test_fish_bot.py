@@ -6791,7 +6791,7 @@ def test_user_identity_database_seeds_resolves_and_updates_aliases(tmp_path):
     # Lookup tool supports list, lookup, and set (merging aliases and caller MXID).
     lookup = fish_bot.Lookup(FakeWeb(), None, store, owner="mkpoli")
     lookup.caller = "@qq_chris:example"
-    saved = lookup.run("user_identity", {"action": "set", "canonical": "Syzygy", "github": "https://github.com/syzygyyuan", "aliases": ["Chris"]})
+    saved = lookup.run("user_identity", "answer_wish", {"action": "set", "canonical": "Syzygy", "github": "https://github.com/syzygyyuan", "aliases": ["Chris"]})
     assert saved["saved"]["github"] == "syzygyyuan"
     assert "@qq_chris:example" in saved["saved"]["mxids"]
     assert "クリス" in saved["saved"]["aliases"] and "Chris" in saved["saved"]["aliases"]
