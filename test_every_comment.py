@@ -88,6 +88,15 @@ def test_plain_words_without_a_number(room, state):
     assert places(room) == [PLACE]
 
 
+def test_a_closed_issue_is_known_by_what_the_member_wrote_then(room):
+    room.store.add_event("$then", ROOM, "@qq_1:example", room.now - 1000, "避諱表裡缺的期要補上", "m.text", backfilled=False)
+    room.store.add_issue("mkpoli/han-input", 598, "Add the missing periods", "https://github.com/mkpoli/han-input/issues/598", ROOM, "$then")
+    room.store.db.execute("UPDATE issues SET created_at=1")
+    room.bot.github.others = {"mkpoli/han-input": []}
+    assert room.bot._spoken_of("把這個補充到講避諱表的那條") == (("mkpoli/han-input#598", "Add the missing periods (closed)"),)
+    assert room.bot._spoken_of("把這個補充進去") == ()
+
+
 @pytest.mark.parametrize("line, terms", [
     ("add this to the issue about page breaks", ["page breaks", "page", "breaks"]), ("把這個補充到講避諱的那條", ["避諱"]),
     ("這點也寫到那個講IDS搜尋的PR裡", ["IDS搜尋", "搜尋"]), ("把这个加到关于太平天国的那个 issue 里吧", ["太平天国"]), ("把這點加上", [])])

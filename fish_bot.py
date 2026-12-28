@@ -7819,7 +7819,7 @@ def matter_terms(text: str) -> list[str]:
 # 「講避諱的那條」, 「the issue about page breaks」: what stands between names the matter.
 _SPOKEN_MATTER_RE = re.compile(
     r"(?:[講讲说說谈談問问]|[關关][於于]|有[關关]|提[到及]|\babout\b|\bregarding\b|\bon\b)\s*(?!this\b|that\b|the issue\b)([^，。,.!?！？\n]{2,40}?)"
-    r"(?=\s*的?\s*(?:[那這这哪][个個條条]|issue|PR(?![a-z])|[裡里]|$)|[，。,.!?！？\n])", re.IGNORECASE)
+    r"(?=\s*的?\s*(?:[那這这哪][个個條条]|issue(?!s)|PR(?![a-z])|[裡里]|$)|[，。,.!?！？\n])", re.IGNORECASE)
 
 
 def spoken_matter(line: str) -> list[str]:
@@ -7838,6 +7838,13 @@ def about_terms(terms: Sequence[str], text: str) -> float:
     if codes and not any(code in text for code in codes):
         return 0
     return sum(2 if _CODES_RE.fullmatch(term) or not term.isascii() and len(term) > 2 else 1 for term in terms if term.casefold() in text)
+
+
+def shared_pairs(term: str, text: str) -> float:
+    """How many of the pairs of neighbouring characters of a term stand in a text, from 0 to 1."""
+    own, text = re.sub(r"\W", "", term).casefold(), re.sub(r"\W", "", text).casefold()
+    pairs = {own[at:at + 2] for at in range(len(own) - 1)}
+    return sum(pair in text for pair in pairs) / len(pairs) if pairs else 0
 
 
 def said_again(line: str, before: str) -> bool:
@@ -7984,7 +7991,7 @@ Open an issue only when all of these hold:
 
 Do not open an issue for questions already answered in the log, casual chat, links without a request, something described as already done or planned elsewhere, personal disputes, moderation matters, or a duplicate of an open issue (give its number in duplicate_of). When an open issue already tracks the topic (duplicate_of is set) AND the discussion adds concrete new requirements, edge cases, repro steps, or explicitly asks to append details to that issue, set "open": false, set "duplicate_of" to that issue number, and put the concise new details in "comment" so the bot posts a follow-up comment on it; leave "comment" empty when nothing new should be appended. When the discussion confirms an open issue from open_issues is already resolved, fixed, or implemented on the live site/roadmap, or explicitly asks to close it as no longer needed, set "open": false, set "close_issue" to that open issue number, set "close_reason" to "completed" (or "not_planned"), and put a concise English Markdown closing note summarizing the community feedback in "comment". Never close an issue unless the log clearly confirms it is already resolved or explicitly requested to be closed.
 
-"issues_elsewhere" lists open issues of the other repositories, and any issue of ours that fits when the caller speaks of one without its number. One marked "(closed)" is closed: choose it only when the caller wants something added to that one. When one of them covers the subject, or the wish adds a further item to it (another dynasty for the same table, another case of the same fault), do not open a second issue: set "open" false, "extends" to its "issue" value, and put what is new in "comment" as English Markdown, with the member's words as evidence. When "call"."one_issue" is given, the member asked to keep this talk in that one issue: put every further item there the same way. Only when the wish is about another subject altogether, open an issue and set "separate" to true. Do not put access tokens, passwords, private contact details, @mentions, HTML or images in the issue or comment; quote only short lines from the log.
+"issues_elsewhere" lists open issues of the other repositories, and any issue of ours that fits when the caller speaks of one without its number. One marked "(closed)" is closed: choose it only when the caller wants something added to that one. When the caller wants something added to an issue that is there and none of the given ones is it, open nothing and ask in "reply" which one is meant. When one of them covers the subject, or the wish adds a further item to it (another dynasty for the same table, another case of the same fault), do not open a second issue: set "open" false, "extends" to its "issue" value, and put what is new in "comment" as English Markdown, with the member's words as evidence. When "call"."one_issue" is given, the member asked to keep this talk in that one issue: put every further item there the same way. Only when the wish is about another subject altogether, open an issue and set "separate" to true. Do not put access tokens, passwords, private contact details, @mentions, HTML or images in the issue or comment; quote only short lines from the log.
 
 When "call"."mode" is "auto", 大肥魚 has already taken the request in the chat. Open the issue whenever the log says what should change; an open question for the maintainer to decide is a fine issue too. When you are not sure whether the person wants an issue, set "open" true with "confidence" below 0.7; when a detail is missing without which nobody could act on it, set "open" false. In both cases "reply" is one short, natural question that settles it, and never says that anything was filed. When "call"."request" says they confirmed the issue, open it.
 
@@ -24430,16 +24437,23 @@ class Bot:
     def _spoken_of(self, line: str) -> tuple[tuple[str, str], ...]:
         """What a line may mean that speaks of an issue or a pull request and gives no number, the likeliest first."""
         assert self.github is not None
-        terms = list(dict.fromkeys([*spoken_matter(line), *matter_terms(line)]))[:6]
+        named = spoken_matter(line)
+        terms = list(dict.fromkeys([*named, *matter_terms(line)]))[:6]
         if not terms or not _SPEAKS_OF_ISSUE_RE.search(line):
             return ()
+        # The issues are in English, so what members wrote when she opened them tells more than the titles.
+        ours = []
+        for row in self.store.db.execute("SELECT i.repo, i.number, i.title, e.body FROM issues i JOIN events e ON e.event_id=i.event_id ORDER BY i.created_at DESC LIMIT 1000"):
+            if (share := max((shared_pairs(term, f"{row['title']} {row['body']}") for term in named), default=0)) >= 0.6:
+                ours.append((share, f"{row['repo']}#{row['number']}", str(row["title"])))
+        kept = {place: title + ("" if self._still_open(place) else " (closed)") for _, place, title in sorted(ours, key=lambda one: -one[0])[:4]} if not _PULL_RE.search(line) else {}
         try:
             listed = self.github.issues_about(terms, self.config.issue_repos or (self.github.repo,), "pr" if _PULL_RE.search(line) else "issue")
         except GitHubError as error:
             log.warning("looking for what a line speaks of: %s", error)
-            return ()
-        ranked = sorted(listed, key=lambda one: (-about_terms(terms, f"{one['title']}\n{one['body']}"), one["state"] != "open", -one["number"]))
-        return tuple((f"{one['repo']}#{one['number']}", one["title"] + ("" if one["state"] == "open" else " (closed)")) for one in ranked[:8])
+            return tuple(kept.items())
+        ranked = sorted(listed, key=lambda one: (-about_terms(terms, one["title"]), -about_terms(terms, one["body"]), one["state"] != "open", -one["number"]))
+        return tuple({**kept, **{f"{one['repo']}#{one['number']}": one["title"] + ("" if one["state"] == "open" else " (closed)") for one in ranked[:8]}}.items())
 
     def _note_on(self, room_id: str, event_id: str, place: str, decision: Decision, names: dict[str, str]) -> bool:
         """Have what a member wants recorded written on an issue. The room hears the link once it is there. False when it
