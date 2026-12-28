@@ -2382,13 +2382,16 @@ OWN_PAGE_HOSTS = frozenset({
 # Sites whose server sends every page whole.
 WHOLE_PAGE_HOSTS = frozenset({"rare.glyphatlas.org", "moji.mkpo.li", "writing-fails.mkpo.li", "sinolog.mkpo.li"})
 _CLOSED_PAGE_RE = re.compile(r"/(?:admin|account|login|log-in|signin|sign-in|logout|auth|oauth|settings|drafts?|inbox|moderation|api)(?:[^\w-]|$)", re.IGNORECASE)
+# How long a page waits for the one before it, and how often it asks.
+LOOK_QUEUE_SECONDS, LOOK_AGAIN = 24.0, 4.0
 LOOK_TAKEN_SECONDS, LOOK_SECONDS, LOOK_PAUSE = 20.0, 75.0, 1.0
 LOOK_KEPT_SECONDS = 600.0
 LOOK_OFF_SECONDS = 300.0  # the computer is not asked again for so long after it did not answer, since every room waits meanwhile
 OWN_PAGE_LINKS = 1_000
 OWN_PAGE_CHARS = 200_000
 LOOK_WHY = {
-    "busy": "another page is being read just now", "limit": "enough pages were read in this hour", "new": "the writer is new here", "invalid": "the address was not accepted",
+    "busy": "another page is being read just now", "limit": "this member has had twelve pages in this hour, or all together sixty; it goes on within the hour", "new": "the writer is new here",
+    "invalid": "the address is not one of our open pages, or the message is older than ten minutes and a new one is needed",
     "timeout": "the page took too long", "tool": "the reading program failed", "upload": "the picture could not be sent",
 }
 OWN_PAGE_UNREAD_NOTE = (
@@ -2445,8 +2448,19 @@ class Looks:
         self.matrix, self.user_id, self.off_until = matrix, user_id, 0.0
 
     def look(self, room_id: str, event_id: str, url: str, *, picture: bool = False) -> dict[str, Any]:
-        """Ask for a page and wait for it: the answer's fields, with the picture itself as `png` when one was asked for."""
-        look_id = hashlib.sha256(json.dumps([event_id, url, picture, now_ms()]).encode()).hexdigest()[:40]
+        """The page's fields, with the picture itself as `png` when one was asked for. One page is read at a time, so another one is waited for."""
+        until = time.monotonic() + LOOK_QUEUE_SECONDS
+        while True:
+            try:
+                return self._look(room_id, event_id, url, picture)
+            except LookBusy:
+                if time.monotonic() + LOOK_AGAIN > until:
+                    raise
+                time.sleep(LOOK_AGAIN)
+
+    def _look(self, room_id: str, event_id: str, url: str, picture: bool) -> dict[str, Any]:
+        """Ask once and wait for the answer."""
+        look_id = hashlib.sha256(json.dumps([event_id, url, picture, now_ms(), time.perf_counter_ns()]).encode()).hexdigest()[:40]
         started = time.monotonic()
         if started < self.off_until:
             raise ModelError("the computer that reads pages is off")
@@ -2462,6 +2476,8 @@ class Looks:
             if answer is None:
                 continue
             if answer["state"] == "failed":
+                if answer.get("why") == "busy":
+                    raise LookBusy(LOOK_WHY["busy"])
                 raise ModelError(LOOK_WHY.get(str(answer.get("why")), "the reading failed"))
             taken = True
             if answer["state"] == "done":
@@ -5347,6 +5363,10 @@ class ModelError(Exception):
     def __init__(self, message: str = "", status: int | None = None):
         super().__init__(message)
         self.status = status
+
+
+class LookBusy(ModelError):
+    """Another page is being read."""
 
 
 class SpendError(ModelError):
