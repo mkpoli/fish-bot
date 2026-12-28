@@ -11633,6 +11633,7 @@ def test_the_receipt_of_an_edit_tells_a_part_from_the_whole_book(tmp_path, monke
     assert receipt("https://a.example/scan", brief="全書") == ("明刻本", "甲館", "https://a.example/scan/")
     for one, other in (("https://dl.ndl.go.jp/info:ndljp/pid/123/5", "https://dl.ndl.go.jp/api/iiif/123/manifest.json"),
                        ("https://commons.wikimedia.org/wiki/Special:FilePath/A.pdf", "https://commons.wikimedia.org/wiki/File:A.pdf#page"),
+                       ("https://a.example/%E5%AD%97.pdf", "https://a.example/字.pdf"),
                        ("HTTPS://A.example/x/?p=1", "https://a.example/x?p=1")):
         assert fish_bot._roadmap_address(one) == fish_bot._roadmap_address(other)
     assert receipt(op="add_edition", edition="明刻本", part="隸書跋", holder="丙館", href="https://a.example/new") == (
