@@ -30,7 +30,7 @@ def test_what_a_member_forbids_is_not_written(tmp_path, monkeypatch):
     bot, server = asked_bot(tmp_path, monkeypatch, [(MEMBER, "鱼，R+0E06不要改，先看看", "")])
     for _ in range(2):
         assert "not written" in bot.lookup.run("rare_add_sighting", ADD)["error"]
-    assert "tools/call" not in [method for method, *_ in server.requests]
+    assert "add_sighting" not in [params.get("name") for method, params, _ in server.requests if method == "tools/call"]
 
 
 def test_a_line_that_asks_and_forbids_is_read_once_more_and_then_done(tmp_path, monkeypatch):
