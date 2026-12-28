@@ -2376,29 +2376,28 @@ def asks_progress(text: str) -> bool:
 
 def posts_on(question: str, posts: Sequence[sqlite3.Row], limit: int = PROGRESS_POSTS_SHOWN) -> list[sqlite3.Row]:
     """The posts, given oldest first, that share the most telling pieces with a question: what stands in few posts tells
-    more than what stands in many. The newest that is clearly on it comes in any case, since things may be further by
-    then. Of the others, a post with a link to an issue or pull request goes first, and each subject of the
-    question gets its posts."""
+    more than what stands in many. The newest that is clearly on it always comes, since things may be further by
+    then, and so does the newest with a link to an issue or pull request. The rest is for the other subjects of the question."""
     pieces = [_pieces(str(post["body"])) for post in posts]
     asked = _pieces(_PROGRESS_WORDS_RE.sub(" ", _own_lines(question)))
     counts = {piece: sum(piece in own for own in pieces) for piece in asked}
     weight = {piece: math.log(1 + len(posts) / count) for piece, count in counts.items() if 0 < count <= max(8, len(posts) // 3)}
-    seen: dict[str, int] = {}
-    kept: list[int] = []
-    first = 0.0
+    shared = [sum(value for piece, value in weight.items() if piece in own) for own in pieces]
+    if not any(shared):
+        return []
+    on_it = [at for at, much in enumerate(shared) if much >= 0.5 * max(shared)]
+    linked = [at for at in on_it if re.search(r"https://github\.com/\S+/(?:pull|issues)/\d", str(posts[at]["body"]))]
+    kept = list(dict.fromkeys([on_it[-1], *linked[-1:]]))
+    first = max(shared)
+
+    def gain(at: int) -> float:
+        return sum(value for piece, value in weight.items() if piece in pieces[at] and sum(piece in pieces[one] for one in kept) < 2)
+
     while len(kept) < limit:
-        def gain(at: int) -> float:
-            linked = 1.25 if re.search(r"https://github\.com/\S+/(?:pull|issues)/\d", str(posts[at]["body"])) else 1.0
-            return linked * sum(value for piece, value in weight.items() if piece in pieces[at] and seen.get(piece, 0) < 2)
         best = max((at for at in range(len(posts)) if at not in kept), key=lambda at: (gain(at), at), default=-1)
-        if not kept and best >= 0:
-            shared = [sum(value for piece, value in weight.items() if piece in own) for own in pieces]
-            best = max((at for at, much in enumerate(shared) if much and much >= 0.5 * max(shared)), default=-1)
-        if best < 0 or gain(best) <= 0.35 * first or not gain(best):
+        if best < 0 or gain(best) <= 0.35 * first:
             break
-        first = first or gain(best)
         kept.append(best)
-        seen.update({piece: seen.get(piece, 0) + 1 for piece in weight if piece in pieces[best]})
     return [posts[at] for at in sorted(kept)]
 
 

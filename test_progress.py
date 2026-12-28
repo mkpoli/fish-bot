@@ -94,3 +94,10 @@ def test_a_name_beside_chinese_words_is_found():
 
 def test_a_subject_every_post_is_about_is_found():
     assert fish_bot.posts_on("魚 度量衡什麼時候上線", [{"body": f"度量衡第{number}次更新"} for number in range(4)])
+
+
+def test_the_newest_link_is_not_crowded_out():
+    """The order of 27 December: a survey that names both subjects, the pull request, then a post without a link."""
+    survey, link, later = "下一個專題頁先做哪一類？度量衡、族名、化學", f"度量衡用字有更正，頁面已經做好 {LINK}", "度量衡查了一部分，頁面仍未上線"
+    found = [row["body"] for row in fish_bot.posts_on(ASKED, [*posts(), {"body": survey}, {"body": link}, {"body": "族名用字的樣圖畫好了"}, {"body": later}])]
+    assert link in found and later in found and "族名用字的樣圖畫好了" in found
