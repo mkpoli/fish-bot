@@ -1260,8 +1260,8 @@ def test_a_cut_download_leaves_the_sticker_out_instead_of_stopping(tmp_path, mon
 
 def test_bundled_stickers_match_their_hashes_and_upload(tmp_path):
     bundled = [sticker for sticker in fish_bot.STICKERS if not sticker.media]
-    assert len(bundled) == 64
-    assert len({sticker.name for sticker in fish_bot.STICKERS}) == 80
+    assert len(bundled) == 92
+    assert len({sticker.name for sticker in fish_bot.STICKERS}) == 108
     for sticker in bundled:
         path = sticker.path()
         assert path is not None and path.is_file()

@@ -6119,6 +6119,62 @@ STICKERS = (
             "f1990472006406b0e89ea6254d359c091baf96343defae79bbd1e51c939786c6"),
     Sticker("otsukare", "serving tea with a bow: thanks for your work, have a rest, 辛苦了, お疲れさま", "",
             "ca69b9ffc9f79766a84b1fb21ee2efe2ae5652fa9dd223ae26c495109390dff0"),
+    Sticker("cut", "cutting a character tile out of an old page with golden scissors: a glyph is cut out, crops made, 切字, 剪下來了", "",
+            "7f38ed31c7c0063617527f2a6a836a3aa5742e6f5d5e95b96a55c5791210f812"),
+    Sticker("variant", "holding up two forms of one character side by side: two variants, another form found, 異體字, 異体字", "",
+            "81398f951f93b5561f7cad9f9d727694f3e0ca1f0b6a9c31a23b2c10bbffc707"),
+    Sticker("poem", "eyes closed, a finished strip and a brush among plum petals: a poem is written, 詩成, 一首詩", "",
+            "cb076afa562db685ef0db0448c5a518f0a537a6df48d1255a9d4c7b8e1783534"),
+    Sticker("scroll", "unrolling an endless scroll, astonished: so long, a long scroll or list, 好長, 長卷", "",
+            "4f27508073f87269e0efb8246119d64d82e0819f093b288ac6e9d9d106f60aca"),
+    Sticker("type", "holding up a big metal type block: a font or printing type is ready, 活字, 鉛字, 字體", "",
+            "e97cdc456e11d66e43db69fe237805344fd424ab7eb186f81a920c59de556535"),
+    Sticker("fouram", "half asleep over books at four in the morning: still up, sleepless, 凌晨四點, 熬夜, 夜更かし", "",
+            "01e4d3169e3f888b8739f64e06e5dfc0a8a2b48725f42317c698dc3fae1f88c0"),
+    Sticker("painter", "with a beret and palette: I drew a picture, here is the drawing, 畫好了, お絵かき", "",
+            "b01da49509a2325d2623d5e40d8073ae9f8e8855b385447d4d2aa72b603798bc"),
+    Sticker("blocks", "putting building blocks together: a structure or IDS is put together, 拼字, 結構", "",
+            "3e217d1971d710f3fafa5a3a37fe14c93f3065a2b6be6d67b69e350e6b825eca"),
+    Sticker("pin", "pinning a note on the board: noted, an issue is opened, 記下了, メモした", "",
+            "2d2875382a769c9d71d30ea70bed4fb0401bd3e71591829baeb7b01c8c6bedd3"),
+    Sticker("rhyme", "listening to a tuning fork: sound, reading, rhyme, 讀音, 押韻", "",
+            "4f0a937c33609579a9149a33f0fe7ee4dc75dbe4b54d63023916658c29795f3d"),
+    Sticker("missing", "sweeping the last stroke away, whistling: a stroke left out, taboo, 缺筆, 避諱", "",
+            "75fb36c7202e7cc34876fedaf8e7262d98e983819cb5bf03c6ce68419c22ccb4"),
+    Sticker("abacus", "fast on the abacus: counting, numbers, statistics, 算一算, 統計", "",
+            "d72c0f866f006dc6ee1a9e22ca7249451acf5b1674a1cb7275fc8339714276a8"),
+    Sticker("telescope", "looking far with a telescope: looking for it, looking forward to it, 遠望, 期待", "",
+            "afadf6df669c70c8c3192355e40cf1121e8323a72163d5cdc509f594794bc860"),
+    Sticker("riddle", "with a lantern and a raised finger: guess, a riddle, 猜猜看, 燈謎", "",
+            "0c36f805d138173c959fff9ae2ff9e5c76d579eb85db35dc6eae195bde61b953"),
+    Sticker("rubbing", "making an ink rubbing of a stone: rubbing, inscription, 拓片, 碑刻", "",
+            "c57e20b34abe60615e4d3d069275c8a3b1a4e6047cf7e430c62d73a51278c874"),
+    Sticker("bookworm", "peeking through a worm hole in a book: a damaged page, peeking, 蟲蛀, 偷看", "",
+            "4679f3e2b6c165a43057e25b97c298cacd986ba35121d3c78cb382f12e6c9353"),
+    Sticker("collate", "dizzy between two open books: comparing editions, 校對, 對勘", "",
+            "1a6d38198fd30db19e1e3c0c08c75ab245da3cde417ac7a18bd809d715262485"),
+    Sticker("map", "explorer with map and flag: on an expedition, old maps, places, 地圖, 出發探索", "",
+            "7ff6097f7a8f126e925d71bc7b9056ede512bf860f6caaf8d524e39b3093a793"),
+    Sticker("tower", "carrying a wobbling tower of books: many books, a lot of work, 書好多, 堆成山", "",
+            "6070f9c54501c32803baedcb2f0f17e2bdbe78832d1537c14f240d4e75c934a8"),
+    Sticker("puppy", "in a puppy hood, paws up: 汪, 汪汪, being silly, please, わんわん", "",
+            "46e8d392b076f8d946cc98688e991dde501c644b285278cb12b0b0e5d6ca20c1"),
+    Sticker("ghost", "under a white sheet with wisps: boo, a ghost character, 幽靈, 幽霊文字", "",
+            "7f2ae38c60fa7234c649441df3df2f23b92542d7f00082ea67386a4940130a34"),
+    Sticker("raincloud", "sulking under her own rain cloud: wronged, sad, unlucky, 委屈, 倒霉", "",
+            "0787fc929bc2d26391888dcd1d4fadcc7b4cd6bb00e636f8e52c3841b6da10a5"),
+    Sticker("fire", "flames behind her, headband on: full of zeal, let's do it, 燃起來了, 加油, やるぞ", "",
+            "7788a6c8aec9f93231a404809e36204130ff9560598022818b4d80c93a3bbb1e"),
+    Sticker("melt", "melting into a puddle: worn out, too hot, 化了, 累癱, とける", "",
+            "e232c9d8869cd08123a40dd83e39498ae6e991e13ca9d129285979c41b1e7299"),
+    Sticker("coming", "running with toast in her mouth: on my way, coming, late, 來了來了, 遅刻", "",
+            "9424dc57af025f9e829e5784251c6af17318ee8d4927310132890235ef72eb35"),
+    Sticker("plane", "throwing a paper plane: sent off, delivered, 發出去了, 寄出, 送信", "",
+            "1e8496dd164326f1093011fcfe779f80454a4d5c81fbde5e8e9db134a7af31ec"),
+    Sticker("snow", "red scarf and a snow whale: winter, snow, warm wishes, 下雪了, 冬天, 雪", "",
+            "631bee5589f95b72d9acc6a327eb433974b4306df00047a206b1c74aea4bfb97"),
+    Sticker("puzzle", "the last jigsaw piece in her hand: nearly complete, the missing piece, fragments joined, 拼好了, 綴合", "",
+            "96a1e9396963ba3a2759c566b0e03d44008465fde7cc11db0021e4b5ca1e9203"),
 )
 STICKER_SIZE = 240
 # The last stickers she sent in a room rest there: her next turns are offered the others, so a lively
@@ -6133,27 +6189,42 @@ STICKERS_OFFERED = 14
 # and "end" its last words; the first match counts.
 STICKER_EVENTS: tuple[tuple[str, str, re.Pattern[str], tuple[str, ...]], ...] = tuple(
     (event, side, re.compile(pattern, re.IGNORECASE), names) for event, side, pattern, names in (
-        ("good night", "said", r"晚安|(?:去|先)睡(?:了|覺|觉)|おやすみ|잘 ?자|good ?night|ngủ ngon", ("night", "sleepy", "cozy", "wave")),
+        ("good night", "said", r"晚安|(?:去|先)睡(?:了|覺|觉)|おやすみ|잘 ?자|good ?night|ngủ ngon", ("night", "sleepy", "cozy", "wave", "fouram")),
         ("greeting", "said", r"早安|早上好|大家好|(?:大肥)?[魚鱼]?[你您]好[呀啊！!～~ ]*$|おはよう|こんにちは|안녕|good morning|\bhello\b|\bhi\b|xin chào", ("wave", "hug", "coffee")),
         ("thanks", "said", r"[謝谢][謝谢了]|多[謝谢]|感[謝谢恩]|辛苦|ありがと|고마|감사|\bthanks?\b|\bthx\b|cảm ơn", ("otsukare", "bow", "happy", "shy", "love", "pet")),
         ("praise", "said", r"太[強强棒好]|真棒|好棒|厲害|厉害|牛[逼啊]|好[魚鱼]|乖|聰明|聪明|すごい|えらい|대단|\b(?:great|awesome|good fish|well done|nice)\b|giỏi", ("pet", "smug", "shy", "hearteyes", "sparkle")),
-        ("joke", "said", r"哈{2,}|笑死|笑[哭裂]|(?<![#\d])23{2,}(?!\d)|[^a-z./][wｗ]{3,}$|ㅋ{2,}|\blo+l\b|\bha(?:ha)+\b|😂|🤣|😆", ("laugh", "tease", "popcorn", "whistle")),
+        ("joke", "said", r"哈{2,}|笑死|笑[哭裂]|(?<![#\d])23{2,}(?!\d)|[^a-z./][wｗ]{3,}$|ㅋ{2,}|\blo+l\b|\bha(?:ha)+\b|😂|🤣|😆", ("laugh", "tease", "popcorn", "whistle", "puppy", "ghost")),
         ("food", "said", r"[飯饭吃餓饿]|米[飯饭糕]|湯圓|汤圆|烤|好吃|火[鍋锅]|ごはん|ご飯|밥|\b(?:rice|food|hungry|dinner|lunch)\b", ("skewer", "rice", "snack", "hungry")),
-        ("a sticker", "said", r"^\[sticker\]", ("peek", "hearteyes", "hug", "tease", "happy", "lurk")),
+        ("a sticker", "said", r"^\[sticker\]", ("peek", "hearteyes", "hug", "tease", "happy", "lurk", "puppy", "bookworm")),
         ("member was right", "say", r"[您你][說说]得[對对]|[說说]得是|原[來来](?:如此|是)|受教|[領领]教|長知識|长知识|そうだったのか|おっしゃる通り|말씀이 맞|you(?:'re| are) right", ("corrected", "goldfish", "wry", "bow")),
-        ("nothing done", "say", r"都[沒没]做成|失[敗败]|[沒没](?:能)?(?:改|存|寫|写|做|加)(?:成|上|好)|failed", ("sorry", "sweat", "dead", "beg")),
+        ("nothing done", "say", r"都[沒没]做成|失[敗败]|[沒没](?:能)?(?:改|存|寫|写|做|加)(?:成|上|好)|failed", ("sorry", "sweat", "dead", "beg", "raincloud", "melt")),
         ("live", "say", r"(?:已[經经]?|正式|[總总]算都?|全部?)上[線线](?![書书的條条])|修好了|公開しました|\b(?:is|now) live\b", ("live", "yay", "megaphone", "cheer", "clap")),
         ("entered", "say", r"已[經经]?(?:入珍|入[庫库]|[錄录]|[寫写]|[補补]|[掛挂]|改|加|收|[標标]|建|[換换]|[貼贴])|(?:改|加|建|掛|挂|補|补|錄|录|收|換|换|貼|贴|標|标)(?:好|上)(?:了|啦)|(?:加|放|[補补])[進进]去?了|入珍啦|登録しました|\b(?:added|updated|entered|saved)\b", ("stamp", "fingergun", "ok", "camera")),
-        ("work noted", "say", r"[記记](?:下|進|进|到|上)|[轉转交][給给]|開成|开成|メモし|적어|\bnoted\b", ("note", "salute", "stamp", "books")),
-        ("not found", "say", r"[确確][实實]?[还還]?[没沒]有|[还還][没沒]有|(?:[沒没]有?|[查找搜翻]不|未)(?:能)?[查找搜翻見见]?(?:到|著|着)(?![的編编])|[確确][認认]不了|不敢[亂乱断斷]|見つからな|찾지 못|(?:could|did)n[’']t find", ("shrug", "dizzy", "blank", "inspect")),
-        ("source found", "say", r"找到|查[到了過过]|翻(?:了|到)|[讀读]完|出[處处自]|[著着][錄录]|見於|见于|調べ|찾아|\bfound\b", ("found", "idea", "books", "read", "glasses", "inspect")),
+        ("work noted", "say", r"[記记](?:下|進|进|到|上)|[轉转交][給给]|開成|开成|メモし|적어|\bnoted\b", ("note", "salute", "stamp", "books", "pin")),
+        ("not found", "say", r"[确確][实實]?[还還]?[没沒]有|[还還][没沒]有|(?:[沒没]有?|[查找搜翻]不|未)(?:能)?[查找搜翻見见]?(?:到|著|着)(?![的編编])|[確确][認认]不了|不敢[亂乱断斷]|見つからな|찾지 못|(?:could|did)n[’']t find", ("shrug", "dizzy", "blank", "inspect", "telescope")),
+        ("source found", "say", r"找到|查[到了過过]|翻(?:了|到)|[讀读]完|出[處处自]|[著着][錄录]|見於|见于|調べ|찾아|\bfound\b", ("found", "idea", "books", "read", "glasses", "inspect", "scroll", "collate", "bookworm")),
         ("cannot", "say", r"做不[了到]|改不了|[開开打][不沒没][開开]|[點点]不[開开]|畫不|画不|できな|못 ?해|\bcan(?:no|')t\b", ("shrug", "beg", "slack", "cry")),
         ("writing", "say", r"[筆笔][畫画順顺劃划]|[書书]法|草[書书]|毛[筆笔]|[寫写]法|缺[筆笔末]", ("brush", "glasses", "inspect")),
+        ("taboo", "say", r"避[諱讳]|[諱讳]字|缺末[筆笔]|taboo", ("missing", "read")),
+        ("cut out", "say", r"(?<![沒没未不])[切剪裁](?:好|下[來来]?|出[來来])了|\bcrops? (?:is|are) (?:made|ready)", ("cut", "camera")),
+        ("drawn", "say", r"(?<![沒没未不])[畫画](?:好|出[來来]|完)了|描けた|(?<!못 )그렸어요", ("painter", "brush")),
+        ("verse", "say", r"[詩诗詞词]成|一首[詩诗]|押[韻韵]|平仄|俳句", ("poem", "rhyme")),
+        ("structure", "say", r"[⿰-⿿]|拼[字成]|[結结][構构]|部件|左[^，。]{1,3}右", ("blocks", "puzzle")),
+        ("variants", "say", r"[異异][體体]|[寫写]作|another form", ("variant", "glasses")),
+        ("sound", "say", r"[讀读]音|反切|[聲声]母|[韻韵]母|[韻韵]部|平[聲声]|入[聲声]|拼音|pronunciation", ("rhyme", "read")),
+        ("inscription", "say", r"拓[片本]|碑|墓[誌志]|石刻|金文|甲骨", ("rubbing", "inspect")),
+        ("type", "say", r"活字|[鉛铅]字|字[體体](?:文件|[檔档])?|字型|フォント|\bfonts?\b", ("type",)),
+        ("place", "say", r"地[圖图]|方言[點点]|分[佈布]|\bmaps?\b", ("map", "telescope")),
+        ("numbers", "say", r"共[計计有]?\s?\d|\d+(?:[條条個个字頁页])|[統统][計计]|合[計计]", ("abacus", "glasses")),
+        ("books", "say", r"[這这那][^，。]{0,3}部[書书]|[書书][單单]|[幾几]十[冊册本部]", ("tower", "scroll")),
+        ("winter", "said", r"下雪|好冷|冬[天至]|雪だ|\bsnow", ("snow", "coffee")),
+        ("zeal", "said", r"加油|[衝冲]啊|がんば|파이팅|화이팅|cố lên", ("fire", "cheer")),
+        ("tired", "said", r"累[死了癱瘫]|好[累熱热]|疲れた|피곤|\btired\b", ("melt", "cozy")),
         ("question back", "end", r"[？?][^？?\n]{0,12}$|想[確确][認认]", ("huh", "thinking", "think", "peek")),
         ("agreed", "say", r"^(?:好[的嘞呀啊]|可以|行[，呀啊]|[沒没][問问][題题]|能[，呀啊做]|當然|当然|はい|네|\bsure\b)", ("ok", "fingergun", "salute")),
     ))
 # Stickers that state a fact, and what her line has to say for them.
-STICKERS_OF_FACT = {"found": "source found", "live": "live"}
+STICKERS_OF_FACT = {"found": "source found", "live": "live", "painter": "drawn", "cut": "cut out"}
 STICKERS_OF_DEEDS = ("live", "launch", "baton", "repair")
 _NOT_YET_RE = re.compile(r"[還还][沒没未]|尚未|未(?:能|[開开]|上)|[沒没]有?(?:[開开上修交轉转])|[等待].{0,12}(?:後|后|再|[時时])|明[天日早]|[稍之今等][後后會会]|[將将]|まだ|明日|아직|내일|chưa|sẽ|[’']ll\b|\bwill\b|\btomorrow\b|n[’']t\b|\bnot\b|\bonce\b|\bwhen it\b", re.IGNORECASE)
 # What goes out with the waiting line while she looks something up.
@@ -25503,7 +25574,7 @@ class Bot:
                 # Only what the member says themselves can ask for an issue or a job.
                 act = dataclasses.replace(act, issue=False, feedback=False, pr=False, proposal="", jobs=None)
             saved = self.lookup is not None and bool(self.lookup.local_writes_succeeded)
-            if act.sticker == "note" and not (saved or act.issue or act.pr or act.feedback or act.jobs or self._direct_write_handled(act)):
+            if act.sticker in ("note", "pin") and not (saved or act.issue or act.pr or act.feedback or act.jobs or self._direct_write_handled(act)):
                 act = dataclasses.replace(act, sticker="")
             if act.sticker and not asks_for_sticker(sticker_line) and not bears_out(act.sticker, "\n".join(act.say)):
                 act = dataclasses.replace(act, sticker="")
@@ -26124,7 +26195,7 @@ class Bot:
             box.append({"due": due + 1.0 * self._pace, "content": content, "key": f"fish-k-{key}", "type": "m.sticker",
                         "sticker": act.sticker, "task": task,
                         # It says that something was noted, and stays only when the issue came of it.
-                        "noted": act.sticker == "note" and self._awaiting.get(room_id) == event_id})
+                        "noted": act.sticker in ("note", "pin") and self._awaiting.get(room_id) == event_id})
         if len(box) > waiting:
             box[waiting]["first"] = True
             # From here a stop still sends what is in the box, so the call is not answered anew.
