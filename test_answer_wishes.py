@@ -56,7 +56,7 @@ def test_two_people_in_one_talk_get_their_own_manner(tmp_path):
     store.wish_answers(A, {"manner": "說書人口吻"}, said_by=A)
     talk_to(bot, "大肥魚，字頭是什麼", "$1", sender=A)
     talk_to(bot, "大肥魚，字頭是什麼", "$2", sender=B)
-    assert sent_texts(matrix) == ["且聽下回分解。字頭是「龍」。", "字頭是「龍」。"]
+    assert sent_texts(matrix) == ["且聽下回分解。字頭是「龍」。\n（應alice之請，換了口吻）", "字頭是「龍」。"]
 
 
 @pytest.fixture
@@ -86,3 +86,24 @@ def test_only_the_owner_says_it_for_somebody_else(lookup):
     lookup.store.db.executemany("INSERT INTO people(room_id, user_id, display_name) VALUES(?,?,'Twin')", [(ROOM, "@telegram_1:x"), (ROOM, "@telegram_2:x")])
     assert "error" in lookup.run("answer_wish", {"action": "save", "person": "Twin", "script": "zh-Hans"})
     assert "error" in lookup.run("answer_wish", {"action": "save", "person": "nobody here", "script": "zh-Hans"})
+
+
+def test_a_manner_says_once_in_a_talk_for_whom_it_is(tmp_path):
+    bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=act("是日，得「龍」字，錄之。"))
+    store.set_identity("渚", mxids=[A])
+    store.wish_answers(A, {"manner": "用《元史》的筆法"}, said_by=A)
+    for number in (1, 2):
+        talk_to(bot, "大肥魚，這是什麼字", f"${number}", sender=A)
+        for body in sent_texts(matrix)[number - 1:]:
+            store.add_event(f"$own{number}", ROOM, bot.user_id, fish_bot.now_ms(), body, "m.text", backfilled=False)
+    assert sent_texts(matrix) == ["是日，得「龍」字，錄之。\n（應渚之請，用《元史》體）", "是日，得「龍」字，錄之。"]
+
+
+def test_the_note_without_a_book_and_in_other_languages():
+    assert fish_bot.manner_note("武俠口吻", "渚", "zh-Hans") == "（应渚之请，换了口吻）"
+    assert fish_bot.manner_note("like a pirate", "Alice", "en") == "(in the manner Alice asked for)"
+
+
+def test_the_annals_come_first_for_that_book():
+    passages = fish_bot.style_passages({"manner": "《元史》"})["passages"]
+    assert passages[0].startswith("丁卯，詔") and any(passage.startswith("是歲，") for passage in passages)
