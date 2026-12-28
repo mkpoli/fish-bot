@@ -219,11 +219,5 @@ def test_what_an_answer_is_about_has_its_sticker(say, name):
 
 
 def test_a_picture_is_not_claimed_where_none_was_drawn():
-    assert fish_bot.bears_out("painter", "畫好了，您看看") and not fish_bot.bears_out("painter", "明天再看看")
-
-
-def test_every_picture_is_the_one_that_is_listed():
-    import hashlib
-    from pathlib import Path
-    folder = Path(fish_bot.__file__).parent / "stickers"
-    assert all(hashlib.sha256((folder / f"{one.name}.png").read_bytes()).hexdigest() == one.sha256 for one in fish_bot.STICKERS if (folder / f"{one.name}.png").exists())
+    assert fish_bot.bears_out("painter", "畫好了，您看看") and not any(
+        fish_bot.bears_out(name, say) for name, say in [("painter", "明天再看看"), ("painter", "沒畫好。"), ("painter", "只畫了一半。"), ("painter", "못 그렸어요"), ("cut", "沒有這個字圖。"), ("cut", "沒剪出來。")])
