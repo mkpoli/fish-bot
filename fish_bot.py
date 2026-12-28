@@ -20559,7 +20559,7 @@ def comment_body(comment: str, room_id: str, room_name: str, day: str) -> str:
     room = f"[#{label}]({_room_link(room_id)})"
     footer = f"\n\n---\nFrom the Matrix discussion in {room} on {day}."
     body = f"{COMMENT_OPENING}\n\n{comment.strip().removeprefix(COMMENT_OPENING).lstrip()}"
-    body = body.replace(footer.strip(), "").rstrip().removesuffix("---").rstrip() if footer.strip() in body else body
+    body = body.removesuffix(footer.strip()).rstrip()
     return body[:max(0, MAX_BODY - len(footer))].rstrip() + footer
 
 
