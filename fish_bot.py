@@ -2073,7 +2073,7 @@ def job_report(jobs: Sequence[sqlite3.Row], lang: str) -> str:
     done = [job for job in jobs if job["state"] in ("done", "exists")]
     failed = [job for job in jobs if job["state"] == "failed"]
     # What an agent does is not something that went wrong: one line for all of it.
-    left = [job for job in failed if _left_reason(str(job["reason"]))]
+    left = [job for job in failed if _left_reason(str(job["reason"])) and not json.loads(job["saved"])]
     failed = [job for job in failed if job not in left]
     theirs = [f"{('、' if lang[:2] in ('zh', 'ja') else ', ').join(str(job['name']) for job in left)}{text['colon']}{left[0]['reason']}"] if left else []
     if left and not done and not failed:
@@ -13214,15 +13214,15 @@ HAN_TABOO_OPEN = frozenset({
     "vietnam-tran", "vietnam-le", "vietnam-le-trinh", "vietnam-mac", "vietnam-nguyen", "vietnam-new-nguyen",
     "japan", "japan-edo", "japan-meiji", "japan-tokugawa", "ryukyu-sho2"})
 # The periods that are not among those, as a job names them: 「西漢避諱條目」.
-_MISSING_PERIOD_RE = re.compile(
-    r"[兩两東东西]周|周朝|春秋|戰國|战国|秦(?:朝|代|漢|汉|避)|(?<!蜀)[漢汉](?![字文語语])|新莽|三國|三国|曹魏|蜀[漢汉]|[東东孫孙]吳|[兩两東东西]?[晉晋](?:朝|代|避|$)|[兩两東东西][晉晋]"
-    r"|十六[國国]|北(?:朝|魏|齊|齐|周)|隋|西夏|元(?:朝|代|避)|胡朝")
-_CORRECTS_RE = re.compile(r"改[為为成正]|更正|修[正改]|訂正|订正|[刪删]|移除|核[對对]")
+_MISSING_PERIOD = (
+    r"(?:[兩两東东西]?周|春秋|戰國|战国|秦|[兩两前後后東东西]?[漢汉]|新莽|三國|三国|曹魏|蜀[漢汉]|[東东孫孙]吳|[兩两東东西]?[晉晋]|十六[國国]|北(?:朝|魏|齊|齐|周)|隋|西夏|元|胡)")
+_MISSING_JOB_RE = re.compile(rf"(?:{_MISSING_PERIOD}[朝代]?[、，,和與与及到至\s]*)+的?避[諱讳]字?(?:[條条]目|例子?|字表)?")
+_CORRECTS_RE = re.compile(r"更正|修[正改]|訂正|订正|[刪删]|移除|核[對对]")
 
 
 def left_to_partner(name: str, task: str) -> bool:
-    """Whether a job is to fill in a period that the taboo table lacks. The agent that keeps the table does that."""
-    return bool(re.search(r"避[諱讳]|taboo", f"{name}\n{task}", re.IGNORECASE) and _MISSING_PERIOD_RE.search(name) and not _CORRECTS_RE.search(name))
+    """Whether a job is only to fill in periods that the taboo table lacks. The agent that keeps the table does that."""
+    return bool(_MISSING_JOB_RE.fullmatch(name.strip()) and re.search(r"避[諱讳]字?表[^。；]{0,8}[補补加錄录填]", task) and not _CORRECTS_RE.search(task))
 
 
 _COUNTED = r"[\d〇零一二三四五六七八九十百]"
