@@ -1056,14 +1056,15 @@ _SCRIPT_COMPLAINT_RE = re.compile(
     r"|(?:[你您鱼魚鲸鯨]|回[复復覆答])[^。！？!?，,\n]{0,6}用的?[^。！？!?，,\n]{0,3}(?:[简簡繁][体體中]|文言)[^。！？!?，,\n]{0,3}(?:[答回]|作答)"
     r"|(?:你|您|大肥[鱼魚])?的?回[复復覆答][^。！？!?，,\n]{0,4}(?:[简簡繁][体體中]?|文言)[^。！？!?，,\n]{0,8}(?:切[换換]|[乱亂])"
     # 「这鱼说话怎么了」, 「遣词造句混乱，用字字形混乱」, 「你说话怪怪的」
-    r"|(?:[你您鱼魚鲸鯨]|大肥[鱼魚])[^。！？!?，,\n]{0,6}(?:[说說][话話]|用字|[写寫]字|[写寫]的字|[语語][气氣]|措[辞辭])[^。！？!?，,\n]{0,8}(?:怎[么麼](?:了|回事)|[乱亂]|怪|不通|看不懂|[别彆]扭)"
-    r"|(?:遣[词詞]造句|[说說][话話]和?用字|用字|字形)[^。！？!?，,\n]{0,6}(?:混[乱亂]|[乱亂]七八糟|好[乱亂]|太[乱亂]|很[乱亂])")
+    r"|(?:[你您鱼魚鲸鯨]|大肥[鱼魚])[^。！？!?，,\n他她它]{0,6}(?:[说說][话話]|用字|[写寫]字|[写寫]的字|[语語][气氣]|措[辞辭])[^。！？!?，,\n]{0,8}(?:怎[么麼](?:了|回事)|[乱亂]|怪|不通|看不懂|[别彆]扭)"
+    r"|(?:^|[\s，,]|[你您鱼魚]的?)(?:遣[词詞]造句|[说說][话話]和?用字|用字|字形)[^。！？!?，,\n]{0,6}(?:混[乱亂]|[乱亂]七八糟|好[乱亂]|太[乱亂]|很[乱亂])")
+_NO_FAULT_RE = re.compile(r"不[乱亂怪]|(?:[挺真很更][好棒]|不[错錯])")
 _ON_A_PAGE_RE = re.compile(r"[网網][页頁站]|[页頁]面|界面|搜索|搜[寻尋]|按[钮鈕]|[词詞字]典|字[体體]文件|[图圖]片|字?表[里裡的上]|[书書]名|[条條]目|[输輸]入法")
 def complains_of_script(text: str) -> bool:
     """Whether a member finds fault with how she writes: the script, the characters, the wording."""
     # A complaint is a short line, and the patterns take long over a long text.
     own = _own_lines(text)[:300]
-    return not _ON_A_PAGE_RE.search(own) and bool(_SCRIPT_COMPLAINT_RE.search(own))
+    return not _ON_A_PAGE_RE.search(own) and not _NO_FAULT_RE.search(own) and bool(_SCRIPT_COMPLAINT_RE.search(own))
 
 
 # A line of verse, of a sea report or of a logbook. As ornament it is welcome; in place of an answer it says nothing.
@@ -1080,8 +1081,9 @@ def _plays(sentence: str) -> bool:
 
 
 # The voice of a storyteller, a stage or an old letter. She takes it on only when somebody asks for it.
-_ACTS_RE = re.compile(r"[且][听聽]下[回文]分解|欲知[后後]事|[话話][说說](?=[，,])|[鱼魚鲸鯨]曰|看官|[閣阁]下好眼力|列位[看客]")
-_ASKS_TO_ACT_RE = re.compile(r"[诗詩词詞]|[对對][联聯子]|打油|文言|古文|[说說][书書]|口吻|[语語][气氣]|模仿|扮|[风風]格|[编編].{0,4}故事|\b(?:poem|verse|style|voice)\b", re.IGNORECASE)
+_ACTS_RE = re.compile(r"[且][听聽]下[回文]分解|欲知[后後]事|[鱼魚鲸鯨]曰|看官(?![方网網])|[閣阁]下好眼力|列位[看客]")
+_ASKS_TO_ACT_RE = re.compile(r"[写寫作来來编編讲講说說念用以仿对對学學][^。！？\n]{0,8}(?:[诗詩]|[词詞]牌|[對对][联聯子]|打油|文言|古文|[說说][书書]|口吻|[语語][气氣]|[风風]格|腔|故事|段子)"
+                             r"|模仿|扮演|\b(?:poem|verse|in the (?:style|voice) of)\b", re.IGNORECASE)
 
 
 def _acted(text: str) -> tuple[str, list[tuple[str, bool]]]:
@@ -1093,7 +1095,7 @@ def _acted(text: str) -> tuple[str, list[tuple[str, bool]]]:
 
 def puts_on_an_act(say: Iterable[str], request: str) -> bool:
     """Whether a reply speaks in verse or like a storyteller, and nobody asked for that."""
-    return not _ASKS_TO_ACT_RE.search(request) and any(acts for text in say for _, acts in _acted(text)[1])
+    return not _ASKS_TO_ACT_RE.search(_own_lines(request)) and any(acts for text in say for _, acts in _acted(text)[1])
 
 
 def without_act(say: Iterable[str]) -> tuple[str, ...]:
@@ -1421,7 +1423,7 @@ def _admits_mistake(text: str) -> bool:
 
 
 # 「混着写是本鲸本来的笔法，不算乱，本鲸不改」
-_DEFENDS_WRITING_RE = re.compile(r"(?:本[来來]|平[时時]|一向)[^。！？\n]{0,8}(?:[笔筆]法|就[这這][样樣]|[写寫]法)|不算[乱亂]|(?:本[鲸鯨]|我)不(?:[为為][这這][个個])?改|故意的|(?:[没沒]有?|[从從][不未])(?:用|[写寫])[过過]")
+_DEFENDS_WRITING_RE = re.compile(r"(?:本[来來]|平[时時]|一向)[^。！？\n]{0,8}(?:[笔筆]法|就[这這][样樣]|[写寫]法)|不算[乱亂]|(?:本[鲸鯨]|我)不(?:[为為][这這][个個])?改|(?<!不是)故意的|(?:[没沒]有?|[从從][不未])(?:用|[写寫])[过過]")
 
 
 def says_no_issue(reply: str) -> bool:
@@ -1801,7 +1803,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if pulls and any(map(_wrong_after_yes, _sentences(own))):
         faults.append(f"A member allows a pull request. Never say that you merge it or that it waits for 殿下: say in one line how it counts, a line with only 「{pulls[0]} 可以」.")
     if complains_of_script(request):
-        if not (act.issue or act.feedback or re.search(r"#\d+", own)):
+        if not (act.issue or act.feedback):
             faults.append("A member finds fault with how you write. Look at `your_last_posts`, say in one plain sentence what is wrong there, and set \"issue\" to true "
                           "in this turn, with the lines in question; do not wait to be asked for it.")
         if _DEFENDS_WRITING_RE.search(own):
@@ -11410,6 +11412,10 @@ def _in_chinese(text: str) -> bool:
     return language_of(text).startswith("zh") or (not re.search("[\u3040-\u309f]", text) and han >= 6 and han >= 3 * others)
 
 
+# 「用繁体回答我」, beside 「把这句转成繁体」
+_ANSWER_IN_RE = re.compile(rf"{_SCRIPT_NAME}[^，。！？\n]{{0,4}}(?:[回答说說讲講]|[写寫]给|[写寫]給)")
+
+
 def in_writers_script(texts: Sequence[str], request: str = "", *, earlier: Iterable[str] = (), names: Iterable[str] = ()) -> list[str]:
     """The Chinese texts of one reply in one script: Simplified for somebody who writes Simplified, in this message or before
     it, and Traditional for everybody else."""
@@ -11430,7 +11436,7 @@ def in_writers_script(texts: Sequence[str], request: str = "", *, earlier: Itera
     said = "".join(part for part, is_chinese in zip(own, chinese) if is_chinese)
     if len(asked) == 1 and asked != {script}:
         # 「转成繁体」 asks for a text, which the reply may give without quotation marks.
-        if {scripts.script(said)} != asked:
+        if {scripts.script(said)} != asked and not _ANSWER_IN_RE.search(lines):
             return list(texts)
         script = asked.pop()
     # A reply that is mostly in the other script is turned as a whole, and in any other only the clauses that hold some of it.
@@ -20876,6 +20882,8 @@ class Bot:
         self._catch_up_due = 0.0
         self._random = random.random
         self._aliases: dict[str, str] = {}
+        # The newest edit of a message: when, and the text.
+        self._edits: dict[str, tuple[int, str]] = {}
         self._alias_failed: dict[str, float] = {}
         self._digest_tried: dict[str, float] = {}
         self._milestones_due = 0.0
@@ -21083,10 +21091,7 @@ class Bot:
                 content[QUOTED_KEY] = True
         relates = content.get("m.relates_to")
         if content.get("m.new_content") or (isinstance(relates, dict) and relates.get("rel_type") == "m.replace"):
-            new = content.get("m.new_content")
-            target = relates.get("event_id") if isinstance(relates, dict) else None
-            if isinstance(new, dict) and isinstance(new.get("body"), str) and isinstance(target, str) and not (sender != self.user_id and self._leave_out(room_id, event)):
-                self.store.edit_event(target, room_id, sender, _clean_body(new["body"]))
+            self._note_edit(room_id, event)
             return
         if sender != self.user_id and self._leave_out(room_id, event):
             return
@@ -21111,8 +21116,25 @@ class Bot:
             ts = now_ms()
         self.store.add_event(event_id, room_id, sender, ts, body, msgtype, backfilled=backfilled, media=media,
                              reply_to=reply_target(event) or "")
+        if event_id in self._edits:
+            # Older history is read backwards, the edit before the message.
+            self.store.edit_event(event_id, room_id, sender, self._edits[event_id][1])
         if sender == self.user_id and content.get(RELAY_KEY) is True:
             self._agent_answered(room_id)
+
+    def _note_edit(self, room_id: str, event: dict[str, Any]) -> None:
+        """Keep the text of a message as its writer has changed it. Of several edits the newest counts."""
+        content, sender = event["content"], str(event["sender"])
+        new, relates, at = content.get("m.new_content"), content.get("m.relates_to"), event.get("origin_server_ts")
+        target = relates.get("event_id") if isinstance(relates, dict) and relates.get("rel_type") == "m.replace" else None
+        if not (isinstance(new, dict) and isinstance(new.get("body"), str) and isinstance(target, str) and isinstance(at, int)):
+            return
+        if (sender != self.user_id and self._leave_out(room_id, event)) or at < self._edits.get(target, (0, ""))[0]:
+            return
+        self._edits[target] = (at, _clean_body(new["body"]))
+        while len(self._edits) > 500:
+            del self._edits[next(iter(self._edits))]
+        self.store.edit_event(target, room_id, sender, self._edits[target][1])
 
     @staticmethod
     def _forwards(event: dict[str, Any]) -> bool:

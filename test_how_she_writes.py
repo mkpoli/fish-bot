@@ -33,9 +33,10 @@ def test_nothing_changes_a_line_on_the_way_to_the_room(tmp_path):
     assert store.own_posts(ROOM, USER)[0]["body"] == "至扵這様"
 
 
-def edit(body, target, *, sender):
+def edit(body, target, *, sender, at=None):
     changed = event("* " + body, event_id="$edit", sender=sender)
     changed["content"].update({"m.new_content": {"msgtype": "m.text", "body": body}, "m.relates_to": {"rel_type": "m.replace", "event_id": target}})
+    changed["origin_server_ts"] = at or changed["origin_server_ts"]
     return changed
 
 
@@ -53,9 +54,9 @@ def test_a_complaint_about_her_writing_is_known(line):
     assert fish_bot.complains_of_script(line)
 
 
-@pytest.mark.parametrize("line", ["这个字怎么写", "韻圖的字形混亂，換一張吧", "网页的字体乱了", "鱼，帮我说句话", "大肥魚說的話有出處嗎", "以后这个房间只用简体", "这本书用字很讲究"])
+@pytest.mark.parametrize("line", ["这个字怎么写", "韻圖的字形混亂，換一張吧", "网页的字体乱了", "鱼，帮我说句话", "大肥魚說的話有出處嗎", "以后这个房间只用简体", "这本书用字很讲究", "这本刻本用字很乱", "你看他说话怪怪的", "你的回复简繁切换得真好", "你用的繁体回答挺好的"])
 def test_other_talk_is_no_complaint(line):
-    assert fish_bot.complains_of_script(line) is (line == "韻圖的字形混亂，換一張吧")
+    assert not fish_bot.complains_of_script(line)
 
 
 def test_a_complaint_shows_her_own_posts_and_is_filed_at_once(tmp_path):
@@ -85,6 +86,33 @@ def test_a_tale_is_told_only_when_asked_for():
     assert not fish_bot.puts_on_an_act(["《三國演義》每回末尾都有「且聽下回分解」。"], "這句出自哪裏")
     core = fish_bot.PERSONA_PROMPT
     assert '"manner"' not in core and "Nothing changes your words after you wrote them" in core and "each time, so write plainly" not in core
+
+
+def test_the_newest_edit_counts_in_any_order(tmp_path):
+    bot, _, store = make_bot(tmp_path)
+    now = event("甲", event_id="$own", sender=USER)["origin_server_ts"]
+    for body, at in (("乙二", now + 200), ("乙一", now + 100)):
+        bot.ingest(ROOM, edit(body, "$own", sender=USER, at=at), backfilled=True)
+    bot.ingest(ROOM, event("甲", event_id="$own", sender=USER), backfilled=True)
+    assert store.own_posts(ROOM, USER)[0]["body"] == "乙二"
+    thread = edit("丙", "$own", sender=USER, at=now + 300)
+    thread["content"]["m.relates_to"]["rel_type"] = "m.thread"
+    bot.ingest(ROOM, thread, backfilled=False)
+    assert store.own_posts(ROOM, USER)[0]["body"] == "乙二"
+
+
+def test_a_script_that_is_asked_for_is_given():
+    assert fish_bot.in_writers_script(["我本来想写简体，現在改成繁體。"], "请用繁体回答") == ["我本來想寫簡體，現在改成繁體。"]
+
+
+@pytest.mark.parametrize("line", ["详情可以看官方网站的目录。", "话说，你刚才发的链接打不开。"])
+def test_plain_talk_is_no_act(line):
+    assert not fish_bot.puts_on_an_act([line], "这个词怎么读？")
+
+
+@pytest.mark.parametrize(("ask", "free"), [("写首诗吧", True), ("用文言再说一遍", True), ("这个词怎么读？", False), ("你这语气怎么怪怪的", False), ("> 写首诗吧\n今天几号？", False)])
+def test_who_asks_for_verse_gets_it(ask, free):
+    assert fish_bot.puts_on_an_act(["欲知后事，且听下回分解。"], ask) is not free
 
 
 def test_a_name_stays_when_the_script_is_turned():
