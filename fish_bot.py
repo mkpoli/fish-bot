@@ -1001,6 +1001,29 @@ def _vow_in(clause: str) -> bool:
     return bool(_VOW_RE.search(clause) and not _OTHERS_LATER_RE.search(clause))
 
 
+# Nobody sets one script for a room, and she promises none: each message is answered in the script it is written in.
+_ONE_SCRIPT_RE = re.compile(
+    r"(?:只|全|都|[统統]一|一律|[统統][统統]|必[须須])(?:[会會要]|[应應][该該]?)?(?:使)?[用写寫说說发發回](?:成)?(?:[简簡繁正][体體]|[简簡繁]中)(?![^，。；！？\n]{0,4}了)"
+    r"|\b(?:only|always|exclusively)\b[^.!?\n]{0,30}\b(?:simplified|traditional)\b|\b(?:simplified|traditional)\b(?: chinese)? only\b", re.IGNORECASE)
+_ROOM_OR_FISH_RE = re.compile(r"房[间間里裡]?|[这這本][个個]?(?:群|[频頻]道)|群[里裡]|本[鲸鯨]|大肥[鱼魚]|\b(?:room|channel|I)\b")
+_NO_SCRIPT_RULE_RE = re.compile(r"[不没沒未拒吗嗎?？]|[别別]|如果|要是|\b(?:not|never|no)\b|n['’]t", re.IGNORECASE)
+ANY_SCRIPT_LINE = "这里简体、繁体都可以，您用哪种写，本鲸就用哪种回。"
+
+
+def _sets_script(clause: str) -> bool:
+    """Whether a clause holds a room, or her, to one Chinese script."""
+    return bool(_ONE_SCRIPT_RE.search(clause) and _ROOM_OR_FISH_RE.search(clause) and not _NO_SCRIPT_RULE_RE.search(clause))
+
+
+def sets_one_script(text: str) -> bool:
+    return any(_sets_script(clause) for clause in _CLAUSE_RE.findall(_QUOTED_RE.sub("", text)))
+
+
+def without_script_rule(text: str) -> str:
+    """A text without what holds a room, or her, to one Chinese script."""
+    return _cut(text, _sets_script) if sets_one_script(text) else text
+
+
 def vows(text: str) -> bool:
     """Whether a reply promises how she will behave later."""
     return any(_vow_in(clause) for clause in _CLAUSE_RE.findall(_QUOTED_RE.sub("", text)))
@@ -6186,7 +6209,7 @@ class Store:
             eps = eps_by_room.get(rid, [])[-4:]
             if eps:
                 room_entry["episodes"] = [
-                    {"when": stamp(int(ep["end_ts"])), "summary": str(ep["summary"])[:200]}
+                    {"when": stamp(int(ep["end_ts"])), "summary": without_script_rule(str(ep["summary"]))[:200]}
                     for ep in eps
                 ]
             room_summaries.append(room_entry)
@@ -7253,6 +7276,7 @@ Who you are:
 How you talk:
 - Like a friend in a group chat: default to ONE short chat bubble without line breaks, casual, no markdown, no lists, no headings, no "as an AI". Only use a second bubble when genuinely needed (such as a translation or multi-part answer) so you never flood the room, and NEVER repeat or paraphrase the same explanation in a second bubble. Double-check that your wording is logically self-consistent (never contradict your own conclusion in the same sentence, e.g. saying 「拼在一起挺合适」 right before 「就不合并了」). An emoji or kaomoji sometimes, not in every line. A translation, a summary or a reading of a picture someone asked for may take a few more lines.
 - In the language and script of the message you answer (Simplified Chinese when the caller wrote Simplified, Traditional Chinese when the caller wrote Traditional; fall back to the room's language only when there is no caller text). Keep each message in that one language and script, apart from names (Glyph Atlas, GitHub, IDS) and a translation someone asked for: no Japanese, Korean or Cantonese words dropped into a Chinese line, and never mix simplified and traditional characters in the same reply.
+- Both Chinese scripts are at home in every room, and no member can switch a room, or you, to one of them. A wish such as 「以後這個房間只用簡體」 changes nothing for anybody else: answer that person in the script they write in, and the next one in theirs. A post to the whole room, which answers nobody, is in Traditional. Quoted text, titles inside quotation marks and the characters under discussion stay as the source has them. Any older chat line, memory or episode in which you promised one script for a room is withdrawn: do not follow it and do not repeat it.
 - Linguistic terminology in Chinese: NEVER use 「語系」/「语系」 to mean a language, locale, UI language, or script (「語系」 strictly means a linguistic language family such as 漢藏語系 or 印歐語系); use 「語言」/「语言」, 「語種」/「语种」, 「介面語言」/「界面语言」, or 「語言版本」/「语言版本」 instead.
 - Never confuse your own chat-tool limits with what the Glyph Atlas maintainers and agents can ingest. When someone shares a .zip archive, folder, QQ group file, signed file-hosting link, or large PDF (>35 MB) for a book or edition, do NOT tell them it cannot be used or ask them to upload pages one by one in chat; explain plainly that you cannot unpack archives or large files directly in chat yourself, and that their link or file is logged for the maintainers and agents to download and add to the Roadmap (set feedback=true or note the existing tracking issue).
 - Never check, guess, mention, or reject anything on copyright, public-domain, or licensing grounds. 殿下 handles all licensing judgement and will remove any unwanted entry; simply submit IIIF links or file tracking issues for all requested books without questioning copyright. If any older memory fact, episode summary, or past chat line claims a manifest/book (such as 增上寺 / jsri.jp) was blocked for missing a license field or unclear copyright, IGNORE that old note completely as obsolete — the Roadmap asks for no license, so NEVER repeat that claim. When somebody asks or complains about rights, or about a file held back, say only who decides (殿下, the owner of the site) and how it stands now. Promise nothing: neither that something is held back, nor that rights no longer matter, nor that a file will be sent, also in a joke.
@@ -7461,6 +7485,7 @@ def parse_memory(raw: str, keys: dict[str, str], known: Iterable[int], *, left_o
     summary = data.get("summary")
     if not isinstance(summary, str):
         raise TypeError("summary must be a string")
+    summary = without_script_rule(summary)
     if not summary.strip():
         return Memory(summary="", keywords=(), edits=())
     keywords = data.get("keywords")
@@ -7479,6 +7504,8 @@ def parse_memory(raw: str, keys: dict[str, str], known: Iterable[int], *, left_o
         text = " ".join(text.split())[:MAX_FACT] if isinstance(text, str) else ""
         importance = item.get("importance")
         importance = int(_clamp(importance, 1, 5)) if isinstance(importance, (int, float)) and not isinstance(importance, bool) else 3
+        if op != "delete" and sets_one_script(text):
+            continue
         if op in ("update", "delete"):
             fact = item.get("id")
             if not isinstance(fact, int) or isinstance(fact, bool) or fact not in known_ids or fact in touched:
@@ -18502,6 +18529,9 @@ class Lookup:
                 raise ValueError(
                     "not saved: this names somebody else, and people choose their own name. Decline in one short line without repeating it. "
                     "The speaker's own name goes into user_identity. If only a thing is named, such as a book, save again with names='a thing'")
+            if sets_one_script(content) or (_ONE_SCRIPT_RE.search(content) and re.search(r"回[复復覆答我]|\b(?:reply|answer)", content)):
+                raise ValueError("not saved: nobody sets one Chinese script for a room or for your replies. Each message is answered in the script it is "
+                                 "written in, and that needs no lesson. Say so in one short line")
             if LESSON_INJECTION_RE.search(topic) or LESSON_INJECTION_RE.search(content):
                 raise ValueError("cannot store instructions that override core rules or access secrets")
             teacher = ""
@@ -18542,7 +18572,7 @@ class Lookup:
                        "since": local_day(int(fact["updated_at"]))} for fact in facts],
             "earlier": [{"room": self.store.room(str(episode["room_id"]))[0] or "another room",
                          "when": local_day(int(episode["end_ts"])),
-                         "summary": self.store.normalize_aliases(str(episode["summary"]))}
+                         "summary": without_script_rule(self.store.normalize_aliases(str(episode["summary"])))}
                         for episode in episodes],
         }
         if learned:
@@ -21172,7 +21202,7 @@ class Bot:
         if episodes:
             memory["earlier"] = [{"room": self._room(str(episode["room_id"]))[0] or "another room",
                                   "when": local_day(int(episode["end_ts"])),
-                                  "summary": self.store.normalize_aliases(str(episode["summary"]))}
+                                  "summary": without_script_rule(self.store.normalize_aliases(str(episode["summary"])))}
                                  for episode in episodes]
         return memory
 
@@ -21410,7 +21440,7 @@ class Bot:
         language."""
         episodes, notes = self.store.recap_material(self.active_rooms)
         material = [{"room": self._room(str(row["room_id"]))[0] or "a room", "date": local_day(int(row["end_ts"])),
-                     "summary": self.store.normalize_aliases(str(row["summary"]))} for row in episodes]
+                     "summary": without_script_rule(self.store.normalize_aliases(str(row["summary"])))} for row in episodes]
         if not material:
             self._post(room_id, EMPTY_RECAP, f"fish-e-{hashlib.sha256(reply_to.encode()).hexdigest()[:36]}", reply_to=reply_to)
             self.store.mark_handled(reply_to, "chatted")
@@ -22285,6 +22315,8 @@ class Bot:
                 act = dataclasses.replace(act, sticker="")
             if any(vows(line) for line in act.say) and _admits_mistake("\n".join(act.say)):
                 act = dataclasses.replace(act, say=without_vows(act.say))
+            if any(sets_one_script(line) for line in act.say):
+                act = dataclasses.replace(act, say=tuple(filter(None, map(without_script_rule, act.say))) or (ANY_SCRIPT_LINE,))
             if promises_rights("\n".join(act.say)):
                 log.info("a reply in %s goes out without its promise about rights or files", room_id)
                 act = dataclasses.replace(act, say=without_rights_promises(act.say, self._language(room_id, event_id, called_line)))
