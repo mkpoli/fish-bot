@@ -2271,7 +2271,7 @@ class Elsewhere:
             return known
         members = self._members(room_id)
         hers = self.store.dianxia_names()
-        title, body = (nameless(text, hers, instead="殿下") for text in (title, body))
+        title, body = map(self._as_dianxia, (title, body))
         # Who takes part in the talk goes by all their names.
         names = [name for name in dict.fromkeys([*names, *(self.store.names_near(room_id, event_id))]) if name not in hers]
         body = _KEYED_LINK_RE.sub("", body)
@@ -2282,6 +2282,13 @@ class Elsewhere:
             row = self._ask(event_id, repo)
         return row
 
+    def _as_dianxia(self, text: str) -> str:
+        """A text for the public record with 殿下 for the accounts of 殿下 and for what they are called."""
+        for account in sorted(self.store.dianxia, key=len, reverse=True):
+            local = re.escape(account[1:].split(":")[0])
+            text = re.sub(rf"(?:https://matrix\.to/#/)?(?:{re.escape(account)}|{re.escape(urllib.parse.quote(account, safe=''))})|@{local}(?![\w.-])", "殿下", text, flags=re.IGNORECASE)
+        return nameless(text, self.store.dianxia_names(), instead="殿下")
+
     def plainer(self, row: sqlite3.Row) -> None:
         """Keep a refused text without what was quoted, and with nobody of the room named."""
         event_id, repo, room_id = str(row["event_id"]), str(row["repo"]), str(row["room_id"])
@@ -2289,7 +2296,7 @@ class Elsewhere:
         names = [*self.store.names_near(room_id, event_id), *self._members(room_id)]
         names = [name for name in names if name not in self.store.dianxia_names()]
         plain = "\n".join(line for line in str(row["body"]).splitlines() if not line.startswith(">"))
-        self.store.keep_elsewhere(event_id, repo, room_id, nameless(str(row["title"]), names)[:MAX_TITLE], nameless(plain, names)[:MAX_BODY], str(row["lang"]))
+        self.store.keep_elsewhere(event_id, repo, room_id, nameless(self._as_dianxia(str(row["title"])), names)[:MAX_TITLE], nameless(self._as_dianxia(plain), names)[:MAX_BODY], str(row["lang"]))
 
     def _ask(self, event_id: str, repo: str) -> sqlite3.Row:
         if self.send(event_id, repo):
@@ -7331,7 +7338,7 @@ class Store:
 
     def dianxia_names(self) -> set[str]:
         """What the accounts of 殿下 are called in the rooms."""
-        return {str(row["display_name"]) for account in self.dianxia for row in self.db.execute("SELECT display_name FROM people WHERE user_id=?", (account,))}
+        return {name for account in self.dianxia for row in self.db.execute("SELECT display_name FROM people WHERE user_id=?", (account,)) if (name := str(row["display_name"] or "").strip())}
 
     def names_near(self, room_id: str, event_id: str) -> list[str]:
         """Every name of those who wrote around a message."""
