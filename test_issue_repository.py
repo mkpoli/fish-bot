@@ -259,7 +259,7 @@ def test_one_message_opens_one_issue_in_a_repository(room, tmp_path):
 def test_a_failure_is_not_called_a_closed_workshop(room):
     room.answers = [{"state": "failed", "why": "GitHub cannot be asked now"}]
     room.file()
-    assert "GitHub" in sent_texts(room.matrix)[0] and "工作坊" not in sent_texts(room.matrix)[0]
+    assert "在排隊" in sent_texts(room.matrix)[0] and "工作坊" not in sent_texts(room.matrix)[0]
 
 
 def test_a_refusal_that_comes_later_gets_its_second_try(room):
