@@ -1159,7 +1159,9 @@ _NO_POEM_RE = re.compile(rf"(?:不|[别別勿]|[没沒]|少|\bno\b|n[’']t|\bst
 _FREE_VERSE_RE = re.compile(r"自由[体體]?[诗詩]|[现現]代[诗詩]|新[诗詩]|白[话話][诗詩]|自由詩|자유시|\bfree verse\b|thơ tự do", re.IGNORECASE)
 _NO_FREE_RE = re.compile(r"(?:不要|不用|不想要?|[别別勿]|\bno|\bnot|n[’']t|không|đừng)\s*(?:再|[写寫作来來]|write|give me|want|viết|muốn)?\s*(?:[一1]?首|any|a|bài)?\s*$", re.IGNORECASE)
 # Somebody tells of a fault: verse has no place there.
-_TELLS_FAULT_RE = re.compile(r"[坏壞]了|[报報][错錯]|打不[开開]|不[见見]了|[丢丟]了|[崩挂掛]了|用不了|[显顯]示不|加[载載]不|[错錯][误誤]|壊れ|エラー|開けない|오류|안 ?(?:열|돼)|lỗi|\bbugs?\b|\bbroken?\b|\berrors?\b|\bcrash", re.IGNORECASE)
+_TELLS_FAULT_RE = re.compile(
+    r"[坏壞]掉?了|[報报][錯错]|打不[开開]|不[见見]了|[丢丟]了|崩[潰溃]?了|[挂掛]掉?了|用不了|[顯显]示不|加[載载]不|[載载]不出|白屏|[錯错][誤误]|失[敗败]|[沒没]反[應应]|壊れ|落ち[たて]|動かな|開けな|開かな|見られな|エラー|不具合"
+    r"|오류|고장|버그|안 ?(?:열|돼|되|됩|됨|보)|lỗi|hỏng|\b(?:bugs?|broken?|errors?|crash\w*|fail(?:s|ed|ure)?)\b|\b(?:not|isn[’']t|doesn[’']t|won[’']t|can[’']t) (?:work|load|open)", re.IGNORECASE)
 # One poem in so many names its rhyme in a line under it.
 TELL_OF_RHYME = 6
 

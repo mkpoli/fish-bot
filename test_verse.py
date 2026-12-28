@@ -164,3 +164,13 @@ def test_the_tries_stand_in_the_log(tmp_path, caplog):
     caplog.set_level("INFO")
     answer(tmp_path, "魚，寫首詩吧", GOOD)
     assert "keeps its form: 七言絕句, asked" in caplog.text
+
+
+@pytest.mark.parametrize("line", ["頁面崩潰了", "按钮坏掉了", "검색이 안 됩니다", "The search page is not working", "アプリが落ちた", "本が開けない"])
+def test_words_of_a_fault(line):
+    assert fish_bot._TELLS_FAULT_RE.search(line)
+
+
+@pytest.mark.parametrize("line", ["書掛上了嗎", "早安", "這個字真好看", "find the new book"])
+def test_words_of_no_fault(line):
+    assert not fish_bot._TELLS_FAULT_RE.search(line)
