@@ -2912,13 +2912,14 @@ _QUOTE_LINE_RE = re.compile(r"\s*>(?:\s|$|>|(?!_)[\w@\[「『《（(“\"])")
 
 def forward_parts(text: str) -> tuple[str, str] | None:
     """What the sender of a forwarded record says themselves, in front of it, and the record. None for any other message.
-    A long record comes in several messages, and one that holds nothing but quoted lines is a part of it."""
+    A long record comes in several messages, and one that holds nothing but quoted lines is a part of it.
+    A single line after a > can be the sender's own, as 「>是⿹」 was."""
     lines = text.splitlines()
     first = next((index for index, line in enumerate(lines) if line.strip()), 0)
     at = first if lines and _FORWARD_FIRST_RE.match(lines[first]) else next((index for index, line in enumerate(lines) if _FORWARD_HEAD_RE.match(line)), None)
     if at is None:
         said = [line for line in lines if line.strip()]
-        return ("", text) if said and all(_QUOTE_LINE_RE.match(line) for line in said) else None
+        return ("", text) if len(said) > 1 and all(_QUOTE_LINE_RE.match(line) for line in said) else None
     own = "\n".join(line for line in lines[:at] if not _QUOTE_LINE_RE.match(line)).strip()
     return own, "\n".join(lines[at:])
 
