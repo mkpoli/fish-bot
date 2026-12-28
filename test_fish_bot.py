@@ -1216,6 +1216,7 @@ def test_sends_the_sticker_the_model_picks_after_its_line(tmp_path):
 
 def test_a_sticker_follows_right_after_another_but_not_the_same(tmp_path, monkeypatch):
     monkeypatch.setattr(fish_bot, "STICKERS_RESTING", 2)
+    monkeypatch.setattr(fish_bot, "STICKER_PAUSE", 0.0)
     bot, matrix, store = make_bot(tmp_path)
     for name in ("yay", "love", "ok"):
         store.set_sticker(name, next(s.sha256 for s in fish_bot.STICKERS if s.name == name), f"mxc://example/{name}", 1)
@@ -1229,19 +1230,7 @@ def test_a_sticker_follows_right_after_another_but_not_the_same(tmp_path, monkey
     assert offers == [{"yay", "love", "ok"}, {"love", "ok"}, {"ok"}, {"yay"}]
     sent = [content["url"] for _, kind, content in matrix.events if kind == "m.sticker"]
     assert sent == ["mxc://example/yay", "mxc://example/love", "mxc://example/ok", "mxc://example/yay"]
-    assert bot._stickers_now("!elsewhere:example").keys() == {"yay", "love", "ok"}
-
-
-@pytest.mark.parametrize(("drawn", "mood"), [(0.0, True), (fish_bot.STICKER_MOOD, False), (0.99, False)])
-def test_a_turn_draws_whether_she_is_in_the_mood_for_a_sticker(tmp_path, drawn, mood):
-    bot, _, store = make_bot(tmp_path, act=act("好耶"))
-    store.set_sticker("yay", next(s.sha256 for s in fish_bot.STICKERS if s.name == "yay"), "mxc://example/yay", 1)
-    bot._random = lambda: drawn
-    trigger = event("大肥魚!", event_id="$call")
-    bot.ingest(ROOM, trigger, backfilled=False)
-    bot.answer(ROOM, trigger)
-    assert bot.gemini.sticker_mood is mood
-    assert bot.gemini.sticker_offers == ("yay",)
+    assert set(bot._stickers_now("!elsewhere:example")) == {"yay", "love", "ok"}
 
 
 def test_the_model_is_told_her_sticker_mood():
@@ -1271,8 +1260,8 @@ def test_a_cut_download_leaves_the_sticker_out_instead_of_stopping(tmp_path, mon
 
 def test_bundled_stickers_match_their_hashes_and_upload(tmp_path):
     bundled = [sticker for sticker in fish_bot.STICKERS if not sticker.media]
-    assert len(bundled) == 48
-    assert len({sticker.name for sticker in fish_bot.STICKERS}) == 64
+    assert len(bundled) == 64
+    assert len({sticker.name for sticker in fish_bot.STICKERS}) == 80
     for sticker in bundled:
         path = sticker.path()
         assert path is not None and path.is_file()
@@ -1550,7 +1539,7 @@ def test_a_line_after_the_call_that_says_not_to_add_shuts_the_tools(tmp_path, mo
     hear(bot, clock, "啊不要加了", "$no", after=1.0)
     hear(bot, clock, "謝謝", "$thanks", after=fish_bot.CALL_PAUSE)
     assert [turn[0] for turn in bot.gemini.turns] == ["called"]
-    assert bot.lookup.offer_compendium and not bot.lookup.may_write
+    assert bot.lookup.offer_compendium and not open_to_write(bot.lookup)
     bot, _, _, clock = reading_bot(tmp_path / "yes", monkeypatch)
     bot._call_pause = fish_bot.CALL_PAUSE
     bot.lookup = fish_bot.Lookup(bot.gemini, None, bot.store, owner="mkpoli", compendium=object())
@@ -2478,7 +2467,7 @@ def test_a_called_turn_looks_something_up_before_it_answers(tmp_path, monkeypatc
                     bot_user_id=USER, lookup=lookup, on_step=lambda: steps.append(1))
     assert act.say == ("It is a script.",) and steps == [1] and web.queries == ["Tangut script"]
     assert [tool["name"] for tool in bodies[0]["tools"]] == [
-        "web_search", "read_page", "read_pdf", "read_file", "search_rare_catalog", "search_wikimedia", "characters", "unicode", "ids_lookup", "component_variants", "item_place", "search_chat", "chat_overview", "user_identity", "render_diagram", "work_overview", "site_state", "learn_memory", "recall",
+        "web_search", "read_page", "read_pdf", "read_file", "search_rare_catalog", "search_wikimedia", "characters", "unicode", "ids_lookup", "component_variants", "item_place", "search_chat", "chat_overview", "user_identity", "rhyme_book", "answer_wish", "render_diagram", "work_overview", "site_state", "learn_memory", "recall",
     ]
     assert bodies[1]["previous_interaction_id"] == "v1_r1"
     assert bodies[1]["input"][0]["type"] == "function_result"
@@ -4800,9 +4789,14 @@ def test_a_call_that_speaks_of_the_compendium_or_of_adding_may_add_unless_told_n
     monkeypatch.setattr(bot.lookup.compendium, "call", lambda *_: {"error": "not read here"})
     monkeypatch.setattr(bot.lookup.compendium, "tools", lambda: [])
     bot.turn(ROOM, f"$l{len(lines) - 1}", task="called")
-    assert (bot.lookup.offer_compendium, bot.lookup.may_write, bot.lookup.caller) == (offered, adds, "@asker:example")
+    assert (bot.lookup.offer_compendium, open_to_write(bot.lookup), bot.lookup.caller) == (offered, adds, "@asker:example")
     bot.turn(ROOM, f"$l{len(lines) - 1}", task="visit")
     assert not bot.lookup.may_write and bot.lookup.caller == ""
+
+
+def open_to_write(lookup):
+    """Whether a turn may write to 珍字集覽: it has every tool, and no line of the caller forbids it."""
+    return lookup.may_write and not lookup.held_back
 
 
 def asked_bot(tmp_path, monkeypatch, lines):
@@ -4919,7 +4913,7 @@ def test_a_line_written_meanwhile_can_ask_or_forbid(tmp_path, monkeypatch):
         check = fish_bot._reply_check(lookup, [message_row("笨鱼")], 0, "Room", "{}")
         lookup.newer = lambda line=line: [line]
         check(fish_bot.Act(say=("好",), react_to=None, react="", issue=False))
-        assert (lookup.nothing_asked, lookup.may_write) == (asked, writes), line
+        assert (lookup.nothing_asked, open_to_write(lookup)) == (asked, writes), line
 
 
 def test_a_long_run_of_nicknames_is_read_at_once():
@@ -5044,7 +5038,7 @@ def test_a_catch_up_asks_on_behalf_of_who_asked_for_the_addition(tmp_path, monke
     assert (bot.lookup.offer_compendium, bot.lookup.may_write, bot.lookup.caller) == (True, True, "@asker:example")
 
 
-def test_a_model_that_refuses_the_compendiums_tools_answers_without_them(tmp_path, monkeypatch):
+def test_a_model_that_refuses_a_request_is_asked_again_with_every_tool(tmp_path, monkeypatch):
     lookup, _, _ = compendium_lookup(tmp_path, monkeypatch)
     model = paid_gemini("key")
     sent = []
@@ -5058,7 +5052,7 @@ def test_a_model_that_refuses_the_compendiums_tools_answers_without_them(tmp_pat
     monkeypatch.setattr(model, "_send", send)
     act = model.act("Room", "", [message_row("珍字集覽")], {}, task="called", trigger=0, bot_user_id=USER, lookup=lookup)
     assert act.say == ("ok",)
-    assert "rare_add_sighting" in sent[0] and not [name for name in sent[1] if name.startswith("rare_")]
+    assert "rare_add_sighting" in sent[0] and sent[1] == sent[0] and lookup.offer_compendium
 
 
 def test_the_compendium_is_configured_by_its_endpoint(tmp_path):
@@ -5104,7 +5098,7 @@ def test_moderation_and_wiki_requests_open_compendium_unless_told_not_to(tmp_pat
         room = f"!mod{index}:example"
         store.add_event(f"$m{index}", room, "@asker:example", start + index, line, "m.text", backfilled=False)
         bot.turn(room, f"$m{index}", task="called")
-        assert (bot.lookup.offer_compendium, bot.lookup.may_write) == (offered, writes), line
+        assert (bot.lookup.offer_compendium, open_to_write(bot.lookup)) == (offered, writes), line
 
 
 def test_non_additive_compendium_tools_can_toggle_without_hitting_repeat_cache(tmp_path, monkeypatch):
@@ -7458,7 +7452,7 @@ def test_date_milestone_seeding_announcement_and_anniversary(tmp_path, monkeypat
 
 def test_persona_core_distinguishes_chat_limits_from_maintainer_ingestion_and_matches_script():
     assert ".zip archive" in fish_bot.PERSONA_CORE
-    assert "Simplified Chinese when the caller wrote Simplified" in fish_bot.PERSONA_CORE
+    assert "in 简体 when the caller writes 简体 and in 繁體 otherwise" in fish_bot.PERSONA_CORE
     assert "NEVER repeat old excuses" in fish_bot.PERSONA_CORE
     assert "Never assume the script or language of a picture from the room's language" in fish_bot.PERSONA_CORE
     assert "Never volunteer a paleography analysis" in fish_bot.CHAT_TASKS["visit"]
@@ -11168,7 +11162,7 @@ def test_rcc_unverified_fallback_distinguishes_readonly_and_write_claims():
     assert is_write is False
     assert "寫進珍字集覽" not in msg
     assert "真的建好" not in msg
-    assert "沒核實到" in msg
+    assert "核實不到" in msg and "再叫" not in msg
 
     msg_hans, is_write_hans = fish_bot._rcc_unverified_fallback(
         ("可能是 R+9999。",),
@@ -11520,7 +11514,7 @@ def test_edit_roadmap_entry_and_apply_overrides_in_site_state(tmp_path, monkeypa
         fish_bot, "_roadmap_post",
         lambda ep, path, tok, body, **kw: (posted.append((path, body)) or (201, {"override": {"id": "ov-1", **body}})),
     )
-    monkeypatch.setattr(lookup, "_live_editions", lambda base, title: [{"edition": title}])
+    monkeypatch.setattr(lookup, "_live_editions", lambda base, title, *_: [{"edition": title}])
     res = lookup.run("edit_roadmap_entry", {
         "target_type": "work",
         "work_title": "清代試帖・奏疏・檔案（手寫文獻）",
@@ -11565,6 +11559,156 @@ def test_edit_roadmap_entry_and_apply_overrides_in_site_state(tmp_path, monkeypa
     assert "edit_roadmap_entry" in specs
     assert "edit_roadmap_entry" in specs["submit_roadmap_iiif"]
     assert "Only use feedback/issue=true when asked to rename" not in specs["submit_roadmap_iiif"]
+
+
+def test_roadmap_editions_limited_to_one_part_keep_the_limit():
+    curated = fish_bot._parse_roadmap_js("""
+  { key: 'dictionaries', works: [
+    { title: '甲書', editions: [
+      { edition: '明刻本', part: '隸書序', pages: '3-8', holder: '', status: 'planned' },
+      { edition: '清刻本', holder: '', status: 'planned' }] }] },
+""")
+    assert [(e.get("part"), e.get("pages")) for e in curated] == [("隸書序", "3-8"), (None, None)]
+    edition = {"target_type": "edition", "work_title": "甲書"}
+    out = fish_bot._apply_roadmap_overrides(curated, [
+        {**edition, "op": "patch", "edition_match": "明刻本", "patch": {"part": "", "pages": ""}},
+        {**edition, "op": "patch", "edition_match": "清刻本", "patch": {"brief": "殘本"}},
+        {**edition, "op": "add_edition", "patch": {"edition": "抄本", "part": "隸書跋", "pages": "40"}},
+    ])
+    assert [(e["edition"], e.get("part"), e.get("pages")) for e in out] == [
+        ("明刻本", None, None), ("清刻本", None, None), ("抄本", "隸書跋", "40")]
+
+    # A part stands beside the whole book under one label, and each is edited by its own name.
+    out = fish_bot._apply_roadmap_overrides(curated, [
+        {**edition, "op": "add_edition", "patch": {"edition": "清刻本", "part": "隸書序"}},
+        {**edition, "op": "patch", "edition_match": "清刻本", "patch": {"brief": "全書"}},
+        {**edition, "op": "patch", "edition_match": "清刻本（隸書序）", "patch": {"brief": "序"}},
+    ])
+    assert [(e.get("part"), e.get("brief")) for e in out if e["edition"] == "清刻本"] == [(None, "全書"), ("隸書序", "序")]
+
+    # An exact label wins over a longer one that contains it.
+    books = [{"title": "甲書", "edition": "明刻本（內閣文庫）"}, {"title": "甲書", "edition": "明刻本", "part": "隸書序"}]
+    out = fish_bot._apply_roadmap_overrides(books, [{**edition, "op": "delete", "edition_match": "明刻本"}])
+    assert [e["edition"] for e in out] == ["明刻本（內閣文庫）"]
+
+
+def test_the_receipt_of_an_edit_tells_a_part_from_the_whole_book(tmp_path, monkeypatch):
+    whole = {"title": "甲書", "edition": "明刻本", "holder": "甲館", "href": "https://a.example/whole", "status": "planned"}
+    part = {**whole, "part": "隸書序", "pages": "3-8", "holder": "乙館", "href": "https://a.example/part"}
+    lookup = fish_bot.Lookup(None, None, fish_bot.Store(tmp_path / "receipt.db"), owner="mkpoli", memory=False,
+                             roadmap_endpoint="https://glyphatlas.org", roadmap_token="tok-secret")
+    lookup.allow_roadmap_submit = True
+    monkeypatch.setattr(lookup, "_roadmap_entries", lambda: [dict(whole), dict(part)])
+    saved = []
+    monkeypatch.setattr(fish_bot, "_roadmap_post",
+                        lambda ep, path, tok, body, **kw: (saved.append({"id": "ov-1", **body}) or (201, {"override": saved[-1]})))
+    monkeypatch.setattr(fish_bot, "_site_json", lambda *_, **__: {"overrides": saved[-1:]})
+
+    def receipt(match="", op="patch", **patch):
+        args = {"target_type": "edition", "work_title": "甲書", "op": op, "edition_match": match, "patch": patch}
+        out = fish_bot._roadmap_edition("edit_roadmap_entry", args, lookup.run("edit_roadmap_entry", args))
+        return out["edition"], out["holder"], out["link"]
+
+    theirs = ("乙館", "https://a.example/part")
+    named = "明刻本（隸書序）"
+    assert receipt("明刻本", brief="全書") == ("明刻本", "甲館", "https://a.example/whole")
+    assert receipt(named, brief="序") == (named, *theirs)
+    assert receipt(named, edition="明刻本", brief="序") == (named, *theirs)
+    assert receipt(named, part="隸書跋") == ("明刻本（隸書跋）", *theirs)
+    assert receipt(named, part="") == ("明刻本（3-8）", *theirs)
+    assert receipt(named, part="", pages="") == ("明刻本", *theirs)
+    # Links are compared as the site compares them, so a last slash does not send the edit to the other one.
+    whole["href"], part["href"] = "https://a.example/scan/", "https://a.example/scan"
+    assert receipt("https://a.example/scan", brief="全書") == ("明刻本", "甲館", "https://a.example/scan/")
+    for one, other in (("https://dl.ndl.go.jp/info:ndljp/pid/123/5", "https://dl.ndl.go.jp/api/iiif/123/manifest.json"),
+                       ("https://commons.wikimedia.org/wiki/Special:FilePath/A.pdf", "https://commons.wikimedia.org/wiki/File:A.pdf#page"),
+                       ("https://a.example/%E5%AD%97.pdf", "https://a.example/字.pdf"),
+                       ("HTTPS://A.example/x/?p=1", "https://a.example/x?p=1")):
+        assert fish_bot._roadmap_address(one) == fish_bot._roadmap_address(other)
+    assert fish_bot._roadmap_address("https://a.example/scan%231.pdf") != fish_bot._roadmap_address("https://a.example/scan%232.pdf")
+    assert receipt(op="add_edition", edition="明刻本", part="隸書跋", holder="丙館", href="https://a.example/new") == (
+        "明刻本（隸書跋）", "丙館", "https://a.example/new")
+
+
+def test_a_whole_book_proposal_shows_beside_a_part_of_the_same_scan(tmp_path, monkeypatch):
+    store = fish_bot.Store(tmp_path / "part.db")
+    lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", memory=False, roadmap_endpoint="https://glyphatlas.org")
+    scan = "https://a.example/scan"
+    entry = {"title": "甲書", "edition": "明刻本", "holder": "", "href": scan, "source": scan, "status": "planned"}
+    proposal = {"id": "s", "title": "甲書", "edition": "明刻本", "source_url": scan}
+    monkeypatch.setattr(lookup, "_cached_site_json", lambda url, **kw: {"items": [proposal], "overrides": [], "books": []})
+    for limit, proposals in (({"part": "隸書序"}, 1), ({}, 0)):
+        monkeypatch.setattr(lookup, "_roadmap_entries", lambda limit=limit: [{**entry, **limit}])
+        assert lookup._site_state("glyphatlas", kind="roadmap", query="甲書")["community_proposals_total"] == proposals
+
+    narrowed = {"target_type": "edition", "op": "patch", "work_title": "甲書", "edition_match": "明刻本", "patch": {"part": "隸書序"}}
+    monkeypatch.setattr(lookup, "_cached_site_json",
+                        lambda url, **kw: {"items": [proposal], "overrides": [narrowed], "books": []})
+    assert lookup._site_state("glyphatlas", kind="roadmap", query="甲書")["community_proposals_total"] == 0
+
+
+def test_roadmap_works_are_found_by_their_other_titles(tmp_path, monkeypatch):
+    sample = """
+  { key: 'dictionaries', works: [
+    { title: '甲書', aliases: ['甲書舊題', '甲書別題'], by: '某', editions: [
+      { edition: '清刻本', holder: '', href: 'https://a.example/1', aliases: ['https://a.example/2'], status: 'planned' }] },
+    { title: '乙書', editions: [{ edition: '明刻本', holder: '', aliases: ['https://b.example/2'], status: 'planned' }] },
+    { title: '丙書', aliases: ['丙書舊題'], editions: [] }] },
+"""
+    curated = fish_bot._parse_roadmap_js(sample)
+    assert [e.get("other_titles") for e in curated] == [["甲書舊題", "甲書別題"], None, ["丙書舊題"]]
+
+    work = {"target_type": "work", "op": "patch"}
+    overrides = [
+        {**work, "work_title": "乙書", "patch": {"aliases": ["乙書提要"]}},
+        {**work, "work_title": "丙書", "patch": {"aliases": []}},
+        {**work, "work_title": "丁書", "op": "add_work", "patch": {"stage": "dictionaries", "aliases": ["丁書提要"]}},
+        {"target_type": "edition", "op": "add_edition", "work_title": "丁書", "patch": {"edition": "抄本"}},
+    ]
+    merged = fish_bot._apply_roadmap_overrides(curated, [
+        {**work, "work_title": "丙書", "op": "merge_work", "patch": {"merge_into": "甲書"}}])
+    assert [(e["title"], e.get("other_titles")) for e in merged] == [
+        ("甲書", ["甲書舊題", "甲書別題", "丙書舊題"]), ("乙書", None), ("甲書", ["甲書舊題", "甲書別題", "丙書舊題"])]
+    renamed = fish_bot._apply_roadmap_overrides(curated, [{**work, "work_title": "丙書", "patch": {"title": "丙書舊題"}}])
+    assert renamed[2]["title"] == "丙書舊題" and "other_titles" not in renamed[2]
+    # A title may hold the mark that lists are written with.
+    joined = [{**curated[1], "other_titles": ["甲、乙", "丁"]}]
+    assert fish_bot._apply_roadmap_overrides(joined, [{**work, "work_title": "乙書", "patch": {"title": "甲"}}])[0]["other_titles"] == ["甲、乙", "丁"]
+    assert fish_bot._apply_roadmap_overrides(joined, [{**work, "work_title": "乙書", "patch": {"title": "甲、乙"}}])[0]["other_titles"] == ["丁"]
+    store = fish_bot.Store(tmp_path / "other_titles.db")
+    lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", memory=False,
+                             roadmap_endpoint="https://glyphatlas.org", roadmap_token="tok-secret")
+    monkeypatch.setattr(lookup, "_roadmap_entries", lambda: [dict(e) for e in curated])
+    monkeypatch.setattr(lookup, "_cached_site_json",
+                        lambda url, **kw: {"items": [], "overrides": overrides, "books": []})
+    found = lambda query: [(e["title"], e["edition"]) for e in lookup._site_state(  # noqa: E731
+        "glyphatlas", kind="roadmap", query=query)["curated_matches"]]
+    assert found("甲书旧题") == [("甲書", "清刻本")]
+    assert found("提要") == [("乙書", "明刻本"), ("丁書", "抄本")]
+    assert found("丙書舊題") == []
+
+    # A member's submission is found by the titles its work has, wherever they were written.
+    proposals = [{"title": "甲書", "edition": "抄本", "source_url": "https://c.example/1"},
+                 {"title": "丁書", "edition": "刻本", "source_url": "https://c.example/2"},
+                 {"title": "戊書", "edition": "刻本", "source_url": "https://c.example/3"}]
+    monkeypatch.setattr(lookup, "_cached_site_json", lambda url, **kw: {
+        "items": proposals, "overrides": [*overrides, {**work, "work_title": "戊書", "patch": {"aliases": ["戊書別名"]}}], "books": []})
+    submitted = lambda query: [(p["title"], p["other_titles"]) for p in lookup._site_state(  # noqa: E731
+        "glyphatlas", kind="roadmap", query=query).get("community_matches", [])]
+    assert submitted("甲書別題 抄本") == [("甲書", ["甲書舊題", "甲書別題"])]
+    assert submitted("丁書提要 刻本") == [("丁書", ["丁書提要"])]
+    assert submitted("戊書別名") == [("戊書", ["戊書別名"])]
+    # An edition written after the titles keeps them, for itself and for the submission.
+    overrides += [{**work, "work_title": "戊書", "patch": {"aliases": ["戊書別名"]}},
+                  {"target_type": "edition", "op": "add_edition", "work_title": "戊書", "patch": {"edition": "抄本"}}]
+    assert found("戊書別名") == [("戊書", "抄本")] and submitted("戊書別名") == [("戊書", ["戊書別名"])]
+
+    posted = []
+    lookup.allow_roadmap_submit = True
+    monkeypatch.setattr(fish_bot, "_roadmap_post", lambda ep, path, tok, body, **kw: (posted.append(body) or (201, {})))
+    monkeypatch.setattr(fish_bot, "_site_json", lambda *_, **__: {"overrides": []})
+    lookup.run("edit_roadmap_entry", {**work, "work_title": "乙書", "patch": {"aliases": ["乙書提要"]}})
+    assert posted[0]["patch"] == {"aliases": ["乙書提要"]}
 
 
 def test_search_rare_catalog_parses_rbook_and_ndl_and_prioritizes_edition(tmp_path, monkeypatch):
@@ -11823,7 +11967,7 @@ def test_perform_suppresses_near_duplicate_rapid_cross_turn_reply(tmp_path):
     bot.perform(ROOM, "$e2", fish_bot.Act(say=(msg2,), react_to=None, react="", issue=False), [], task="called")
     bot.deliver(ROOM, everything=True)
     text_posts = [c["body"] for _, c, _ in matrix.sent if isinstance(c, dict) and c.get("msgtype") == "m.text"]
-    assert text_posts == [msg1]
+    assert text_posts == fish_bot.in_writers_script([msg1])
 
 def test_model_send_retries_transient_connection_reset(monkeypatch):
     ds = fish_bot.DeepSeek("key", "deepseek-chat", url="https://api.deepseek.com/chat/completions", timeout=5.0)
@@ -12754,69 +12898,6 @@ def test_slow_catalog_and_state_tools_trigger_working_ack(tmp_path, monkeypatch)
     monkeypatch.setattr(fish_bot, "_search_rare_catalog", lambda *a, **kw: {"sources": [], "errors": []})
     lookup.run("search_rare_catalog", {"title": "授時通考"})
     assert acked == ["search_rare_catalog"]
-
-
-def test_whale_pun_easter_egg_replaces_casual_jing_and_preserves_protected_spans(tmp_path):
-    assert fish_bot._apply_whale_puns(
-        "看到就好～小鯨還以為圖片證據沒掛上去呢，虛驚一場🐳"
-    ) == "看到就好～小鯨還以為圖片證據沒掛上去呢，虛鯨一場🐳"
-    assert fish_bot._apply_whale_puns(
-        "看到就好～小鲸还以为图片证据没挂上去呢，虚惊一场🐳"
-    ) == "看到就好～小鲸还以为图片证据没挂上去呢，虚鲸一场🐳"
-    assert fish_bot._apply_whale_puns(
-        "大吃一驚！這個字太驚豔了，真是意外驚喜～"
-    ) == "大吃一鯨！這個字太鯨豔了，真是意外鯨喜～"
-    assert fish_bot._apply_whale_puns(
-        "受宠若惊，吃惊到惊呆了，真是惊不惊喜、好惊啊"
-    ) == "受宠若鲸，吃鲸到鲸呆了，真是鲸不鲸喜、好鲸啊"
-    assert fish_bot._apply_whale_puns("驚了！有點驚詫") == "鯨了！有點鯨詫"
-
-    # Other jīng-sounding homophone puns (精/兢/睛/晶/經/荊/涇), matching Traditional vs Simplified script
-    assert fish_bot._apply_whale_puns("這張圖真是精彩又精緻，我們要精益求精！") == "這張圖真是鯨彩又鯨緻，我們要鯨益求鯨！"
-    assert fish_bot._apply_whale_puns("这张图真是精彩又精致，咱们要精益求精！") == "这张图真是鲸彩又鲸致，咱们要鲸益求鲸！"
-    assert fish_bot._apply_whale_puns("兢兢業業、畫龍點睛、亮晶晶、一本正經、披荊斬棘、涇渭分明") == "鯨鯨業業、畫龍點鯨、亮鯨鯨、一本正鯨、披鯨斬棘、鯨渭分明"
-    assert fish_bot._apply_whale_puns("兢兢业业、画龙点睛、亮晶晶、一本正经、披荆斩棘、泾渭分明") == "鲸鲸业业、画龙点鲸、亮鲸鲸、一本正鲸、披鲸斩棘、鲸渭分明"
-    assert fish_bot._apply_whale_puns("定睛一看，太吸睛了，精神抖擞") == "定鲸一看，太吸鲸了，鲸神抖擞"
-    assert fish_bot._apply_whale_puns("精彩的节目") == "鲸彩的节目"
-    # Bibliographic / medical / technical / ordinary 精/經 terms stay untouched
-    assert fish_bot._apply_whale_puns("這部明代精刻本和精校本已經收進大藏經了") == "這部明代精刻本和精校本已經收進大藏經了"
-    assert fish_bot._apply_whale_puns("本書為唐詩精選本，請勿精簡錯誤日誌，先精準定位問題。") == "本書為唐詩精選本，請勿精簡錯誤日誌，先精準定位問題。"
-    assert fish_bot._apply_whale_puns("精神病院提供精神科服務。") == "精神病院提供精神科服務。"
-
-    # Protected spans: quotes, book titles, URLs, code points, IDS, philology, solar terms, translations, non-Chinese
-    assert fish_bot._apply_whale_puns("《大驚小怪》裡寫著「虛驚一場」") == "《大驚小怪》裡寫著「虛驚一場」"
-    assert fish_bot._apply_whale_puns("他寫了 '虛驚一場'") == "他寫了 '虛驚一場'"
-    assert fish_bot._apply_whale_puns("「驚」字（U+9A5A）從馬敬聲，驚蟄也用這個字") == "「驚」字（U+9A5A）從馬敬聲，驚蟄也用這個字"
-    assert fish_bot._apply_whale_puns("今天是驚蟄節氣，惊蛰到了") == "今天是驚蟄節氣，惊蛰到了"
-    assert fish_bot._apply_whale_puns("驚喜的驚從馬，敬聲。") == "驚喜的驚從馬，敬聲。"
-    assert fish_bot._apply_whale_puns("https://example.com/驚喜 真是驚喜") == "https://example.com/驚喜 真是鯨喜"
-    assert fish_bot._apply_whale_puns("翻譯：真是虛驚一場") == "翻譯：真是虛驚一場"
-    assert fish_bot._apply_whale_puns("驚くほど驚喜しました") == "驚くほど驚喜しました"
-    assert fish_bot._apply_whale_puns("驚喜ﾃﾞｽ") == "驚喜ﾃﾞｽ"
-    assert fish_bot._apply_whale_puns("놀랍네요 (驚喜)") == "놀랍네요 (驚喜)"
-    assert fish_bot._apply_whale_puns("놀랍네요 (驚喜)") == "놀랍네요 (驚喜)"
-
-    # Applied automatically inside parse_act AND _post (covering digests, recaps, issue replies, etc.)
-    act = fish_bot.parse_act(
-        '{"say": "虛驚一場，差點大吃一驚～", "react": null, "sticker": null}',
-        count=1,
-    )
-    assert act.say == ("虛鯨一場，差點大吃一鯨～",)
-    bot, matrix, _store = make_bot(tmp_path)
-    bot._post(ROOM, "今日摘要：大家都很驚喜，虛驚一場～", "whale-post-1")
-    assert matrix.sent[-1][1]["body"] == "今日摘要：大家都很鯨喜，虛鯨一場～"
-    act_trans = fish_bot.parse_act(
-        '{"say": "翻譯：\\n真是虛驚一場。", "react": null, "sticker": null}',
-        count=1,
-    )
-    assert act_trans.say == ("翻譯：", "真是虛驚一場。")
-    act_quote = fish_bot.parse_act(
-        '{"say": "「第一行\\n虛驚一場」", "react": null, "sticker": null}',
-        count=1,
-    )
-    assert act_quote.say == ("「第一行", "虛驚一場」")
-    assert "虛鯨一場" in fish_bot.PERSONA_CORE
-    assert "闭门养鲸" in fish_bot.PERSONA_CORE
 
 
 def test_parse_inbox_message_formats() -> None:
@@ -14468,7 +14549,6 @@ def test_an_apology_has_no_puns():
     joked = "老師抱歉，是本鯨看錯了，虛鯨一場～"
     assert any("without puns" in fault for fault in fish_bot.reply_faults(speak(joked), None))
     assert not fish_bot.reply_faults(speak("老師抱歉，是本鯨看錯了，這條已改回 1659。"), None)
-    assert fish_bot._apply_whale_puns("抱歉，讓您受驚了") == "抱歉，讓您受驚了"
 
 
 def test_her_own_earlier_words_are_no_source(tmp_path):
@@ -14509,22 +14589,13 @@ def test_what_a_sighting_came_through_is_checked_too():
     assert fish_bot._written_facts(args) == ["孝宗十年"]
 
 
-@pytest.mark.parametrize(("say", "pun"), [
-    ("抱歉，以後不會再把「驚」寫成鯨了。", False), ("對不起，本鯨打算明天再查。", False), ("抱歉，本鯨疏忽了。", False),
-    ("抱歉，負鯨請罪！", True), ("對不起，嚇鯨了吧。", True), ("抱歉，本鯨一本正鯨地檢討。", True),
-])
-def test_an_apology_has_no_whale_puns(say, pun):
-    own = fish_bot._QUOTED_RE.sub("", say)
-    assert bool(fish_bot._SORRY_RE.search(own) and fish_bot._PUN_RE.search(own)) is pun
-
-
 MIXED_COMPLAINT = "大笨鱼你能不能不要一半简体一半繁体，要么就整段全用简体，要么就整段全用繁体，笨鱼！"
 
 
 @pytest.mark.parametrize(("request_", "say", "sent"), [
     ("鱼，添加至避讳字表的书影，来源为 论衡校释 p. 1298  from IRG N3010R, ⿰弓𤣥",
      "Roysama 老师，⿰弓𤣥就是「弦」缺笔那条，出处里已经写着 IRG N3010R 引《論衡校釋》p. 1298，由负责的夥伴转到 han-input。",
-     "Roysama 老师，⿰弓𤣥就是「弦」缺笔那条，出处里已经写着 IRG N3010R 引《論衡校釋》p. 1298，由负责的夥伴转到 han-input。"),
+     "Roysama 老师，⿰弓𤣥就是「弦」缺笔那条，出处里已经写着 IRG N3010R 引《論衡校釋》p. 1298，由负责的伙伴转到 han-input。"),
     ("> 由負責的夥伴轉過去，這條還沒開\n\n加issue了吗", "還沒有，本鯨現在開。", "还没有，本鲸现在开。"),
     ("看来鱼很喜欢 夥伴 不喜欢 伙伴，简繁混用", "刚才又写成了夥伴，應該是伙伴。", "刚才又写成了夥伴，应该是伙伴。"),
     (MIXED_COMPLAINT, "是本鲸的错，說好的全简体卻又混進了繁體。", "是本鲸的错，说好的全简体却又混进了繁体。"),
@@ -14554,12 +14625,12 @@ MIXED_COMPLAINT = "大笨鱼你能不能不要一半简体一半繁体，要么�
     ("「還沒」开issue吗", "還沒修好。", "还没修好。"),
     ("这条还没开", "老师，這個字在 chữ Nôm 裡常見，韓語叫 대비어，還沒收錄。", "老师，这个字在 chữ Nôm 里常见，韩语叫 대비어，还没收录。"),
     ("这条还没开", "国立公文書館所蔵の漢籍目録です。", "国立公文書館所蔵の漢籍目録です。"),
-    ("[file] 論衡校釋.pdf", "这个文件", "这个文件"),
+    ("[file] 論衡校釋.pdf", "这个文件", "這個文件"),
     ("请帮我把这句话转成繁体字：我今天去图书馆看书", "我今天去圖書館看書，還會說話", "我今天去圖書館看書，還會說話"),
     ("怎么用日语说确认？", "確認・編輯・調整・選擇", "確認・編輯・調整・選擇"),
     ("これは何と読む？", "これは說と同じだよ", "これは說と同じだよ"),
     ("what is this", "It is 說, an old form.", "It is 說, an old form."),
-    ("ok", "这个是對的，不过这里没写", "这个是對的，不过这里没写"),
+    ("ok", "这个是對的，不过这里没写", "這個是對的，不過這裡沒寫"),
 ])
 def test_a_reply_is_in_the_callers_script(request_, say, sent):
     assert fish_bot.in_writers_script([say], request_) == [sent]

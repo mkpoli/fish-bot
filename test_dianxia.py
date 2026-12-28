@@ -5,7 +5,7 @@ import time
 import pytest
 
 import fish_bot
-from test_fish_bot import ROOM, act, issue_room, sent_texts
+from test_fish_bot import ROOM, act, compendium_lookup, issue_room, make_bot, sent_texts
 
 
 @pytest.mark.parametrize("before, after", [
@@ -62,6 +62,8 @@ def test_what_is_sent_kept_and_filed_has_the_name(tmp_path):
 
 def test_a_reply_and_a_held_reply_have_the_name(tmp_path):
     bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=act("好"))
+    for event_id in ("$a", "$b"):
+        store.add_event(event_id, ROOM, "@alice:example", 1, "这个呢，还没发吗", "m.text", backfilled=False)
     bot.perform(ROOM, "$a", act("等站主决定后再发。"), [], task="answer")
     bot.deliver_all(everything=True)
     assert sent_texts(matrix)[-1] == "等殿下决定后再发。"
@@ -80,3 +82,54 @@ def test_many_quotations_take_no_time():
     begun = time.monotonic()
     fish_bot.as_dianxia("「甲」" * 8000 + "站长 " * 8000)
     assert time.monotonic() - begun < 1.5
+
+
+HERS = "@qq_9:example"
+
+
+@pytest.fixture
+def hers(tmp_path):
+    bot, matrix, store = make_bot(tmp_path)
+    store.dianxia = frozenset({HERS})
+    for account, name in ((HERS, "小胡"), ("@qq_8:example", "殿下"), ("@qq_7:example", "千千结")):
+        store.set_display_name(ROOM, account, name)
+    return bot, store
+
+
+def test_every_account_of_hers_is_known_by_the_account_alone(hers):
+    bot, store = hers
+    assert bot._names(ROOM, [HERS, "@qq_8:example", "@qq_7:example"]) == {HERS: "殿下", "@qq_8:example": "一位成員", "@qq_7:example": "千千结"}
+    assert store.canonical_name("殿下") == "殿下"
+
+
+def test_her_decision_is_no_policy_of_a_member(hers):
+    bot, store = hers
+    store.add_event("$rule", ROOM, HERS, 1_000, "自造字要有證據", "m.text", backfilled=False)
+    bot.elsewhere.send = lambda *_: False
+    row = bot.elsewhere.open(ROOM, "$rule", "mkpoli/unencoded-db", "Policy of 小胡", "小胡 set the rule, 千千结老师 asked. See https://example.org/小胡", "zh-Hant", names=["殿下", "千千结"])
+    assert row["title"] == "Policy of 殿下" and row["body"].startswith("殿下 set the rule, a member asked.") and row["body"].endswith("/小胡")
+
+
+def test_the_accounts_come_from_the_settings_and_must_be_accounts(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('[matrix]\nhomeserver = "https://example.org"\n[bot]\nuser_id = "@fish:example.org"\ndianxia = ["mkpoli"]\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="bot.dianxia"):
+        fish_bot.Config.load(path)
+
+
+def test_no_account_of_hers_reaches_an_issue(tmp_path):
+    _, _, store = make_bot(tmp_path)
+    account = "@owner.of-it:example"
+    store.dianxia = frozenset({account})
+    written = fish_bot.Elsewhere(store, None, "@fish:example")._as_dianxia(f"By {account}, see https://matrix.to/#/{account} and @owner.of-it. None of it, @owner.of-items said.")
+    assert written == "By 殿下, see 殿下 and 殿下. None of it, @owner.of-items said."
+
+
+@pytest.mark.parametrize("name", ["merge_records", "remove_record"])
+def test_records_are_merged_and_retired_on_the_site(tmp_path, monkeypatch, name):
+    lookup, server, store = compendium_lookup(tmp_path, monkeypatch)
+    monkeypatch.setattr(lookup.compendium, "writes", lambda _: True)
+    assert "more than 100 edits" in lookup.run(f"rare_{name}", {"record": "R+06C2"})["error"]
+    assert name not in [params.get("name") for method, params, _ in server.requests if method == "tools/call"]
+    store.dianxia = frozenset({lookup.caller})
+    assert "more than 100 edits" not in str(lookup.run(f"rare_{name}", {"record": "R+06C2"}))

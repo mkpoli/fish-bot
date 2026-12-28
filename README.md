@@ -16,7 +16,13 @@ People ask 大肥魚 for an issue in their own words. She opens it at once; when
 
 Her token opens issues in `github.repo` only. For the other repositories she sends an event of type `io.github.mkpoli.fish_say.issue`; the listener of fish-say on the maintainer's computer opens the issue there and answers with `io.github.mkpoli.fish_say.issue_state`. While that computer is off the request waits, and the room gets the number when it comes. Members are not named in an issue.
 
+On a member's word she also changes what stands already: title, text and labels of an issue she wrote, one of her comments, closing and opening again. She asks for it with an event of type `io.github.mkpoli.fish_say.issue_change`, and the listener answers with `io.github.mkpoli.fish_say.issue_change_state` and the link. A text of somebody else, or one that was changed by hand since, stays as it is.
+
+What she says about the 《廣韻》 (volume, rhyme, 反切) is held against `guangyun.json.gz` before it is sent. `make_guangyun.mjs` builds that file from the tables of nk2028.
+
 Pages of the project's own sites are read as a visitor sees them, with the filters in the address. Sites whose server sends whole pages are fetched directly. With `read_own_pages = true` the others are asked for with an event `io.github.mkpoli.fish_say.look`, and the listener of fish-say opens them in a headless browser and answers with the text. Without an answer it uses what the server sends, marked as incomplete, and notes the wish when that is too little.
+
+With `tell_dianxia = true` a member's matter can go to 殿下 in private. The bot writes it into its own account data (`io.github.mkpoli.fish_say.tell`), which no room gets; the listener of fish-say sends it and notes in `io.github.mkpoli.fish_say.told` what has arrived. The receiver and the key are known to the listener alone.
 
 ## Posts by agents
 

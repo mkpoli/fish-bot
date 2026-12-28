@@ -3,7 +3,7 @@
 import pytest
 
 import fish_bot
-from test_fish_bot import MEMBER, asked_bot
+from test_fish_bot import MEMBER, asked_bot, open_to_write
 
 SPLIT = ("鱼，把R+0E06按证据拆分，当前记录只保留《第三种是併字合写》，现在以《不要寫怪字》为证据创造记录“⿱旡及”，"
          "两者记录的释义、标签等应一致")
@@ -23,7 +23,7 @@ SPLIT = ("鱼，把R+0E06按证据拆分，当前记录只保留《第三种是�
 ])
 def test_the_title_of_a_book_shuts_no_tools(tmp_path, monkeypatch, line, writes):
     bot, _ = asked_bot(tmp_path, monkeypatch, [(MEMBER, line, "")])
-    assert bot.lookup.may_write is writes
+    assert open_to_write(bot.lookup) is writes
     assert not writes or bot.lookup.nothing_asked == ""
 
 
@@ -40,4 +40,4 @@ def test_a_line_sent_meanwhile_with_such_a_title_leaves_the_tools_open(tmp_path,
     for line, writes in (("出处写《不要寫怪字》", True), ("算了，不要加了", False)):
         bot.lookup.newer = lambda line=line: [line]
         check(fish_bot.Act(say=("好",), react_to=None, react="", issue=False))
-        assert bot.lookup.may_write is writes, line
+        assert open_to_write(bot.lookup) is writes, line
