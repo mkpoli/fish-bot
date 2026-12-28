@@ -95,7 +95,7 @@ def test_with_the_computer_off_the_number_comes_later(room):
     assert len(sent_texts(room.matrix)) == 1 and len(room.asked) == 1
     room.hear(room.answer(room.asked[0], number=502), after=5)
     room.wait(60)
-    assert sent_texts(room.matrix)[1:] == ["之前說的那條開好了：#502: https://github.com/mkpoli/han-input/issues/502"]
+    assert sent_texts(room.matrix)[1:] == ["之前说的那条开好了：#502: https://github.com/mkpoli/han-input/issues/502"]
     assert room.matrix.sent[-1][1]["m.relates_to"]["m.in_reply_to"]["event_id"] == "$ask"
 
 
