@@ -123,9 +123,7 @@ deepseek_weekly_usd = 2.0
 context_messages = 120
 backfill_messages = 200
 min_confidence = 0.7
-max_issues_per_day = 20
-# Feedback about the community's sites and tools is filed without anyone asking, at most three of
-# the day's issues.
+# Feedback about the community's sites and tools is filed without anyone asking.
 file_feedback = true
 # Drafts that may be asked for in a day, by everyone together; one person asks for one.
 max_drafts_per_day = 3

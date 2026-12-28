@@ -126,20 +126,14 @@ MAX_MESSAGE = 1800
 MAX_PROMPT = 800
 MAX_CONTEXT_CHARS = 40_000
 MAX_MESSAGE_CHARS = 8_000
-# Feedback nobody asked to have filed waits this long after the last issue. What someone asks for is
-# filed at once: the money a day may cost and the check for duplicates bound it.
-ISSUE_INTERVAL_SECONDS = 30
-# Feedback she notices without being asked: checked frequently with a low bar so real bugs,
-# bad crops, corpus requests, and UX ideas get filed proactively while leaving room for explicit asks.
-NOTICE_ROOM_SECONDS = 300
-NOTICES_PER_DAY = 0
 _REF_ID_RE = re.compile(
     r"Reference\s*ID\s*[:：]|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-",
     re.IGNORECASE,
 )
+# Issues, comments and handovers have no limit of number or time: the money a day may cost and the check for duplicates
+# bound them. Feedback she notices without being asked has a low bar, so that faults, bad crops and wishes are filed.
 NOTICE_CONFIDENCE = 0.70
 NOTED_CONFIDENCE = 0.50
-ISSUES_KEPT_FOR_ASKS = 2
 # A draft pull request is asked for by putting a label on its issue; a program on a maintainer's own
 # machine writes it (pr_worker.py). 0 = unlimited per person per day. The bot looks this often at
 # what became of each, for this many days, and tells the room.
@@ -2276,7 +2270,7 @@ class Elsewhere:
             for pause in ISSUE_PAUSES:
                 time.sleep(pause)
                 self._look(event_id)
-                if self.store.elsewhere(event_id, repo)["state"] in ("opened", "refused", "failed"):
+                if self.store.elsewhere(event_id, repo)["state"]:
                     break
         return self.store.elsewhere(event_id, repo)
 
@@ -2284,7 +2278,7 @@ class Elsewhere:
         """Send the request for an issue that is kept."""
         row = self.store.elsewhere(event_id, repo)
         content = {"event_id": event_id, "repo": repo, "title": row["title"], "body": row["body"], "lang": row["lang"]}
-        key = hashlib.sha256(f"{event_id} {repo} {row['tries']}".encode()).hexdigest()[:40]
+        key = hashlib.sha256(f"{event_id} {repo} {row['tries']} {row['heard']}".encode()).hexdigest()[:40]
         # Counted first, so that an answer lost on the way is asked for under a new key.
         self.store.set_elsewhere(event_id, repo, tries=int(row["tries"]) + 1, sent_at=now_ms(), state="", why="")
         try:
@@ -2329,6 +2323,10 @@ class Elsewhere:
                 self.store.add_issue(row["repo"], number, row["title"], url, room_id, row["event_id"])
                 log.info("opened %s#%s for %s", row["repo"], number, row["event_id"])
         elif state in ("refused", "failed") and told_by not in str(row["heard"]).split():
+            if state == "refused" and str(content.get("why") or "").startswith("too many"):
+                # The number of the others says nothing against this one. It is sent again a little later, and that was no try.
+                state = "unsent"
+                self.store.set_elsewhere(row["event_id"], row["repo"], tries=max(0, int(row["tries"]) - 1))
             # The answer to an earlier try is still in the room and says nothing about this one.
             until = content.get("until") if content.get("waits") is True else 0
             until = until if isinstance(until, int) and not isinstance(until, bool) and 0 < until < now_ms() + 2 * 86_400_000 else 0
@@ -2345,7 +2343,9 @@ class Elsewhere:
             lines = AGAIN_LINES.get(lang) or AGAIN_LINES["en"]
             return lines["until"].format(place=row["repo"], when=in_a_while(int(row["until"]), lang)) if row["first"] else lines["too"]
         lines = elsewhere_lines(str(row["repo"]), lang)
-        return lines[row["state"] if row["state"] in ("refused", "failed") else "later"].format(repo=row["repo"], why=row["why"])
+        # One that was too many stands in a line; one that could not be sent, or that nobody answers, waits for the computer.
+        state = "failed" if row["state"] == "unsent" and row["why"] else row["state"]
+        return lines[state if state in ("refused", "failed") else "later"].format(repo=row["repo"], why=row["why"])
 
 
 # A whole text is drawn by a fixed program on a maintainer's computer. An event of the first type carries the text, and events
@@ -2564,8 +2564,12 @@ def _drawn_chars(value: Any) -> list[str]:
     return list(dict.fromkeys(item.strip() for item in items if isinstance(item, str) and 0 < len(item.strip()) <= 60 and "\n" not in item))[:20]
 
 
-# Tries the bot makes by itself for an issue it told the room about, and the wait before each.
+# Tries the bot makes by itself for an issue it told the room about, and the wait before each. A text that is ready and only
+# has to be written is tried each hour after that, until it is.
 OWED_WAITS = (60, 300, 1800)
+OWED_HOUR = 3600
+# What GitHub answers to a text or a place it will never take. Everything else can pass: a limit, a key, a bad line.
+_NEVER_TAKEN_RE = re.compile(r"GitHub answered (?:404|410|422)\b")
 OWED_LINES = {
     "zh-Hans": "这条暂时没记上，本鲸自己会再试，好了把链接贴上来。",
     "zh-Hant": "這條暫時沒記上，本鯨自己會再試，好了把鏈接貼上來。",
@@ -4808,7 +4812,6 @@ class Config:
     context_messages: int = 120
     backfill_messages: int = 200
     min_confidence: float = 0.7
-    max_issues_per_day: int = 20
     file_feedback: bool = True
     max_drafts_per_day: int = 0
     draft_label: str = "fish-pr"
@@ -5071,7 +5074,6 @@ class Config:
             context_messages=max(20, min(500, int(field(limits, "context_messages", cls.context_messages)))),
             backfill_messages=max(0, min(2000, int(field(limits, "backfill_messages", cls.backfill_messages)))),
             min_confidence=_clamp(_finite(field(limits, "min_confidence", cls.min_confidence), cls.min_confidence), 0.0, 1.0),
-            max_issues_per_day=max(0, min(50, int(field(limits, "max_issues_per_day", cls.max_issues_per_day)))),
             file_feedback=field(limits, "file_feedback", cls.file_feedback) is True,
             max_drafts_per_day=max(0, min(20, int(field(limits, "max_drafts_per_day", cls.max_drafts_per_day)))),
             call_window_seconds=max(60, int(field(limits, "call_window_seconds", cls.call_window_seconds))),
@@ -7192,10 +7194,6 @@ class Store:
         """The kept calls from before a time, or tried more often than this."""
         return [str(row["event_id"]) for row in self.db.execute(
             "SELECT event_id FROM deferred WHERE created_at<? OR tries>=? AND due<=?", (before, tries, now_ms()))]
-
-    def last_issue_at(self) -> int:
-        row = self.db.execute("SELECT MAX(created_at) AS at FROM issues").fetchone()
-        return int(row["at"]) if row and row["at"] is not None else 0
 
     def recent_room_issue(self, room_id: str, since_ms: int) -> int | None:
         row = self.db.execute(
@@ -23041,34 +23039,15 @@ class Bot:
     def _notice(self, room_id: str, event_id: str, prompt: str, *, direct: bool = False,
                 after_chat: bool | None = None, wanted: bool = False) -> None:
         """Hand feedback to the issue desk: silent unless an issue is opened, commented, or closed.
-        `wanted` says that the turn found something to record, so a promise about it is answered for in the room.
-        Direct calls to the bot with feedback bypass the unasked-feedback per-room and interval cooldowns
-        so follow-up remarks right after an issue is filed are appended instead of silently dropped."""
+        `wanted` says that the turn found something to record, so a promise about it is answered for in the room."""
         if self.github is None or not self.config.file_feedback:
             return
         owed = False
         try:
-            now = now_ms()
-            read = self._feedback_read()
-            times = [at for at in read["times"] if now - at < 86_400_000]
-            last = read["rooms"].get(room_id, 0)
-            filed = self.store.last_issue_at()
             replied = direct if after_chat is None else after_chat
             promised = self._last_say.pop(room_id, "") if replied else ""
-            has_ref_id = bool(_REF_ID_RE.search(prompt))
             owed = bool(promised and promises_handover((promised,)))
             promised_note = owed or bool(promised and PROMISED_NOTE_RE.search(promised))
-            recent_followup = bool(direct and self.store.recent_room_issue(room_id, now - 3_600_000) is not None)
-            cooldown_hit = (not has_ref_id and not promised_note and not recent_followup) and (
-                now - last < NOTICE_ROOM_SECONDS * 1000
-                or (filed and now - filed < ISSUE_INTERVAL_SECONDS * 1000)
-            )
-            daily_hit = (not has_ref_id) and (NOTICES_PER_DAY > 0 and len(times) >= NOTICES_PER_DAY)
-            if daily_hit or cooldown_hit:
-                return
-            read["times"] = [*times, now]
-            read["rooms"][room_id] = now
-            self.store.set_setting("feedback-read", json.dumps(read))
             self.deliver(room_id, everything=True)
             full_prompt = f"{prompt}\n(Your chat reply just promised: {promised})"[:MAX_PROMPT] if promised else prompt
             self._after_chat_event = event_id if (replied or promised_note or bool(promised)) else ""
@@ -23240,7 +23219,8 @@ class Bot:
         self.store.set_setting("owed-issues", json.dumps(owed, ensure_ascii=False))
 
     def pay_owed(self) -> None:
-        """Try once more to open an issue the room was told about, one at a time; after the last try say it failed."""
+        """Try once more to open an issue the room was told about, one at a time. After the last try say that it failed, but
+        go on with one that is written and waits for GitHub alone."""
         self._tell_private()
         owed = self._owed()
         item = next((one for one in owed if one["due"] <= now_ms() and one["room_id"] in self.active_rooms), None)
@@ -23253,9 +23233,10 @@ class Bot:
             self.store.set_setting("owed-issues", json.dumps(rest, ensure_ascii=False))
             return
         item["tries"] += 1
-        last = item["tries"] >= len(OWED_WAITS)
+        tried = item["tries"] >= len(OWED_WAITS)
+        last = tried and not item["decision"].get("open")
         if not last:
-            item["due"] = now_ms() + OWED_WAITS[item["tries"]] * 1000
+            item["due"] = now_ms() + (OWED_WAITS[item["tries"]] if item["tries"] < len(OWED_WAITS) else OWED_HOUR) * 1000
         # Counted before the try, so that one that brings the bot down is not made forever.
         self.store.set_setting("owed-issues", json.dumps(rest if last else owed, ensure_ascii=False))
         fields = dict(item["decision"])
@@ -23278,7 +23259,8 @@ class Bot:
         except (ModelError, GitHubError) as error:
             self.github._issues = []
             log.warning("the issue owed in %s for %s, try %d: %s", room_id, event_id, item["tries"], error)
-            if last:
+            if last or tried and isinstance(error, GitHubError) and _NEVER_TAKEN_RE.match(str(error)):
+                self.store.set_setting("owed-issues", json.dumps(rest, ensure_ascii=False))
                 log.error("issue given up after %d tries: %s in %s: %s", item["tries"], event_id, room_id, error)
                 lang = self._language(room_id, event_id)
                 self._tell(room_id, event_id, ISSUE_QUESTIONS["retry"].get(lang) or ISSUE_QUESTIONS["retry"]["en"], tag="given-up")
@@ -23320,17 +23302,14 @@ class Bot:
         return True
 
     def _feedback_read(self) -> dict[str, Any]:
-        """When feedback was last read unasked, kept in the database so a restart resets no limit: the
-        readings of the last day, each room's last, and when a room was pointed to an open issue."""
+        """When each room was last pointed to an open issue, for a day."""
         try:
             kept = json.loads(self.store.setting("feedback-read") or "{}")
         except ValueError:
             kept = {}
         kept = kept if isinstance(kept, dict) else {}
         day_ago = now_ms() - 86_400_000
-        return {"times": [at for at in kept.get("times", []) if isinstance(at, int)],
-                "rooms": {room: at for room, at in dict(kept.get("rooms", {})).items() if isinstance(at, int) and at >= day_ago},
-                "pointed": {key: at for key, at in dict(kept.get("pointed", {})).items() if isinstance(at, int) and at >= day_ago}}
+        return {"pointed": {key: at for key, at in dict(kept.get("pointed", {})).items() if isinstance(at, int) and at >= day_ago}}
 
     def _to_desk(self, room_id: str, event_id: str, prompt: str, sender: str, *, draft: bool = False,
                  question: IssueQuestion | None = None) -> None:
@@ -25489,11 +25468,14 @@ class Bot:
             return issue
         lang = self._language(room_id, event_id)
         body = re.sub(r"(\nFrom the Matrix discussion in [^\n]*?) Participants: [^\n]*$", r"\1", body)
-        row = self.elsewhere.open(room_id, event_id, repo, decision.title, body, lang, names=names.values())
+        # A second line on a matter whose issue is still on its way is no second issue. The first line keeps its own number.
+        kept = next((one for one in self.store.elsewheres(room_id) if one["repo"] == repo and one["event_id"] != event_id
+                     and one["state"] != "refused" and similar_title(decision.title, str(one["title"]))), None)
+        row = kept or self.elsewhere.open(room_id, event_id, repo, decision.title, body, lang, names=names.values())
+        if kept is None:
+            self.store.set_elsewhere(event_id, repo, told={"opened": "number", "refused": "given up"}.get(row["state"], "later"))
         if row["state"] == "opened":
-            self.store.set_elsewhere(event_id, repo, told="number")
             return Elsewhere.issue(row)
-        self.store.set_elsewhere(event_id, repo, told="given up" if row["state"] == "refused" else "later")
         if row["state"] == "refused":
             log.error("no issue in %s for %s: %s", repo, event_id, row["why"])
         lead = "" if after_chat else without_promises(decision.reply.strip())[:MAX_REPLY - 400]
@@ -25508,6 +25490,8 @@ class Bot:
             lines = elsewhere_lines(repo, str(row["lang"]) or self._language(room_id, event_id))
             if not row["told"] and not row["state"] or row["state"] == "unsent":
                 if now - int(row["sent_at"]) >= ISSUE_AGAIN_SECONDS * 1000:
+                    # Until something is heard of it, it is asked for again.
+                    self.store.set_elsewhere(event_id, repo, told="")
                     self.elsewhere.send(event_id, repo)
                 continue
             if row["state"] == "refused" and int(row["tries"]) < 2:
