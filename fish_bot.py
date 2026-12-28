@@ -2315,7 +2315,7 @@ class Elsewhere:
         if state == "opened":
             repo, _, on = str(row["repo"]).partition("#")
             if on:
-                if number == int(on) and isinstance(url, str) and re.fullmatch(rf"https://github\.com/{re.escape(repo)}/issues/{on}#issuecomment-\d+", url):
+                if number == int(on) and isinstance(url, str) and re.fullmatch(rf"https://github\.com/{re.escape(repo)}/(?:issues|pull)/{on}#issuecomment-\d+", url):
                     self.store.set_elsewhere(row["event_id"], row["repo"], state="opened", number=number, url=url)
                     log.info("commented on %s for %s", row["repo"], row["event_id"])
             elif isinstance(number, int) and not isinstance(number, bool) and number > 0 and url == f"https://github.com/{repo}/issues/{number}":
@@ -2579,6 +2579,7 @@ OWED_LINES = {
     "en": "It isn't noted yet. I'll try again myself and post the link once it is.",
 }
 _ISSUE_LINK_RE = re.compile(r"https://github\.com/\S+/(?:issues|pull)/\d+")
+_OUR_PLACE_RE = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/(issues|pull)/(\d+)")
 _NAMED_ISSUE_RE = re.compile(r"(?<![\w/&])#(\d{2,6})\b|\b(?:issue|PR)\s*#?\s*(\d{2,6})(?!\d)", re.IGNORECASE)
 
 
@@ -3434,6 +3435,26 @@ _NOTE_CLAIM_RE = re.compile(r"[补補](?:[到进進]|在)[^，。！？!?\n]{0,8
 _NO_ISSUE_YET_RE = re.compile(r"[^。！？!?\n]*(?:[还還][没沒]|尚未)(?:[^，。！？!?\n]{0,4}[开開][^，。！？!?\n]{0,4}issue(?!\s*[了呢]?[嗎吗?？])|有?[记記]下[来來](?=\s*(?:[，,。！!～~\n]|$)))[^。！？!?\n]*[。！？!?～~]*", re.IGNORECASE)
 
 
+# 「我自己写不进 GitHub 的评论」, 「会请人补到 #70 的评论里」: she can write there, and nobody has to be asked. The place must be
+# named in the sentence, and what may not be written there is another thing.
+_THERE_RE = re.compile(r"GitHub|\bissues?\b|#\d|[评評][论論]|[补補写寫加][^。！？!?\n]{0,6}[注註][释釋解]|[注註][释釋解][^。！？!?\n]{0,8}[补補写寫加]|コメント|댓글|\bcomment", re.IGNORECASE)
+_CANNOT_COMMENT_RE = re.compile(
+    r"[寫写补補加发發留贴貼](?:不[了进進到上]|[没沒]法)|(?:[没沒]法|[无無]法|不能|[没沒]有?[权權]限)[^，。！？!?\n]{0,24}[寫写补補加发發留贴貼][^，。！？!?\n]{0,14}(?:[评評][论論]|[注註][释釋解]|留言|issue|GitHub|#\d|$)"
+    r"|(?:[评評][论論]|issue|GitHub|#\d+)[^，。！？!?\n]{0,8}(?:[没沒]法|[无無]法)[^，。！？!?\n]{0,4}[寫写补補加发發留贴貼]"
+    r"|(?<!不用)(?<!不必)(?<!别)(?<!別)(?:已[经經]|[会會]|就|再|只能|[这這]就|^|[，,～\s])(?:去)?(?:[请請]|[叫让讓托找])(?:了|到)?(?:人|[^，。！？!?\n]{0,4}[伙夥]伴|殿下)[^，。！？!?\n]{0,6}[补補写寫加](?![^。！？!?\n]*吧)"
+    r"|\b(?:I|we)(?: am| are|['’]m|['’]re)?\s*(?:cannot|can['’]t|unable to|not able to)\b[^.!?\n]{0,16}\b(?:comment|write|post|add)\b|書けない|書き込めない|못 [써쓰]", re.IGNORECASE)
+_NOT_TO_WRITE_RE = re.compile(r"不能把|密[码碼]|[隐隱]私|多[余餘]|代[码碼]|token|password|要不要|[您你][^，。！？!?\n]{0,2}(?:不能|[没沒]法)", re.IGNORECASE)
+
+
+def says_cannot_comment(text: str) -> bool:
+    return any(_THERE_RE.search(part) and _CANNOT_COMMENT_RE.search(part) and not _NOT_TO_WRITE_RE.search(part) for part in _sentences(_masked(text)))
+
+
+def without_cannot_comment(text: str) -> str:
+    """A text without the sentences that say she cannot write on GitHub or asks somebody to."""
+    return "".join(part for part in _sentences(text) if not says_cannot_comment(part)).strip()
+
+
 def says_unrecorded(text: str) -> bool:
     """Whether a text says in its own words, and not in a quotation, that a matter has no issue yet."""
     return bool(_NO_ISSUE_YET_RE.search(_masked(text)))
@@ -3626,8 +3647,15 @@ def describes_matter(text: str) -> bool:
     return not asks_about_her(text) and bool(asks_for_issue(own) or _CHANGES_RE.search(own) or _FAULT_RE.search(own))
 
 
+# How many places one message may have written on, and what a line calls them.
+NOTE_PLACES = 6
+_PULL_NAMED_RE = re.compile(r"(?:\bPR(?![a-z])|\bpull request|合[并併][请請]求|プルリク(?:エスト)?)\s*#?\s*(\d{1,6}(?!\d))?", re.IGNORECASE)
+_SPEAKS_OF_ISSUE_RE = re.compile(r"issue|イシュー|이슈|\bPR\b|\bpull request|(?:[講讲说說谈談]|[關关][於于]|有[關关])[^，。\n]{2,24}那[条條个個]", re.IGNORECASE)
 # How much of what a line names an issue must hold to be called the same matter.
 FOUND_SURE = 4
+# Said with the link of each comment once it is written.
+WRITTEN_LINES = {"zh-Hans": "写上去了：\n{links}", "zh-Hant": "寫上去了：\n{links}", "ja": "書いておいたよ：\n{links}", "ko": "적어 뒀어요:\n{links}",
+                 "vi": "Mình ghi lên rồi:\n{links}", "en": "Written there:\n{links}"}
 # How long the issues she opened belong to the same talk.
 ISSUE_TALK_MS = 3 * 3_600_000
 # 「不要新開」 「就在一個項目裡做」 「和598合併」 "keep it in one issue": the member wants no further issue.
@@ -5087,8 +5115,8 @@ class Call:
     sender: str = ""
     # The person has said yes to the issue, so how sure the desk is no longer matters.
     confirmed: bool = False
-    # The open issue a member asks to add something to, as `owner/name#number`.
-    linked: str = ""
+    # The issues and pull requests, open or closed, that a member asks to add something to, as `owner/name#number`.
+    linked: tuple[str, ...] = ()
     # Open issues of the other repositories the talk may be about: place and title.
     elsewhere: tuple[tuple[str, str], ...] = ()
     # The issue the member wants everything kept in.
@@ -5110,7 +5138,9 @@ class Decision:
     close_issue: int | None = None
     close_reason: str = ""
     note: str = ""
-    # The open issue of `elsewhere` this belongs on, and whether it is a subject of its own although the member wants one issue.
+    # The text for each of several places, where they differ.
+    notes: tuple[tuple[str, str], ...] = ()
+    # The issue of `elsewhere` this belongs on, and whether it is a subject of its own although the member wants one issue.
     extends: str = ""
     separate: bool = False
 
@@ -5461,6 +5491,11 @@ def _is_sign(char: str) -> bool:
     """Whether a character is a sign such as ㇯ or ⿰, which GitHub's search leaves out. An older Python does not know
     the newest signs, ㇯ among them, and calls them unassigned."""
     return not char.isascii() and (unicodedata.category(char).startswith("S") or unicodedata.category(char) in ("Cn", "Co"))
+
+
+# Ends every comment written here. It goes out under the account of the repositories, while its words come from the chat:
+# whoever counts a review or a consent by who wrote it leaves out a comment with this mark.
+FROM_CHAT_MARK = "<!-- from-chat -->"
 
 
 class GitHubError(Exception):
@@ -7692,13 +7727,15 @@ def _decision_from_dict(data: dict[str, Any]) -> Decision:
         close_issue=close_issue,
         close_reason=close_reason,
         note=str(data.get("note") or "").strip()[:MAX_BODY],
+        notes=tuple((str(place), text.strip()[:MAX_BODY]) for place, text in data["notes"].items() if isinstance(text, str) and text.strip())
+        if isinstance(data.get("notes"), dict) else (),
         extends=str(data.get("extends") or "").strip(),
         separate=data.get("separate") is True,
     )
 
 
 def parse_decision(raw: str, open_issues: Iterable[IssueRef], *, allowed_repos: Iterable[str] = (),
-                   allow_empty_reply: bool = False, places: Iterable[str] | None = None) -> Decision:
+                   allow_empty_reply: bool = False, places: Iterable[str] | None = None, linked: Sequence[str] = ()) -> Decision:
     """Validate a model answer. A bad shape is refused, not patched into an issue."""
     data = _json_object(raw)
     if not isinstance(data.get("open"), bool):
@@ -7713,11 +7750,13 @@ def parse_decision(raw: str, open_issues: Iterable[IssueRef], *, allowed_repos: 
     if repo and (not REPO.fullmatch(repo) or (allowed and repo not in allowed)):
         repo = ""
     decision = _decision_from_dict(data)
+    if len(linked) > 1 and decision.note and not decision.notes:
+        raise ValueError("call.linked_issues has several: put the text for each one that is to get a comment in notes, by its place, and leave note empty")
     if decision.extends and places is not None and decision.extends not in set(places):
         raise ValueError("extends must be an issue from issues_elsewhere or call.one_issue; an issue of open_issues goes in duplicate_of")
     if decision.extends and not decision.open and not decision.comment.strip():
         raise ValueError("extends needs what is new in comment")
-    if not reply.strip() and not decision.extends and not ((allow_empty_reply or decision.note) and not decision.open and not comment.strip()):
+    if not reply.strip() and not decision.extends and not ((allow_empty_reply or decision.note or decision.notes) and not decision.open and not comment.strip()):
         raise ValueError("reply is empty")
     if decision.open and (not title.strip() or not body.strip()):
         raise ValueError("an open decision needs a title and a body")
@@ -7776,6 +7815,21 @@ def matter_terms(text: str) -> list[str]:
     return list({term.casefold(): term.strip() for term in reversed(found) if term.strip()}.values())[::-1]
 
 
+# 「講避諱的那條」, 「the issue about page breaks」: what stands between names the matter.
+_SPOKEN_MATTER_RE = re.compile(
+    r"(?:[講讲说說谈談問问]|[關关][於于]|有[關关]|提[到及]|\babout\b|\bregarding\b)\s*(?!this\b|that\b|the issue\b)([^，。,.!?！？\n]{2,40}?)"
+    r"(?=\s*的?\s*(?:[那這这哪][个個條条]|issue(?!s)|PR(?![a-z])|[裡里]|$)|[，。,.!?！？\n])", re.IGNORECASE)
+
+
+def spoken_matter(line: str) -> list[str]:
+    """What a line says an issue is about, the whole first and then its words."""
+    found: list[str] = []
+    for said in _SPOKEN_MATTER_RE.findall(_LINK_RE.sub(" ", line)):
+        said = re.sub(r"^(?:the|a|an)\s+", "", said.strip(), flags=re.IGNORECASE).removesuffix("的")
+        found += [said, *(word for word in re.findall(r"[A-Za-z][\w-]{3,}", said) if word.casefold() not in _TITLE_STOPWORDS), *re.findall(r"[^\W\da-zA-Z]{2,}", said)]
+    return list(dict.fromkeys(term for term in found if term and term.casefold() not in ("issue", "this", "that")))
+
+
 def _holds(text: str, term: str) -> bool:
     """Whether a text has a term; a code or an English word only as a whole."""
     term = re.escape(term.casefold())
@@ -7794,6 +7848,13 @@ def about_terms(terms: Sequence[str], text: str) -> float:
 def _marks(text: str) -> set[str]:
     """What a line singles out: codes, also in links, and what stands in quotation marks."""
     return {found.casefold() for found in (*_CODES_RE.findall(urllib.parse.unquote(text)), *_NAMED_THING_RE.findall(text))}
+
+
+def shared_pairs(term: str, text: str) -> float:
+    """How many of the pairs of neighbouring characters of a term stand in a text, from 0 to 1."""
+    own, text = re.sub(r"\W", "", term).casefold(), re.sub(r"\W", "", text).casefold()
+    pairs = {own[at:at + 2] for at in range(len(own) - 1)}
+    return sum(pair in text for pair in pairs) / len(pairs) if pairs else 0
 
 
 def said_again(line: str, before: str) -> bool:
@@ -7874,7 +7935,7 @@ def format_context(room_name: str, room_topic: str, events: list[sqlite3.Row],
     messages.reverse()
     call_obj: dict[str, Any] = {"mode": call.mode, "request": call.prompt[:MAX_PROMPT]}
     if call.linked:
-        call_obj["linked_issue"] = call.linked
+        call_obj["linked_issues"] = list(call.linked)
     if call.one_issue:
         call_obj["one_issue"] = call.one_issue
     if trigger_event_id and trigger_event_id in position:
@@ -7940,7 +8001,7 @@ Open an issue only when all of these hold:
 
 Do not open an issue for questions already answered in the log, casual chat, links without a request, something described as already done or planned elsewhere, personal disputes, moderation matters, or a duplicate of an open issue (give its number in duplicate_of). When an open issue already tracks the topic (duplicate_of is set) AND the discussion adds concrete new requirements, edge cases, repro steps, or explicitly asks to append details to that issue, set "open": false, set "duplicate_of" to that issue number, and put the concise new details in "comment" so the bot posts a follow-up comment on it; leave "comment" empty when nothing new should be appended. When the discussion confirms an open issue from open_issues is already resolved, fixed, or implemented on the live site/roadmap, or explicitly asks to close it as no longer needed, set "open": false, set "close_issue" to that open issue number, set "close_reason" to "completed" (or "not_planned"), and put a concise English Markdown closing note summarizing the community feedback in "comment". Never close an issue unless the log clearly confirms it is already resolved or explicitly requested to be closed.
 
-"issues_elsewhere" lists open issues of the other repositories. When one of them covers the subject, or the wish adds a further item to it (another dynasty for the same table, another case of the same fault), do not open a second issue: set "open" false, "extends" to its "issue" value, and put what is new in "comment" as English Markdown, with the member's words as evidence. When "call"."one_issue" is given, the member asked to keep this talk in that one issue: put every further item there the same way. Only when the wish is about another subject altogether, open an issue and set "separate" to true. Do not put access tokens, passwords, private contact details, @mentions, HTML or images in the issue or comment; quote only short lines from the log.
+"issues_elsewhere" lists open issues of the other repositories, and any issue of ours that fits when the caller speaks of one without its number. One marked "(closed)" is closed: choose it only when the caller wants something added to that one. When the caller wants something added to an issue that is there and none of the given ones is it, open nothing and ask in "reply" which one is meant. When one of them covers the subject, or the wish adds a further item to it (another dynasty for the same table, another case of the same fault), do not open a second issue: set "open" false, "extends" to its "issue" value, and put what is new in "comment" as English Markdown, with the member's words as evidence. When "call"."one_issue" is given, the member asked to keep this talk in that one issue: put every further item there the same way. Only when the wish is about another subject altogether, open an issue and set "separate" to true. Do not put access tokens, passwords, private contact details, @mentions, HTML or images in the issue or comment; quote only short lines from the log.
 
 When "call"."mode" is "auto", 大肥魚 has already taken the request in the chat. Open the issue whenever the log says what should change; an open question for the maintainer to decide is a fine issue too. When you are not sure whether the person wants an issue, set "open" true with "confidence" below 0.7; when a detail is missing without which nobody could act on it, set "open" false. In both cases "reply" is one short, natural question that settles it, and never says that anything was filed. When "call"."request" says they confirmed the issue, open it.
 
@@ -7965,7 +8026,8 @@ Return only JSON with this shape:
   "reason": "English, at most 200 characters",
   "duplicate_of": null or an integer issue number,
   "comment": "" or "English Markdown follow-up or closing note to post on duplicate_of or close_issue",
-  "note": "" or, only when call.linked_issue is given and the caller asks to add, report or write something there, "English Markdown for a comment on that issue: what they want recorded, short quotes in the original, people only as 'a member', no claim you cannot see in the messages". Then "open" is false and "duplicate_of" null. Asking about the issue or for work on it is no request for a comment.
+  "note": "" or, only when call.linked_issues is given and the caller asks to add, report or write something there, "English Markdown for a comment on them: what they want recorded, short quotes in the original, people only as 'a member', no claim you cannot see in the messages". Then "open" is false and "duplicate_of" null. Asking about the issue or for work on it is no request for a comment.
+  "notes": {} or, when call.linked_issues has several, {"owner/name#number": "the comment for that one"} with one entry for each that the caller wants something written on; one that is only mentioned gets none. Then "note" is empty,
   "repo": "" or "owner/name from allowed_repos — the project the wish is about. How the chat bot 大肥魚 or its agents behave = mkpoli/fish-bot, whatever page the example shows. Otherwise a link in the talk to one of our sites decides first. Then the subject: topic pages, tables and charts (樂譜, 度量衡, 避諱, 族名, 聲韻, 方言字, 訓讀, 諧聲, 本字, 略字, 部首, the converter, anything under han.mkpo.li, and a new page or chart of that kind) = mkpoli/han-input; records and search of 珍字集覽/珍字/rare.glyphatlas.org = mkpoli/unencoded-db; IDS lookup and IDS工坊/IDS Workshop/ids.mkpo.li = mkpoli/ids-input; 組字器 and how a composed glyph is drawn = mkpoli/han-compose; mkpoli/writing-fails for Writing fails/文字事故集/글자 참사집/writing-fails.mkpo.li, mkpoli/matrix-relay-hub for QQ/Discord/Telegram/WeCom bridges & parenbot, mkpoli/glyph-cutter for 切圖器, mkpoli/han2ids for han2ids, mkpoli/tangut-input or khitan-input or jurchen-input for those IMEs; leave empty ONLY when it belongs to {repo}: glyphatlas.org itself, its roadmap, books and crops, and ids-bot",
   "extends": "" or the "issue" value from issues_elsewhere, or call.one_issue, that this belongs on,
   "separate": true only when call.one_issue is given and this is another subject altogether,
@@ -8070,7 +8132,7 @@ How you talk:
 - Lines from "agent (another worker posting on your account)" were written by agents who work for 殿下, never by you: do not say 「是本鯨」 about them, call their author 「負責的夥伴」 and leave their questions and promises to them. `room.agent_posts` lists what they posted lately in all rooms. When someone asks how something stands or when it goes live, `room.agent_posts_on_this` holds their posts on it from the last week: answer from the newest of them, read a pull request it links with github_item before you say how far it is, and never say that nothing was started or that there is no pull request while one of them shows it. Before you save, file or look into something, check whether one of those posts or an open issue already deals with that same item. When it does, give its link or say who has it, and do it only when what they did lacks something.
 - A scan, a PDF without text or a page you cannot open is work for an agent. Say once, in one short line, that you cannot read it and have passed it on, and set "issue" to true. Never ask people to type it out, and when it was passed on before, give that issue.
 - A wish for a file (PDF, xlsx, csv, txt) can be met: agents make it and send it to the room. Never say that it cannot be made or sent. Say in one short line that it is noted and passed on, without a promise that the file comes or when, and set "issue" to true. Say that work has started only when `room.agent_posts` or an open issue shows it.
-- When somebody asks you to add, report or write something on an issue that is open, set "issue" to true and say in a few words that you write it there. The comment is written after your reply and its link follows; never say that it is written already.
+- When somebody asks you to add, report or write something on an issue or a pull request, open or closed, in any repository of ours, set "issue" to true and say in a few words that you write it there. They need not know its number: 「加到講避諱的那條」 is enough. You can write on all of them, also on several at once: never say that you cannot write on GitHub or that somebody else has to. The comment is written after your reply and its link follows; never say that it is written already.
 - Members need not know what an issue is. Say 「記下了」 in plain words, and use the word issue only when they used it. Never show them its English title. When someone asks what a thing is for (an issue, a button, a field), answer with one short sentence.
 - Do not name the repository of an issue that is opened in this turn; its link follows your words. How you or the agents answer in chat is a matter of your own, also when the example is about one of the sites."""
 
@@ -9873,7 +9935,7 @@ class DeepSeek(Model):
                 content = message.get("content") if isinstance(message, dict) else None
                 if not isinstance(content, str) or not content.strip():
                     raise TypeError("the answer has no message content")
-                return parse_decision(content, open_issues, allowed_repos=repos, places=offered_places(call),
+                return parse_decision(content, open_issues, allowed_repos=repos, places=offered_places(call), linked=call.linked,
                                       allow_empty_reply=(call.mode == "noticed"))
             except SpendError:
                 raise
@@ -10355,7 +10417,7 @@ class Gemini(Model):
                 content = _interaction_text(answer)
                 if not content.strip():
                     raise TypeError("the answer has no message content")
-                return parse_decision(content, open_issues, allowed_repos=repos, places=offered_places(call),
+                return parse_decision(content, open_issues, allowed_repos=repos, places=offered_places(call), linked=call.linked,
                                       allow_empty_reply=(call.mode == "noticed"))
             except SpendError:
                 raise
@@ -10703,7 +10765,7 @@ SHARED_ACCOUNT = "mkpoli"
 HER_NOTE = "you (大肥魚), with the shared account of the project"
 SHARED_NOTE = "a note of the team (夥伴), with the shared account of the project; not known to be 殿下's own words"
 # What she adds at the very end; the same words quoted further up are somebody's talk about them.
-_FROM_HER_RE = re.compile(r"^(?:<!-- from-chat [0-9a-f]+ -->|From the Matrix discussion in \[#.*\d{4}-\d\d-\d\d\.)\s*\Z", re.MULTILINE)
+_FROM_HER_RE = re.compile(r"^(?:<!-- from-chat (?:[0-9a-f]+ )?-->|From the Matrix discussion in \[#.*\d{4}-\d\d-\d\d\.)\s*\Z", re.MULTILINE)
 # 「殿下在评论里写了」, 「最後一條是殿下那邊的回話」.
 _OWNER_WROTE_RE = re.compile(
     r"殿下(?:本人|自己|那[边邊])?[^，。！？\n]{0,6}(?:(?:在|的)?(?:[评評][论論]|留言|issue|#\d+)[^，。！？\n]{0,6}(?:[写寫][了着著道过過]|[说說](?!明)|回[复覆了]|提到)|的?(?:留言|回[话話复覆]|[评評][论論]))"
@@ -10852,7 +10914,7 @@ class GitHub:
         """Post a follow-up comment on an existing issue and return its HTML URL."""
         target = repo or self.repo
         answer = self._call("POST", f"/repos/{target}/issues/{number}/comments", {
-            "body": as_dianxia(body)[:MAX_BODY],
+            "body": f"{as_dianxia(body)[:MAX_BODY]}\n\n{FROM_CHAT_MARK}",
         })
         if not isinstance(answer, dict):
             raise GitHubError("GitHub returned no comment")
@@ -10938,12 +11000,12 @@ class GitHub:
                     for item in _items(answer)]
         raise ValueError("kind must be code, issues, pulls or commits")
 
-    def issues_about(self, terms: Sequence[str], repos: Iterable[str]) -> list[dict[str, Any]]:
-        """The issues of some repositories, open and closed, that hold one of these terms."""
+    def issues_about(self, terms: Sequence[str], repos: Iterable[str], kind: str = "issue") -> list[dict[str, Any]]:
+        """The issues of some repositories, open and closed, that hold one of these terms, or with kind `pr` the pull requests."""
         # GitHub takes six terms joined by OR.
         query = " OR ".join('"' + term.replace('"', " ") + '"' for term in terms[:6])
         scope = " ".join(f"repo:{repo}" for repo in repos)
-        answer = self._get("/search/issues?" + urllib.parse.urlencode({"q": f"{query} {scope} is:issue", "per_page": 50}))
+        answer = self._get("/search/issues?" + urllib.parse.urlencode({"q": f"{query} {scope} is:{kind}", "per_page": 50}))
         return [{"repo": "/".join(str(item.get("repository_url") or "").split("/")[-2:]), "number": item["number"], "title": str(item.get("title") or ""),
                  "body": str(item.get("body") or ""), "state": str(item.get("state") or ""), "url": str(item.get("html_url") or "")}
                 for item in _items(answer) if isinstance(item.get("number"), int)]
@@ -23680,6 +23742,11 @@ class Bot:
                 log.info("a reply in %s goes out without its promise about rights or files", room_id)
                 act = dataclasses.replace(act, say=without_rights_promises(act.say, self._language(room_id, event_id, called_line)))
             act = self._without_repeats(room_id, act, trigger, str(events[trigger]["sender"]) if trigger is not None and trigger < len(events) else "")
+            if any(says_cannot_comment(line) for line in act.say) and trigger is not None and trigger < len(events) and self.github is not None:
+                log.info("a reply in %s goes out without the word that she cannot write on GitHub", room_id)
+                left = tuple(filter(None, map(without_cannot_comment, act.say)))
+                takes = task in ("called", "follow", "catchup") and act.jobs is None and not self._nothing_to_file(said_to) and bool(_ASKS_NOTE_RE.search(_LINK_RE.sub(" ", _own_lines(said_to))))
+                act = dataclasses.replace(act, issue=act.issue or takes, say=left or (() if takes or act.issue else (SEEN_LINES[self._language(room_id, event_id, called_line)],)))
             if any(says_unrecorded(line) for line in act.say) and trigger is not None and trigger < len(events):
                 about = str(events[trigger]["event_id"])
                 linked = self._linked_issue(about)
@@ -24316,44 +24383,110 @@ class Bot:
         log.info("a matter in %s is there already: %s", room_id, best["url"])
         return (FOUND_LINES.get(self._language(room_id, event_id)) or FOUND_LINES["en"])["open" if best["state"] == "open" else "closed"].format(link=f"#{best['number']}: {best['url']}")
 
-    def _linked_place(self, event_id: str) -> str:
-        """The one issue of ours that a member's line names, or else the nearest line above it, as `owner/name#number`.
-        Nothing when a line names several or the repository is not sure."""
-        numbers: set[str] = set()
+    def _place_in_talk(self, event_id: str, number: str, *, pull: bool = False, linked: bool = False) -> str:
+        """The place that a number alone stands for: one linked in the last day of the room, or else, unless only links
+        count, the one issue of that number she opened. Nothing when it could be two."""
+        said = self.store.db.execute(
+            "SELECT e.body FROM events e JOIN events here ON here.event_id=? WHERE e.room_id=here.room_id AND e.ts BETWEEN here.ts-86400000 AND here.ts AND e.body LIKE ?",
+            (event_id, f"%/{number}%")).fetchall()
+        found = {f"{repo}#{number}" for row in said for repo, kind, on in _OUR_PLACE_RE.findall(str(row["body"]))
+                 if on == number and repo in self.config.issue_repos and (kind == "pull") is pull}
+        if not found and not pull and not linked:
+            found = {f"{row['repo']}#{number}" for row in self.store.db.execute("SELECT DISTINCT repo FROM issues WHERE number=?", (int(number),))}
+        place = next(iter(found)) if len(found) == 1 else ""
+        return place if place.partition("#")[0] in self.config.issue_repos else ""
+
+    def _linked_places(self, event_id: str) -> tuple[str, ...]:
+        """The issues and pull requests of ours that a member's line names, or else the nearest line above it, as
+        `owner/name#number`. A number whose repository is not sure is left out."""
+        first, own, numbers, pulls = event_id, "", set[str](), set[str]()
         for _ in range(MATTER_DEPTH):
             row = self.store.db.execute("SELECT body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
             if row is None:
                 break
             body = _own_lines(str(row["body"]))
-            places, bare, unsure = named_issues(body, self.config.issue_repos)
-            if numbers:
-                # A bare number below means the issue of that number the talk is about, when a line above names its repository.
-                places = {place for place in places if place.partition("#")[2] in numbers}
+            named = {number for number in _PULL_NAMED_RE.findall(_LINK_RE.sub(" ", body)) if number}
+            plain = _OUR_PLACE_RE.sub(lambda link: f"https://github.com/{link[1]}/issues/{link[3]} ", body)
+            places, bare, unsure = named_issues(_PULL_NAMED_RE.sub(" ", plain) if named else plain, self.config.issue_repos)
+            if numbers or pulls:
+                # A number alone means the one the talk is about, when a line above names its repository.
+                places = {place for place in places if place.partition("#")[2] in numbers | pulls}
             else:
-                numbers = bare
-                if unsure or len(places) + len(numbers) > 1:
-                    return ""
+                own, numbers, pulls = body, bare, named
+                if unsure and not places:
+                    return ()
             if places:
-                place = places.pop()
-                return place if not places and place.partition("#")[0] in self.config.issue_repos else ""
+                repos = {place.partition("#")[0] for place in places}
+                for number in numbers | pulls - {place.partition("#")[2] for place in places}:
+                    # 「fish-bot#71 和 #70」: a number that nobody linked lately is of the one repository in the line.
+                    place = self._place_in_talk(first, number, pull=number in pulls, linked=True) or (f"{next(iter(repos))}#{number}" if len(repos) == 1 and number not in pulls else "")
+                    if place and place.partition("#")[2] not in {one.partition("#")[2] for one in places}:
+                        places.add(place)
+                break
             event_id = str(row["reply_to"] or "")
-        for number in numbers:
-            known = [str(found["repo"]) for found in self.store.db.execute("SELECT DISTINCT repo FROM issues WHERE number=?", (int(number),))]
-            return f"{known[0]}#{number}" if len(known) == 1 and known[0] in self.config.issue_repos else ""
-        return ""
+        else:
+            places = set()
+        if row is None or not places:
+            places = {place for number in numbers | pulls if (place := self._place_in_talk(first, number, pull=number in pulls))}
+
+        def at(place: str) -> int:
+            found = re.search(rf"(?<!\d){place.partition('#')[2]}(?!\d)", own)
+            return found.start() if found else len(own)
+        return tuple(sorted((place for place in places if place.partition("#")[0] in self.config.issue_repos), key=at)[:NOTE_PLACES])
+
+    def _spoken_of(self, line: str) -> tuple[tuple[str, str], ...]:
+        """What a line may mean that speaks of an issue or a pull request and gives no number, the likeliest first."""
+        assert self.github is not None
+        named = spoken_matter(line)
+        terms = list(dict.fromkeys([*named, *matter_terms(line)]))[:6]
+        if not terms or not _SPEAKS_OF_ISSUE_RE.search(line):
+            return ()
+        # The issues are in English, so what members wrote when she opened them tells more than the titles.
+        ours = []
+        for row in self.store.db.execute("SELECT i.repo, i.number, i.title, e.body FROM issues i JOIN events e ON e.event_id=i.event_id ORDER BY i.created_at DESC LIMIT 1000"):
+            if (share := max((shared_pairs(term, f"{row['title']} {row['body']}") for term in named), default=0)) >= 0.6:
+                ours.append((share, f"{row['repo']}#{row['number']}", str(row["title"])))
+        kept = {place: title + ("" if self._still_open(place) else " (closed)") for _, place, title in sorted(ours, key=lambda one: -one[0])[:4]} if not _PULL_NAMED_RE.search(line) else {}
+        try:
+            listed = self.github.issues_about(terms, self.config.issue_repos or (self.github.repo,), "pr" if _PULL_NAMED_RE.search(line) else "issue")
+        except GitHubError as error:
+            log.warning("looking for what a line speaks of: %s", error)
+            return tuple(kept.items())
+        ranked = sorted(listed, key=lambda one: (-sum(_holds(one["title"], term) for term in terms), -sum(_holds(one["body"], term) for term in terms), one["state"] != "open", -one["number"]))
+        return tuple({**kept, **{f"{one['repo']}#{one['number']}": one["title"] + ("" if one["state"] == "open" else " (closed)") for one in ranked[:8]}}.items())
 
     def _note_on(self, room_id: str, event_id: str, place: str, decision: Decision, names: dict[str, str]) -> bool:
-        """Have what a member wants recorded written on an open issue. The room hears the link once it is there. False
-        when it was refused or could not be written."""
+        """Have what a member wants recorded written on an issue. The room hears the link once it is there. False when it
+        was refused or could not be written."""
+        return self._notes_on(room_id, event_id, ((place, decision.note),), names)
+
+    def _notes_on(self, room_id: str, event_id: str, notes: Sequence[tuple[str, str]], names: dict[str, str]) -> bool:
+        """Have a comment written on each place, and tell the room of all of them in one post."""
         room_name, _ = self._room(room_id)
-        lang = self._language(room_id, event_id)
-        body = comment_body(decision.note, room_id, room_name, local_day(now_ms()))
-        row = self.elsewhere.open(room_id, event_id, place, f"Comment on #{place.partition('#')[2]}", body, lang, names=names.values())
-        opened = row["state"] == "opened"
-        self.store.set_elsewhere(event_id, place, told="number" if opened else "given up" if row["state"] == "refused" else "later")
-        self._tell(room_id, event_id, f"#{row['number']}: {row['url']}" if opened else Elsewhere.later(row, lang), tag=f"note:{place}")
+        lang, rows = self._language(room_id, event_id), []
+        for place, text in notes:
+            body = comment_body(text, room_id, room_name, local_day(now_ms()))
+            row = self.elsewhere.open(room_id, event_id, place, f"Comment on #{place.partition('#')[2]}", body, lang, names=names.values())
+            self.store.set_elsewhere(event_id, place, told="number" if row["state"] == "opened" else "given up" if row["state"] == "refused" else "later")
+            rows.append(row)
+        written = [row for row in rows if row["state"] == "opened"]
+        said = [WRITTEN_LINES.get(lang, WRITTEN_LINES["en"]).format(links="\n".join(f"#{row['number']}: {row['url']}" for row in written))] if written else []
+        said += dict.fromkeys(Elsewhere.later(row, lang) for row in rows if row["state"] != "opened")
+        self._tell(room_id, event_id, "\n".join(said), tag="note:" + " ".join(place for place, _ in notes))
         self.store.mark_handled(event_id, "commented")
-        return row["state"] not in ("refused", "failed")
+        return all(row["state"] not in ("refused", "failed") for row in rows)
+
+    def _comment_here(self, room_id: str, event_id: str, number: int, text: str, names: dict[str, str]) -> str:
+        """Write on an issue of her own repository and give the link. When GitHub refuses, the text is kept and written
+        later, the room hears so, and nothing is returned."""
+        assert self.github is not None
+        room_name, _ = self._room(room_id)
+        try:
+            return self.github.comment_issue(number, comment_body(text, room_id, room_name, local_day(now_ms())))
+        except GitHubError as error:
+            log.warning("a comment on #%s is kept for later: %s", number, error)
+            self._notes_on(room_id, event_id, ((f"{self.github.repo}#{number}", text),), names)
+            return ""
 
     def _adds_to_own_issue(self, room_id: str, event_id: str, decision: Decision, names: dict[str, str]) -> bool:
         """Write a member's answer to her link of an issue she just opened for them on that issue, in their own words. For
@@ -24749,11 +24882,13 @@ class Bot:
         if replied_thread:
             decide_kw["replied_thread"] = replied_thread
         if call.mode != "draft" and trigger is not None and _ASKS_NOTE_RE.search(_LINK_RE.sub(" ", _own_lines(str(trigger["body"])))):
-            call = dataclasses.replace(call, linked=self._linked_place(event_id))
+            call = dataclasses.replace(call, linked=self._linked_places(event_id))
         if call.mode != "draft":
             left, elsewhere = self._left_place(event_id), self._issues_elsewhere(room_id, call.prompt, events)
             if left and left not in dict(elsewhere):
                 elsewhere = ((left, "Taboo table: missing periods" if left == HAN_TABOO_LIST else "Taboo table: recheck of all entries"), *elsewhere)
+            if self.github is not None and not call.linked and trigger is not None and _ASKS_NOTE_RE.search(_LINK_RE.sub(" ", said := _own_lines(str(trigger["body"])))):
+                elsewhere = tuple({**dict(self._spoken_of(said)), **dict(elsewhere)}.items())
             keeper = left or self._one_issue(room_id, event_id)[0]
             if keeper and not self._still_open(keeper):
                 keeper = ""
@@ -24768,14 +24903,17 @@ class Bot:
                         "Gemini" if prefer_deepseek else "DeepSeek", error)
             decision = secondary.decide(room_name, room_topic, events, names, call, open_issues, **decide_kw)
         after_chat = getattr(self, "_after_chat_event", "") == event_id
-        if (decision.open or decision.title or decision.comment or decision.note or decision.extends) and self._kept_private(
+        if (decision.open or decision.title or decision.comment or decision.note or decision.notes or decision.extends) and self._kept_private(
                 room_id, event_id, decision, quiet=quiet):
             return
-        if call.linked and decision.note:
-            asked = dataclasses.replace(decision, open=False, duplicate_of=None, close_issue=None, extends=call.linked, comment=decision.note)
-            if not self._on_the_one_issue(room_id, event_id, asked, names, ((call.linked, ""),)):
-                self._note_on(room_id, event_id, call.linked, decision, names)
-            return
+        if call.linked and (decision.note or decision.notes):
+            own = dict(decision.notes)
+            notes = [(place, text) for place in call.linked if (text := own.get(place) or decision.note)]
+            if notes:
+                asked = dataclasses.replace(decision, open=False, duplicate_of=None, close_issue=None, extends=notes[0][0], comment=notes[0][1])
+                if len(notes) > 1 or not self._on_the_one_issue(room_id, event_id, asked, names, ((notes[0][0], ""),)):
+                    self._notes_on(room_id, event_id, notes, names)
+                return
         sure = not decision.open or call.confirmed or (
             decision.confidence >= NOTICE_CONFIDENCE if quiet and not direct else self._clear(event_id, decision, NOTICE_CONFIDENCE if quiet else self.config.min_confidence))
         if call.mode != "draft" and sure and self._on_the_one_issue(room_id, event_id, self._at_home(event_id, decision, events) if self.github else decision, names, call.elsewhere):
@@ -24814,11 +24952,9 @@ class Bot:
             duplicate = find_duplicate(decision.title, open_issues)
         if duplicate is not None:
             if decision.comment.strip() and self.github is not None:
-                room_name, _ = self._room(room_id)
-                url = self.github.comment_issue(
-                    duplicate.number,
-                    comment_body(decision.comment, room_id, room_name, local_day(now_ms())),
-                )
+                url = self._comment_here(room_id, event_id, duplicate.number, decision.comment, names)
+                if not url:
+                    return
                 read = self._feedback_read()
                 read["pointed"][f"{room_id}#{duplicate.number}"] = now_ms()
                 self.store.set_setting("feedback-read", json.dumps(read))
@@ -24883,11 +25019,9 @@ class Bot:
             duplicate = find_duplicate(decision.title, open_issues)
         if duplicate is not None:
             if decision.comment.strip() and self.github is not None:
-                room_name, _ = self._room(room_id)
-                url = self.github.comment_issue(
-                    duplicate.number,
-                    comment_body(decision.comment, room_id, room_name, local_day(now_ms())),
-                )
+                url = self._comment_here(room_id, event_id, duplicate.number, decision.comment, names)
+                if not url:
+                    return
                 log.info("commented on #%s from %s", duplicate.number, room_id)
                 label = self.config.draft_label
                 already_queued = bool(label and any(name.startswith(label) for name in duplicate.labels))

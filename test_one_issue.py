@@ -75,7 +75,7 @@ def test_the_night_of_28_december(night):
     assert settle(night, "$merge")
     (asked,) = night.asked
     assert asked["repo"] == KEPT and "#599" in asked["body"] and "#597" not in asked["body"]
-    assert sent_texts(night.matrix)[-1].startswith("#598: ")
+    assert sent_texts(night.matrix)[-1].startswith("寫上去了：\n#598: ")
     night.line("就不能在一個項目裡做麼", "$one")
     assert settle(night, "$one") and len(night.asked) == 1
     # What follows goes there too, whatever the desk makes of it.
