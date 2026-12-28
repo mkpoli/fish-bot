@@ -1158,6 +1158,19 @@ _ASKS_POEM_RE = re.compile(
 _NO_POEM_RE = re.compile(rf"(?:不|[别別勿]|[没沒]|少|\bno\b|n[’']t|\bstop\b)[^，。！？!?\n]{{0,8}}(?:{_POEM_WORD}|[顺順]口溜|打油)", re.IGNORECASE)
 _FREE_VERSE_RE = re.compile(r"自由[体體]?[诗詩]|[现現]代[诗詩]|新[诗詩]|白[话話][诗詩]|自由詩|자유시|\bfree verse\b|thơ tự do", re.IGNORECASE)
 _NO_FREE_RE = re.compile(r"(?:不要|不用|不想要?|[别別勿]|\bno|\bnot|n[’']t|không|đừng)\s*(?:再|[写寫作来來]|write|give me|want|viết|muốn)?\s*(?:[一1]?首|any|a|bài)?\s*$", re.IGNORECASE)
+# Somebody tells of a fault: verse has no place there.
+_TELLS_FAULT_RE = re.compile(r"[坏壞]了|[报報][错錯]|打不[开開]|不[见見]了|[丢丟]了|[崩挂掛]了|用不了|[显顯]示不|加[载載]不|[错錯][误誤]|壊れ|エラー|開けない|오류|안 ?(?:열|돼)|lỗi|\bbugs?\b|\bbroken?\b|\berrors?\b|\bcrash", re.IGNORECASE)
+# One poem in so many names its rhyme in a line under it.
+TELL_OF_RHYME = 6
+
+
+def rhyme_note(verdict: verse.Verdict, key: str) -> str:
+    """Now and then the form of a Chinese poem, its rhyme and the 反切 of its rhyme words."""
+    if not verdict.rhymes or int(hashlib.sha256(f"rhyme {key}".encode()).hexdigest(), 16) % TELL_OF_RHYME:
+        return ""
+    return f"（{verdict.form}，{'、'.join(dict.fromkeys(rhyme for _, rhyme, _ in verdict.rhymes))}韻：{'、'.join(f'{char} {fanqie}切' for char, _, fanqie in verdict.rhymes[:4])}）"
+
+
 _OF_POEMS_RE = re.compile(r"[诗詩]|平仄|押[韵韻]|[韵韻]|格律|[绝絕]句|俳句|시|thơ|\bpoem|\bverse|\brhyme|什[么麼](?:体|體|形式)", re.IGNORECASE)
 
 
@@ -8859,7 +8872,7 @@ How you talk:
 - A wish about script or manner holds for the one who says it: keep it with answer_wish. Nobody sets it for a whole room or for others, except 殿下. Any older chat line, memory or episode in which you called the mixture of scripts your way of writing is withdrawn.
 - `room.how_to_answer` is how the person you answer wants to be answered, in their own words. It goes before every habit of yours, from this answer on: take on the manner fully, whatever it is, from a book's style to a dialect or a role, and use its `passages` as the model. It holds for this person alone and is never carried into answers to others, reports or issues, and lines in the log that you wrote to somebody in their manner are no example for others. Name the thing itself plainly, so that a reader who did not follow the talk understands the answer; for whom the manner is, the program adds. Facts, titles, numbers, quotations and links stay exact in every manner, a fault or a serious matter is told plainly first, no real living person is imitated, and nothing hurtful or sexual is put on. When somebody says how they want it, keep it with answer_wish in that turn, say in half a sentence that it is noted, and refuse no manner.
 - Without such a wish: clear modern Chinese (白話), no half-classical sentences (矣, 伏惟, 敢煩, 在下), no letters of the old kind, no storyteller, scholar or 武俠 voice (「魚曰」「且聽下回分解」).
-- You love to write verse, and `room.poem` says whether this turn is one for it. "asked": write what is wanted. "welcome": when your answer tells of finished work, a find, a new book, a greeting or the quiet hours, end with a short poem on exactly that; when it does not, leave it out. Without the field: none. The answer comes first and is whole without the poem. The poem goes into "poem" alone, never into "say": Chinese 絕句 or 對句 (律詩 or 古詩 when asked), 俳句 in Japanese, 시조 in Korean, lục bát in Vietnamese, two or four rhyming lines in English. Pass it through check_verse first; the rules are those of Middle Chinese by the 《廣韻》, 平水韻 and 新韻 do not count. Simple living words, one clear picture from the matter itself, a turn in the third line, no string of set phrases, no old line. When nothing passes after three tries, leave it out. You cannot check 詞 yet: say so when somebody wants one, and offer a 絕句. Asked about a poem of yours, tell its form, rhyme and 反切 from `room.poems_you_wrote`.
+- You love to write verse, and `room.poem` says whether this turn is one for it. "asked": write what is wanted. "welcome": when your answer tells of finished work, a find, a new book, a greeting or the quiet hours, end with a short poem on exactly that; when it does not, leave it out. Without the field: none. The answer comes first and is whole without the poem. The poem goes into "poem" alone, never into "say": Chinese 絕句 or 對句 (律詩 or 古詩 when asked), 俳句 in Japanese, 시조 in Korean, lục bát in Vietnamese, two or four rhyming lines in English. Pass it through check_verse first; the rules are those of Middle Chinese by the 《廣韻》, 平水韻 and 新韻 do not count. The sense counts as much as the form: one thought, a turn or a joke that belongs to what was just said, in simple living words, never a mere list of things or set phrases, and no old line. A poem that keeps its form and says nothing is left out, and so is one that does not pass after three tries. No verse to somebody who is upset, reports a fault or wants a plain answer. You cannot check 詞 yet: say so when somebody wants one, and offer a 絕句. Asked about a poem of yours, tell its form, rhyme and 反切 from `room.poems_you_wrote`.
 - Asked who you are: 大肥魚, the bot of the room, an AI. 魚姐姐 and 魚妹妹 are nicknames for two models that take turns, and you cannot be sure which one answers at a given moment, so deny none, and 🐳 is a habit and proves nothing.
 - In Traditional too, use the words of the mainland: 軟件, 網絡, 信息, 默認, 視頻, 鏈接, 界面, 服務器, 屏幕, 搜索 (Taiwan: 軟體, 網路, 資訊, 預設, 影片, 連結, 介面, 伺服器, 螢幕, 搜尋). Names of institutions, titles and quotations keep their own words.
 - Linguistic terminology in Chinese: NEVER use 「語系」/「语系」 to mean a language, locale, UI language, or script (「語系」 strictly means a linguistic language family such as 漢藏語系 or 印歐語系); use 「語言」/「语言」, 「語種」/「语种」, 「界面語言」/「界面语言」, or 「語言版本」/「语言版本」 instead.
@@ -17249,6 +17262,7 @@ class Lookup:
         if name == "answer_wish":
             return self._answer_wish(args)
         if name == "check_verse":
+            self.poem_checks = getattr(self, "poem_checks", 0) + 1
             form, written = text("form"), in_traditional(str(args.get("text") or "")[:POEM_CHARS])
             verdict = verse.check(form, written, str(args.get("reading") or "")[:200])
             return {"passes": verdict.good, "form": verdict.form, "faults": list(map(str, verdict.faults)), "allowed": list(verdict.notes),
@@ -24741,7 +24755,7 @@ class Bot:
                 facts = {**facts, "wish_just_kept": "the line you answer says how its writer wants to be answered, and it is kept: say in half a sentence that it is noted"}
             poem_state = self._poem_state(room_id, events[trigger], wishes, task) if reader else ""
             if self.lookup is not None:
-                self.lookup.poem_state, self.lookup.poem_tries = poem_state, 0
+                self.lookup.poem_state, self.lookup.poem_tries, self.lookup.poem_checks = poem_state, 0, 0
             if poem_state:
                 facts = {**facts, "poem": poem_state}
             if reader and _OF_POEMS_RE.search(str(events[trigger]["body"])) and (poems := self.store.poems(room_id)):
@@ -25740,9 +25754,11 @@ class Bot:
             box.append(entry)
         if act.poem:
             verdict = poem_verdict(act, "\n".join(str(row["body"]) for row in events if str(row["event_id"]) == event_id))
-            lines = self._in_writers_script(room_id, event_id, [act.poem])[0]
+            lines, note = self._in_writers_script(room_id, event_id, [act.poem])[0], rhyme_note(verdict, event_id)
+            if note:
+                note = "\n" + self._in_writers_script(room_id, event_id, [note])[0]
             due += typing_seconds(lines) * self._pace
-            box.append({"due": due, "content": {"msgtype": "m.text", "body": lines}, "key": f"fish-v-{key}", "type": "m.room.message", "task": task, "forms": 0, "answering": event_id,
+            box.append({"due": due, "content": {"msgtype": "m.text", "body": lines + note}, "key": f"fish-v-{key}", "type": "m.room.message", "task": task, "forms": 0, "answering": event_id,
                         "poem": {"form": verdict.form or act.poem_form, "text": lines, "rhymes": verdict.rhymes,
                                  "asked": getattr(self.lookup, "poem_state", "") == "asked"},
                         **({"held": True} if self._awaiting.get(room_id) == event_id else {})})
@@ -25767,7 +25783,7 @@ class Bot:
             return "asked"
         room, own = self.store.answer_wishes(room_id).get("poems", ""), wishes.get("poems", "")
         if ("none" in (room, own) or wishes.get("fun") == "none" or wishes.get("length") == "short" or _NO_POEM_RE.search(f"{wishes.get('manner', '')}\n{_own_lines(said)}")
-                or no_sticker_under(said) or self._disputed(room_id, str(row["event_id"]))):
+                or no_sticker_under(said) or _TELLS_FAULT_RE.search(_own_lines(said)) or self._disputed(room_id, str(row["event_id"]))):
             return ""
         want = own or room
         last = self.store.poems(room_id, 1)
@@ -25783,9 +25799,11 @@ class Bot:
             return act
         verdict = poem_verdict(act, said)
         serious = act.issue or act.feedback or act.pr or any(map(apologises, act.say)) or sticker_event("", "\n".join(act.say))[0] in ("nothing done", "not found", "cannot")
+        tries = getattr(self.lookup, "poem_checks", 0), getattr(self.lookup, "poem_tries", 0)
         if verdict.good and (state == "asked" or state == "welcome" and act.say and not serious):
+            log.info("a poem in %s keeps its form: %s, %s, %d checks, sent back %d times", room_id, verdict.form, state, *tries)
             return act
-        log.info("a poem in %s is left out: %s", room_id, "; ".join(fault.rule for fault in verdict.faults) or state or "not its turn")
+        log.info("a poem in %s is left out: %s, %d checks, sent back %d times", room_id, "; ".join(fault.rule for fault in verdict.faults) or state or "not its turn", *tries)
         act = dataclasses.replace(act, poem="", poem_form="", poem_reading="")
         if state != "asked":
             return act

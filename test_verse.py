@@ -87,7 +87,12 @@ def sent(matrix):
     return [content["body"] for _, content, _ in matrix.sent if "body" in content]
 
 
-def answer(tmp_path, line, poem, monkeypatch=None, wishes=None, say="某某老師，那部書掛上了", name="$call"):
+@pytest.fixture(autouse=True)
+def no_rhyme_note(monkeypatch):
+    monkeypatch.setattr(fish_bot, "TELL_OF_RHYME", 1 << 300)
+
+
+def answer(tmp_path, line, poem, wishes=None, say="某某老師，那部書掛上了", name="$call"):
     bot, matrix, store = make_bot(tmp_path, act=act(say, poem=poem, poem_form="絕句" if poem else ""))
     for whom, kept in (wishes or {}).items():
         store.wish_answers(whom, kept, said_by=whom)
@@ -110,7 +115,7 @@ def test_a_poem_without_its_form_is_not_sent(tmp_path):
 
 
 @pytest.mark.parametrize("line, wishes, say", [
-    ("魚，不要寫詩，那部書掛上了嗎", {}, "某某老師，那部書掛上了"), ("又錯了，笨魚", {}, "某某老師，那部書掛上了"),
+    ("魚，那部書的頁面打不開了", {}, "某某老師，那部書掛上了"), ("魚，不要寫詩，那部書掛上了嗎", {}, "某某老師，那部書掛上了"), ("又錯了，笨魚", {}, "某某老師，那部書掛上了"),
     ("魚，那部書呢", {ROOM: {"poems": "none"}}, "某某老師，那部書掛上了"), ("魚，那部書呢", {MEMBER: {"poems": "none"}}, "某某老師，那部書掛上了"),
     ("魚，那部書呢", {MEMBER: {"manner": "正常说话，不念顺口溜"}}, "某某老師，那部書掛上了"), ("魚，那部書呢", {}, "某某老師，查了三處都沒找到"),
 ])
@@ -147,3 +152,15 @@ def test_verse_in_the_line_goes_back_to_its_field():
 @pytest.mark.parametrize("line, good", [("魚，寫首自由詩", True), ("不要寫自由詩，寫首絕句", False), ("> 自由詩\n魚，寫首詩", False), ("write me free verse", True), ("写一首不押韵的自由诗", True), ("không viết thơ tự do", False), ("not a sonnet; write free verse", True), ("don't write 자유시", False)])
 def test_free_verse_only_when_asked_for(line, good):
     assert fish_bot.poem_verdict(act("好", poem="風來\n書自己翻頁", poem_form="free"), line).good is good
+
+
+def test_a_reader_of_simplified_gets_the_same_poem_in_simplified(tmp_path, monkeypatch):
+    monkeypatch.setattr(fish_bot, "TELL_OF_RHYME", 1)
+    _, matrix, _ = answer(tmp_path, "鱼，写首诗吧", GOOD, wishes={MEMBER: {"script": "zh-Hans"}}, say="好的")
+    assert sent(matrix)[-1] == "残页青灯照旧文\n千年墨色尚如云\n今宵共辨虫痕字\n一笔初明已夜分\n（七言绝句，文韵：云 王分切、分 府文切）"
+
+
+def test_the_tries_stand_in_the_log(tmp_path, caplog):
+    caplog.set_level("INFO")
+    answer(tmp_path, "魚，寫首詩吧", GOOD)
+    assert "keeps its form: 七言絕句, asked" in caplog.text
