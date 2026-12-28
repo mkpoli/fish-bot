@@ -118,3 +118,50 @@ def test_what_cannot_be_drawn_is_not_sent(tmp_path, args):
 def test_one_picture_in_a_turn(tmp_path):
     found = lookup(tmp_path, Room(DONE))
     assert found.run("text_picture", {"text": "字"})["ok"] and "error" in found.run("text_picture", {"text": "字"})
+
+
+def test_an_answer_for_another_message_is_no_answer_and_an_end_beats_a_late_beginning():
+    with pytest.raises(fish_bot.ModelError, match="is off"):
+        fish_bot.Pages(Room({**DONE, "event_id": "$other"}), USER).draw(ROOM, "$w", {"text": POEM})
+    room = Room(DONE)
+    room.send(ROOM, {"page_id": "x"}, "k", fish_bot.PAGE_TYPE)
+    room.messages(ROOM)
+    room.answers = [{"state": "drawing"}]
+    room.messages(ROOM)
+    assert room.shown[0]["content"]["state"] == "drawing"
+    assert fish_bot.Pages(room, USER)._answer(ROOM, "$w", "x")["state"] == "done"
+
+
+def test_a_doubtful_character_is_asked_about_once_and_no_other_is_lost(tmp_path):
+    bot, _, github = drawing(tmp_path, Room(DONE), {"text": POEM}, act("排好啦～"))
+    said = fish_bot.DOUBTFUL_LINES["zh-Hans"].format(chars="魂、⿰氵青")
+    for number, body in enumerate((said, "明天核对")):
+        bot.store.db.execute("INSERT INTO events(event_id,room_id,sender,body,ts) VALUES(?,?,?,?,?)", (f"$h{number}", ROOM, USER, body, fish_bot.now_ms()))
+    bot.lookup.page_doubtful = ["魂", "⿰氵青", "青", "看", "明", "对"]
+    assert bot._page_notes(ROOM, "zh-Hans") == [fish_bot.DOUBTFUL_LINES["zh-Hans"].format(chars="青、看、明、对")]
+
+
+def test_nothing_is_drawn_or_noted_for_a_forward_or_a_yes(tmp_path):
+    for number, line in enumerate(("大肥鱼 #464 可以", "大肥鱼，[轉發的內容]\n> 甲：把这首诗排成图")):
+        bot, matrix, github = drawing(tmp_path / str(number), Room(), {"text": POEM}, act("好哦～"))
+        talk_to(bot, line, "$w")
+        assert not github.created, line
+
+
+def test_the_turn_leaves_nothing_behind(tmp_path):
+    bot, _, _ = drawing(tmp_path, Room(DONE), {"text": POEM}, act("排好啦～"))
+    talk_to(bot, "大肥鱼，按原文排版排出来", "$w")
+    assert bot.lookup.pages is None and bot.lookup.on_drawing is None
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_what_somebody_else_in_the_talk_wants_is_noted_too(tmp_path, monkeypatch, on):
+    monkeypatch.setattr(fish_bot.time, "monotonic", lambda: 1000.0)
+    bot, matrix, _, github = issue_room(tmp_path, desk=decision(title="Set the poem", reply=""), act_value=act("在的～"))
+    talk_to(bot, "大肥鱼，在吗", "$first")
+    bot.pages = fish_bot.Pages(Room(), USER) if on else None
+    bot.gemini.act = lambda *a, **k: act("本鲸没法把整首排成图。")
+    talk_to(bot, "这首诗帮我按原文排版排出来", "$w", sender="@bob:example")
+    said = "\n".join(sent_texts(matrix))
+    assert "没法" not in said and ("记下了" in said) == (len(github.created) == 1), said
+    assert len(github.created) == 1

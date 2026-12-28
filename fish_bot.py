@@ -2188,7 +2188,7 @@ class Pages:
         taken = False
         while (waited := time.monotonic() - started) < (PAGE_SECONDS if taken else PAGE_TAKEN_SECONDS):
             time.sleep(PAGE_PAUSE)
-            answer = self._answer(room_id, page_id)
+            answer = self._answer(room_id, event_id, page_id)
             if answer is None:
                 continue
             if answer["state"] == "failed":
@@ -2202,19 +2202,23 @@ class Pages:
                 return {**answer, "png": self._picture(answer)}
         raise ModelError("the drawing took too long" if taken else "the computer that draws is off")
 
-    def _answer(self, room_id: str, page_id: str) -> dict[str, Any] | None:
-        """The last word on a page. The sync waits for the turn to end, so the room is read."""
+    def _answer(self, room_id: str, event_id: str, page_id: str) -> dict[str, Any] | None:
+        """The last word on a page, an end before a beginning. The sync waits for the turn to end, so the room is read."""
+        begun = None
         try:
-            found = self.matrix.messages(room_id, limit=30)
+            found = self.matrix.messages(room_id, limit=100)
         except MatrixError as error:
             log.info("looking for a page in %s: %s", room_id, error)
             return None
         for event in found.get("chunk") or []:
             content = event.get("content") if isinstance(event, dict) else None
             if (isinstance(content, dict) and event.get("type") == PAGE_STATE_TYPE and event.get("sender") == self.user_id
-                    and content.get("page_id") == page_id and content.get("state") in ("drawing", "done", "failed")):
-                return content
-        return None
+                    and content.get("page_id") == page_id and content.get("event_id") == event_id):
+                if content.get("state") in ("done", "failed"):
+                    return content
+                if content.get("state") == "drawing":
+                    begun = content
+        return begun
 
     def _picture(self, answer: dict[str, Any]) -> bytes:
         try:
@@ -21322,7 +21326,7 @@ class Bot:
                     pass
                 elif act is not None and (partner or asked) and self._settle_question(room_id, event_id, body, sender, act):
                     pass
-                elif act is not None and partner and (act.pr or (act.issue and not handled_direct)):
+                elif act is not None and (partner or wants_page(body)) and (act.pr or (act.issue and not handled_direct)):
                     self._to_desk(room_id, event_id, body, sender, draft=act.pr)
                 elif act is not None and not handled_direct and self._should_notice(
                     room_id, body, act, allow_followup=partner
@@ -22098,11 +22102,12 @@ class Bot:
         notes = []
         if self.lookup.page_missing:
             notes.append((MISSING_LINES.get(lang) or MISSING_LINES["en"]).format(chars="、".join(self.lookup.page_missing)))
-        asked = " ".join(str(row["body"]) for row in self.store.db.execute(
-            "SELECT body FROM events WHERE room_id=? AND sender=? AND ts>?", (room_id, self.user_id, now_ms() - 86_400_000)))
         heads = [line.partition("{chars}")[0].strip() for line in DOUBTFUL_LINES.values()]
-        told = "\n".join(part for part in asked.split("\n") if any(head in part for head in heads))
-        if doubtful := [char for char in self.lookup.page_doubtful if char not in told and char not in self.lookup.page_missing]:
+        asked: set[str] = set()
+        for row in self.store.db.execute("SELECT body FROM events WHERE room_id=? AND sender=? AND ts>?", (room_id, self.user_id, now_ms() - 86_400_000)):
+            for line in str(row["body"]).splitlines():
+                asked.update(char.strip() for head in heads if head in line for char in line.partition(head)[2].split("、"))
+        if doubtful := [char for char in self.lookup.page_doubtful if char not in asked and char not in self.lookup.page_missing]:
             notes.append((DOUBTFUL_LINES.get(lang) or DOUBTFUL_LINES["en"]).format(chars="、".join(doubtful)))
         if self.lookup.page_credit:
             notes.append(PAGE_CREDIT)
@@ -22677,15 +22682,19 @@ class Bot:
                     self.lookup.unasked_with = lambda lines: self._nothing_asked(room_id, events, trigger, callers, [*answered, *lines])
                     self.lookup.nothing_asked = self.lookup.unasked_with(())
                 self.lookup.pending_images.clear()
-                self.lookup.pages = self.pages if direct and job is None else None
                 self.lookup.page_failed = self.lookup.page_drawn = self.lookup.page_credit = False
                 self.lookup.page_missing, self.lookup.page_doubtful = [], []
-                page_lang = self._language(room_id, event_id) if direct else ""
+                # Offered only where a drawing that fails can be noted, so that what is said then is true.
+                asks = str(events[trigger]["body"]) if direct else ""
+                here = talk is not None and bool(talk.partner) and direct and str(events[trigger]["sender"]) == talk.partner
+                self.lookup.pages = self.pages if (
+                    direct and job is None and self.github is not None and self.lookup.nothing_asked not in ("silent", "forwarded")
+                    and not self._nothing_to_file(asks) and (task != "follow" or here or wants_page(asks))) else None
 
                 def on_drawing() -> None:
                     # One short word is enough.
                     cancel_working_ack()
-                    self._say_drawing(room_id, event_id, page_lang)
+                    self._say_drawing(room_id, event_id, self._language(room_id, event_id))
 
                 self.lookup.on_drawing = on_drawing
                 joined: list[str] = []
@@ -22966,6 +22975,8 @@ class Bot:
                 act = dataclasses.replace(act, say=say)
             if self.lookup is not None and self.lookup.page_drawn:
                 act = dataclasses.replace(act, say=(*act.say, *self._page_notes(room_id, self._language(room_id, event_id, called_line))))
+            elif trigger is not None and trigger < len(events) and self._nothing_to_file(said_to):
+                pass
             elif self.lookup is not None and self.lookup.page_failed and act.jobs is None and self.github is not None:
                 act = dataclasses.replace(act, say=without_page_refusal(act.say), issue=True)
             elif (task in ("called", "follow", "catchup") and act.jobs is None and wants_page(said_to) and refuses_page("\n".join(act.say))
@@ -23028,7 +23039,7 @@ class Bot:
         finally:
             cancel_working_ack()
             if self.lookup is not None:
-                self.lookup.on_slow = None
+                self.lookup.on_slow = self.lookup.on_drawing = self.lookup.pages = None
             if typing_shown and room_id not in self._outbox:
                 with contextlib.suppress(MatrixError):
                     self.matrix.typing(room_id, self.user_id, timeout_ms=0)
