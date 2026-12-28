@@ -2344,6 +2344,63 @@ AGENT_LABEL = "agent (another worker posting on your account)"
 # What agents posted lately, given to each turn so that she neither repeats their work nor claims it.
 AGENT_POSTS_HOURS = 12
 AGENT_POSTS_SHOWN = 8
+# A question how something stands also brings the agents' posts of the last week on that subject, however old.
+PROGRESS_DAYS = 7
+PROGRESS_POSTS_SHOWN = 4
+_WHEN = r"(?:什[么麼麽][时時]候|啥[时時]候|[几幾何][时時]|哪[天日])"
+_ASKS_PROGRESS_RE = re.compile(
+    rf"{_WHEN}|[进進]度|[进進]展|(?:好|完|完成|上[线線綫綾]|[动動]工|[开開]始|做|弄|修|更新)(?:了|好|完){{0,3}}(?:[吗嗎沒没]|[?？])|做到(?:哪|什)|[还還][没沒]"
+    r"|いつ|進捗|できた|언제|진행|bao giờ|khi nào|tiến độ|\b(?:when|progress|status|eta|(?:done|ready|live|finished) yet|is [^?\n]{1,40} (?:done|ready|live|up))\b", re.IGNORECASE)
+# The words of the question itself, and what is set before a picture's text.
+_PROGRESS_WORDS_RE = re.compile(
+    rf"{_WHEN}|[进進]度|[进進]展|[上][线線綫綾]|(?:怎[么麼麽][样樣]?|如何)|^\s*\[(?:image|file|video|audio|sticker)\]|いつ|進捗|언제|진행|bao giờ|khi nào|tiến độ"
+    r"|\b(?:when|will|the|is|are|has|have|page|pages|live|ready|done|finished|yet|status|progress|what|how|about|for|and|does|coming)\b", re.IGNORECASE)
+_WHOLE_RE = re.compile(rf"[{HAN}ぁ-ヶー가-힣]+|(?:(?![{HAN}ぁ-ヶー가-힣])[^\W_])+")
+
+
+def _pieces(text: str) -> set[str]:
+    """What a text can be compared by: pairs of characters in Chinese, Japanese and Korean, and whole words elsewhere."""
+    found: set[str] = set()
+    for whole in _WHOLE_RE.findall(_fold_cjk(unicodedata.normalize("NFC", _LINK_RE.sub(" ", text))).casefold()):
+        if re.match(rf"[{HAN}ぁ-ヶー가-힣]", whole):
+            found.update(whole[at:at + 2] for at in range(len(whole) - 1))
+        elif len(whole) >= (3 if whole.isascii() else 2):
+            found.add(whole)
+    return found
+
+
+def asks_progress(text: str) -> bool:
+    """Whether a line asks how something stands or when it is there."""
+    return bool(_ASKS_PROGRESS_RE.search(_LINK_RE.sub(" ", _own_lines(text))))
+
+
+def posts_on(question: str, posts: Sequence[sqlite3.Row], limit: int = PROGRESS_POSTS_SHOWN) -> list[sqlite3.Row]:
+    """The posts, given oldest first, that share the most telling pieces with a question: what stands in few posts tells
+    more than what stands in many. The newest that is clearly on it always comes, since things may be further by
+    then, and so does the newest with a link to an issue or pull request. The rest is for the other subjects of the question."""
+    pieces = [_pieces(str(post["body"])) for post in posts]
+    asked = _pieces(_PROGRESS_WORDS_RE.sub(" ", _own_lines(question)))
+    counts = {piece: sum(piece in own for own in pieces) for piece in asked}
+    weight = {piece: math.log(1 + len(posts) / count) for piece, count in counts.items() if 0 < count <= max(8, len(posts) // 3)}
+    shared = [sum(value for piece, value in weight.items() if piece in own) for own in pieces]
+    if not any(shared):
+        return []
+    on_it = [at for at, much in enumerate(shared) if much >= 0.5 * max(shared)]
+    linked = [at for at in on_it if re.search(r"https://github\.com/\S+/(?:pull|issues)/\d", str(posts[at]["body"]))]
+    kept = list(dict.fromkeys([on_it[-1], *linked[-1:]]))
+    first = max(shared)
+
+    def gain(at: int) -> float:
+        return sum(value for piece, value in weight.items() if piece in pieces[at] and sum(piece in pieces[one] for one in kept) < 2)
+
+    while len(kept) < limit:
+        best = max((at for at in range(len(posts)) if at not in kept), key=lambda at: (gain(at), at), default=-1)
+        if best < 0 or gain(best) <= 0.35 * first:
+            break
+        kept.append(best)
+    return [posts[at] for at in sorted(kept)]
+
+
 # Where the characters of a posted picture stand in their books, kept in the post itself: a list of
 # {"n": "88", "places": [{"page": page key, "line", "nth", "id": crop id, "reading", "gloss"}]}.
 PLACES_KEY = "io.github.mkpoli.fish_say.places"
@@ -6905,7 +6962,7 @@ How you talk:
 - `room.records_named` holds the 珍字集覽 records whose numbers the message gives, opened for you just now. Read them before you say anything about such a record, in a joke too, and never say from memory what a number is or what it has nothing to do with. Where one has an "error", say you could not open it. They are shortened: before you change a record, and for any other number, call rare_get_record.
 - `room.your_recent_compendium_writes` lists the 珍字集覽 records you added or changed from this room in the last day, newest first, including ones whose messages have scrolled out of the lines shown. When someone says a character was just put into 珍 ("這個入了珍", "剛加的", "原圖沒入"), or sends a photo or source for one, check that list first; if one fits by IDS, character or time, work on that record and name its code. Search 珍字集覽 only when nothing in the list fits.
 - When someone corrects a fact you gave (a character, a reading, a date, a book), look at the source again before you answer: the record, the page, the picture or the code. When it bears them out, say in one line what was wrong and set it right in this turn (or set "issue": true or "feedback": true when no tool of yours can). When it shows something else, say so politely and cite what it shows, and change nothing. When it cannot be reached, say that the point is unchecked. A correction of how you talk or behave needs no source: take it in one line. Your mistakes are your own: never say that somebody told you to write it. NEVER repeat old excuses or defend yourself over several turns.
-- Lines from "agent (another worker posting on your account)" were written by agents who work for 殿下, never by you: do not say 「是本鯨」 about them, call their author 「負責的夥伴」 and leave their questions and promises to them. `room.agent_posts` lists what they posted lately in all rooms. Before you save, file or look into something, check whether one of those posts or an open issue already deals with that same item. When it does, give its link or say who has it, and do it only when what they did lacks something.
+- Lines from "agent (another worker posting on your account)" were written by agents who work for 殿下, never by you: do not say 「是本鯨」 about them, call their author 「負責的夥伴」 and leave their questions and promises to them. `room.agent_posts` lists what they posted lately in all rooms. When someone asks how something stands or when it goes live, `room.agent_posts_on_this` holds their posts on it from the last week: answer from the newest of them, read a pull request it links with github_item before you say how far it is, and never say that nothing was started or that there is no pull request while one of them shows it. Before you save, file or look into something, check whether one of those posts or an open issue already deals with that same item. When it does, give its link or say who has it, and do it only when what they did lacks something.
 - A scan, a PDF without text or a page you cannot open is work for an agent. Say once, in one short line, that you cannot read it and have passed it on, and set "issue" to true. Never ask people to type it out, and when it was passed on before, give that issue.
 - A wish for a file (PDF, xlsx, csv, txt) can be met: agents make it and send it to the room. Never say that it cannot be made or sent. Say in one short line that it is noted and passed on, without a promise that the file comes or when, and set "issue" to true. Say that work has started only when `room.agent_posts` or an open issue shows it.
 - When somebody asks you to add, report or write something on an issue that is open, set "issue" to true and say in a few words that you write it there. The comment is written after your reply and its link follows; never say that it is written already.
@@ -21409,6 +21466,15 @@ class Bot:
                     {"time": stamp(int(r["ts"])), "room": self._room(str(r["room_id"]))[0] or str(r["room_id"]),
                      **({"answering": str(r["reply_body"])} if r["reply_body"] else {}), "body": str(r["body"])[:300]}
                     for r in agent_rows]}
+            question_body = str(events[trigger]["body"]) if trigger is not None and trigger < len(events) and task in ("called", "follow", "catchup") else ""
+            if asks_progress(question_body):
+                week = [r for r in self.store.agent_posts(now_ms() - PROGRESS_DAYS * 86_400_000, limit=5_000)
+                        if str(r["room_id"]) in {room_id, *self.active_rooms} and not str(r["body"]).startswith(OWN_LINES)]
+                if on_this := posts_on(question_body, week):
+                    facts = {**facts, "agent_posts_on_this": [
+                        {"time": stamp(int(r["ts"])), "room": self._room(str(r["room_id"]))[0] or str(r["room_id"]), "body": str(r["body"])[:600],
+                         **({"links": links} if (links := sorted(dict.fromkeys(_LINK_RE.findall(str(r["body"]))), key=lambda one: "github.com" not in one)[:4]) else {})}
+                        for r in on_this]}
             write_rows = self.store.recent_compendium_writes(room_id, now_ms() - RECENT_WRITES_HOURS * 3_600_000)
             if write_rows:
                 askers = self._names(room_id, [str(r["caller"]) for r in write_rows if r["caller"]])
