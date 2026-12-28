@@ -29,15 +29,15 @@ def test_the_rules_say_what_the_reference_says():
     assert len(RESTS_ON) == len(fish_bot.PARTNER_RULES)
     missing = [part for parts in RESTS_ON for part in parts if part.casefold() not in text.casefold()]
     assert not missing, "read the reference again and correct PARTNER_RULES"
-    icons = re.search(r"\\*\\*Agent icons:\\*\\*.*?\\((DeepSeek [^)]*)\\)", text)[1]
-    marks = {name.split("/")[0]: mark for name, mark in re.findall(r"(\\w[\\w/]*) `([^`]+)`", icons)}
+    icons = re.search(r"\*\*Agent icons:\*\*.*?\((DeepSeek [^)]*)\)", text)[1]
+    marks = {name.split("/")[0]: mark for name, mark in re.findall(r"(\w[\w/]*) `([^`]+)`", icons)}
     assert marks == fish_bot.PARTNER_MARKS
 
 
 def test_the_rules_are_in_every_prompt_and_hold_nothing_internal():
     for rule in fish_bot.PARTNER_RULES:
         assert rule in fish_bot.PERSONA_PROMPT
-        assert not re.search(r"[~`]|/(?:home|etc|usr)|--|\\bw\\d+\\w*:|token|\\.toml|\\.md|\\$ ?\\d", rule), rule
+        assert not re.search(r"[~`]|/(?:home|etc|usr)|--|\bw\d+\w*:|token|\.toml|\.md|\$ ?\d", rule), rule
 
 
 @pytest.mark.parametrize("request_, say, fault", [
