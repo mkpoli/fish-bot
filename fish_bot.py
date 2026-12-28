@@ -3427,7 +3427,7 @@ BRIEF_ITEMS = 5
 BRIEF_PAIRS = 6
 BRIEF_DAYS = 30
 _FOLLOWS_LATER_RE = re.compile(
-    r"(?:上[線线]|改好|[寫写]好|[開开]好|做好|查[過过到完]|修好|[補补]好|到時|到时|有[結结]果|之?[后後]|好了)[^。！？!?\n]{0,14}(?:就|再|[會会])[^。！？!?\n]{0,10}(?:告[訴诉]|回[復复覆]|[給给][您你]|[說说]|[發发]|[貼贴]|回[報报])"
+    r"(?:上[線线]|改好|[寫写]好|[開开]好|做好|查[過过到完]|修好|[補补]好|到時|到时|有[結结]果|[傳传]完|[對对核][過过完])[^。！？!?\n，,]{0,8}[，,]?(?:本[鯨鲸]|我[們们]?)?(?:就|再|[會会])[^。！？!?\n]{0,10}(?:告[訴诉]|回[復复覆]|[給给][您你]|[說说]|[發发]|[貼贴]|回[報报])"
     r"|(?:查|看|[問问]|[對对核])[^。！？!?\n]{0,8}(?:再|就)(?:來|来|回|告[訴诉])|(?:知らせ|報告し|お伝えし|載せ)(?:るね|ます)|알려 ?(?:드릴|줄)|(?:báo|gửi)[^.!?\n]{0,20}(?:sau|khi)"
     r"|\b(?:will|I'll|we'll) (?:tell|let you know|report|post|send)\b|\byou get the (?:number|link)\b", re.IGNORECASE)
 _SETS_RIGHT_RE = re.compile(
@@ -6397,8 +6397,9 @@ class Store:
             "SELECT a.ts, a.body, a.reply_to, a.event_id, m.body AS asked FROM events a JOIN events m ON m.event_id=a.reply_to "
             "WHERE a.room_id=? AND a.sender=? AND m.sender=? AND a.ts>=? ORDER BY a.ts", (room_id, own, sender, since_ts)).fetchall()
         last = {str(row["reply_to"]): str(row["event_id"]) for row in rows}
-        found = [{"at": int(row["ts"]), "text": f"「{_own_lines(str(row['asked'])).strip()[:80]}」: {str(row['body'])[:BRIEF_CHARS]}"} for row in rows
-                 if last[str(row["reply_to"])] == row["event_id"] and _FOLLOWS_LATER_RE.search(str(row["body"]))
+        said = {str(row["event_id"]): "".join(one for one in re.split(r"(?<=[。！？!?\n])", _QUOTED_RE.sub("", str(row["body"]))) if _FOLLOWS_LATER_RE.search(one)).strip() for row in rows}
+        found = [{"at": int(row["ts"]), "text": f"「{_own_lines(str(row['asked'])).strip()[:80]}」: {said[str(row['event_id'])][:BRIEF_CHARS]}"} for row in rows
+                 if said[str(row["event_id"])] and last[str(row["reply_to"])] == row["event_id"]
                  and self.db.execute("SELECT 1 FROM events WHERE reply_to=? AND sender=?", (row["event_id"], own)).fetchone() is None]
         found += [{"at": int(row["created_at"]), "text": f"{row['repo']}: {row['title']}"[:BRIEF_CHARS]} for row in self.elsewheres(room_id)
                   if self.db.execute("SELECT 1 FROM events WHERE event_id=? AND sender=?", (row["event_id"], sender)).fetchone()]

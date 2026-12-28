@@ -112,3 +112,13 @@ def test_no_text_of_a_brief_is_logged(bot, caplog):
     caplog.set_level("INFO")
     ask(bot)
     assert "a brief in" in caplog.text and not any(word in caplog.text for word in ("白文", "厯", "壯字"))
+
+
+@pytest.mark.parametrize(("line", "promise"), [
+    ("圖收到了。表做好就發給您～ 謝謝。", "表做好就發給您～ 謝謝。"), ("上線後再告訴您。", "上線後再告訴您。"), ("清單您想好了就發來，本鯨照著填～", ""),
+    ("現在兩本都掛好了，先說這本，之後那本是同一個版本。", ""), ("I'll let you know when it is live.", "I'll let you know when it is live."),
+])
+def test_only_the_sentence_that_promises_is_given(bot, line, promise):
+    bot.post("$9", USER, line, 0, "$6")
+    texts = [one["text"].partition("」: ")[2] for one in bot.store.open_promises(ROOM, MEMBER, USER, 0)]
+    assert texts == ["還在做，做好就發給您～", *([promise] if promise else [])]
