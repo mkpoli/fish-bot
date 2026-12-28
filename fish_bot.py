@@ -7599,6 +7599,13 @@ class Store:
         """Whether a person asked to be forgotten for the time a message was written in."""
         return self.db.execute("SELECT 1 FROM forgotten WHERE user_id=? AND (until IS NULL OR ? < until)", (user_id, ts)).fetchone() is not None
 
+    def names_heard(self) -> list[str]:
+        """Every name of a member in any room, with the other names they go by."""
+        names = {str(row["display_name"]) for row in self.db.execute("SELECT DISTINCT display_name FROM people WHERE display_name<>''")}
+        for row in self.db.execute("SELECT canonical, aliases FROM identities"):
+            names |= {str(row["canonical"]), *map(str, json.loads(row["aliases"] or "[]"))}
+        return sorted(name for name in names if len(name.strip()) > 1)
+
     def add_lively_post(self, room_id: str, event_id: str, plain: str, forms: Sequence[LivelyForm]) -> None:
         """Keep the plain text of a post beside the forms it was sent with."""
         self.db.execute("INSERT OR REPLACE INTO lively_posts(event_id, room_id, plain, forms, ts) VALUES(?,?,?,?,?)",
@@ -11613,7 +11620,7 @@ _TOLD_BOOK_RE = re.compile(r"《(?P<book>說文解字|集韻|廣韻|王仁昫切
 _KEPT_WORDS_RE = re.compile(
     rf"[{HAN}]{{1,3}}年[間间]|珍字集覽|珍字集览|文献学書庫|[圖图][譜谱]|[誤误][寫写]|字嗨|組字器|组字器|大?[肥笨][魚鱼]|本[鯨鲸]鯨?|殿下|夥伴|伙伴|老[師师]|異體字?|异体字?"
     rf"|[說说]文(?:解字)?|(?:[廣广集切唐平禮礼]|洪武正|五音集|中原音|古今)[韻韵]|玉篇|[類类]篇|康熙|元史|字典|辭典|词典|[{HAN}]{{1,3}}(?:[語语]|[國国]|省|市|縣|县|大[學学]|出版社|博物[館馆]|[圖图][書书][館馆]|王|帝|朝|代)"
-    rf"|[{HAN}]字|[{HAN}](?=[旁部頭头底韻韵聲声母])|(?<=[字從从部]){_LONE}(?!{_LONE})|[一二三四五六七八九十百千萬万億亿兆零〇兩两0-9]+[{HAN}]?"
+    rf"|[{HAN}]{{2}}切|[{HAN}]{{1,3}}(?=[韻韵攝摄紐纽][，。、的裡里]?|母|[平上去入][聲声])|[{HAN}]字|[{HAN}](?=[旁部頭头底韻韵聲声母])|(?<=[字從从部]){_LONE}(?!{_LONE})|[一二三四五六七八九十百千萬万億亿兆零〇兩两0-9]+[{HAN}]?"
     # Somebody named by surname and given name, and towns.
     rf"|(?:[李王張张劉刘陳陈楊杨趙赵黃黄周吳吴徐孫孙胡朱高林何郭馬马羅罗梁宋鄭郑謝谢韓韩唐馮冯于董蕭萧程曹袁鄧邓許许傅沈曾彭呂吕蘇苏盧卢蔣蒋蔡賈贾丁魏薛葉叶閻阎余潘杜戴夏鍾钟汪田任姜范方石姚譚谭廖鄒邹熊金陸陆郝孔白崔康毛邱秦江史顧顾侯邵孟龍龙萬万段錢钱湯汤尹黎易常武喬乔賀贺賴赖龔龚文阮覃陶])[{HAN}]{{1,2}}"
     rf"|(?:[{HAN}](?:州|波|陽|阳|江|京|海|山|津|門|门|溪|鳴|鸣|林|順|顺|興|兴))"
@@ -11622,6 +11629,20 @@ _KEPT_WORDS_RE = re.compile(
     rf"|[{HAN}]{{2,3}}(?=《|先生|教授|博士|那本|[這这]本|所著|[編编]著|校注)"
     # A list, which mostly names things or people; what stands in brackets; what stands beside Latin letters, signs of sound and arrows; 胡氏華.
     rf"|[{HAN}]{{1,5}}(?:[、／/→←＝=][{HAN}]{{1,5}})+|[（(【\[][^）)】\]\n]{{0,80}}[）)】\]]|[{HAN}]{{1,2}}[ ]?(?=[A-Za-z\u00c0-\u02af\u1e00-\u1eff/\[→])|(?<=[A-Za-z\u00c0-\u02af\u1e00-\u1eff→/])[ ]?[{HAN}]{{1,2}}|[{HAN}]{{1,2}}氏[{HAN}]{{0,2}}")
+
+
+# Talk about sounds, where a lone character may name a rhyme or an initial: the 206 rhymes of the 《廣韻》 and the 36 initials.
+_SOUNDS_RE = re.compile(r"[韻韵]|[聲声]母|字母|反切|[攝摄]|[聲声][調调]|[讀读]音|白[讀读]|文[讀读]|中古|上古|[濁浊]|切[語语]|《[切廣广集]")
+RHYMES = set("東冬鍾江支脂之微魚虞模齊佳皆灰咍真諄臻文欣元魂痕寒桓刪山先仙蕭宵肴豪歌戈麻陽唐庚耕清青蒸登尤侯幽侵覃談鹽添咸銜嚴凡"
+             "董腫講紙旨止尾語麌姥薺蟹駭賄海軫準吻隱阮混很旱緩潸產銑獮篠小巧晧哿果馬養蕩梗耿靜迥拯等有厚黝寑感敢琰忝儼豏檻范"
+             "送宋用絳寘至志未御遇暮霽祭泰卦怪夬隊代廢震稕問焮願慁恨翰換諫襉霰線嘯笑效号號箇過禡漾宕映諍勁徑證嶝宥候幼沁勘闞豔㮇釅陷鑑梵"
+             "屋沃燭覺質術櫛物迄月沒曷末黠鎋屑薛藥鐸陌麥昔錫職德緝合盍葉怗洽狎業乏")
+INITIALS = set("韻聲調母攝切音讀等開合幫滂並明非敷奉微端透定泥知徹澄娘精清從心邪照穿牀床審禪影曉匣喻見溪羣群疑來日莊初崇生章昌常書船云以俟")
+# Talk about the parts of a character, where most nouns are parts: only the small words of the sentence change then.
+_SHAPES_RE = re.compile(r"[⿰-⿿㇯]|拆|部件|偏旁|部首|字形|IDS|[左右上下][邊边面][^，。]{0,3}[是個个]|灶|猜字|[結结][構构]", re.IGNORECASE)
+SMALL_WORDS = set("的是不在就也把和還都要這那去過跟得所以其或與從向將被讓再又才很最更已經會能可沒有無如若則因為們個樣些說看想知道時候現今並且但")
+# Whoever is spoken to or of: up to three characters before a word of address.
+_ADDRESSED_RE = re.compile(rf"[{HAN}]{{1,3}}(?=老[師师]|君|兄|姐|哥|先生|女士|殿下|大佬|同[學学])")
 
 
 def lively(text: str, *, seed: str, used: Mapping[str, int] | None = None, about: str = "", names: Iterable[str] = (), at_most: int = FORMS_AT_MOST) -> tuple[str, list[LivelyForm]]:
@@ -11635,13 +11656,17 @@ def lively(text: str, *, seed: str, used: Mapping[str, int] | None = None, about
     talked = {char for part in (text, about) for match in _AS_WRITTEN_RE.finditer(part) if len(inner := re.findall(_LONE, match[0])) <= 4 for char in inner}
     talked |= {char for word in _words_talked_about(about) for char in word}
     kept = _joined([*_as_written(text, _words_talked_about(about), names), *(match.span() for match in _KEPT_WORDS_RE.finditer(text))])
+    talked |= (RHYMES | INITIALS) if _SOUNDS_RE.search(text) or _SOUNDS_RE.search(about) else set()
+    small_only = bool(_SHAPES_RE.search(text) or _SHAPES_RE.search(about))
+    kept = _joined([*kept, *(match.span() for match in _ADDRESSED_RE.finditer(text)),
+                    *(match.span() for name in names if len(name.strip()) > 1 for match in re.finditer(re.escape(name.strip()), text))])
     # A word that the member said too is what the two talk of: 口訣字, 諧聲域.
     said = {about[at:at + 2] for at in range(len(about) - 1)}
     kept = _joined([*kept, *((at, at + 2) for at in range(len(text) - 1) if text[at:at + 2] in said and re.fullmatch(f"[{HAN}]{{2}}", text[at:at + 2]))])
     chance = random.Random(f"{seed}\n{text}")
     places = []
     for at, char in enumerate(text):
-        if char in talked or char not in known or any(start <= at < end for start, end in kept):
+        if char in talked or char not in known or (small_only and char not in SMALL_WORDS) or any(start <= at < end for start, end in kept):
             continue
         for form, count, entries, near in known[char]:
             told = any(map(_TOLD_BOOK_RE.search, entries))
@@ -11653,7 +11678,7 @@ def lively(text: str, *, seed: str, used: Mapping[str, int] | None = None, about
             # A character that is on everybody's lips would be changed in every post.
             weight /= (1 + 6 * used.get(char, 0)) * (1 + 12 * used.get(char + form, 0)) * max(1, han.count(char)) * len(known[char]) ** 0.5
             places.append((chance.random() ** (1 / weight), at, char, form, entries, near))
-    wanted = min(at_most, max(1, round(len(han) / HAN_PER_FORM * chance.uniform(0.5, 1.3))))
+    wanted = min(1 if small_only else at_most, max(1, round(len(han) / HAN_PER_FORM * chance.uniform(0.5, 1.3))))
     chosen: dict[int, LivelyForm] = {}
     new_plane = riddles = 0
     for _, at, char, form, entries, near in sorted(places, reverse=True):
@@ -25003,7 +25028,7 @@ class Bot:
             if row is not None and self.store.answer_wishes(str(row["sender"])).get("variants") == "none":
                 # Said while the line waited.
                 return content, plain, []
-            names = [str(person["display_name"]) for person in self.store.db.execute("SELECT display_name FROM people WHERE room_id=?", (room_id,)) if person["display_name"]]
+            names = self.store.names_heard()
             text, chosen = lively(plain, seed=str(item["key"]), used=used, about=str(row["body"]) if row else "", names=names, at_most=int(item["forms"]))
             if chosen and int(item["forms"]) > FORMS_IN_SIMPLIFIED and int(hashlib.sha256(str(item["key"]).encode()).hexdigest(), 16) % TELL_OF_FORM == 0:
                 told = [one for one in chosen if _TOLD_BOOK_RE.search(one.entry)]

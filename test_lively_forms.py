@@ -143,3 +143,12 @@ def test_a_long_line_of_brackets_is_quick():
     start = time.monotonic()
     lively("（" * 5000 + LINE * 50, seed="1")
     assert time.monotonic() - start < 5
+
+
+@pytest.mark.parametrize("line, kept", [
+    ("本鯨想請教您：歌豪同韻在吳語您指的是哪一片、哪一點？給個地名或字音表就好。", "歌豪同韻"), ("這個字是徒耐切，定母代韻，那本書裡也收了，您慢慢看就是。", "徒耐切，定母代韻"),
+    ("這拆出來明明是貓端著盤子等吃，怎麼魚還被擱進灶裡，底下燒著三把火！", "盤子等吃，怎麼魚"), ("天明兄說得對，那張圖就在那個地方，您慢慢看就是。", "天明兄"),
+    ("這條是春來找到的，那張圖就在那個地方，您慢慢看就是。", "春來")])
+def test_terms_parts_and_given_names_stay(line, kept):
+    for number in range(40):
+        assert kept in lively(line, seed=str(number), names=["春來"])[0]
