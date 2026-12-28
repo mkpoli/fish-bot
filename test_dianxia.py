@@ -119,6 +119,7 @@ def test_the_accounts_come_from_the_settings_and_must_be_accounts(tmp_path):
 
 def test_no_account_of_hers_reaches_an_issue(tmp_path):
     _, _, store = make_bot(tmp_path)
-    store.dianxia = frozenset({HERS})
-    written = fish_bot.Elsewhere(store, None, "@fish:example")._as_dianxia(f"By {HERS}, see https://matrix.to/#/{HERS} and @{HERS[1:].split(':')[0]}. None of it.")
-    assert HERS[1:].split(":")[0] not in written and written.startswith("By 殿下, see 殿下") and "None of it" in written
+    account = "@owner.of-it:example"
+    store.dianxia = frozenset({account})
+    written = fish_bot.Elsewhere(store, None, "@fish:example")._as_dianxia(f"By {account}, see https://matrix.to/#/{account} and @owner.of-it. None of it, @owner.of-items said.")
+    assert written == "By 殿下, see 殿下 and 殿下. None of it, @owner.of-items said."

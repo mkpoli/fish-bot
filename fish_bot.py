@@ -2286,7 +2286,7 @@ class Elsewhere:
         """A text for the public record with 殿下 for the accounts of 殿下 and for what they are called."""
         for account in sorted(self.store.dianxia, key=len, reverse=True):
             local = re.escape(account[1:].split(":")[0])
-            text = re.sub(rf"(?:https://matrix\.to/#/)?(?:{re.escape(account)}|{re.escape(urllib.parse.quote(account, safe=''))})|@{local}(?![\w.-])", "殿下", text, flags=re.IGNORECASE)
+            text = re.sub(rf"(?:https://matrix\.to/#/)?(?:{re.escape(account)}|{re.escape(urllib.parse.quote(account, safe=''))})|@{local}(?![\w-]|\.\w)", "殿下", text, flags=re.IGNORECASE)
         return nameless(text, self.store.dianxia_names(), instead="殿下")
 
     def plainer(self, row: sqlite3.Row) -> None:
