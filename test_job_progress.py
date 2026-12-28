@@ -218,3 +218,16 @@ def test_a_line_without_a_time_is_not_confirmed(room):
     room.board({"line": "已送出", "state": "sent"})
     done = room.ask()
     assert done["confirmed"] is False and "line_written" not in done
+
+
+def test_a_job_is_numbered_like_its_issue(room):
+    """As the listener writes it: the number of an issue is the number of the job."""
+    room.board({"id": "mkpoli/han-input#651", "ref": "mkpoli/han-input#651", "state": "sent", "line": "已上線。", "at": room.now - 1})
+    assert room.ask(ref="mkpoli/han-input#651")["confirmed"] is True
+
+
+def test_the_switch_stands_at_the_top_of_the_config(tmp_path):
+    rest = '[matrix]\ntoken_file = "t"\n[gemini]\napi_key_file = "k"\n[bot]\nuser_id = "@a:b"\nrooms = ["!one:example"]\n'
+    path = tmp_path / "config.toml"
+    path.write_text("job_progress = true\n" + rest, encoding="utf-8")
+    assert fish_bot.Config.load(path).job_progress is True
