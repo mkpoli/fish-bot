@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local bookget download worker: watches GitHub issues labelled `bookget`, fetches digitized books
+"""Local bookget download worker: watches GitHub issues labelled `book scan`, fetches digitized books
 with `~/.local/bin/bookget` into the maintainer's incoming directory, and reports status back on the issue."""
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ MIN_FREE_GB = 10
 @dataclasses.dataclass(frozen=True)
 class Config:
     repo: str = "mkpoli/glyph-atlas"
-    label: str = "bookget"
+    label: str = "book scan"
     bookget: Path = dataclasses.field(default_factory=lambda: Path("~/.local/bin/bookget").expanduser())
     out_dir: Path = dataclasses.field(default_factory=lambda: Path("/mnt/m/Received/bookget"))
     state_dir: Path = dataclasses.field(default_factory=lambda: Path("~/.local/state/bookget-worker").expanduser())
@@ -152,10 +152,10 @@ class Hub:
 
     def ensure_labels(self, repo: str, label: str) -> None:
         for name, desc, color in (
-            (label, "Queued for local bookget download", "0E8A16"),
-            (f"{label}-working", "bookget download in progress", "FBCA04"),
-            (f"{label}-done", "bookget download completed", "1D76DB"),
-            (f"{label}-failed", "bookget download failed", "D93F0B"),
+            (label, "Book to be fetched", "0E8A16"),
+            (f"{label}-working", "Book is being fetched", "FBCA04"),
+            (f"{label}-done", "Book is fetched", "1D76DB"),
+            (f"{label}-failed", "Book could not be fetched", "D93F0B"),
         ):
             run_gh(["label", "create", name, "-R", repo, "--description", desc, "--color", color, "--force"])
 
@@ -423,7 +423,7 @@ class BookgetWorker:
         with contextlib.suppress(Exception):
             self._transition(number, f"{self.config.label}-failed", known_labels)
         with contextlib.suppress(Exception):
-            self.hub.comment(self.config.repo, number, f"bookget worker: {reason}")
+            self.hub.comment(self.config.repo, number, f"Download failed: {reason}")
         return "failed"
 
     def process_issue(self, issue: dict[str, Any]) -> str:
@@ -438,8 +438,7 @@ class BookgetWorker:
             urls = extract_urls(issue, resolver=self.resolver)
             refused = refused_hosts(issue)
             refusal = (
-                f"bookget takes nothing from {', '.join(refused)}. Old books in the public domain there are fetched page by page "
-                "at a calm rate, by a separate job."
+                f"addresses of {', '.join(refused)} are not taken by this request and are handled separately."
                 if refused
                 else ""
             )
@@ -458,7 +457,9 @@ class BookgetWorker:
                 )
 
             slug = slugify(title)
-            dest = self.config.out_dir / f"issue-{number}-{slug}"
+            # A title may change between two runs; the pages already saved stay where they are.
+            begun = sorted(self.config.out_dir.glob(f"issue-{number}-*"))
+            dest = begun[0] if begun else self.config.out_dir / f"issue-{number}-{slug}"
             log_path = self.config.state_dir / "logs" / f"issue-{number}.log"
             started = time.monotonic()
             total_new_files = 0
@@ -504,8 +505,7 @@ class BookgetWorker:
                 self.hub.comment(
                     self.config.repo,
                     number,
-                    f"bookget download complete ({succeeded}/{len(urls)} URL(s), {total_new_files} new file(s), {size_mb:.1f} MB in {elapsed}s).\n"
-                    f"Saved under `bookget/issue-{number}-{slug}`." + (f"\n{refusal}" if refusal else ""),
+                    f"Download complete ({succeeded}/{len(urls)} URL(s), {total_new_files} new file(s), {size_mb:.1f} MB in {elapsed}s)." + (f"\n{refusal}" if refusal else ""),
                 )
                 return "done"
 
@@ -517,7 +517,7 @@ class BookgetWorker:
                 self.hub.comment(
                     self.config.repo,
                     number,
-                    f"bookget worker: download continues on the next run ({succeeded}/{len(urls)} URL(s) complete, "
+                    f"Download continues on the next run ({succeeded}/{len(urls)} URL(s) complete, "
                     f"{total_new_files} new file(s), {size_mb:.1f} MB in {elapsed}s). So far: {summary}.",
                 )
                 return "continuing"
@@ -529,20 +529,20 @@ class BookgetWorker:
                     self.hub.comment(
                         self.config.repo,
                         number,
-                        f"bookget worker: temporary stall ({succeeded}/{len(urls)} URL(s) complete, 0 new file(s) in {elapsed}s); "
+                        f"Download paused ({succeeded}/{len(urls)} URL(s) complete, 0 new file(s) in {elapsed}s); "
                         f"will retry ({stalls}/{self.config.max_stall_retries}) after {wait_min}m cooldown. So far: {summary}.",
                     )
                     return "continuing"
             return self._fail(
                 number,
-                f"download incomplete ({succeeded}/{len(urls)} URL(s) succeeded, {total_new_files} new file(s), {size_mb:.1f} MB in {elapsed}s). "
-                f"Failures: {summary}. Full log saved locally on the worker."
+                f"incomplete ({succeeded}/{len(urls)} URL(s) succeeded, {total_new_files} new file(s), {size_mb:.1f} MB in {elapsed}s). "
+                f"{summary}."
                 + (f" {refusal}" if refusal else ""),
                 known,
             )
         except Exception as err:
             log.exception("error processing #%s", number)
-            return self._fail(number, f"internal worker error ({type(err).__name__}); see local worker logs.", known)
+            return self._fail(number, f"internal error ({type(err).__name__}).", known)
 
     def recover_stale_working(self, now: dt.datetime | None = None) -> int:
         working_label = f"{self.config.label}-working"
@@ -575,13 +575,13 @@ class BookgetWorker:
                         self.hub.comment(
                             self.config.repo,
                             number,
-                            "bookget worker: the last run was cut off; queued again to continue.",
+                            "Download: the last run was cut off; it continues with the next one.",
                         )
                     recovered += 1
                     continue
                 self._fail(
                     number,
-                    f"job exceeded {self.config.stale_minutes} minutes in `{working_label}` and was marked failed; re-add `{self.config.label}` to retry.",
+                    f"it ran for more than {self.config.stale_minutes} minutes; add the label `{self.config.label}` to try again.",
                     known,
                 )
                 recovered += 1
@@ -600,9 +600,9 @@ class BookgetWorker:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Poll GitHub issues labelled `bookget` and fetch books locally.")
+    parser = argparse.ArgumentParser(description="Poll GitHub issues labelled `book scan` and fetch books locally.")
     parser.add_argument("--repo", default="mkpoli/glyph-atlas")
-    parser.add_argument("--label", default="bookget")
+    parser.add_argument("--label", default=Config.label)
     parser.add_argument("--bookget", type=Path, default=Path("~/.local/bin/bookget").expanduser())
     parser.add_argument("--out-dir", type=Path, default=Path("/mnt/m/Received/bookget"))
     parser.add_argument("--ensure-labels", action="store_true")
