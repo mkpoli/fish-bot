@@ -209,7 +209,7 @@ def test_a_room_asks_only_so_often(room):
     assert len(room.asked) == fish_bot.PROGRESS_ASKS_PER_HOUR
 
 
-@pytest.mark.parametrize("line, denies", [("まだ作業中です", False), ("まだ始めたばかり", False), ("还没动静", False), ("还没人动工", True), ("這件還沒開始", True), ("まだ作られていません", True)])
+@pytest.mark.parametrize("line, denies", [("まだ作業中です", False), ("まだ始めたばかり", False), ("还没动静", False), ("还没人动工", True), ("這件還沒開始", True), ("まだ作られていません", True), ("まだ作られています", False)])
 def test_what_says_that_nothing_is_made(line, denies):
     assert bool(fish_bot._NOT_MADE_RE.search(line)) is denies
 

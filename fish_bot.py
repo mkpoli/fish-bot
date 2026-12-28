@@ -2894,7 +2894,7 @@ JOB_STATES = ("waiting", "running", "ready", *_JOB_ENDS)
 PROGRESS_ASKS_PER_HOUR = 6
 # A line is read out in a room: one with a path, a pane, a key or an amount of money is left out.
 _PRIVATE_LINE_RE = re.compile(r"(?<![A-Za-z0-9_:/.])(?:~|\.{1,2})?/(?:[A-Za-z0-9_.-]+/)+|(?<=[=:：])/(?!/)[\w.-]+/|~/|/(?:home|etc|var|opt|root|tmp|mnt|usr|srv)/|(?<![A-Za-z0-9])w\d+[0-9A-Z]*:p\w+|(?<![A-Za-z])(?:token|secret|password|api[-_ ]?key)(?![A-Za-z])|[$¥￥€£]\s?\d|\d\s?(?:USD|JPY|dollars?|美元|美金|円)", re.IGNORECASE)
-_NOT_MADE_RE = re.compile(r"(?:[還还]|根本|都)?(?:[沒没]有?|未|尚未)(?:人)?(?:做|[開开]始|[動动](?:工|手|(?![静靜作向])))|まだ(?:作られ|作って(?:い)?ない|始ま(?:って(?:い)?な|らな)|始めて(?:い)?な)|(?:not|n[’']t) (?:been )?(?:made|started|done|begun)|시작(?:하지|도) (?:않|안)", re.IGNORECASE)
+_NOT_MADE_RE = re.compile(r"(?:[還还]|根本|都)?(?:[沒没]有?|未|尚未)(?:人)?(?:做|[開开]始|[動动](?:工|手|(?![静靜作向])))|まだ(?:作られて(?:い)?(?:ない|ませ)|作って(?:い)?ない|始ま(?:って(?:い)?な|らな)|始めて(?:い)?な)|(?:not|n[’']t) (?:been )?(?:made|started|done|begun)|시작(?:하지|도) (?:않|안)", re.IGNORECASE)
 PROGRESS_LINES = {
     "zh-Hans": {"answered": "刚才问的进度：{line}（{at}）", "silent": "那件事还没问到新消息，手头最后的记录是：{line}（{at}，还没确认）", "nothing": "那件事还没问到消息，有了再跟您说～"},
     "zh-Hant": {"answered": "剛才問的進度：{line}（{at}）", "silent": "那件事還沒問到新消息，手頭最後的記錄是：{line}（{at}，還沒確認）", "nothing": "那件事還沒問到消息，有了再跟您說～"},
