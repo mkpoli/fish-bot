@@ -1112,7 +1112,7 @@ def without_vows(say: Sequence[str]) -> tuple[str, ...]:
     return left or tuple(say)
 
 
-# Rights and files are for the owner of the site to decide: she says that and how things stand, and promises neither
+# Rights and files are for 殿下 to decide: she says that and how things stand, and promises neither
 # to hold something back nor to let it through.
 _RIGHTS_RE = re.compile(r"版[权權](?![页頁])|著作[权權]|著作権|授[权權]|\bcopyright\b|\blicen[cs](?:e|ing)\b|ライセンス|저작권|라이선스|bản quyền", re.IGNORECASE)
 _FILES_RE = re.compile(r"文件(?![学學])|[档檔]案|(?<![存字])[档檔](?![次期])|(?<![a-z])(?:pdf|xlsx?|csv)(?![a-z])|資料|资料|\bfiles?\b|ファイル|파일|tệp", re.IGNORECASE)
@@ -7182,6 +7182,7 @@ class Store:
                     taught_by: str = "", taught_by_id: str = "", room_id: str = "") -> dict[str, Any]:
         """Persist or update a user-taught lesson (shorthand, rule, fact, or preference)."""
         clean_topic = " ".join(topic.split()).strip()
+        clean_topic = as_dianxia(clean_topic, note=True)
         clean_content = as_dianxia(" ".join(content.split()), note=True)[:LESSON_MAX_CONTENT].strip()
         clean_kind = kind.strip().lower() if kind else "fact"
         if clean_kind not in LESSON_KINDS:
@@ -8401,25 +8402,31 @@ _WHALE_PUN_RE = re.compile(
 # The one who runs the sites is 殿下 in every language. Other names for them are replaced in everything the bot says, keeps or
 # files; quotations and links stay as they are, and so does the word for whoever runs another site.
 _DIANXIA_RE = re.compile(
-    r"(?P<zh>(?:(?:本|我[们們]的?|[这這]個?个?|[贵貴])?[网網]站的?)?(?:"
+    r"(?P<zh>(?:(?:本|我[们們]的?|[这這]個?个?|[贵貴])?[网網]站的?|[这這][個个](?=站))?(?:"
     r"站主(?![页頁题題體体流机機办辦动動编編力营營張张]|要(?!求|確|确|先|決|决|點|点|看|同意|說|说|親|亲))|(?<![车車驛驿本])(?<![车車驛驿]站)站[长長](?![达達][\d一二三四五六七八九十百千數数兩两]|期(?![望待]))"
-    r"|本站[长長](?!期)|(?<![人族社種种])群主(?![要題题張张流導导體体])"
-    r"|(?<![洗改出原再翻新旧舊影正排刻初前後后該该本此各二兩两三四五])版主(?=[们們]?(?:$|[，。！？、：:\s」』）)]|[决決同批点點说說看来來是的]|[定审審])))"
-    r"|(?:本|我[们們]的?|[这這]個?个?|[贵貴])?[网網]站的?(?:主人|管理者|所有者|[擁拥]有者)(?!手[册冊])|管理(?:本|[这這]個?个?)?[网網]站的人|(?:(?:本|我[们們]的?|[这這]個?个?|[贵貴])?[网網]站的?|本站的?)?管理[员員](?!手[册冊]|[权權]))(?P<many>[们們])?"
-    r"|(?P<ja>(?:(?:この|当)?(?:サイト|ウェブサイト|ホームページ)の?(?:ぬし|オーナー|管理人|管理者|持ち主|運営者|主(?!要|な|力|題|体|たる|に(?![伝聞確言お相渡報頼任])))|サイトを(?:運営|管理)(?:している|する)(?:人|方)"
-    r"|(?<![ァ-ヶー])オーナー(?![ァ-ヶー])|ウェブマスター|(?<![一-鿿])管理人(?=さん|様|さま|が|に|の[判確許返]))(?:さん|様|さま)?)"
-    r"|(?P<ko>(?:우리 ?)?(?:웹 ?)?(?:사이트|홈페이지)(?:의|를)? ?(?:주인장?|소유자|운영자|관리자|(?:운영|관리)하는 (?:사람|분))|(?<![가-힣])(?:운영자|관리자|주인장|웹 ?마스터))(?:님)?(?P<josa>(?:이|은|을|과|으로)(?![가-힣]))?"
-    r"|(?P<vi>\b(?:chủ (?:sở hữu )?(?:trang(?: web)?(?! trại)|website|site|nhóm)|(?:người )?(?:điều hành|quản lý|quản trị) (?:các )?(?:trang(?: web)?|website)|quản trị viên)\b)"
-    r"|(?P<en>\b(?:(?:the|our|this|your) )?(?:(?:web)?site|page|group|repo(?:sitory)?)(?:['’]s|s['’]?)?[ -](?:owner|admin(?:istrator)?|operator|maintainer)\b|\b(?:the |our )?owner of (?:the|our|this|these) (?:(?:web)?sites?|repo(?:sitory)?)\b"
-    r"|\b(?:the |our |your )?(?:web|site[ -]?)master\b|\bthe person who runs the (?:web)?sites?\b|\bthe owner(?=['’]s (?:go-ahead|approval|permission|decision|ok\b)| (?:decides|to decide|has to|must|agrees|says|will)\b))"
-    r"|(?P<name>(?:♪\s?)?@?(?:你家胡妹|(?<![\w/.:@-])@?mkpoli(?![\w/.:-])|まくぽり|まっくぽっ?ち)(?:\s?☆彡)?)(?:\s?(?:老[师師]|さん|님))?", re.IGNORECASE)
+    r"|本站[长長](?!期)|(?<![人族社種种])群主(?![要題题張张流導导體体意攻动動])"
+    r"|(?<![洗改出原再翻新旧舊影正排刻初前後后該该本此各二兩两三四五])版主(?=[们們]?(?:$|[，。！？、：:\s」』）)]|[决決同批点點说說看来來是的还還没沒]|[定审審])))"
+    r"|(?:本|我[们們]的?|[这這]個?个?|[贵貴])?[网網]站的?(?:主人|管理者|所有者|[擁拥]有者|老[闆板]|[負负][責责]人|[維维][護护]者|[運运][營营]者)(?!手[册冊])|管理(?:本|[这這]個?个?)?[网網]站的人|(?:(?:本|我[们們]的?|[这這]個?个?|[贵貴])?[网網]站的?|本站的?)?管理[员員](?!手[册冊]|[权權限]))(?P<many>[们們])?"
+    r"|(?P<ja>(?:(?:この|当)?(?:サイト|ウェブサイト|ホームページ)の?(?:ぬし|オーナー|管理人|管理者|持ち主|運営者|主(?!要|な|力|題|体|たる|に(?![伝聞確言お相渡報頼任])))|サイトを(?:運営|管理)(?:して(?:い)?る|する)(?:人|方)"
+    r"|(?<![ァ-ヶー])オーナー(?![ァ-ヶー])|(?:ウェブ|Web)(?:マスター|管理人)|(?<![一-鿿])管理人(?=さん|様|さま|が|に|の[判確許返]))(?:さん|様|さま)?)"
+    r"|(?P<ko>(?:우리 ?)?(?:웹 ?)?(?:사이트|홈페이지)(?:의|를)? ?(?:주인장?|소유[자주]|운영자|관리자|(?:운영|관리)하는 (?:사람|분))|(?<![가-힣])(?:운영자|관리자|주인장|웹 ?마스터))(?:님)?(?P<josa>(?:이|은|을|과|으로)(?![가-힣]))?"
+    r"|(?P<vi>\b(?:(?:chủ|admin) (?:sở hữu |của )?(?:trang(?: web)?(?! (?:trại|sách|báo|thiết|phục|trí|nhã|trọng|bìa))|web(?:site)?|site|nhóm)|(?:người )?(?:điều hành|quản lý|quản trị) (?:các )?(?:trang(?: web)?|website)|quản trị viên(?! (?:hệ thống|mạng|cơ sở|máy chủ)))\b)"
+    r"|(?P<en>\b(?:(?:the|our|this|your) )?(?:(?:web)?site|page|group|repo(?:sitory)?)(?:['’]s|s['’]?)?[ -](?:owner|admin(?:istrator)?|operator|maintainer)\b|\b(?:the |our )?(?:owner|admin|maintainer) of (?:the|our|this|these) (?:(?:web)?sites?|repo(?:sitory)?(?: mkpoli/[\w.-]+)?)\b"
+    r"|\b(?:the |our |your )?(?:web|site[ -]?)master\b|\bthe person (?:who runs|running) (?:the|this|our) (?:web)?sites?\b|\bthe owner(?=['’]s (?:go-ahead|approval|permission|decision|ok\b)| (?:decides|to decide|has to|must|agrees|says|will)\b))"
+    r"|(?P<name>(?:♪\s?)?@?(?:你家胡妹(?!妹)|(?<![\w/.:@-])@?mkpoli(?![\w/@-]|[.:]\w)|まくぽり|まっくぽっ?ち)(?:\s?☆彡)?)(?:\s?(?:老[师師]|さん|님))?", re.IGNORECASE)
 # Before the word, in the same clause: it belongs to somebody else's site.
 _OTHERS_SITE_RE = re.compile(
-    r"(?:[别別]的|其他|其它|[对對]方|[别別]人|[该該]|某|[车車]|[论論][坛壇]|百科|[维維]基|贴吧|貼吧|他站|[统統][网網]|葉典|叶典|よその|他の|別の|다른|khác)\s?(?:的|の|의|['’]s)?\s?$"
+    r"(?:[别別]的|其他|其它|[对對]方|[别別]人|[该該]|某|[车車]|[论論][坛壇]|百科|[维維]基|贴吧|貼吧|他站|[统統][网網]|葉典|叶典|よその|他の|別の|他|다른|그|khác)\s?(?:的|の|의|['’]s)?\s?$"
     r"|\b(?:another|other|each|every|their|its|a|an|any|some) $", re.IGNORECASE)
-_SITE_NAME_RE = re.compile(r"\b[A-Z][\w.-]{2,}(?:的|の|의|['’]s)?\s?$")
-_OTHERS_SITE_AFTER_RE = re.compile(r"\s?(?:of|at|from) (?!(?:the|our|this) )|\s(?:khác|của (?!chúng))", re.IGNORECASE)
+_SITE_NAME_RE = re.compile(r"(?:\b[A-Z][\w.-]{2,}|\b[\w-]+\.[a-z][\w.-]*)(?:的|の|의|['’]s)?\s?$")
+_OTHERS_SITE_AFTER_RE = re.compile(r"\s?(?:of|at|from) (?!(?:the|our|this) )|\s?(?:for |\()(?-i:[A-Z])|\s[\w-]+/[\w.-]+|\s(?-i:[A-Z])[\w.-]+|\s(?:khác|của (?!chúng))", re.IGNORECASE)
 _OUR_SITE_RE = re.compile(r"(?:我[们們]|咱[们們]?|[这這][里裡边邊]|本|[网網]站|(?<![一-鿿])站)的$")
+# What may stand right before the bare word when it means 殿下: 等站長, 問群主. After a noun (加油站站長, 系統管理員) it is another post.
+_BEFORE_DIANXIA = frozenset("等请請问問由经經让讓找给給告诉訴知是和跟与與同向要待看被叫得凭憑听聽归歸只先就但而了候醒托报報到为為因如若按照据據从從对對把将將在说說连連也都还還没沒有需求帮幫替于於称稱喊见見谢謝迎过過达達前后後天晚事時时会會能可以及或")
+_OTHER_POST_RE = re.compile(r"の$|(?:아파트|서버|시스템|네트워크|데이터베이스|DB|도서관|건물|프로젝트) $", re.IGNORECASE)
+_OTHER_USE_RE = re.compile(r" (?:권한|계정|페이지|모드|메뉴)")
+_OF_A_BOOK_RE = re.compile(r"\b(?:books?|manuscripts?|cop(?:y|ies)|shop|collection|seals?|scrolls?)\b", re.IGNORECASE)
+_SINGLE_QUOTED_RE = re.compile(r"(?<!\w)'[^'\n]+'(?!\w)")
 _JOSA = {"이": "가", "은": "는", "을": "를", "과": "와", "으로": "로"}
 
 
@@ -8427,8 +8434,8 @@ def as_dianxia(text: str, *, note: bool = False) -> str:
     """The text with every other name of 殿下 replaced. A note that lists several account names keeps these."""
     if not _DIANXIA_RE.search(text):
         return text
-    kept = [match.span() for match in _AS_WRITTEN_RE.finditer(text) if not match["list"]]
-    listed = note and len({match["name"].strip("@♪☆彡 ") for match in _DIANXIA_RE.finditer(text) if match["name"]}) > 1
+    kept = [match.span() for match in _AS_WRITTEN_RE.finditer(text) if not match["list"]] + [match.span() for match in _SINGLE_QUOTED_RE.finditer(text)]
+    listed = note and len({match["name"].strip("@♪☆彡 ").casefold() for match in _DIANXIA_RE.finditer(text) if match["name"]}) > 1
 
     def named(match: re.Match[str]) -> str:
         start, end = match.span()
@@ -8436,7 +8443,14 @@ def as_dianxia(text: str, *, note: bool = False) -> str:
             return match[0]
         if match["name"] and listed:
             return match[0]
-        if match["zh"] and text[max(0, start - 1):start] == "的" and not _OUR_SITE_RE.search(text[max(0, start - 6):start]):
+        before = text[max(0, start - 1):start]
+        if match["zh"] and before != "的" and not match[0].startswith(("本", "我", "这", "這", "贵", "貴")) and "\u4e00" <= before <= "\u9fff" and before not in _BEFORE_DIANXIA:
+            return match[0]
+        if (match["ja"] or match["ko"]) and (_OTHER_POST_RE.search(text[max(0, start - 12):start]) or _OTHER_USE_RE.match(text, end)):
+            return match[0]
+        if match["en"] and match[0].casefold() == "the owner" and _OF_A_BOOK_RE.search(text):
+            return match[0]
+        if match["zh"] and before == "的" and not _OUR_SITE_RE.search(text[max(0, start - 6):start]):
             return match[0]
         if not match["name"] and (
                 _OTHERS_SITE_RE.search(text[max(0, start - 24):start]) or not re.match(r"the |our ", match[0], re.IGNORECASE) and _SITE_NAME_RE.search(text[:start][-40:]) or _OTHERS_SITE_AFTER_RE.match(text, end)):
@@ -8449,7 +8463,8 @@ def as_dianxia(text: str, *, note: bool = False) -> str:
             return "殿下她們" if match["many"] == "們" else "殿下她们"
         return "殿下"
 
-    return re.sub(r"殿下\s?[（(]\s?殿下\s?[)）]|(?:殿下){2,}|(?<!전하\()殿下(?:\s?[、/]\s?殿下)+", "殿下", _DIANXIA_RE.sub(named, text))
+    once = re.sub(r"(?:殿下){2,}|(?<!전하\()殿下(?:\s?[、/]\s?殿下)+", "殿下", _DIANXIA_RE.sub(named, text))
+    return re.sub(r"殿下\s?[（(]\s?殿下\s?[)）]", "殿下", once)
 
 
 def _apply_whale_puns(text: str) -> str:
@@ -22119,10 +22134,11 @@ class Bot:
         return _reply_language(line, room_name=self._room(room_id)[0], aliases=self.config.aliases, earlier=earlier)
 
     def _in_writers_script(self, room_id: str, event_id: str, texts: Sequence[str]) -> list[str]:
-        """The texts of a reply to an event, leaning to the script its writer uses."""
+        """The texts of a reply to an event, leaning to the script its writer uses, with the one name of 殿下."""
+        texts = [as_dianxia(text) for text in texts]
         if threading.current_thread() is not threading.main_thread():
             # The line that says she is at work comes from a timer, which may not read the database. It has a version in each script.
-            return list(texts)
+            return texts
         try:
             row = self.store.db.execute("SELECT sender, ts, body FROM events WHERE event_id=?", (event_id,)).fetchone()
             earlier = () if row is None else self._earlier_lines(room_id, str(row["sender"]), int(row["ts"]))
@@ -22132,7 +22148,7 @@ class Bot:
         except Exception:
             # A mixed reply is better than none.
             log.exception("writing a reply in the script of its reader")
-            return list(texts)
+            return texts
 
     def _post(
         self,
@@ -22148,10 +22164,9 @@ class Bot:
         message it answers when it is not sent as a reply. Only a
         failure of the first part raises: once the text has started, a retry would post it twice,
         so a later part that fails is logged and the rest is dropped."""
-        written = self._in_writers_script(room_id, answers or reply_to or "", [text])[0]
-        text = as_dianxia(written)
         # A name with an @ that is replaced still calls the person.
-        called = self._resolve_mentions(room_id, written) if text != written else []
+        called = self._resolve_mentions(room_id, text) if as_dianxia(text) != text else []
+        text = self._in_writers_script(room_id, answers or reply_to or "", [text])[0]
         text = _apply_whale_puns(_replace_idc_table_headers(text))
         for number, part in enumerate(split_message(text)):
             content: dict[str, Any] = {**(extra_content or {}), "msgtype": "m.text", "body": part}
