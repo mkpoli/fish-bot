@@ -1,0 +1,137 @@
+"""Verse of hers goes out only when it keeps its form by the sounds of the 《廣韻》."""
+import collections
+import dataclasses
+import json
+from pathlib import Path
+
+import pytest
+
+import fish_bot
+import verse
+from test_fish_bot import ROOM, act as plain_act, event, make_bot
+
+# 200 regulated and 100 old poems of 《唐詩三百首》, drawn once by lot, in the text of 《全唐詩》 (chinese-poetry, MIT).
+TANG = json.loads((Path(__file__).parent / "tang-poems-test.json").read_text(encoding="utf-8"))
+MEMBER = "@reader:example"
+GOOD = "殘頁青燈照舊文\n千年墨色尚如雲\n今宵共辨蟲痕字\n一筆初明已夜分"
+
+
+def test_tang_poems_pass_and_the_rest_name_their_rule():
+    broken: collections.Counter = collections.Counter()
+    passed = {"regulated": 0, "old": 0}
+    for form, _, _, text in TANG["regulated"]:
+        verdict = verse.regulated(text, strict=False)
+        # Some of the short poems of the book are 古絕, which has no pattern of tones.
+        good = verdict.good or "絕" in form and verse.old(text, strict=False).good
+        passed["regulated"] += good
+        if not good:
+            broken.update({fault.rule for fault in verdict.faults})
+    for _, _, _, text in TANG["old"]:
+        verdict = verse.old(text, strict=False)
+        passed["old"] += verdict.good
+        if not verdict.good:
+            broken.update({fault.rule for fault in verdict.faults})
+    assert passed["regulated"] >= 180 and passed["old"] >= 90, (passed, broken)
+    assert set(broken) <= {"平仄", "出韻", "失粘", "失對", "三平尾", "體式", "孤平", "重韻"}
+
+
+@pytest.mark.parametrize("line, rule", [
+    ("厦中一諾落筆遲\n今宵共辨蟲痕字\n千年墨色尚如雲\n一筆初明已夜分", "平仄"),
+    ("殘頁青燈照舊文\n千年墨色尚如雲\n今宵共辨蟲痕字\n一筆初明已夜深", "出韻"),
+    ("殘頁青燈照舊文\n千年墨色尚如雲\n今宵共辨蟲痕字\n一筆初明又見雲", "重韻"),
+])
+def test_what_breaks_the_form_is_named(line, rule):
+    assert rule in {fault.rule for fault in verse.check("絕句", line).faults}
+
+
+def test_the_line_of_the_first_complaint_is_no_regulated_line():
+    assert all(verse._line_faults("厦中一諾落筆遲", kind, True, True)[0] for kind in verse.TAILS)
+
+
+def test_a_line_of_the_tang_is_not_hers():
+    faults = verse.check("絕句", "白日依山盡\n黃河入海流\n欲窮千里目\n更上一層樓").faults
+    assert [fault.rule for fault in faults] == ["成句"]
+
+
+def test_a_poem_knows_its_rhymes():
+    assert verse.check("絕句", GOOD).rhymes == (("雲", "文", "王分"), ("分", "文", "府文"))
+
+
+@pytest.mark.parametrize("form, text, reading, good", [
+    ("對句", "蟲痕字裡尋秋水\n墨色燈前見古人", "", True), ("對句", "三千墨色尋秋水\n寂寞燈前見古人", "", False),
+    ("俳句", "古池や蛙飛び込む水の音", "ふるいけや かわずとびこむ みずのおと", True), ("俳句", "古池や蛙飛び込む水の音", "ふるいけ かわずとびこむ みずのおと", False),
+    ("시조", "동짓달 기나긴 밤을 한 허리를 버혀 내어\n춘풍 이불 아래 서리서리 넣었다가\n어론님 오신 날 밤이어든 굽이굽이 펴리라", "", True),
+    ("lục bát", "Trăm năm trong cõi người ta\nChữ tài chữ mệnh khéo là ghét nhau\nTrải qua một cuộc bể dâu\nNhững điều trông thấy mà đau đớn lòng", "", True),
+    ("lục bát", "Trăm năm trong cõi người ta\nChữ tài chữ mệnh khéo là ghét em", "", True),
+    ("lục bát", "Trăm năm trong cõi người ta\nChữ tài chữ mệnh khéo cùng ghét nhau", "", False),
+    ("English", "The page is old, the ink is dry,\na whale has watched the night go by.", "", True),
+    ("English", "The page is old, the ink is dry,\na whale has read it half the night.", "", False),
+    ("English", "The page is old, the ink is bright,\na whale has read it half the night.", "", True),
+])
+def test_other_forms(form, text, reading, good):
+    assert verse.check(form, text, reading).good is good
+
+
+def act(*say, **more):
+    return dataclasses.replace(plain_act(*say), **more)
+
+
+def sent(matrix):
+    return [content["body"] for _, content, _ in matrix.sent if "body" in content]
+
+
+def answer(tmp_path, line, poem, monkeypatch=None, wishes=None, say="某某老師，那部書掛上了", name="$call"):
+    bot, matrix, store = make_bot(tmp_path, act=act(say, poem=poem, poem_form="絕句" if poem else ""))
+    for whom, kept in (wishes or {}).items():
+        store.wish_answers(whom, kept, said_by=whom)
+    trigger = event(line, event_id=name)
+    bot.ingest(ROOM, trigger, backfilled=False)
+    bot.answer(ROOM, trigger)
+    return bot, matrix, store
+
+
+def test_a_poem_that_was_asked_for_goes_out_by_itself_and_is_known(tmp_path):
+    _, matrix, store = answer(tmp_path, "魚，寫首詩吧", GOOD)
+    assert sent(matrix)[-1] == GOOD
+    kept = store.poems(ROOM)[0]
+    assert kept["form"] == "七言絕句" and json.loads(kept["rhymes"])[0] == ["雲", "文", "王分"]
+
+
+def test_a_poem_without_its_form_is_not_sent(tmp_path):
+    _, matrix, store = answer(tmp_path, "魚，寫首詩吧", GOOD.replace("夜分", "夜深"), say="")
+    assert sent(matrix) == [fish_bot.POEM_FAILED_LINES["zh-Hant"]] and not store.poems(ROOM)
+
+
+@pytest.mark.parametrize("line, wishes, say", [
+    ("魚，不要寫詩，那部書掛上了嗎", {}, "某某老師，那部書掛上了"), ("又錯了，笨魚", {}, "某某老師，那部書掛上了"),
+    ("魚，那部書呢", {ROOM: {"poems": "none"}}, "某某老師，那部書掛上了"), ("魚，那部書呢", {MEMBER: {"poems": "none"}}, "某某老師，那部書掛上了"),
+    ("魚，那部書呢", {MEMBER: {"manner": "正常说话，不念顺口溜"}}, "某某老師，那部書掛上了"), ("魚，那部書呢", {}, "某某老師，查了三處都沒找到"),
+])
+def test_no_poem_where_none_is_wanted(tmp_path, monkeypatch, line, wishes, say):
+    monkeypatch.setattr(fish_bot, "POEM_SHARE", dict.fromkeys(fish_bot.POEM_SHARE, 100))
+    _, matrix, _ = answer(tmp_path, line, GOOD, wishes=wishes, say=say)
+    assert GOOD not in sent(matrix)
+
+
+def test_a_room_rests_after_a_poem(tmp_path, monkeypatch):
+    monkeypatch.setattr(fish_bot, "POEM_SHARE", dict.fromkeys(fish_bot.POEM_SHARE, 100))
+    bot, matrix, _ = answer(tmp_path, "魚，那部書呢", GOOD)
+    assert sent(matrix).count(GOOD) == 1
+    second = event("魚，另一部呢", event_id="$second")
+    bot.ingest(ROOM, second, backfilled=False)
+    bot.answer(ROOM, second)
+    assert sent(matrix).count(GOOD) == 1
+
+
+def test_a_broken_poem_goes_back_three_times_with_what_to_change():
+    class Lookup:
+        poem_state, poem_tries = "asked", 0
+    lookup, broken = Lookup(), act("好", poem=GOOD.replace("夜分", "夜深"), poem_form="絕句")
+    notes = [fish_bot.reply_correction(broken, lookup, request="魚，寫首詩吧") for _ in range(4)]
+    assert all("出韻" in note and "wanted" in note for note in notes[:3]) and "出韻" not in notes[3]
+
+
+def test_verse_in_the_line_goes_back_to_its_field():
+    class Lookup:
+        poem_state, poem_tries = "asked", 0
+    assert "check_verse first" in fish_bot.reply_correction(act("今宵共辨蟲痕字，一筆初明已夜分。"), Lookup(), request="魚，寫首詩吧")
