@@ -111,7 +111,7 @@ def test_the_model_is_offered_a_few_and_the_fitting_ones_first(tmp_path):
     bot, _, store = make_bot(tmp_path)
     uploaded(store)
     offered = bot._stickers_now(ROOM, "晚安")
-    assert offered[:3] == ["sleepy", "cozy", "wave"] and len(offered) == fish_bot.STICKERS_OFFERED
+    assert offered[:3] == ["night", "sleepy", "cozy"] and len(offered) == fish_bot.STICKERS_OFFERED
 
 
 def test_what_was_sent_is_known_after_a_restart(tmp_path):
@@ -196,3 +196,15 @@ def test_a_sticker_that_waits_to_go_out_counts(tmp_path):
     uploaded(store)
     bot._outbox[ROOM] = [{"sticker": "yay"}]
     assert not bot._sticker_due(ROOM, "大肥魚!")
+
+
+@pytest.mark.parametrize("name, say, shown", [
+    ("live", "某某老師，那個改動還在排隊", []), ("live", "某某老師，新的頁面已經上線了", ["live"]),
+    ("repair", "某某老師，這個還沒修好", []), ("repair", "某某老師，明天修好後通知您", []), ("launch", "I'll launch it tomorrow.", []), ("live", "某某老師，這個功能還沒正式上線", []), ("live", "I'll ping you once it is live.", []),
+    ("found", "I haven't found it.", []), ("found", "某某老師，三處都沒找到這個字", []), ("found", "某某老師，本鯨查到了：三門灣鄉音裡有這個字", ["found"]),
+])
+def test_a_sticker_of_a_fact_needs_the_fact(tmp_path, name, say, shown):
+    bot, matrix, store = make_bot(tmp_path, act=act(say, sticker=name))
+    uploaded(store, name)
+    ask(bot, "魚，那個怎麼樣了")
+    assert sent(matrix) == shown
