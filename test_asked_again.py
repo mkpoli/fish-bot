@@ -50,8 +50,8 @@ def test_the_time_is_told_once(night, monkeypatch):
     until = fish_bot.now_ms() + 25 * 60_000
     assert "大约 25 分钟后" in hear("$a", waits=True, until=until, first=True)
     assert hear("$b", waits=True, until=until, first=False) == "这条也排上了～ 🐳"
-    assert hear("$c") == fish_bot.NOTE_LINES["zh-Hans"]["later"].format(repo=f"{BOT}#116")
-    assert hear("$d", waits=True, until="soon", first=True) == fish_bot.NOTE_LINES["zh-Hans"]["later"].format(repo=f"{BOT}#116")
+    assert hear("$c") == fish_bot.NOTE_LINES["zh-Hans"]["failed"].format(repo=f"{BOT}#116")
+    assert hear("$d", waits=True, until="soon", first=True) == fish_bot.NOTE_LINES["zh-Hans"]["failed"].format(repo=f"{BOT}#116")
     assert again(night, "你还没有写上") and "还在排队" in sent_texts(night.matrix)[-1]
 
 
