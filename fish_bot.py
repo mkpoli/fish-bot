@@ -8592,7 +8592,7 @@ _SITE_NAME_RE = re.compile(r"(?:\b(?!(?:Glyph ?Atlas|Atlas|Ask|Tell|Wait|The|Our
 _OTHERS_SITE_AFTER_RE = re.compile(r"[ ]?(?:of|from) (?!(?:the|our|this|course)\b)|[ ]of the (?!(?:web)?site|repo|project)|\s?(?:for |\()(?-i:[A-Z])|[ ](?!mkpoli/)[\w-]+/[\w.-]+(?= |$)|[ ](?:Wikipedia|Facebook|GlyphWiki)\b|\s(?:khác|của (?!chúng))", re.IGNORECASE)
 _OUR_SITE_RE = re.compile(r"(?:我[们們]站?|咱[们們]?站?|[这這][里裡边邊]|本|[网網]站|(?<![一-鿿])站)的$")
 # What may stand right before the bare word when it means 殿下: 等站長, 問群主. After a noun (加油站站長, 系統管理員) it is another post.
-_BEFORE_DIANXIA = frozenset("等请請问問由经經让讓找给給告诉訴知是和跟与與同向要待看被叫得凭憑听聽归歸只先就但而了候醒托报報到为為因如若按照据據从從对對把将將在说說连連也都还還没沒有需求帮幫替于於称稱喊见見谢謝迎过過达達前后後天晚事時时会會能可以及或须須必應应當当再才已並并又仍去至您你此")
+_BEFORE_DIANXIA = frozenset("等请請问問由经經让讓找给給告诉訴知是和跟与與同向要待看被叫得凭憑听聽归歸只先就但而了候醒托报報到为為因如若按照据據从從对對把将將在说說连連也都还還没沒有需求帮幫替于於称稱喊见見谢謝迎过過达達前后後天晚事時时会會能可以及或须須必應应再才已並并又仍去至")
 _OTHER_POST_RE = re.compile(r"の$|(?:아파트|서버|시스템|네트워크|데이터베이스|DB|도서관|건물|프로젝트|카페|방|채널|식당|가게)(?:의)? $", re.IGNORECASE)
 _OTHER_USE_RE = re.compile(r" ?(?:권한|계정|페이지|모드|메뉴|화면|패널|기능|설정)")
 _OF_A_BOOK_RE = re.compile(r"\b(?:books?|manuscripts?|cop(?:y|ies)|shop|houses?|sales?|collection|seals?|scrolls?)\b", re.IGNORECASE)

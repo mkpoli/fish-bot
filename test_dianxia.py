@@ -29,7 +29,7 @@ def test_every_other_name_becomes_dianxia(before, after):
     "https://github.com/mkpoli/fish-bot/issues/116", "mkpoli/fish-bot#116", "file.mkpo.li", "漢字人群主要用這個形", "Discord 的管理员把他請進來了", "the owner of the book pressed a seal here",
     "The owner's seal is on the first leaf.", "a site owner in Japan", "GlyphWiki's site owner answered", "GlyphWiki的站长", "之前青雀古籍的站長說大學有這種", "探測改成204不再洗版主控台404", "chủ trang trại", "この本のオーナーシップ", "殿下慢走", "車站長椅", "網站主頁改好了", "본인이 관리하는 자료", "本站長期開放",
     "這個站長達三公里", "出版主編", "網站主動推送通知。", "管理人才培訓已完成。", "サイトの主要機能を更新しました。", "サイトの主な機能", "這一站主要收喃字", "网站管理者手册", "网站主题改了",
-    "He wrote 'the site owner' in his message.", "mkpoli@example.com", "下一站主要看碑刻", "地铁站站长室", "加油站站长", "系统管理员", "數據庫管理者", "本站长久维护", "這個站長條圖", "管理員密碼", "和群主播", "土地オーナーが売却した", "オーナー権限が必要", "このサイトの主目的は記録です", "管理人がいるマンション", "카페 운영자가 말했어요", "관리자모드", "quản trị viên diễn đàn", "chủ trang sức",
+    "He wrote 'the site owner' in his message.", "mkpoli@example.com", "下一站主要看碑刻", "地铁站站长室", "加油站站长", "系统管理员", "數據庫管理者", "他当站长三年了", "此管理员非彼管理员", "您管理员已批准", "本站长久维护", "這個站長條圖", "管理員密碼", "和群主播", "土地オーナーが売却した", "オーナー権限が必要", "このサイトの主目的は記録です", "管理人がいるマンション", "카페 운영자가 말했어요", "관리자모드", "quản trị viên diễn đàn", "chủ trang sức",
     "The group owner of the book club", "店の管理者が言った", "数据库管理员", "图书管理员", "这群主意不错", "另一个网站的站长说", "他們網站的管理員", "お店のオーナーが言った",
     "アパートの管理人さんが言った", "他サイトの管理人が回答", "아파트 관리자가 말했어요", "관리자 권한", "chủ trang sách", "quản trị viên hệ thống", "example.com's site owner", "the site owner for GlyphWiki", "the owner decides whether to sell the book"])
 def test_other_people_and_quotations_stay(text):
