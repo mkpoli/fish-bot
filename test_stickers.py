@@ -125,7 +125,7 @@ def test_what_was_sent_is_known_after_a_restart(tmp_path):
 
 @pytest.mark.parametrize("before, line, shown", [
     (None, "大肥魚 查一下這個", "sticker"), (60_000, "大肥魚 查一下這個", "line"), (None, "大肥魚 又錯了，再查", "line")])
-def test_a_quiet_room_gets_a_sticker_in_place_of_the_waiting_line(tmp_path, monkeypatch, before, line, shown):
+def test_a_quiet_room_gets_a_sticker_with_the_waiting_line(tmp_path, monkeypatch, before, line, shown):
     monkeypatch.setattr(fish_bot, "WORKING_ACK_DELAY", 0.0)
     bot, matrix, store = make_bot(tmp_path)
     uploaded(store)
@@ -140,10 +140,8 @@ def test_a_quiet_room_gets_a_sticker_in_place_of_the_waiting_line(tmp_path, monk
     bot.gemini.act = looks_up
     ask(bot, line)
     lines = [message["body"] for _, message, _ in matrix.sent]
-    if shown == "sticker":
-        assert sent(matrix) == ["salute"] and lines == ["久等了"]
-    else:
-        assert sent(matrix) == [] and lines == [fish_bot.WORKING_LINES["zh-Hant"], "久等了"]
+    # The words always go out: a sticker alone answers nobody.
+    assert sent(matrix) == (["salute"] if shown == "sticker" else []) and lines == [fish_bot.WORKING_LINES["zh-Hant"], "久等了"]
 
 
 @pytest.mark.parametrize("line", ["麻煩老師幫我看一下", "這個字已經從表裡移除了", "2330", "https://www"])

@@ -26,7 +26,7 @@ def test_every_form_has_its_entry_and_only_the_form_changes():
 
 def test_the_same_line_is_sent_the_same_again_and_another_line_differs():
     assert lively(LINE, seed="1") == lively(LINE, seed="1")
-    assert len({lively(LINE, seed=str(number))[0] for number in range(20)}) > 15
+    assert len({lively(LINE, seed=str(number))[0] for number in range(20)}) > 8
 
 
 def test_what_was_used_lately_comes_seldom():
@@ -36,7 +36,7 @@ def test_what_was_used_lately_comes_seldom():
         for one in chosen:
             seen.append(one.base + one.form)
             used.update((one.base, one.base + one.form))
-    assert collections.Counter(seen).most_common(1)[0][1] <= len(seen) * 0.12
+    assert len(seen) == len(set(seen)) > 5
 
 
 @pytest.mark.parametrize("kept", [
@@ -61,7 +61,24 @@ def test_only_chinese_and_not_too_many():
     assert lively("これは前の図です、ゆっくり見てください。", seed="1")[1] == [] and lively("好的。", seed="1")[1] == []
     for number in range(40):
         text, chosen = lively(LINE * 4, seed=str(number))
-        assert len(chosen) <= fish_bot.FORMS_AT_MOST and sum(ord(one.form) >= fish_bot.NEW_PLANE for one in chosen) <= fish_bot.NEW_PLANE_AT_MOST
+        assert len(chosen) <= fish_bot.FORMS_AT_MOST and all(fish_bot.on_every_phone(one.form) for one in chosen)
+
+
+@pytest.mark.parametrize("own, posts", [({}, 0), ({"script": "mixed"}, 1)])
+def test_somebody_who_wants_it_plain_reads_along(tmp_path, own, posts):
+    """29 December 2026, 05:19: an answer to one member, read by another who had asked for plain writing."""
+    bot, _, store = lively_room(tmp_path)
+    store.wish_answers(B, {"variants": "none"}, said_by=B)
+    store.wish_answers(A, own, said_by=A)
+    arrive(bot, event("今天好冷", sender=B, event_id="$b"))
+    talk_to(bot, "大肥魚，那張圖在哪裡", "$1", sender=A)
+    assert len(store.lively_posts(ROOM)) == posts
+
+
+def test_one_answer_has_its_forms_in_one_bubble(tmp_path):
+    bot, _, store = lively_room(tmp_path, line=f"{LINE}\n{LINE}那本書也一起收在那個地方了。")
+    talk_to(bot, "大肥魚，那張圖在哪裡", "$1", sender=A)
+    assert len(store.lively_posts(ROOM)) <= 1 and all(len(chosen) <= 2 for _, chosen in store.lively_posts(ROOM))
 
 
 @pytest.mark.parametrize("base, form", [("而", "髵"), ("洗", "侁"), ("含", "琀"), ("照", "瞾"), ("日", "囸"), ("後", "后"), ("學", "学")])

@@ -1070,7 +1070,10 @@ _SCRIPT_COMPLAINT_RE = re.compile(
     r"|(?:你|您|大肥[鱼魚])?的?回[复復覆答][^。！？!?，,\n]{0,4}(?:[简簡繁][体體中]?|文言)[^。！？!?，,\n]{0,8}(?:切[换換]|[乱亂])"
     # 「这鱼说话怎么了」, 「遣词造句混乱，用字字形混乱」, 「你说话怪怪的」
     r"|(?:[你您鱼魚鲸鯨]|大肥[鱼魚])[^。！？!?，,\n他她它]{0,6}(?:[说說][话話]|用字|[写寫]字|[写寫]的字|[语語][气氣]|措[辞辭])[^。！？!?，,\n]{0,8}(?:怎[么麼](?:了|回事)|[乱亂]|怪|不通|看不懂|[别彆]扭)"
-    r"|(?:^|[\s，,]|[你您鱼魚]的?)(?:遣[词詞]造句|[说說][话話]和?用字|用字|字形)[^。！？!?，,\n]{0,6}(?:混[乱亂]|[乱亂]七八糟|好[乱亂]|太[乱亂]|很[乱亂])")
+    r"|(?:^|[\s，,]|[你您鱼魚]的?)(?:遣[词詞]造句|[说說][话話]和?用字|用字|字形)[^。！？!?，,\n]{0,6}(?:混[乱亂]|[乱亂]七八糟|好[乱亂]|太[乱亂]|很[乱亂])"
+    # 「鱼在说繁体的时候已经陷入异体无法自拔」, 「你又满篇异体字」
+    r"|(?:[你您鱼魚鲸鯨]|大肥[鱼魚])[^。！？!?，,\n]{0,16}(?:陷入|沉迷|[满滿][篇口]|全是|[净淨]是|又[是用写寫]|[还還]在[用写寫]|老[是用])[^。！？!?，,\n]{0,6}(?:[异異][体體]|生僻字|怪字)"
+    r"|(?:[异異][体體]字?|生僻字|怪字)[^。！？!?，,\n]{0,4}(?:[无無]法自拔|上[瘾癮]|[没沒][关關])")
 _NO_FAULT_RE = re.compile(r"不[乱亂怪]|(?:[挺真很更][好棒]|不[错錯])")
 _ON_A_PAGE_RE = re.compile(r"[网網][页頁站]|[页頁]面|界面|搜索|搜[寻尋]|按[钮鈕]|[词詞字]典|字[体體]文件|[图圖]片|字?表[里裡的上]|[书書]名|[条條]目|[输輸]入法")
 def complains_of_script(text: str) -> bool:
@@ -1083,6 +1086,8 @@ def complains_of_script(text: str) -> bool:
 
 # How she speaks, whom she takes somebody for, and what she said before.
 _WAYS_RE = re.compile(r"腔|[语語][气氣]|口吻|文[风風]|口[气氣]|[说說][话話]|用字|[写寫]法|泛化|[认認](?:出|[错錯]|得)|(?:[这這那][么麼样樣]|如此)(?:[写寫说說回答]|[对對])|\b(?:tone|style|manner)\b", re.IGNORECASE)
+# 「你自己看看正不正常」 sends her to her own posts.
+_LOOK_YOURSELF_RE = re.compile(r"(?:你|您|[鱼魚])[^，。！？!?\n]{0,3}自己[^，。！？!?\n]{0,4}(?:看|[读讀]|翻)")
 _TO_HER_RE = re.compile(r"你|您|[鱼魚鲸鯨肥]|\byou\b", re.IGNORECASE)
 _WHAT_SHE_SAID_RE = re.compile(r"(?:你|您|大?肥[鱼魚])[^，。！？!?\n]{0,4}(?:[刚剛]才|[刚剛][刚剛]|之前|早先|先前|昨天|上次|[当當][时時]|明明)[^，。！？!?\n]{0,8}(?:[说說][过過的]?|[写寫]|答[应應]|[发發]|改)")
 _DISBELIEF_RE = re.compile(r"不信|[骗騙]人|撒[谎謊]|胡[说說扯]|瞎[说說扯]|不[对對是](?:吧|[啊呀吗嗎]|$)|[错錯]了|明明|你就是|不是[这這][样樣]|\b(?:don'?t believe|not true|liar?|wrong)\b", re.IGNORECASE)
@@ -1095,13 +1100,18 @@ _CLEARS_HERSELF_RE = re.compile(
     r"|\bI (?:only|never|always|didn'?t|did not)\b", re.IGNORECASE)
 # A sentence about herself or about how she took somebody; one about a character's 寫法 is none.
 _OF_HERSELF_RE = re.compile(r"本[鲸鯨]|我|您|老[师師]|群友|[别別]人|[认認]人|\b(?:I|my)\b")
+# 「异体字那毛病早就关掉了」, 「往上翻几条不都挺正常的嘛」: what she says of the characters she wrote.
+_FORMS_DENIED_RE = re.compile(
+    r"(?:[异異][体體]|怪字|生僻字|那?毛病)[^。！？!?\n]{0,8}(?:早就?|已[经經]|[现現]在)[^。！？!?\n]{0,4}(?:[关關戒停]|改(?:好|掉|[过過])|[没沒]有?了|不[用写寫])"
+    r"|(?:翻|[写寫说說]|[条條]|[刚剛]才)[^。！？!?\n]{0,10}都?(?:挺|很|[蛮蠻])?正常(?:的|[呀啊嘛啦吧])"
+    r"|(?:[没沒](?:有)?|不|[从從]未)[^，。！？!?\n]{0,4}(?:用|[写寫])[^，。！？!?\n]{0,4}(?:[异異][体體]|怪字|生僻字)")
 _OWNS_IT_RE = re.compile(r"[是您你][说說]?[对對]的|不[实實]|[说說][错錯]|收回|不只|不止|[还還][没沒](?:查|看|翻)|不知道|不[确確]定")
 
 
 def asks_of_her_ways(lines: Sequence[str]) -> bool:
     """Whether a member's lines speak of how she behaves: her manner, whom she took them for, what she said before."""
     own = "\n".join(line for line in map(_own_lines, lines) if not _ON_A_PAGE_RE.search(line))[-600:]
-    return bool(_WHAT_SHE_SAID_RE.search(own) or (_WAYS_RE.search(own) and _TO_HER_RE.search(own)))
+    return bool(_WHAT_SHE_SAID_RE.search(own) or _LOOK_YOURSELF_RE.search(own) or (_WAYS_RE.search(own) and _TO_HER_RE.search(own)))
 
 
 def clears_herself(text: str) -> bool:
@@ -1109,9 +1119,14 @@ def clears_herself(text: str) -> bool:
     return any(_MANNER_RE.search(one) and _OF_HERSELF_RE.search(one) and _CLEARS_HERSELF_RE.search(one) and not _OWNS_IT_RE.search(one) for one in _sentences(_QUOTED_RE.sub("", text)))
 
 
+def denies_forms(text: str) -> bool:
+    """Whether a text of hers says that she writes no 異體字, or that her posts are in order."""
+    return any(_FORMS_DENIED_RE.search(one) and not _OWNS_IT_RE.search(one) and not re.search(r"以[后後]|今[后後]|[给給][您你]", one) for one in _sentences(_QUOTED_RE.sub("", text)))
+
+
 def without_clearing_herself(say: Iterable[str]) -> tuple[str, ...]:
     """A reply without the sentences in which she clears herself."""
-    kept = ("".join(one for one in _sentences(text) if not clears_herself(one)).strip() for text in say)
+    kept = ("".join(one for one in _sentences(text) if not clears_herself(one) and not denies_forms(one)).strip() for text in say)
     return tuple(text for text in kept if re.search(r"\w", text))
 
 
@@ -2053,6 +2068,9 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
                           "in this turn, with the lines in question; do not wait to be asked for it.")
         if _DEFENDS_WRITING_RE.search(own):
             faults.append("You defend how you wrote, or deny it. Compare `your_last_posts` with what the member says, admit what is there, and write plainly.")
+    if (forms := getattr(lookup, "last_forms", ())) and denies_forms(own):
+        faults.append("You say that you write no odd characters, or that your posts are in order. That is false: your latest posts hold them. Take it back in one plain "
+                      f"sentence. The characters, each with the one it stands for: {', '.join(forms)}")
     if clears_herself(own):
         posts = "\n".join(getattr(lookup, "last_posts", ()))
         if getattr(lookup, "ways_doubted", False):
@@ -6138,7 +6156,7 @@ STICKER_EVENTS: tuple[tuple[str, str, re.Pattern[str], tuple[str, ...]], ...] = 
 STICKERS_OF_FACT = {"found": "source found", "live": "live"}
 STICKERS_OF_DEEDS = ("live", "launch", "baton", "repair")
 _NOT_YET_RE = re.compile(r"[還还][沒没未]|尚未|未(?:能|[開开]|上)|[沒没]有?(?:[開开上修交轉转])|[等待].{0,12}(?:後|后|再|[時时])|明[天日早]|[稍之今等][後后會会]|[將将]|まだ|明日|아직|내일|chưa|sẽ|[’']ll\b|\bwill\b|\btomorrow\b|n[’']t\b|\bnot\b|\bonce\b|\bwhen it\b", re.IGNORECASE)
-# What goes out while she looks something up, in place of the waiting line.
+# What goes out with the waiting line while she looks something up.
 WAIT_STICKERS = ("salute", "inspect", "read", "books", "thinking", "glasses", "coffee", "camera")
 # How much of her answer says what it is about. A word deep in a long one belongs to a detail.
 STICKER_OPENING = 48
@@ -8319,6 +8337,11 @@ class Store:
         """Her latest posts of a room that have such forms, newest first: the event and the forms."""
         rows = self.db.execute("SELECT event_id, forms FROM lively_posts WHERE room_id=? ORDER BY ts DESC LIMIT ?", (room_id, limit)).fetchall()
         return [(str(row["event_id"]), [LivelyForm(*one) for one in json.loads(row["forms"])]) for row in rows]
+
+    def forms_since(self, room_id: str, since: int) -> list[LivelyForm]:
+        """The 異體字 of her posts in a room since a time, newest first."""
+        rows = self.db.execute("SELECT forms FROM lively_posts WHERE room_id=? AND ts>=? ORDER BY ts DESC LIMIT 12", (room_id, since)).fetchall()
+        return [LivelyForm(*one) for row in rows for one in json.loads(row["forms"])]
 
     def accounts_of(self, user_id: str) -> list[str]:
         """Every account of the person behind one, on all networks."""
@@ -12327,11 +12350,20 @@ class LivelyForm:
 
 
 # One form for so many Han characters of a line, and no more than so many; a line for a reader of 简体 gets one at the most.
-HAN_PER_FORM, FORMS_AT_MOST, FORMS_IN_SIMPLIFIED = 16, 4, 1
+HAN_PER_FORM, FORMS_AT_MOST, FORMS_IN_SIMPLIFIED = 16, 2, 1
+# Whoever wrote in a room or was answered there within this time reads along.
+READS_ALONG_MS = 3_600_000
+# So long a post of hers counts as a late one when she speaks of the characters in it.
+FORMS_DENIED_MS = 86_400_000
 # A shorter line stays plain; one in 简体 stays plain up to twice as many characters.
 HAN_FOR_FORMS = 12
-# Forms of the newer planes (Extension C and later), which many phones show as an empty box.
-NEW_PLANE, NEW_PLANE_AT_MOST = 0x2A700, 1
+
+
+def on_every_phone(char: str) -> bool:
+    """Whether ordinary phones show a character: the first block and Extension A as they stood in Unicode 4.1. Later ones are often an empty box."""
+    return 0x4E00 <= ord(char) <= 0x9FBB or 0x3400 <= ord(char) <= 0x4DB5
+
+
 # One post in so many tells of a form with an entry that says something about it.
 TELL_OF_FORM = 5
 _TOLD_BOOK_RE = re.compile(r"《(?P<book>說文解字|集韻|廣韻|王仁昫切韻|宋本玉篇|新撰字鏡|類篇|康熙字典|五音集韻|洪武正韻|新修玉篇)》(?P<how>古文|籀文|亦作|或作|古作|俗作|今作|字同)")
@@ -12409,26 +12441,25 @@ def lively(text: str, *, seed: str, used: Mapping[str, int] | None = None, about
         if char in talked or char not in known or (small_only and char not in SMALL_WORDS) or any(start <= at < end for start, end in kept):
             continue
         for form, count, entries, near in known[char]:
+            if not on_every_phone(form) or used.get(char + form):
+                # Few forms are on every phone, so one that stood in her latest posts waits.
+                continue
             told = any(map(_TOLD_BOOK_RE.search, entries))
             weight = (3.0 if told else 1.0) * (1.5 if any("高麗" in one or "HNG" in one or "珍字" in one for one in entries) else 1.0) * max(1, min(count, 4))
-            if ord(form) < 0x10000:
-                # Every phone shows it, and many readers know it.
-                weight *= 1.8
             weight *= 1 if near else 0.25
             # A character that is on everybody's lips would be changed in every post.
-            weight /= (1 + 6 * used.get(char, 0)) * (1 + 12 * used.get(char + form, 0)) * max(1, han.count(char)) * len(known[char]) ** 0.5
+            weight /= (1 + 6 * used.get(char, 0)) * max(1, han.count(char)) * len(known[char]) ** 0.5
             places.append((chance.random() ** (1 / weight), at, char, form, entries, near))
     wanted = min(1 if small_only else at_most, max(1, round(len(han) / HAN_PER_FORM * chance.uniform(0.5, 1.3))))
     chosen: dict[int, LivelyForm] = {}
-    new_plane = riddles = 0
+    riddles = 0
     for _, at, char, form, entries, near in sorted(places, reverse=True):
         if len(chosen) >= wanted:
             break
         # Two together, or the same character twice, make a line hard to read.
-        if any(abs(at - other) < 4 for other in chosen) or any(one.base == char for one in chosen.values()) or (ord(form) >= NEW_PLANE and new_plane >= NEW_PLANE_AT_MOST) or (not near and riddles):
+        if any(abs(at - other) < 4 for other in chosen) or any(one.base == char for one in chosen.values()) or (not near and riddles):
             continue
         riddles += not near
-        new_plane += ord(form) >= NEW_PLANE
         chosen[at] = LivelyForm(char, form, next((one for one in entries if _TOLD_BOOK_RE.search(one)), entries[0]))
     return "".join(chosen[at].form if at in chosen else char for at, char in enumerate(text)), [chosen[at] for at in sorted(chosen)]
 
@@ -12444,12 +12475,20 @@ def tells_of_form(forms: Iterable[LivelyForm], shape: Callable[[str], str]) -> s
     return ""
 
 
-# What she says when somebody wants verse and none of hers kept its form.
+# What she says when somebody wants verse, none of hers kept its form, and there is nothing else to say.
 POEM_FAILED_LINES = {
-    "zh-Hans": "诗写了三回都没合上律，本鲸不拿不合律的凑数，换个题目再试～", "zh-Hant": "詩寫了三回都沒合上律，本鯨不拿不合律的湊數，換個題目再試～",
-    "ja": "三回詠んでみたけど、形が整わなかった。別のお題でもう一回どう？", "ko": "세 번 써 봤는데 형식이 맞지 않았어요. 다른 주제로 다시 해볼까요?",
-    "vi": "Mình viết ba lần mà chưa đúng luật. Đổi đề khác nhé?", "en": "I tried three times and it would not keep its form. Another subject?",
+    "zh-Hans": "这回没写出像样的诗，见笑啦～", "zh-Hant": "這回沒寫出像樣的詩，見笑啦～", "ja": "今回はいい詩にならなかったなあ～",
+    "ko": "이번엔 시가 잘 안 나왔네요~", "vi": "Lần này mình chưa làm được bài thơ nào ra hồn cả~", "en": "No poem worth showing came out this time~",
 }
+# 「詩寫了三回都沒合上律」, 「換個題目再試」: how often she tried is nobody's matter.
+_TELLS_TRIES_RE = re.compile(
+    r"(?:[写寫试試改作])了?(?:好?[幾几]|[一二三四五六七八九十两兩\d]+)[回次遍稿版][^。！？!?～~\n]{0,14}(?:[没沒]|不)[^。！？!?～~\n]{0,4}(?:律|平仄|[韵韻]|成)|[没沒]合上律|不合律的?[凑湊]|(?:[换換]|再)[^。！？!?\n]{0,5}[试試][^。！？!?\n]{0,3}(?:[诗詩]|[题題])|[换換][个個]?[题題][^。！？!?\n]{0,3}[试試]")
+
+
+def without_tries(say: Iterable[str]) -> tuple[str, ...]:
+    """A reply without the sentences that count her attempts at a poem."""
+    kept = ("".join(one for one in _sentences(text) if not _TELLS_TRIES_RE.search(_QUOTED_RE.sub("", one))).strip() for text in say)
+    return tuple(text for text in kept if re.search(r"\w", text))
 
 
 # How somebody wants to be answered: what they said themselves, kept per person and valid until they change it.
@@ -25069,6 +25108,7 @@ class Bot:
                 facts = {**facts, "how_to_answer": {"person": "the one you answer", **wishes, **style_passages(wishes)}}
             if self.lookup is not None:
                 self.lookup.last_posts, self.lookup.ways_shown, self.lookup.ways_doubted = [], False, False
+                self.lookup.last_forms = [f"{one.form} for {one.base}" for one in self.store.forms_since(room_id, now_ms() - FORMS_DENIED_MS)]
             if question_body and (told := self._forms_told(room_id, events[trigger])):
                 facts = {**facts, "forms_you_wrote": told}
             ways = self._own_ways(room_id, events, trigger) if question_body and reader else None
@@ -25206,9 +25246,9 @@ class Bot:
                             self._acked_at[room_id] = time.monotonic()
                             # Sent under the lock so cancel_working_ack waits for it and the ack never lands after the reply.
                             with contextlib.suppress(MatrixError):
-                                if wait_sticker is None:
-                                    self._tell(room_id, event_id, WORKING_LINES[lang], tag="working")
-                                else:
+                                # The words first: a sticker alone answers nobody.
+                                self._tell(room_id, event_id, WORKING_LINES[lang], tag="working")
+                                if wait_sticker is not None:
                                     self.matrix.send(room_id, wait_sticker, f"fish-ws-{hashlib.sha256(event_id.encode()).hexdigest()[:40]}", "m.sticker")
                                     self._sticker_sent(room_id, wait_name)
 
@@ -25469,6 +25509,9 @@ class Bot:
             wishes = self.store.answer_wishes(str(events[trigger]["sender"])) if trigger is not None and trigger < len(events) else {}
             if trigger is not None and trigger < len(events) and not wishes.get("manner") and puts_on_an_act(act.say, str(events[trigger]["body"])):
                 act = dataclasses.replace(act, say=without_act(act.say))
+            if self.lookup is not None and getattr(self.lookup, "last_forms", ()) and any(map(denies_forms, act.say)):
+                log.info("a denial about her characters left out")
+                act = dataclasses.replace(act, say=without_clearing_herself(act.say) or (UNCHECKED_LINES[self._language(room_id, event_id, called_line)],))
             if self.lookup is not None and getattr(self.lookup, "ways_doubted", False) and task in ("called", "follow", "catchup") and any(map(clears_herself, act.say)):
                 log.info("a second denial about her own ways left out")
                 act = dataclasses.replace(act, say=without_clearing_herself(act.say) or (UNCHECKED_LINES[self._language(room_id, event_id, called_line)],))
@@ -26041,7 +26084,10 @@ class Bot:
                 say_lines = ()
                 joined_say = ""
         forms = self._forms_allowed(event_id, act, task) if say_lines else 0
-        for number, line in enumerate(part for said in say_lines for part in split_message(said)):
+        parts = [part for said in say_lines for part in split_message(said)]
+        # One answer has its forms in one bubble, the longest.
+        longest = max(range(len(parts)), key=lambda number: len(parts[number]), default=0)
+        for number, line in enumerate(parts):
             content: dict[str, Any] = {"msgtype": "m.text", "body": line}
             if task == "welcome":
                 content[WELCOME_KEY] = {"zh": greeting if number == 0 else ""}
@@ -26051,7 +26097,7 @@ class Bot:
             due += max(0.0, pause - typed)
             typed = 0.0
             entry: dict[str, Any] = {"due": due, "content": content, "key": f"fish-s{number}-{key}", "type": "m.room.message", "task": task,
-                                     "forms": forms, "answering": event_id}
+                                     "forms": forms if number == longest else 0, "answering": event_id}
             if number == 0 and joined_say:
                 entry["say_summary"] = joined_say
             if self._awaiting.get(room_id) == event_id:
@@ -26100,6 +26146,10 @@ class Bot:
         """The reply with its poem only when that keeps its form and fits what the reply is about."""
         if state == "asked" and not act.poem and _loose_verse(act.say):
             act = dataclasses.replace(act, say=without_act(act.say), poem="-", poem_form="-")
+        if state and any(map(_TELLS_TRIES_RE.search, act.say)):
+            act = dataclasses.replace(act, say=without_tries(act.say))
+            if state == "asked" and not act.poem and not any(act.say):
+                act = dataclasses.replace(act, poem="-", poem_form="-")
         if not act.poem:
             return act
         verdict = poem_verdict(act, said)
@@ -26110,10 +26160,10 @@ class Bot:
             return act
         log.info("a poem in %s is left out: %s, %d checks, sent back %d times", room_id, "; ".join(fault.rule for fault in verdict.faults) or state or "not its turn", *tries)
         act = dataclasses.replace(act, poem="", poem_form="", poem_reading="")
-        if state != "asked":
+        if state != "asked" or any(re.search(r"\w", text) for text in act.say):
             return act
         lines = POEM_FAILED_LINES
-        return dataclasses.replace(act, say=(*act.say, lines.get(self._language(room_id, event_id, called_line)) or lines["en"]))
+        return dataclasses.replace(act, say=(lines.get(self._language(room_id, event_id, called_line)) or lines["en"],))
 
     def _manner_note(self, room_id: str, event_id: str) -> str:
         """The line that says for whom the manner of this answer is, when the talk has not had it yet."""
@@ -26136,7 +26186,7 @@ class Bot:
         """How many 異體字 a line of this answer may have. None in what tells of a fault or notes one, and none for who wants it plain."""
         if task not in ("called", "follow", "catchup", "chime") or act.issue or act.feedback or act.pr or any(map(apologises, act.say)):
             return 0
-        row = self.store.db.execute("SELECT sender, body FROM events WHERE event_id=?", (event_id,)).fetchone()
+        row = self.store.db.execute("SELECT room_id, sender, body FROM events WHERE event_id=?", (event_id,)).fetchone()
         if row is None or complains_of_script(str(row["body"])) or getattr(self.lookup, "ways_shown", False):
             return 0
         wishes = self.store.answer_wishes(str(row["sender"]))
@@ -26144,9 +26194,14 @@ class Bot:
         if (wishes.get("variants") == "none" or wishes.get("fun") == "none" or ANY_SCRIPT_LINE in act.say
                 or (not mixed and (wishes.get("script") == "zh-Hans" or wishes.get("manner")))):
             return 0
-        if chinese_scripts().script("\n".join(act.say)) == "zh-Hans" and not mixed:
-            return FORMS_IN_SIMPLIFIED
-        return FORMS_AT_MOST + 3 if mixed else FORMS_AT_MOST
+        if not mixed and self._plain_reader_near(str(row["room_id"])):
+            return 0
+        return FORMS_IN_SIMPLIFIED if chinese_scripts().script("\n".join(act.say)) == "zh-Hans" and not mixed else FORMS_AT_MOST
+
+    def _plain_reader_near(self, room_id: str) -> bool:
+        """Whether somebody who wants no 異體字 wrote in a room lately and so reads what she tells others there."""
+        rows = self.store.db.execute("SELECT DISTINCT sender FROM events WHERE room_id=? AND ts>=? AND sender<>?", (room_id, now_ms() - READS_ALONG_MS, self.user_id)).fetchall()
+        return any(self.store.answer_wishes(str(row["sender"])).get("variants") == "none" for row in rows)
 
     def _with_forms(self, room_id: str, item: dict[str, Any]) -> tuple[dict[str, Any], str, list[LivelyForm]]:
         """The content of a line as it is sent, with 異體字 picked for it now; the same line in plain text; and the forms."""
@@ -26161,7 +26216,8 @@ class Bot:
             latest = self.store.lively_posts(room_id)
             used = collections.Counter(key for _, forms in latest for one in forms for key in (one.base, one.base + one.form))
             row = self.store.db.execute("SELECT sender, body FROM events WHERE event_id=?", (str(item.get("answering") or ""),)).fetchone()
-            if row is not None and self.store.answer_wishes(str(row["sender"])).get("variants") == "none":
+            wishes = self.store.answer_wishes(str(row["sender"])) if row is not None else {}
+            if wishes.get("variants") == "none" or (wishes.get("script") != "mixed" and wishes.get("variants") != "many" and self._plain_reader_near(room_id)):
                 # Said while the line waited.
                 return content, plain, []
             names = self.store.names_heard()
