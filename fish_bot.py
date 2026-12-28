@@ -16080,9 +16080,12 @@ class Lookup:
                 url = re.sub(r"^http:", "https:", url.strip(), flags=re.IGNORECASE)
             if closed_page(url):
                 return {"url": url, "error": "this part of our site is not open to visitors"}
-            if own_page(url):
+            if own_page(url) and (self.looks is not None or args.get("render") is not True):
                 part = args.get("part")
-                return self._own_page(url, part=part if isinstance(part, int) and not isinstance(part, bool) else 1, find=text("find", limit=60, required=False))
+                shown = self._own_page(url, part=part if isinstance(part, int) and not isinstance(part, bool) else 1, find=text("find", limit=60, required=False))
+                if self.looks is not None or not str(shown.get("error") or "").startswith("the page was not read"):
+                    return shown
+                # Without a browser of ours the page is read like that of any other site.
             host = (urllib.parse.urlsplit(url).hostname or "").rstrip(".").lower()
             if host and self._host_timeouts.get(host, 0) >= READ_PAGE_HOST_TIMEOUT_LIMIT:
                 raise ValueError(
@@ -18467,6 +18470,8 @@ class Lookup:
     def _open_own_page(self, url: str) -> dict[str, Any]:
         """The page's title, text and links, and whether that is all of it; or an error with what to do then."""
         def sent() -> dict[str, Any] | None:
+            nonlocal asked
+            asked = True
             try:
                 found = _fetch_page_text(url, limit=4_000_000)
             except ModelError as error:
@@ -18486,6 +18491,7 @@ class Lookup:
             return any(re.search(r"answered (?:404|410)$", line) for line in missing)
 
         missing: list[str] = []
+        asked = False
         host, page = urllib.parse.urlsplit(url).hostname, None
         if host in WHOLE_PAGE_HOSTS:
             page = sent()
@@ -18511,7 +18517,7 @@ class Lookup:
             except (ModelError, TypeError, ValueError) as error:
                 why = str(error)
                 log.info("our page %s was not read in a browser: %s", url, why)
-        if page is None and not missing:
+        if page is None and not asked and not gone():
             page = sent()
         if gone():
             return {"error": "there is no page at this address", "note": "The site itself is there. Look for the right address among its pages (the site's first page lists them) before you say anything about it."}

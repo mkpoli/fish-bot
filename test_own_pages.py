@@ -174,6 +174,19 @@ def test_what_the_server_sends_helps_when_the_computer_is_off(lookup, monkeypatc
     assert "審閱者" in page["text"] and "made in the browser" in page["note"]
 
 
+def test_the_server_is_asked_when_the_browser_gets_an_error(lookup, monkeypatch):
+    lookup.looks = fish_bot.Looks(Room(done(status=503)), USER)
+    monkeypatch.setattr(fish_bot, "_fetch_page_text", lambda url, **_: {"title": "略字", "content": "一條\n" * 200, "links": []})
+    page = lookup.run("read_page", {"url": LINK})
+    assert "一條" in page["text"] and "made in the browser" in page["note"]
+
+
+def test_without_the_setting_pages_are_read_as_before(lookup, monkeypatch):
+    monkeypatch.setattr(fish_bot, "_fetch_page_text", lambda url, **_: {"title": "略字", "content": "略字", "links": []})
+    monkeypatch.setattr(fish_bot, "_fetch_rendered_page", lambda url, **_: {"title": "略字", "content": "人 " * 300, "links": []})
+    assert "人 人" in json.dumps(lookup.run("read_page", {"url": LINK, "render": True}), ensure_ascii=False)
+
+
 def test_a_page_that_comes_whole_needs_no_browser(lookup, monkeypatch):
     room = Room()
     lookup.looks = fish_bot.Looks(room, USER)
