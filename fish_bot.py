@@ -2024,17 +2024,19 @@ _CALL_AGAIN_RE = re.compile(
 
 # 「要看哪一本的細節再叫本鯨」 offers more after a finished answer, unless the same sentence says that something is left.
 _OFFERS_MORE_RE = re.compile(
-    r"(?:[要想]|如果|若)[^。！!？?；;\n]{0,12}?(?:看|查|[問问]|知道|了解)|[別别]的|其[他它]|[細细][節节]"
+    r"(?:[要想]|如果|若)[^。！!？?；;\n]{0,12}?(?:看|查|[問问]|知道|了解)"
     r"|\b(?:if|when(?:ever)?) you(?:['’]d| would)? (?:want|need|like)\b", re.IGNORECASE)
-_SOMETHING_LEFT_RE = re.compile(r"[剩完]|[没沒未]|[繼继][續续]|\b(?:rest|left|finish|continue|unfinished)\b", re.IGNORECASE)
+_SOMETHING_LEFT_RE = re.compile(r"剩|[没沒未]|[繼继][續续]|\b(?:rest|left|finish|continue|unfinished)\b", re.IGNORECASE)
+_SENTENCE_END_RE = re.compile(r"[。！!？?；;\n]|\.(?=\s|$)")
 
 
 def _asks_to_be_called(say: Iterable[str]) -> bool:
     for line in say:
         line = _QUOTED_RE.sub("", line)
         for call in _CALL_AGAIN_RE.finditer(line):
-            sentence = re.split(r"[。！!？?；;\n]", line[:call.start()])[-1]
-            if _SOMETHING_LEFT_RE.search(sentence) or not _OFFERS_MORE_RE.search(sentence):
+            before = _SENTENCE_END_RE.split(line[:call.start()])[-1]
+            after = _SENTENCE_END_RE.split(line[call.end():])[0]
+            if _SOMETHING_LEFT_RE.search(f"{before} {after}") or not _OFFERS_MORE_RE.search(before):
                 return True
     return False
 
