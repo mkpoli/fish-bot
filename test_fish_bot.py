@@ -11572,6 +11572,70 @@ def test_edit_roadmap_entry_and_apply_overrides_in_site_state(tmp_path, monkeypa
     assert "Only use feedback/issue=true when asked to rename" not in specs["submit_roadmap_iiif"]
 
 
+def test_roadmap_works_are_found_by_their_other_titles(tmp_path, monkeypatch):
+    sample = """
+  { key: 'dictionaries', works: [
+    { title: '甲書', aliases: ['甲書舊題', '甲書別題'], by: '某', editions: [
+      { edition: '清刻本', holder: '', href: 'https://a.example/1', aliases: ['https://a.example/2'], status: 'planned' }] },
+    { title: '乙書', editions: [{ edition: '明刻本', holder: '', aliases: ['https://b.example/2'], status: 'planned' }] },
+    { title: '丙書', aliases: ['丙書舊題'], editions: [] }] },
+"""
+    curated = fish_bot._parse_roadmap_js(sample)
+    assert [e.get("other_titles") for e in curated] == [["甲書舊題", "甲書別題"], None, ["丙書舊題"]]
+
+    work = {"target_type": "work", "op": "patch"}
+    overrides = [
+        {**work, "work_title": "乙書", "patch": {"aliases": ["乙書提要"]}},
+        {**work, "work_title": "丙書", "patch": {"aliases": []}},
+        {**work, "work_title": "丁書", "op": "add_work", "patch": {"stage": "dictionaries", "aliases": ["丁書提要"]}},
+        {"target_type": "edition", "op": "add_edition", "work_title": "丁書", "patch": {"edition": "抄本"}},
+    ]
+    merged = fish_bot._apply_roadmap_overrides(curated, [
+        {**work, "work_title": "丙書", "op": "merge_work", "patch": {"merge_into": "甲書"}}])
+    assert [(e["title"], e.get("other_titles")) for e in merged] == [
+        ("甲書", ["甲書舊題", "甲書別題", "丙書舊題"]), ("乙書", None), ("甲書", ["甲書舊題", "甲書別題", "丙書舊題"])]
+    renamed = fish_bot._apply_roadmap_overrides(curated, [{**work, "work_title": "丙書", "patch": {"title": "丙書舊題"}}])
+    assert renamed[2]["title"] == "丙書舊題" and "other_titles" not in renamed[2]
+    # A title may hold the mark that lists are written with.
+    joined = [{**curated[1], "other_titles": ["甲、乙", "丁"]}]
+    assert fish_bot._apply_roadmap_overrides(joined, [{**work, "work_title": "乙書", "patch": {"title": "甲"}}])[0]["other_titles"] == ["甲、乙", "丁"]
+    assert fish_bot._apply_roadmap_overrides(joined, [{**work, "work_title": "乙書", "patch": {"title": "甲、乙"}}])[0]["other_titles"] == ["丁"]
+    store = fish_bot.Store(tmp_path / "other_titles.db")
+    lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", memory=False,
+                             roadmap_endpoint="https://glyphatlas.org", roadmap_token="tok-secret")
+    monkeypatch.setattr(lookup, "_roadmap_entries", lambda: [dict(e) for e in curated])
+    monkeypatch.setattr(lookup, "_cached_site_json",
+                        lambda url, **kw: {"items": [], "overrides": overrides, "books": []})
+    found = lambda query: [(e["title"], e["edition"]) for e in lookup._site_state(  # noqa: E731
+        "glyphatlas", kind="roadmap", query=query)["curated_matches"]]
+    assert found("甲书旧题") == [("甲書", "清刻本")]
+    assert found("提要") == [("乙書", "明刻本"), ("丁書", "抄本")]
+    assert found("丙書舊題") == []
+
+    # A member's submission is found by the titles its work has, wherever they were written.
+    proposals = [{"title": "甲書", "edition": "抄本", "source_url": "https://c.example/1"},
+                 {"title": "丁書", "edition": "刻本", "source_url": "https://c.example/2"},
+                 {"title": "戊書", "edition": "刻本", "source_url": "https://c.example/3"}]
+    monkeypatch.setattr(lookup, "_cached_site_json", lambda url, **kw: {
+        "items": proposals, "overrides": [*overrides, {**work, "work_title": "戊書", "patch": {"aliases": ["戊書別名"]}}], "books": []})
+    submitted = lambda query: [(p["title"], p["other_titles"]) for p in lookup._site_state(  # noqa: E731
+        "glyphatlas", kind="roadmap", query=query).get("community_matches", [])]
+    assert submitted("甲書別題 抄本") == [("甲書", ["甲書舊題", "甲書別題"])]
+    assert submitted("丁書提要 刻本") == [("丁書", ["丁書提要"])]
+    assert submitted("戊書別名") == [("戊書", ["戊書別名"])]
+    # An edition written after the titles keeps them, for itself and for the submission.
+    overrides += [{**work, "work_title": "戊書", "patch": {"aliases": ["戊書別名"]}},
+                  {"target_type": "edition", "op": "add_edition", "work_title": "戊書", "patch": {"edition": "抄本"}}]
+    assert found("戊書別名") == [("戊書", "抄本")] and submitted("戊書別名") == [("戊書", ["戊書別名"])]
+
+    posted = []
+    lookup.allow_roadmap_submit = True
+    monkeypatch.setattr(fish_bot, "_roadmap_post", lambda ep, path, tok, body, **kw: (posted.append(body) or (201, {})))
+    monkeypatch.setattr(fish_bot, "_site_json", lambda *_, **__: {"overrides": []})
+    lookup.run("edit_roadmap_entry", {**work, "work_title": "乙書", "patch": {"aliases": ["乙書提要"]}})
+    assert posted[0]["patch"] == {"aliases": ["乙書提要"]}
+
+
 def test_search_rare_catalog_parses_rbook_and_ndl_and_prioritizes_edition(tmp_path, monkeypatch):
     landing_html = '<form><input name="__RequestVerificationToken" type="hidden" value="tok123" /></form>'
     result_html = (
