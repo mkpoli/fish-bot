@@ -12756,69 +12756,6 @@ def test_slow_catalog_and_state_tools_trigger_working_ack(tmp_path, monkeypatch)
     assert acked == ["search_rare_catalog"]
 
 
-def test_whale_pun_easter_egg_replaces_casual_jing_and_preserves_protected_spans(tmp_path):
-    assert fish_bot._apply_whale_puns(
-        "看到就好～小鯨還以為圖片證據沒掛上去呢，虛驚一場🐳"
-    ) == "看到就好～小鯨還以為圖片證據沒掛上去呢，虛鯨一場🐳"
-    assert fish_bot._apply_whale_puns(
-        "看到就好～小鲸还以为图片证据没挂上去呢，虚惊一场🐳"
-    ) == "看到就好～小鲸还以为图片证据没挂上去呢，虚鲸一场🐳"
-    assert fish_bot._apply_whale_puns(
-        "大吃一驚！這個字太驚豔了，真是意外驚喜～"
-    ) == "大吃一鯨！這個字太鯨豔了，真是意外鯨喜～"
-    assert fish_bot._apply_whale_puns(
-        "受宠若惊，吃惊到惊呆了，真是惊不惊喜、好惊啊"
-    ) == "受宠若鲸，吃鲸到鲸呆了，真是鲸不鲸喜、好鲸啊"
-    assert fish_bot._apply_whale_puns("驚了！有點驚詫") == "鯨了！有點鯨詫"
-
-    # Other jīng-sounding homophone puns (精/兢/睛/晶/經/荊/涇), matching Traditional vs Simplified script
-    assert fish_bot._apply_whale_puns("這張圖真是精彩又精緻，我們要精益求精！") == "這張圖真是鯨彩又鯨緻，我們要鯨益求鯨！"
-    assert fish_bot._apply_whale_puns("这张图真是精彩又精致，咱们要精益求精！") == "这张图真是鲸彩又鲸致，咱们要鲸益求鲸！"
-    assert fish_bot._apply_whale_puns("兢兢業業、畫龍點睛、亮晶晶、一本正經、披荊斬棘、涇渭分明") == "鯨鯨業業、畫龍點鯨、亮鯨鯨、一本正鯨、披鯨斬棘、鯨渭分明"
-    assert fish_bot._apply_whale_puns("兢兢业业、画龙点睛、亮晶晶、一本正经、披荆斩棘、泾渭分明") == "鲸鲸业业、画龙点鲸、亮鲸鲸、一本正鲸、披鲸斩棘、鲸渭分明"
-    assert fish_bot._apply_whale_puns("定睛一看，太吸睛了，精神抖擞") == "定鲸一看，太吸鲸了，鲸神抖擞"
-    assert fish_bot._apply_whale_puns("精彩的节目") == "鲸彩的节目"
-    # Bibliographic / medical / technical / ordinary 精/經 terms stay untouched
-    assert fish_bot._apply_whale_puns("這部明代精刻本和精校本已經收進大藏經了") == "這部明代精刻本和精校本已經收進大藏經了"
-    assert fish_bot._apply_whale_puns("本書為唐詩精選本，請勿精簡錯誤日誌，先精準定位問題。") == "本書為唐詩精選本，請勿精簡錯誤日誌，先精準定位問題。"
-    assert fish_bot._apply_whale_puns("精神病院提供精神科服務。") == "精神病院提供精神科服務。"
-
-    # Protected spans: quotes, book titles, URLs, code points, IDS, philology, solar terms, translations, non-Chinese
-    assert fish_bot._apply_whale_puns("《大驚小怪》裡寫著「虛驚一場」") == "《大驚小怪》裡寫著「虛驚一場」"
-    assert fish_bot._apply_whale_puns("他寫了 '虛驚一場'") == "他寫了 '虛驚一場'"
-    assert fish_bot._apply_whale_puns("「驚」字（U+9A5A）從馬敬聲，驚蟄也用這個字") == "「驚」字（U+9A5A）從馬敬聲，驚蟄也用這個字"
-    assert fish_bot._apply_whale_puns("今天是驚蟄節氣，惊蛰到了") == "今天是驚蟄節氣，惊蛰到了"
-    assert fish_bot._apply_whale_puns("驚喜的驚從馬，敬聲。") == "驚喜的驚從馬，敬聲。"
-    assert fish_bot._apply_whale_puns("https://example.com/驚喜 真是驚喜") == "https://example.com/驚喜 真是鯨喜"
-    assert fish_bot._apply_whale_puns("翻譯：真是虛驚一場") == "翻譯：真是虛驚一場"
-    assert fish_bot._apply_whale_puns("驚くほど驚喜しました") == "驚くほど驚喜しました"
-    assert fish_bot._apply_whale_puns("驚喜ﾃﾞｽ") == "驚喜ﾃﾞｽ"
-    assert fish_bot._apply_whale_puns("놀랍네요 (驚喜)") == "놀랍네요 (驚喜)"
-    assert fish_bot._apply_whale_puns("놀랍네요 (驚喜)") == "놀랍네요 (驚喜)"
-
-    # Applied automatically inside parse_act AND _post (covering digests, recaps, issue replies, etc.)
-    act = fish_bot.parse_act(
-        '{"say": "虛驚一場，差點大吃一驚～", "react": null, "sticker": null}',
-        count=1,
-    )
-    assert act.say == ("虛鯨一場，差點大吃一鯨～",)
-    bot, matrix, _store = make_bot(tmp_path)
-    bot._post(ROOM, "今日摘要：大家都很驚喜，虛驚一場～", "whale-post-1")
-    assert matrix.sent[-1][1]["body"] == "今日摘要：大家都很鯨喜，虛鯨一場～"
-    act_trans = fish_bot.parse_act(
-        '{"say": "翻譯：\\n真是虛驚一場。", "react": null, "sticker": null}',
-        count=1,
-    )
-    assert act_trans.say == ("翻譯：", "真是虛驚一場。")
-    act_quote = fish_bot.parse_act(
-        '{"say": "「第一行\\n虛驚一場」", "react": null, "sticker": null}',
-        count=1,
-    )
-    assert act_quote.say == ("「第一行", "虛驚一場」")
-    assert "虛鯨一場" in fish_bot.PERSONA_CORE
-    assert "闭门养鲸" in fish_bot.PERSONA_CORE
-
-
 def test_parse_inbox_message_formats() -> None:
     fb = fish_bot.parse_inbox_message(
         "Feedback (ja) [unencoded-db]\nKind: data\nSubject: Record UDB-0012\n"
@@ -14468,7 +14405,6 @@ def test_an_apology_has_no_puns():
     joked = "老師抱歉，是本鯨看錯了，虛鯨一場～"
     assert any("without puns" in fault for fault in fish_bot.reply_faults(speak(joked), None))
     assert not fish_bot.reply_faults(speak("老師抱歉，是本鯨看錯了，這條已改回 1659。"), None)
-    assert fish_bot._apply_whale_puns("抱歉，讓您受驚了") == "抱歉，讓您受驚了"
 
 
 def test_her_own_earlier_words_are_no_source(tmp_path):
@@ -14507,15 +14443,6 @@ def test_which_details_a_source_bears_out(note, source, missing):
 def test_what_a_sighting_came_through_is_checked_too():
     args = {"sightings": [{"vias": [{"via": "x", "remark": "孝宗十年"}], "marks": ["1659"], "pictures": ["1660"]}]}
     assert fish_bot._written_facts(args) == ["孝宗十年"]
-
-
-@pytest.mark.parametrize(("say", "pun"), [
-    ("抱歉，以後不會再把「驚」寫成鯨了。", False), ("對不起，本鯨打算明天再查。", False), ("抱歉，本鯨疏忽了。", False),
-    ("抱歉，負鯨請罪！", True), ("對不起，嚇鯨了吧。", True), ("抱歉，本鯨一本正鯨地檢討。", True),
-])
-def test_an_apology_has_no_whale_puns(say, pun):
-    own = fish_bot._QUOTED_RE.sub("", say)
-    assert bool(fish_bot._SORRY_RE.search(own) and fish_bot._PUN_RE.search(own)) is pun
 
 
 MIXED_COMPLAINT = "大笨鱼你能不能不要一半简体一半繁体，要么就整段全用简体，要么就整段全用繁体，笨鱼！"

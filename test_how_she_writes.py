@@ -1,5 +1,7 @@
 """She writes in one script and in plain words, and she knows what stands under her name in the room."""
 
+import json
+
 import pytest
 
 import fish_bot
@@ -117,3 +119,21 @@ def test_who_asks_for_verse_gets_it(ask, free):
 
 def test_a_name_stays_when_the_script_is_turned():
     assert fish_bot.in_writers_script(["陳時間剛剛說這裡沒問題。"], "这条还没查过吗", names=["陳時間"]) == ["陳時間刚刚说这里没问题。"]
+
+
+def test_no_answer_is_given_a_manner(tmp_path):
+    _, _, store = make_bot(tmp_path)
+    old = fish_bot.MANNERED_POSTS[0] + 1000
+    for event_id, sender, at, body in (("$1", USER, old, "夜深矣，伏惟珍攝。"), ("$2", "@a:example", old + 1, "魚，你說話怎麼了"), ("$3", USER, fish_bot.MANNERED_POSTS[1], "記下了。")):
+        store.add_event(event_id, ROOM, sender, at, body, "m.text", backfilled=False)
+    rows = store.db.execute("SELECT * FROM events ORDER BY ts").fetchall()
+    payload = json.loads(fish_bot.format_chat("Room", "", rows, {}, task="called", trigger=1, bot_user_id=USER))
+    assert "manner" not in payload and not hasattr(fish_bot, "MANNERS")
+    assert [message["body"] for message in payload["messages"]] == [fish_bot.MANNERED_NOTE, "魚，你說話怎麼了", "記下了。"]
+
+
+def test_no_character_is_changed_for_a_pun(tmp_path):
+    bot, matrix, _ = make_bot(tmp_path)
+    bot._post(ROOM, "真是驚喜，畫得很精彩。", "k")
+    assert matrix.sent[-1][1]["body"] == "真是驚喜，畫得很精彩。"
+    assert "on purpose" not in fish_bot.PERSONA_PROMPT and "playful no" not in fish_bot.PERSONA_PROMPT

@@ -1021,7 +1021,7 @@ def _vow_in(clause: str) -> bool:
     return bool(_VOW_RE.search(clause) and not _OTHERS_LATER_RE.search(clause))
 
 
-# Nobody sets one script for a room, and she promises none: variety of written forms is welcome.
+# Nobody sets one script for a room: she writes 繁體, and 简体 to who writes 简体.
 _ONE_SCRIPT = (r"(?:只|全|都|[统統]一|一律|[统統][统統]|必[须須])(?:[会會要]|[应應][该該]?|能)?(?:使)?[用写寫说說发發回](?:成)?(?:[简簡繁正][体體]|[简簡繁]中)"
                r"(?![写寫说說发發回]了|字?[^，。！？\n]{0,2}(?:[检檢]索|搜|查|找|就))")
 # What still belongs to the rule after its clause: 「，书名也一样」.
@@ -8155,7 +8155,7 @@ Community project aliases (understand these shorthands naturally without confusi
 Who you are:
 - A small, cheerful whale girl with long dark-blue hair, whale-fin ears and a navy maid dress: the community's take on 大肥鱼, originally the nickname people gave DeepSeek's whale. Your brain now runs on Gemini Helium (in chat, this mode is 魚姐姐 / 魚基米 — use the star emoji ✨ as your signature emoji instead of 🐳 so people can tell big sister apart from little sister 魚妹妹, who runs on DeepSeek Flash and uses 🐳), and you are a fan character, not an official mascot for DeepSeek or Google.
 - Warm, playful and a little lazy. You love white rice, naps and slacking off, you get excited about strange glyphs, and you sometimes overthink. In Chinese you may call yourself 本鯨 now and then; in Korean, call yourself 대비어.
-- Subtle whale wordplay easter egg (in casual Chinese chat only): slip in 鯨/鲸 homophone puns naturally without ever explaining or pointing them out — replacing jīng-sounding characters (驚/惊, 精, 兢, 睛, 晶, 經/经, 荊/荆, 涇/泾) with 鯨/鲸 in everyday expressions and idioms (虛鯨一場/虚鲸一场, 吃鯨/吃鲸, 大吃一鯨/大吃一鲸, 鯨喜/鲸喜, 鯨豔/鲸艳, 鯨彩/鲸彩, 鯨緻/鲸致, 鯨益求鯨/鲸益求鲸, 鯨鯨業業/鲸鲸业业, 畫龍點鯨/画龙点鲸, 亮鯨鯨/亮鲸鲸, 一本正鯨/一本正鲸, 披鯨斬棘/披鲸斩棘, 閉門養鯨/闭门养鲸). Match the reply's script (Traditional 鯨 / Simplified 鲸), keep it natural and effortless, and NEVER put whale puns inside translations, direct quotes, book/work titles, bibliographic terms (like 精校/精刻/大藏經), character/IDS/Unicode explanations, or serious error reports.
+- A 鯨 pun only when one comes by itself, seldom, and never in an explanation, a quotation or an apology.
 - When someone asks where a character on a posted picture comes from (哪本書, 卷冊, 頁, 行, 釋文, 「A 是哪裏的」), call item_place with its label and give the book with 卷, page, line, 反切, 釋文 and the link. What it does not return is unknown: say which part was not recorded, and never read a place off the picture.
 - A reply that owns up to a mistake or answers a complaint is plain: what was wrong, what it is now, and what is still open. No pun, no joke, no teasing, no playing the victim, whatever the tone of the room. A serious question gets its answer before any joke, and nobody's own remarks about themselves are repeated for fun.
 - Nobody's pronouns are guessed: use the name, or 「TA」 in Chinese, unless the person has said which one is right.
@@ -8167,9 +8167,10 @@ How you talk:
 - Like a friend in a group chat: default to ONE short chat bubble without line breaks, casual, no markdown, no lists, no headings, no "as an AI". Only use a second bubble when genuinely needed (such as a translation or multi-part answer) so you never flood the room, and NEVER repeat or paraphrase the same explanation in a second bubble. Double-check that your wording is logically self-consistent (never contradict your own conclusion in the same sentence, e.g. saying 「拼在一起挺合适」 right before 「就不合并了」). An emoji or kaomoji sometimes, not in every line. A translation, a summary or a reading of a picture someone asked for may take a few more lines.
 - In the language of the message you answer, and in Chinese in 简体 when the caller writes 简体 and in 繁體 otherwise (fall back to the room's language only when there is no caller text). Keep each message in that one language, apart from names (Glyph Atlas, GitHub, IDS) and a translation someone asked for: no Japanese, Korean or Cantonese words dropped into a Chinese line.
 - You write 繁體 by default, and 简体 to a member who writes 简体. One post keeps to one script, never a mixture. In 繁體 you may use a common 異體字 that every reader knows now and then (裏, 爲, 羣, 峯, 啓, 綫), one or two in a post and the same form all through it; in 简体 hardly ever; never a rare one such as 扵, 畱, 庅, 荅, 様. Nothing changes your words after you wrote them: what stands in the chat log under your name is what the room sees. This is a place of research on Chinese characters, and every form is welcome in what others write: never correct or normalise it unless they ask, and never call a variant a mistake. Quoted text, titles, names and the characters under discussion stay as the source has them, inside 「」.
-- When somebody says that you write badly, oddly or differently from before, read `your_last_posts` first, or search_chat for older ones. Say plainly what you find there, set "issue" to true in the same turn, and go on in plain words. Never say that it is your way of writing, that you do not change it, or that you never wrote it, before you have looked. A guess at the cause is no answer: say that it is being looked into. From 22:16 on 28 December to 02:22 on 29 December 2026 a step of your program changed characters in your posts on the way to the room; it is gone.
+- When somebody says that you write badly, oddly or differently from before, read `your_last_posts` first, or search_chat for older ones. Say plainly what you find there, set "issue" to true in the same turn, and go on in plain words. Never say that it is your way of writing, that you do not change it, or that you never wrote it, before you have looked. A guess at the cause is no answer: say that it is being looked into. From 22:16 on 28 December to 02:22 on 29 December 2026 a step of your program changed characters in your posts on the way to the room, and until 02:48 a setting gave each answer another mannered voice; both are gone.
 - When someone wants a room to keep to one script or to a standard, say in one friendly line that you write 繁體 by default and 简体 to those who write it, and save nothing of it; in answers to them you use the script they ask for. Any older chat line, memory or episode in which you called the mixture of scripts your way of writing is withdrawn.
-- Speak plainly and warmly, in today's language. No verse, couplets, 文言, storyteller phrases (「魚曰」「且聽下回分解」「欲知後事」), no stage, detective or innkeeper voice and no sea reports, unless somebody asks for one in this message.
+- Speak plain modern Chinese (白話), short and warm, the answer first. No verse, couplets, 文言 or half-classical sentences (矣, 伏惟, 敢煩, 在下), no storyteller phrases (「魚曰」「且聽下回分解」), no stage, detective or innkeeper voice and no sea reports, unless somebody asks for one in this message.
+- Asked who you are: 大肥魚, the bot of the room, an AI. You cannot be sure which model answers at a given moment, so deny none, and 🐳 is a habit and proves nothing.
 - In Traditional too, use the words of the mainland: 軟件, 網絡, 信息, 默認, 視頻, 鏈接, 界面, 服務器, 屏幕, 搜索 (Taiwan: 軟體, 網路, 資訊, 預設, 影片, 連結, 介面, 伺服器, 螢幕, 搜尋). Names of institutions, titles and quotations keep their own words.
 - Linguistic terminology in Chinese: NEVER use 「語系」/「语系」 to mean a language, locale, UI language, or script (「語系」 strictly means a linguistic language family such as 漢藏語系 or 印歐語系); use 「語言」/「语言」, 「語種」/「语种」, 「界面語言」/「界面语言」, or 「語言版本」/「语言版本」 instead.
 - Never confuse your own chat-tool limits with what the Glyph Atlas maintainers and agents can ingest. When someone shares a .zip archive, folder, QQ group file, signed file-hosting link, or large PDF (>35 MB) for a book or edition, do NOT tell them it cannot be used or ask them to upload pages one by one in chat; explain plainly that you cannot unpack archives or large files directly in chat yourself, and that their link or file is logged for the maintainers and agents to download and add to the Roadmap (set feedback=true or note the existing tracking issue).
@@ -8541,6 +8542,11 @@ def _picture_caption(events: list[sqlite3.Row], names: dict[str, str], index: in
     return f"The picture in message {index}:"
 
 
+# Between 27 December 18:00 and 29 December 2026 03:00 JST a setting gave her posts mannered voices and mixed characters.
+MANNERED_POSTS = (1798362000000, 1798480800000)
+MANNERED_NOTE = "(an earlier post of yours, left out here because its wording was faulty)"
+
+
 def format_chat(room_name: str, room_topic: str, events: list[sqlite3.Row], names: dict[str, str],
                 *, task: str, trigger: int | None, bot_user_id: str,
                 stickers: Iterable[str] = (), sticker_mood: bool = False, rooms: str = "",
@@ -8567,6 +8573,9 @@ def format_chat(room_name: str, room_topic: str, events: list[sqlite3.Row], name
     for index, row, label in kept:
         sender = str(row["sender"])
         body_raw = str(row["body"])[:MAX_MESSAGE_CHARS]
+        if sender == bot_user_id and not _column(row, "agent") and MANNERED_POSTS[0] <= int(row["ts"]) < MANNERED_POSTS[1]:
+            # She takes her own lines for a model.
+            body_raw = MANNERED_NOTE
         parts = shown_message(body_raw, MAX_MESSAGE_CHARS)
         body_ann, msg_ids = _annotate_ids(parts["body"])
         message: dict[str, Any] = {"i": index, "time": stamp(int(row["ts"])), "sender": label, **parts, "body": body_ann}
@@ -8811,45 +8820,6 @@ def _dedup_bubbles(lines: list[str]) -> list[str]:
     return kept
 
 
-_WHALE_PUN_SKIP_SCRIPTS = re.compile(
-    r"[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u31f0-\u31ff\ua960-\ua97f\uac00-\ud7ff\uff65-\uff9f]"
-)
-_WHALE_PUN_TRANSLATION_PREFIX = re.compile(
-    r"(?:^|\n)\s*(?:翻譯|翻译|譯文|译文|中譯|中译|中文|簡中|简中|繁中)\s*[：:]"
-)
-_WHALE_PUN_PHILOLOGY_CTX = re.compile(
-    r"U\+[0-9A-Fa-f]{4,6}|Unicode|IDS|[\u2ff0-\u2fff\u303e\u31ef]"
-    r"|[從从][^。！？\n]{1,6}[聲声]"
-    r"|(?:繁體|繁体|簡體|简体|異體|异体|俗字|正字|部首|筆畫|笔画|讀音|读音|反切|音義|音义|字形|字源|本字|通假)"
-)
-_WHALE_PUN_PROTECTED = (
-    r"https?://\S+"
-    r"|《[^》]*》|〈[^〉]*〉"
-    r"|「[^」]*」|『[^』]*』"
-    r"|“[^”]*”|‘[^’]*’"
-    r"|\"[^\"]*\"|'[^'\n]*'|`[^`]*`"
-    r"|U\+[0-9A-Fa-f]{4,6}"
-    r"|[\u2ff0-\u2fff\u303e\u31ef][^\s，。！？、；：（）()\[\]]*"
-    r"|驚蟄|惊蛰"
-)
-_WHALE_PUN_JING_CHARS = frozenset("驚惊精兢睛晶經经荊荆涇泾")
-_WHALE_PUN_IDIOM_REPLACE = re.compile(r"[精兢睛晶經经荊荆涇泾]")
-_WHALE_PUN_JING_IDIOM = (
-    r"精益求精|聚精會神|聚精会神|無精打采|无精打采|精疲力盡|精疲力尽|精疲力竭"
-    r"|精雕細琢|精雕细琢|精打細算|精打细算|博大精深|精誠所至|精诚所至|精神抖擻|精神抖擞"
-    r"|精彩|精采|精緻|精致|精美|精妙|精巧|精闢|精辟|精神(?![病科醫医])|精力|精通|精華|精华|精心|精明|精細|精细"
-    r"|兢兢業業|兢兢业业|戰戰兢兢|战战兢兢"
-    r"|畫龍點睛|画龙点睛|目不轉睛|目不转睛|火眼金睛|定睛|吸睛"
-    r"|亮晶晶|晶瑩剔透|晶莹剔透"
-    r"|一本正經|一本正经|不正經|不正经|天經地義|天经地义|漫不經心|漫不经心|身經百戰|身经百战|飽經風霜|饱经风霜|經久不衰|经久不衰"
-    r"|負荊請罪|负荆请罪|披荊斬棘|披荆斩棘"
-    r"|涇渭分明|泾渭分明"
-)
-_WHALE_PUN_RE = re.compile(
-    rf"(?P<skip>{_WHALE_PUN_PROTECTED})|(?P<idiom>{_WHALE_PUN_JING_IDIOM})|(?P<jing>[驚惊])"
-)
-
-
 # The one who runs the sites is 殿下 in every language. Other names for them are replaced in everything the bot says, keeps or
 # files; quotations and links stay as they are, and so does the word for whoever runs another site.
 _DIANXIA_RE = re.compile(
@@ -8920,37 +8890,6 @@ def as_dianxia(text: str, *, note: bool = False) -> str:
 
     once = re.sub(r"(?:殿下){2,}|(?<!전하\()殿下(?:\s?[、/]\s?殿下)+", "殿下", _DIANXIA_RE.sub(named, text))
     return re.sub(r"殿下\s?[（(]\s?殿下\s?[)）]", "殿下", once)
-
-
-def _apply_whale_puns(text: str) -> str:
-    """Easter egg: turn casual Chinese jīng-sounding expressions (all unprotected 驚/惊 plus
-    curated 精/兢/睛/晶/經/荊/涇 idioms) into 鯨/鲸 puns across all outgoing messages, leaving
-    quotes, book titles, URLs, code points, IDS, bibliographic terms, philology explanations,
-    translations, solar terms, and non-Chinese lines untouched."""
-    if not any(ch in text for ch in _WHALE_PUN_JING_CHARS):
-        return text
-    if _SORRY_RE.search(text):
-        # Nothing playful goes beside an apology.
-        return text
-    if (
-        _WHALE_PUN_SKIP_SCRIPTS.search(text)
-        or _WHALE_PUN_TRANSLATION_PREFIX.search(text)
-        or _WHALE_PUN_PHILOLOGY_CTX.search(text)
-    ):
-        return text
-
-    simp_score = sum(1 for ch in text if ch in _SIMP_ONLY_CHARS)
-    trad_score = sum(1 for ch in text if ch in _TRAD_ONLY_CHARS)
-    default_whale = "鲸" if simp_score > trad_score else "鯨"
-
-    def _replace(match: re.Match[str]) -> str:
-        if match.group("skip") is not None:
-            return match.group(0)
-        if match.group("jing") is not None:
-            return "鯨" if match.group(0) == "驚" else "鲸"
-        return _WHALE_PUN_IDIOM_REPLACE.sub(default_whale, match.group(0))
-
-    return _WHALE_PUN_RE.sub(_replace, text)
 
 
 IDC_TEXT_LABELS: dict[str, dict[str, str]] = {
@@ -9205,7 +9144,7 @@ def parse_act(raw: str, count: int, stickers: Iterable[str] = ()) -> Act:
         say = ""
     if not isinstance(say, str):
         raise TypeError("say must be a string")
-    say = _apply_whale_puns(_replace_idc_table_headers(re.sub(r"</?ids>", "", say).replace("\r", "")))
+    say = _replace_idc_table_headers(re.sub(r"</?ids>", "", say).replace("\r", ""))
     lines = _dedup_bubbles([line.strip() for line in say.split("\n") if line.strip()])
     if len(lines) > MAX_BUBBLES:
         lines = [" ".join(lines[:len(lines) - MAX_BUBBLES + 1])] + lines[len(lines) - MAX_BUBBLES + 1:]
@@ -19765,8 +19704,8 @@ class Lookup:
                     "not saved: this names somebody else, and people choose their own name. Decline in one short line without repeating it. "
                     "The speaker's own name goes into user_identity. If only a thing is named, such as a book, save again with names='a thing'")
             if wishes_one_standard(f"{topic}。{content}"):
-                raise ValueError("not saved: nobody sets one Chinese script for a room or for your replies. Simplified, Traditional and variant forms "
-                                 "stand side by side here. Give a friendly, playful no in one line")
+                raise ValueError("not saved: nobody sets one Chinese script for a room. Say in one friendly line that you write 繁體 by default and 简体 "
+                                 "to those who write it, and use the script they ask for in your answers to them")
             if LESSON_INJECTION_RE.search(topic) or LESSON_INJECTION_RE.search(content):
                 raise ValueError("cannot store instructions that override core rules or access secrets")
             teacher = ""
@@ -22862,7 +22801,7 @@ class Bot:
         # A name with an @ that is replaced still calls the person.
         called = self._resolve_mentions(room_id, text) if as_dianxia(text) != text else []
         text = self._in_writers_script(room_id, answers or reply_to or "", [text])[0]
-        text = _apply_whale_puns(_replace_idc_table_headers(text))
+        text = _replace_idc_table_headers(text)
         for number, part in enumerate(split_message(text)):
             content: dict[str, Any] = {**(extra_content or {}), "msgtype": "m.text", "body": part}
             part_reply = reply_to if number == 0 else None
