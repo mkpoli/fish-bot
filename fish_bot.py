@@ -11935,7 +11935,7 @@ MANNER_TALK_MS = 2 * 3_600_000
 def manner_note(manner: str, name: str, lang: str) -> str:
     """The line that says for whom a manner is. A book is named when its style is a known one; another title may have been said in private."""
     book = re.search(r"《[^《》\n]{1,20}》", manner)
-    book = book if book and any(style.search(book[0]) for style, _ in STYLE_PASSAGES) else None
+    book = book if book and any(style.fullmatch(book[0][1:-1]) for style, _ in STYLE_PASSAGES) else None
     with_book, without = MANNER_NOTES.get(lang) or MANNER_NOTES["zh-Hant" if lang.startswith("zh") else "en"]
     return with_book.format(name=name, book=book[0]) if book else without.format(name=name)
 
