@@ -11629,7 +11629,7 @@ def test_roadmap_works_are_found_by_their_other_titles(tmp_path, monkeypatch):
     { title: '丙書', aliases: ['丙書舊題'], editions: [] }] },
 """
     curated = fish_bot._parse_roadmap_js(sample)
-    assert [e.get("other_titles") for e in curated] == ["甲書舊題、甲書別題", None, "丙書舊題"]
+    assert [e.get("other_titles") for e in curated] == [["甲書舊題", "甲書別題"], None, ["丙書舊題"]]
 
     work = {"target_type": "work", "op": "patch"}
     overrides = [
@@ -11641,9 +11641,13 @@ def test_roadmap_works_are_found_by_their_other_titles(tmp_path, monkeypatch):
     merged = fish_bot._apply_roadmap_overrides(curated, [
         {**work, "work_title": "丙書", "op": "merge_work", "patch": {"merge_into": "甲書"}}])
     assert [(e["title"], e.get("other_titles")) for e in merged] == [
-        ("甲書", "甲書舊題、甲書別題、丙書舊題"), ("乙書", None), ("甲書", "甲書舊題、甲書別題、丙書舊題")]
+        ("甲書", ["甲書舊題", "甲書別題", "丙書舊題"]), ("乙書", None), ("甲書", ["甲書舊題", "甲書別題", "丙書舊題"])]
     renamed = fish_bot._apply_roadmap_overrides(curated, [{**work, "work_title": "丙書", "patch": {"title": "丙書舊題"}}])
     assert renamed[2]["title"] == "丙書舊題" and "other_titles" not in renamed[2]
+    # A title may hold the mark that lists are written with.
+    joined = [{**curated[1], "other_titles": ["甲、乙", "丁"]}]
+    assert fish_bot._apply_roadmap_overrides(joined, [{**work, "work_title": "乙書", "patch": {"title": "甲"}}])[0]["other_titles"] == ["甲、乙", "丁"]
+    assert fish_bot._apply_roadmap_overrides(joined, [{**work, "work_title": "乙書", "patch": {"title": "甲、乙"}}])[0]["other_titles"] == ["丁"]
     store = fish_bot.Store(tmp_path / "other_titles.db")
     lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", memory=False,
                              roadmap_endpoint="https://glyphatlas.org", roadmap_token="tok-secret")
@@ -11655,6 +11659,18 @@ def test_roadmap_works_are_found_by_their_other_titles(tmp_path, monkeypatch):
     assert found("甲书旧题") == [("甲書", "清刻本")]
     assert found("提要") == [("乙書", "明刻本"), ("丁書", "抄本")]
     assert found("丙書舊題") == []
+
+    # A member's submission is found by the titles its work has, wherever they were written.
+    proposals = [{"title": "甲書", "edition": "抄本", "source_url": "https://c.example/1"},
+                 {"title": "丁書", "edition": "刻本", "source_url": "https://c.example/2"},
+                 {"title": "戊書", "edition": "刻本", "source_url": "https://c.example/3"}]
+    monkeypatch.setattr(lookup, "_cached_site_json", lambda url, **kw: {
+        "items": proposals, "overrides": [*overrides, {**work, "work_title": "戊書", "patch": {"aliases": ["戊書別名"]}}], "books": []})
+    submitted = lambda query: [(p["title"], p["other_titles"]) for p in lookup._site_state(  # noqa: E731
+        "glyphatlas", kind="roadmap", query=query).get("community_matches", [])]
+    assert submitted("甲書別題 抄本") == [("甲書", ["甲書舊題", "甲書別題"])]
+    assert submitted("丁書提要 刻本") == [("丁書", ["丁書提要"])]
+    assert submitted("戊書別名") == [("戊書", ["戊書別名"])]
 
     posted = []
     lookup.allow_roadmap_submit = True

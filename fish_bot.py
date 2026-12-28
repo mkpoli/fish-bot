@@ -12729,7 +12729,7 @@ def _parse_roadmap_js(text: str) -> list[dict[str, str]]:
     entries: list[dict[str, str]] = []
     cur_stage = ""
     cur_title = ""
-    cur_other_titles = ""
+    cur_other_titles: list[str] = []
     for line in text.splitlines():
         st_m = re.search(r"\{\s*key:\s*'([a-z]+)'", line)
         if st_m and "works:" in line:
@@ -12739,7 +12739,7 @@ def _parse_roadmap_js(text: str) -> list[dict[str, str]]:
             cur_title = tm.group(1)
             # An edition's own `aliases` are links; only those ahead of `editions:` are titles of the work.
             am = re.search(r"\baliases:\s*\[([^\]]*)\]", line.split("editions:", 1)[0])
-            cur_other_titles = "、".join(re.findall(r"'([^']+)'", am.group(1))) if am else ""
+            cur_other_titles = re.findall(r"'([^']+)'", am.group(1)) if am else []
             if re.search(r"editions:\s*\[\s*\]", line):
                 cm = re.search(r"credit:\s*'([^']+)'", line)
                 entries.append({
@@ -13145,10 +13145,10 @@ def _roadmap_delete_once(endpoint: str, path: str, token: str, *, timeout: float
         raise ModelError(f"could not reach {url}: {err}") from None
 
 
-def _set_other_titles(entry: dict[str, str], aliases: Any) -> None:
+def _set_other_titles(entry: dict[str, Any], aliases: Any) -> None:
     """Record a work's other titles on one of its entries; an empty list removes them."""
     others = dict.fromkeys(str(alias) for alias in aliases) if isinstance(aliases, list) else {}
-    titles = "、".join(alias for alias in others if alias != entry.get("title"))
+    titles = [alias for alias in others if alias != entry.get("title")]
     if titles:
         entry["other_titles"] = titles
     else:
@@ -13192,10 +13192,10 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                     merged = [e for e in out if e.get("title") == work_title]
                     kept = [e for e in out if e.get("title") == dest]
                     if kept:
-                        titles = [e["other_titles"] for e in (kept[0], *merged[:1]) if e.get("other_titles")]
+                        titles = [t for e in (kept[0], *merged[:1]) for t in e.get("other_titles") or []]
                         for e in (*kept, *merged):
                             e["title"] = dest
-                            _set_other_titles(e, "、".join(titles).split("、") if titles else [])
+                            _set_other_titles(e, titles)
             elif op == "patch":
                 for e in out:
                     if e.get("title") != work_title:
@@ -13209,13 +13209,13 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                     if "aliases" in patch:
                         _set_other_titles(e, patch["aliases"])
                     elif e.get("other_titles"):
-                        _set_other_titles(e, e["other_titles"].split("、"))
+                        _set_other_titles(e, e["other_titles"])
         elif target_type == "edition":
             if op == "add_edition":
                 existing = [e for e in out if e.get("title") == work_title]
                 stage = str(existing[0].get("stage") or "") if existing else ""
                 default_credit = str(existing[0].get("credit") or "") if existing else ""
-                other_titles = str(existing[0].get("other_titles") or "") if existing else ""
+                other_titles = list(existing[0].get("other_titles") or []) if existing else []
                 ed_label = str(patch.get("edition") or "")
                 href = str(patch.get("href") or "")
                 out = [
@@ -19991,25 +19991,27 @@ class Lookup:
                     c_hits = [
                         e for e in curated
                         if _matches_roadmap_fields(
-                            e.get("title", ""), e.get("other_titles", ""), e.get("edition", ""), e.get("holder", ""),
+                            e.get("title", ""), *(e.get("other_titles") or []), e.get("edition", ""), e.get("holder", ""),
                             e.get("href", ""), e.get("iiif", ""), e.get("source", ""),
                             e.get("brief", ""), e.get("credit", ""), e.get("part", ""),
                         )
                     ]
-                    # A work known only from a submission has its other titles in the overrides alone.
-                    submitted_titles = {
-                        ov.get("work_title"): "、".join(map(str, ov["patch"]["aliases"]))
+                    # A submission has the other titles of its work; a work known only from submissions has them
+                    # in the overrides alone.
+                    work_titles = {
+                        ov.get("work_title"): list(map(str, ov["patch"]["aliases"]))
                         for ov in overrides
                         if ov.get("target_type") == "work" and ov.get("op") == "patch"
                         and isinstance(ov.get("patch"), dict) and isinstance(ov["patch"].get("aliases"), list)
                     }
+                    work_titles.update({e["title"]: e.get("other_titles") or [] for e in curated if e.get("title")})
                     p_hits = [
-                        {"id": p.get("id"), "title": p.get("title"), "other_titles": submitted_titles.get(p.get("title")), "edition": p.get("edition"),
+                        {"id": p.get("id"), "title": p.get("title"), "other_titles": work_titles.get(p.get("title")) or None, "edition": p.get("edition"),
                          "holder": p.get("holder"), "source_url": p.get("source_url"), "status": p.get("status"),
                          "credit": (p.get("credit") or {}).get("name") if isinstance(p.get("credit"), dict) else None}
                         for p in proposals
                         if _matches_roadmap_fields(
-                            str(p.get("title") or ""), submitted_titles.get(p.get("title")) or "", str(p.get("edition") or ""),
+                            str(p.get("title") or ""), *(work_titles.get(p.get("title")) or []), str(p.get("edition") or ""),
                             str(p.get("holder") or ""), str(p.get("source_url") or ""),
                             str(p.get("note") or ""),
                             str((p.get("credit") or {}).get("name") or "") if isinstance(p.get("credit"), dict) else "",
