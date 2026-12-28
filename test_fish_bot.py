@@ -6251,10 +6251,6 @@ def test_site_state_rare_public_search_and_glyphatlas_roadmap(tmp_path, monkeypa
 
 
 def test_submit_roadmap_iiif_rights_gate_duplicate_and_submission(tmp_path, monkeypatch):
-    assert fish_bot._is_open_iiif_rights("https://creativecommons.org/publicdomain/mark/1.0/") == (True, "open")
-    assert fish_bot._is_open_iiif_rights("https://creativecommons.org/licenses/by/4.0/") == (True, "open")
-    assert fish_bot._is_open_iiif_rights("All-Rights-Reserved") == (False, "restrictive")
-    assert fish_bot._is_open_iiif_rights("") == (False, "unclear")
 
     calls = []
 
@@ -6302,7 +6298,6 @@ def test_submit_roadmap_iiif_rights_gate_duplicate_and_submission(tmp_path, monk
     lookup.roadmap_writes_succeeded.add("old")
     lookup.begin_roadmap_turn("next turn")
     assert lookup.roadmap_writes_succeeded == set()
-    assert fish_bot._is_open_iiif_rights("https://dl.ndl.go.jp/ja/help_iiif#api-%E3%81%AE%E5%88%A9%E7%94%A8%E3%81%AB%E3%81%A4%E3%81%84%E3%81%A6") == (True, "open")
     assert calls[-1] == (
         "/api/roadmap/submissions",
         "bot-secret",
@@ -8083,7 +8078,7 @@ def test_format_chat_highlights_trigger_message_to_prevent_topic_bleed():
 
 
 def test_no_copyright_claims_and_ref_id_bypasses_daily_notice_cap(tmp_path):
-    assert "Never check, guess, mention, or reject anything on copyright" in fish_bot.PERSONA_CORE
+    assert "Never check, guess, mention or reject anything on such grounds" in fish_bot.PERSONA_CORE
     assert "Reference ID" in fish_bot.SYSTEM_PROMPT
 
     dec = fish_bot.Decision(
@@ -9699,10 +9694,10 @@ def test_sister_emoji_strict_roadmap_discipline_and_localized_low_confidence(tmp
     assert "both community submission `edition` and `note` are shown" in fish_bot.PERSONA_PROMPT
     assert "a work's `desc` introduces the work itself" in fish_bot.PERSONA_PROMPT
     assert "## Work & Edition" in fish_bot.SYSTEM_PROMPT and "## Symptom" in fish_bot.SYSTEM_PROMPT
-    assert "the Roadmap asks for no license" in fish_bot.PERSONA_CORE
-    assert "Promise nothing: neither that something is held back" in fish_bot.PERSONA_CORE
+    assert "the Roadmap asks for no licence" in fish_bot.PERSONA_CORE
+    assert "Promise no file yourself, also in a joke" in fish_bot.PERSONA_CORE
     assert "NEVER add modern copyrighted publications" in fish_bot.PERSONA_CORE
-    assert "Do not open Roadmap addition issues for modern copyrighted publications" in fish_bot.SYSTEM_PROMPT
+    assert "Do not open Roadmap addition issues for whole modern publications" in fish_bot.SYSTEM_PROMPT
 
     # 2. Low-confidence issue notice in a Chinese room replies in Chinese instead of hardcoded English.
     low_dec = decision(confidence=0.3, title="Keep roadmap version notes on version rows")
@@ -10799,7 +10794,7 @@ def test_idp_landing_403_falls_back_to_iiif_manifest_and_follow_keeps_recent_ima
 
 def test_old_books_of_the_national_library_of_china_can_be_used():
     said = fish_bot.PERSONA_PROMPT
-    assert "never tell a member that they cannot be used" in said and "public domain" in fish_bot.NLC_BY_HAND
+    assert "never tell a member that they cannot be used" in said and "can be used" in fish_bot.NLC_BY_HAND
     assert "forbid" not in fish_bot.NLC_BY_HAND
     assert "from any library or from Wikimedia Commons" in said
     assert all(map(fish_bot._of_nlc, ("https://guji.nlc.cn/x", "https://guji。nlc。cn/x", "https://READ.ｎｌｃ.cn./x"))) and not fish_bot._of_nlc("https://notnlc.cn/x")
