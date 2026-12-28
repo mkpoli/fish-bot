@@ -112,7 +112,11 @@ JST = datetime.timezone(datetime.timedelta(hours=9), "JST")
 
 # The timeline the bot reads. Room state and ephemeral events are of no use; 100 events leave room
 # for a burst without holding a sync request open for long.
-FILTER = json.dumps({"room": {"timeline": {"limit": 50}, "state": {"limit": 0}, "ephemeral": {"limit": 0}}})
+# What she tells 殿下 in private stands in the account's own data, which no room gets; the maintainer's computer sends it and
+# writes there what has arrived.
+TELL_KEY = "io.github.mkpoli.fish_say.tell"
+TOLD_KEY = "io.github.mkpoli.fish_say.told"
+FILTER = json.dumps({"account_data": {"types": [TOLD_KEY]}, "room": {"timeline": {"limit": 50}, "state": {"limit": 0}, "ephemeral": {"limit": 0}}})
 SYNC_TIMEOUT_MS = 30_000
 SYNC_READ_TIMEOUT = SYNC_TIMEOUT_MS / 1000 + 15
 REFRESH_SECONDS = 3600
@@ -1834,7 +1838,12 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if may_write and not getattr(lookup, "library_writes_succeeded", None) and _claims(_LIBRARY_DONE_RE, own):
         faults.append("You say 文献学書庫 was changed, but no lib_ write tool succeeded in this turn. Make the change now, "
                       "or say that it is not done.")
-    if not (act.issue or act.feedback or act.pr or act.proposal == "file"
+    told = getattr(lookup, "told_dianxia", "")
+    if told == "on its way" and _claims(_SAYS_TOLD_RE, own):
+        faults.append("You say that 殿下 was told, but the message has not arrived yet. Say that it is on its way to 殿下.")
+    if getattr(lookup, "tells", None) is not None and may_write and _CANNOT_TELL_RE.search(own):
+        faults.append("You say that you cannot message 殿下. You can: call tell_dianxia now when the member wants 殿下 to know this, or leave the sentence out.")
+    if not (act.issue or act.feedback or act.pr or act.proposal == "file" or told
             or getattr(lookup, "bookget_issues_created", None)) and (
             promises_handover(act.say)
             or (says_noted(own) and (not getattr(lookup, "local_writes_succeeded", None)
@@ -2238,6 +2247,126 @@ def nameless(text: str, names: Iterable[str], others: Iterable[str] = ()) -> str
         parts += [wanted.sub("a member", text[at:link.start()]), link[0]]
         at = link.end()
     return "".join([*parts, wanted.sub("a member", text[at:])])
+
+
+TELL_WHAT, TELL_WANTED, TELL_NOTE, TELL_NOTES, TELL_LINKS = 600, 200, 200, 10, 4
+# So many new matters of one member in an hour; the further ones join the last as notes, and none is dropped.
+TELL_PER_HOUR = 5
+TELL_OPEN_MS = 7 * 86_400_000
+TELL_LATE_MS = 3_600_000
+# The server refuses larger data. What does not fit follows once the rest was sent.
+TELL_BYTES = 45_000
+TELL_PAUSES = (1.0, 1.0, 1.0, 2.0, 2.0, 3.0)
+TELL_LINES = {
+    "zh-Hans": {"told": "刚才说在路上的那件事，已经私信告诉殿下了～ 🐳", "late": "要告诉殿下的那件事还没送到，会自己接着送，送到了再跟您说～"},
+    "zh-Hant": {"told": "剛才說在路上的那件事，已經私信告訴殿下了～ 🐳", "late": "要告訴殿下的那件事還沒送到，會自己接著送，送到了再跟您說～"},
+    "ja": {"told": "さっきの件、殿下にちゃんと届いたよ～ 🐳", "late": "殿下への伝言はまだ届いてないの。自動でまた送るから、届いたら知らせるね～"},
+    "ko": {"told": "아까 그 일, 전하(殿下)께 개인 메시지로 전했어요~ 🐳", "late": "전하(殿下)께 드릴 말씀이 아직 도착하지 않았어요. 자동으로 다시 보내고, 도착하면 알려 드릴게요~"},
+    "vi": {"told": "Việc lúc nãy mình đã nhắn riêng cho 殿下 (Điện hạ) rồi nha~ 🐳", "late": "Tin nhắn cho 殿下 (Điện hạ) vẫn chưa tới. Nó sẽ tự gửi lại, tới rồi mình báo nha~"},
+    "en": {"told": "The matter from before has reached 殿下 by private message~ 🐳", "late": "The message to 殿下 has not arrived yet. It is sent again by itself, and I'll tell you when it is there~"},
+}
+_TELL_HOSTS_RE = re.compile(r"https://(?:matrix\.to|github\.com|(?:[\w-]+\.)*(?:glyphatlas\.org|mkpo\.li))(?:[/?#]\S*)?", re.ASCII)
+_TELLS = r"(?:告[訴诉]|[轉转]告|[轉转][給给]|[轉转][達达]|[傳传][達达]|[稟禀][報报]|私信|[說说]|[發发][給给]|[報报]告)"
+# 「已經告訴殿下了」 says that it has arrived.
+_SAYS_TOLD_RE = re.compile(
+    rf"(?:已[經经]?|[剛刚]才?)[^。！？!?，,\n]{{0,8}}{_TELLS}[^。！？!?，,\n]{{0,6}}殿下|{_TELLS}(?:了|[過过])?殿下(?:[啦了]|[過过])"
+    r"|殿下(?:已[經经]?)?(?:知道|收到|看到)(?:了|啦)|殿下に(?:は)?[^。\n]{0,10}(?:伝えた|伝えました|届いた|届きました|送った|送りました)|殿下\)?께[^.\n]{0,10}(?:전했|보냈)|đã (?:báo|nhắn|chuyển)[^.\n]{0,20}殿下"
+    r"|\b(?:told|informed|notified|messaged)\s+殿下|殿下 (?:has been (?:told|informed)|knows)|\b(?:passed|sent)\b[^.\n]{0,20}\bto 殿下", re.IGNORECASE)
+_CANNOT_TELL_RE = re.compile(
+    r"(?:[沒没無无]法|不能|[沒没][辦办]法|不[會会]|[沒没]有?[^。\n]{0,4}(?:渠道|管道|途[徑径]))[^。！？!?\n]{0,10}(?:私信|私聊|[聯联][繫系絡络]|直接(?:告[訴诉]|找|跟))[^。！？!?\n]{0,6}殿下|私信不了殿下"
+    r"|\b(?:can(?:no|')t|unable to)\b[^.\n]{0,20}\b(?:message|contact|reach|DM)\b[^.\n]{0,8}殿下|殿下に[^。\n]{0,10}(?:送れない|連絡できない)", re.IGNORECASE)
+
+
+class Tells:
+    """What members want 殿下 to know. The receiver is fixed on the maintainer's computer, which holds the key: neither
+    the key nor an address is known here."""
+
+    def __init__(self, store: Store, matrix: Any, user_id: str) -> None:
+        self.store, self.matrix, self.user_id = store, matrix, user_id
+
+    def _clean(self, text: Any, length: int) -> str:
+        return _one_line(without_account_ids(_KEYED_LINK_RE.sub("", str(text or ""))), length)
+
+    def tell(self, room_id: str, event_id: str, sender: str, who: str, *, what: str, wanted: str, links: Iterable[str], lang: str,
+             said: str = "", room: str = "", joins: str = "") -> dict[str, str]:
+        """Hand one matter over and wait shortly; `said` is the member's own line. The state is `told` only when it has arrived."""
+        if self.store.tell_ask(event_id) is None:
+            own = self._clean(_own_lines(said), 160).replace("「", "『").replace("」", "』")
+            what, wanted, who = self._clean(what, TELL_WHAT - 180), self._clean(wanted, TELL_WANTED), self._clean(who, 60)
+            if not what:
+                raise ValueError("what must say in two or three plain sentences what it is about")
+            links = list(dict.fromkeys(link for link in links if len(link) <= 400 and _TELL_HOSTS_RE.fullmatch(link) and not _KEYED_LINK_RE.search(link)))[:TELL_LINKS]
+            matter = self._same(room_id, sender, what, joins)
+            if matter is None:
+                self.store.new_tell(secrets.token_hex(8), event_id, room_id, room, sender, who, f"{what} 原話：「{own}」" if own else what, wanted, links, lang)
+            else:
+                self.store.join_tell(str(matter["id"]), event_id, room_id, self._clean(f"{who}：{what}", TELL_NOTE), links, lang)
+            self.publish()
+            for pause in TELL_PAUSES:
+                time.sleep(pause)
+                self.look()
+                if self.store.tell_ask(event_id)["arrived"]:
+                    break
+        else:
+            self.look()
+        ask = self.store.tell_ask(event_id)
+        self.store.set_tell_said(event_id, "told" if ask["arrived"] else "waits")
+        return {"id": str(ask["tell_id"]), "state": "told" if ask["arrived"] else "on its way"}
+
+    def _same(self, room_id: str, sender: str, what: str, joins: str) -> sqlite3.Row | None:
+        """The open matter a wish belongs to: the one named, one of the same member in nearly the same words, or the last
+        one of a member who has brought many within the hour."""
+        now = now_ms()
+        open_ones = [row for row in self.store.tells(now - TELL_OPEN_MS) if row["room_id"] == room_id]
+        if joins and (named := [row for row in open_ones if row["id"] == joins]):
+            return named[0]
+        mine = [row for row in open_ones if row["sender"] == sender]
+        new = _pieces(what)
+        for row in reversed(mine):
+            old = _pieces(str(row["what"]).partition(" 原話：")[0])
+            if new and old and len(new & old) >= 0.6 * min(len(new), len(old)):
+                return row
+        lately = [row for row in mine if int(row["created_at"]) > now - 3_600_000]
+        return lately[-1] if len(lately) >= TELL_PER_HOUR else None
+
+    def publish(self) -> None:
+        """Write the list of what has not arrived. Its time grows with each writing, so that an older list is never taken."""
+        items: list[dict[str, Any]] = []
+        size = 0
+        for row in self.store.tells(0):
+            if int(row["sent_version"]) >= int(row["version"]):
+                continue
+            item = {**{name: row[name] for name in ("id", "version", "event_id", "room_id", "room", "who", "what", "wanted", "more")},
+                    "links": json.loads(row["links"]), "notes": json.loads(row["notes"])}
+            size += len(json.dumps(item).encode())
+            if items and size > TELL_BYTES:
+                break
+            items.append(item)
+        at = max(now_ms(), int(self.store.setting("tell_at") or 0) + 1)
+        try:
+            self.matrix.set_account_data(self.user_id, TELL_KEY, {"at": at, "items": items})
+        except MatrixError as error:
+            log.warning("handing over %d private messages failed: %s", len(items), error.status)
+            self.store.set_setting("tell_due", "1")
+            return
+        self.store.set_setting("tell_at", str(at))
+        self.store.set_setting("tell_due", "")
+
+    def look(self) -> None:
+        """Ask what has arrived, also when no sync has told it."""
+        try:
+            self.hear(self.matrix.account_data(self.user_id, TOLD_KEY))
+        except MatrixError as error:
+            log.warning("looking what has arrived failed: %s", error.status)
+
+    def hear(self, content: Any) -> None:
+        """Note what the computer says has arrived."""
+        items = content.get("items") if isinstance(content, dict) else None
+        for tell_id, item in (items.items() if isinstance(items, dict) else ()):
+            version = item.get("version") if isinstance(item, dict) and item.get("state") == "sent" else None
+            if type(version) is int and self.store.tell_arrived(str(tell_id), version):
+                log.info("private message %s has arrived, version %d", tell_id, version)
+                self.store.set_setting("tell_due", "1")
 
 
 class Elsewhere:
@@ -4833,6 +4962,7 @@ class Config:
     file_receiver_token_file: Path | None = None
     text_pages: bool = False
     read_own_pages: bool = False
+    tell_dianxia: bool = False
     deepseek_model: str = DEEPSEEK_MODEL
     github_token_file: Path | None = Path("/etc/fish-bot/github-token")
     github_repo: str = "mkpoli/glyph-atlas"
@@ -4943,6 +5073,9 @@ class Config:
         read_own_pages = raw.get("read_own_pages", cls.read_own_pages)
         if not isinstance(read_own_pages, bool):
             raise TypeError("read_own_pages must be true or false")
+        tell_dianxia = raw.get("tell_dianxia", cls.tell_dianxia)
+        if not isinstance(tell_dianxia, bool):
+            raise TypeError("tell_dianxia must be true or false")
         file_receiver_cfg = raw.get("file_receiver") or {}
         if not isinstance(file_receiver_cfg, dict):
             raise TypeError("file_receiver must be a table")
@@ -5078,6 +5211,7 @@ class Config:
             glyph_cutter_device=glyph_cutter_device,
             text_pages=text_pages,
             read_own_pages=read_own_pages,
+            tell_dianxia=tell_dianxia,
             codex_vision_url=codex_vision_url,
             codex_vision_token_file=path_field(codex_vision, "token_file", cls.codex_vision_token_file),
             codex_vision_bin=codex_vision_bin,
@@ -5648,6 +5782,19 @@ class Matrix:
     def join(self, room_id: str) -> None:
         self.call("POST", f"/_matrix/client/v3/join/{urllib.parse.quote(room_id, safe='')}", body={})
 
+    def account_data(self, user_id: str, kind: str) -> dict[str, Any]:
+        """One entry of the account's own data, empty when there is none."""
+        try:
+            answer = self.call("GET", f"/_matrix/client/v3/user/{urllib.parse.quote(user_id, safe='')}/account_data/{kind}")
+        except MatrixError as error:
+            if error.status == 404:
+                return {}
+            raise
+        return answer if isinstance(answer, dict) else {}
+
+    def set_account_data(self, user_id: str, kind: str, content: dict[str, Any]) -> None:
+        self.call("PUT", f"/_matrix/client/v3/user/{urllib.parse.quote(user_id, safe='')}/account_data/{kind}", body=content)
+
     def messages(self, room_id: str, *, limit: int = 100, from_token: str | None = None) -> dict[str, Any]:
         params = {"dir": "b", "limit": str(limit)}
         if from_token:
@@ -6034,6 +6181,11 @@ class Store:
             );
         """)
         self.db.execute("CREATE TABLE IF NOT EXISTS relay_posts(event_id TEXT PRIMARY KEY, at INTEGER NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS tells(id TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 1, sent_version INTEGER NOT NULL DEFAULT 0, "
+                        "event_id TEXT NOT NULL, room_id TEXT NOT NULL, room TEXT NOT NULL, sender TEXT NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL, wanted TEXT NOT NULL, "
+                        "links TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '[]', more INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, changed_at INTEGER NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS tell_asks(event_id TEXT PRIMARY KEY, tell_id TEXT NOT NULL, version INTEGER NOT NULL, room_id TEXT NOT NULL, "
+                        "lang TEXT NOT NULL, said TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS names_borne(user_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(user_id, name))")
         columns = {row["name"] for row in self.db.execute("PRAGMA table_info(events)")}
         for column in ("media", "reply_to"):
@@ -6253,6 +6405,7 @@ class Store:
         self.db.execute("DELETE FROM table_edits WHERE at < ?", (before_ts,))
         self.db.execute("DELETE FROM issue_questions WHERE created_at < ?", (before_ts,))
         self.db.execute("DELETE FROM elsewhere WHERE created_at < ?", (before_ts,))
+        self.drop_tells("changed_at < ? AND sent_version>=version", now_ms() - TELL_OPEN_MS)
         self.db.execute("DELETE FROM compendium_writes WHERE at < ?", (before_ts,))
         self.db.execute("DELETE FROM job_lists WHERE closed_at > 0 AND closed_at < ?", (before_ts,))
         self.db.execute("DELETE FROM jobs WHERE event_id NOT IN (SELECT event_id FROM job_lists)")
@@ -6508,7 +6661,57 @@ class Store:
         self.db.execute("DELETE FROM elsewhere WHERE event_id=?", (event_id,))
         self.db.execute("DELETE FROM jobs WHERE event_id=? OR (source=? AND state='waiting')", (event_id, event_id))
         self.db.execute("DELETE FROM job_lists WHERE event_id=?", (event_id,))
+        self.db.execute("DELETE FROM tell_asks WHERE event_id=?", (event_id,))
+        self.drop_tells("event_id=?", event_id)
+
+    def tells(self, since: int) -> list[sqlite3.Row]:
+        """The matters for 殿下 that changed since then, oldest first."""
+        return self.db.execute("SELECT * FROM tells WHERE changed_at>=? ORDER BY created_at, rowid", (since,)).fetchall()
+
+    def new_tell(self, tell_id: str, event_id: str, room_id: str, room: str, sender: str, who: str, what: str, wanted: str, links: list[str], lang: str) -> None:
+        now = now_ms()
+        self.db.execute("INSERT INTO tells(id, event_id, room_id, room, sender, who, what, wanted, links, created_at, changed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                        (tell_id, event_id, room_id, room, sender, who, what, wanted, json.dumps(links), now, now))
+        self.db.execute("INSERT INTO tell_asks(event_id, tell_id, version, room_id, lang, created_at) VALUES(?,?,1,?,?,?)", (event_id, tell_id, room_id, lang, now))
         self.db.commit()
+
+    def join_tell(self, tell_id: str, event_id: str, room_id: str, note: str, links: list[str], lang: str) -> None:
+        """Add a note to a matter, which is then sent again. The newest stands last, and those beyond the kept ones are counted."""
+        row, now = self.db.execute("SELECT * FROM tells WHERE id=?", (tell_id,)).fetchone(), now_ms()
+        notes = [*json.loads(row["notes"]), note]
+        more = int(row["more"]) + max(0, len(notes) - TELL_NOTES)
+        links = list(dict.fromkeys([*json.loads(row["links"]), *links]))[:TELL_LINKS]
+        self.db.execute("UPDATE tells SET version=version+1, notes=?, more=?, links=?, changed_at=? WHERE id=?",
+                        (json.dumps(notes[-TELL_NOTES:], ensure_ascii=False), more, json.dumps(links), now, tell_id))
+        self.db.execute("INSERT INTO tell_asks(event_id, tell_id, version, room_id, lang, created_at) VALUES(?,?,?,?,?,?)",
+                        (event_id, tell_id, int(row["version"]) + 1, room_id, lang, now))
+        self.db.commit()
+
+    def tell_ask(self, event_id: str) -> sqlite3.Row | None:
+        return self.db.execute("SELECT a.*, t.sent_version>=a.version AS arrived FROM tell_asks a JOIN tells t ON t.id=a.tell_id WHERE a.event_id=?", (event_id,)).fetchone()
+
+    def tell_asks_open(self) -> list[sqlite3.Row]:
+        """The messages whose writers still wait to hear that 殿下 was told."""
+        return self.db.execute("SELECT a.*, t.sent_version>=a.version AS arrived FROM tell_asks a JOIN tells t ON t.id=a.tell_id WHERE a.said IN ('waits', 'late') "
+                               "ORDER BY a.created_at").fetchall()
+
+    def set_tell_said(self, event_id: str, said: str) -> None:
+        self.db.execute("UPDATE tell_asks SET said=? WHERE event_id=?", (said, event_id))
+        self.db.commit()
+
+    def tell_arrived(self, tell_id: str, version: int) -> bool:
+        """Note that a version has arrived; whether that is news."""
+        done = self.db.execute("UPDATE tells SET sent_version=? WHERE id=? AND sent_version<? AND version>=?", (version, tell_id, version, version)).rowcount
+        self.db.commit()
+        return done > 0
+
+    def drop_tells(self, where: str, *values: Any) -> None:
+        """Delete matters for 殿下 and what waits on them. The list is written anew afterwards."""
+        gone = self.db.execute(f"DELETE FROM tells WHERE {where}", values).rowcount
+        self.db.execute("DELETE FROM tell_asks WHERE tell_id NOT IN (SELECT id FROM tells)")
+        self.db.commit()
+        if gone:
+            self.set_setting("tell_due", "1")
 
     def _delete_episodes(self, episodes: list[int]) -> None:
         for episode in episodes:
@@ -7405,6 +7608,7 @@ class Store:
         self.db.execute("DELETE FROM deferred WHERE sender=?", (user_id,))
         self.db.execute("DELETE FROM jobs WHERE event_id IN (SELECT event_id FROM job_lists WHERE sender=?)", (user_id,))
         self.db.execute("DELETE FROM job_lists WHERE sender=?", (user_id,))
+        self.drop_tells("sender=?", user_id)
         episodes = [int(row["id"]) for row in self.db.execute(
             "SELECT episodes.id FROM episodes, json_each(episodes.people) WHERE json_each.value=?", (user_id,))]
         self._delete_episodes(episodes)
@@ -15133,6 +15337,9 @@ class Lookup:
         # Draws whole texts, when that is switched on, and what the reply has to say about the drawing.
         self.pages: Pages | None = None
         self.looks: Looks | None = None
+        # Tells 殿下 something in private, when that is switched on, and how it went in this turn.
+        self.tells: Tells | None = None
+        self.told_dianxia = ""
         # Our own pages read lately, with the time they were read.
         self.own_pages: dict[str, tuple[float, dict[str, Any]]] = {}
         self.on_drawing: Callable[[], None] | None = None
@@ -15538,6 +15745,20 @@ class Lookup:
                     "layout": {"type": "boolean", "description": "true (default) to detect page/woodblock borders first; false to cut the entire image directly."},
                 },
                 ["source"],
+            ))
+        if self.tells is not None and self.allow_roadmap_submit:
+            tools.append(_tool(
+                "tell_dianxia",
+                "Send 殿下 a private message about the member's matter. Use it when a member asks you to tell 殿下 something, or when only 殿下 can decide: a deletion, "
+                "a cost, sign-in, personal data, a rule of the sites. Rights and licences are no such matter, and a fault, a wish or a correction goes into an issue as "
+                "always; a matter that has an issue may get both, with its link. The message goes to 殿下 and to nobody else. The answer says whether it has arrived.",
+                {
+                    "what": {"type": "string", "description": "The matter in two or three plain sentences, in Chinese, as 殿下 needs it without the talk. Who asks, where, and their own words are added by themselves."},
+                    "wanted": {"type": "string", "description": "What is wanted of 殿下, in one short sentence."},
+                    "links": {"type": "array", "items": {"type": "string"}, "description": "Links to the issue, the record or the page, up to four. The link to the talk is added by itself."},
+                    "joins": {"type": "string", "description": "The id from room.told_dianxia when this adds to a matter that is there already."},
+                },
+                ["what", "wanted"],
             ))
         if self.pages is not None:
             tools.append(_tool(
@@ -16285,6 +16506,8 @@ class Lookup:
             return variants_data().lookup(text("component", limit=20, required=False), text("shape", limit=60, required=False))
         if name == "item_place":
             return self._item_place(text("item", limit=20, required=False), text("crop", limit=200, required=False))
+        if name == "tell_dianxia":
+            return self._tell_dianxia(args)
         if name == "learn_memory":
             if not self.memory:
                 raise ValueError("memory is off")
@@ -17087,6 +17310,7 @@ class Lookup:
         self.han_input_writes_succeeded = set()
         self.compendium_writes_succeeded: set[str] = set()
         self.local_writes_succeeded = set()
+        self.told_dianxia = ""
         self.received_files_inspected = False
         self.searches_unfinished = []
         self.paused = self.stopped = False
@@ -19819,6 +20043,24 @@ class Lookup:
             result["render_url"] = f"{base}/{urllib.parse.quote(query)}"
         return result
 
+    def _tell_dianxia(self, args: dict[str, Any]) -> dict[str, Any]:
+        if self.tells is None or not self.allow_roadmap_submit or not (self.here and self.caller and self.asked_in):
+            raise ValueError("a message to 殿下 is only sent when a member speaks to you directly")
+        if self.nothing_asked in ("forwarded", "silent"):
+            return {"error": "not sent: the member's own words ask for nothing"}
+        links = args.get("links") if isinstance(args.get("links"), list) else []
+        line = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (self.asked_in,)).fetchone()
+        said = str(line["body"]) if line else ""
+        room = self.store.db.execute("SELECT name FROM rooms WHERE room_id=?", (self.here,)).fetchone()
+        done = self.tells.tell(
+            self.here, self.asked_in, self.caller, self.store.canonical_name(self.store.display_name(self.here, self.caller) or "", self.caller) or "一位成員",
+            what=str(args.get("what") or ""), wanted=str(args.get("wanted") or ""), links=[str(link) for link in links], said=said,
+            lang=_reply_language(said), room=str(room["name"]) if room else "", joins=str(args.get("joins") or ""))
+        self.told_dianxia = done["state"]
+        return {"ok": True, **done, "note": (
+            "It has arrived. Say in one plain line that you have told 殿下 in private. Promise no answer and no date." if done["state"] == "told" else
+            "It has not arrived yet and goes out by itself. Say in one plain line that it is on its way to 殿下, never that 殿下 was told. The member hears by itself when it is there.")}
+
     def _learn_memory(self, args: dict[str, Any]) -> dict[str, Any]:
         action = str(args.get("action") or "").strip().lower()
         active_rooms = set(self.rooms()) | ({self.here} if self.here else set())
@@ -20907,6 +21149,7 @@ class Bot:
         if self.lookup is not None:
             self.lookup.bot_user_id = config.user_id
             self.lookup.looks = Looks(matrix, config.user_id) if config.read_own_pages else None
+            self.lookup.tells = Tells(self.store, matrix, config.user_id) if config.tell_dianxia else None
         self._drafts_due = 0.0
         # Whether issues can be opened in a repository, for each one GitHub gave an answer about.
         self.elsewhere = Elsewhere(store, matrix, config.user_id)
@@ -21011,6 +21254,8 @@ class Bot:
         self.join_rooms()
         self.prune()
         self.refresh_identities()
+        if self.tells is not None:
+            self.tells.look()
         since = self.state.load()
         if since is None:
             since = self.initial_sync()
@@ -21068,10 +21313,19 @@ class Bot:
         self.state.save(since)
         return since
 
+    def _hear_account(self, response: Any) -> None:
+        """Take what the maintainer's computer wrote into the account's own data."""
+        data = response.get("account_data") if isinstance(response, dict) else None
+        events = data.get("events") if isinstance(data, dict) else None
+        for event in events if isinstance(events, list) else ():
+            if isinstance(event, dict) and event.get("type") == TOLD_KEY and self.tells is not None:
+                self.tells.hear(event.get("content"))
+
     def cycle(self, since: str, timeout_ms: int = SYNC_TIMEOUT_MS) -> str:
         """Wait for the next events, answer them, and keep the token the next cycle resumes from."""
         self._sync_began = time.monotonic()
         response = self.matrix.sync(since, timeout_ms=timeout_ms)
+        self._hear_account(response)
         self.process(response)
         token = self._token(response)
         self.state.save(token)
@@ -22428,6 +22682,11 @@ class Bot:
             log.exception("doing a job")
             self._jobs_due = time.monotonic() + JOB_RETRY_SECONDS
         try:
+            self.tell_arrivals()
+        except Exception as error:
+            # Only the kind: the text of an error can hold what a member wrote.
+            log.error("saying what reached 殿下: %s", type(error).__name__)
+        try:
             self.tell_elsewhere()
         except Exception:
             log.exception("following up the issues of other repositories")
@@ -23025,6 +23284,8 @@ class Bot:
         tells the room 殿下 will get it still goes to the desk, whatever else was written."""
         if self.lookup is not None and getattr(self.lookup, "bookget_issues_created", None):
             return True
+        if act is not None and getattr(self.lookup, "told_dianxia", "") and not (act.issue or act.pr or act.feedback):
+            return True
         if act is not None and promises_handover(act.say):
             return False
         site = any(getattr(self.lookup, f"{name}_writes_succeeded", None) for name in ("library", "roadmap", "han_input", "compendium"))
@@ -23555,6 +23816,10 @@ class Bot:
                 facts = {**facts, "issues_not_open_yet": waiting[-5:]}
             if self.lookup is not None:
                 self.lookup.elsewhere, self.lookup.asked_in = self.elsewhere, event_id
+            if self.tells is not None and (told := [row for row in self.store.tells(now_ms() - TELL_OPEN_MS) if row["room_id"] == room_id]):
+                facts = {**facts, "told_dianxia": [
+                    {"id": row["id"], "asked_by": row["who"], "about": str(row["what"])[:120], "minutes_ago": (now_ms() - int(row["created_at"])) // 60_000,
+                     "state": "told" if row["sent_version"] >= row["version"] else "on its way"} for row in told[-5:]]}
             agent_rows = self.store.agent_posts(now_ms() - AGENT_POSTS_HOURS * 3_600_000)
             if agent_rows:
                 facts = {**facts, "agent_posts": [
@@ -25578,6 +25843,30 @@ class Bot:
         lead = "" if after_chat else without_promises(decision.reply.strip())[:MAX_REPLY - 400]
         self._tell(room_id, event_id, f"{lead}\n{Elsewhere.later(row, lang)}".strip())
         return None
+
+    @property
+    def tells(self) -> Tells | None:
+        return getattr(self.lookup, "tells", None)
+
+    def tell_arrivals(self) -> None:
+        """Say in the thread what has reached 殿下 since, and once what is still under way after an hour."""
+        if self.tells is None:
+            return
+        if self.store.setting("tell_due"):
+            self.tells.publish()
+        now = now_ms()
+        for ask in self.store.tell_asks_open():
+            event_id, room_id = str(ask["event_id"]), str(ask["room_id"])
+            state = "told" if ask["arrived"] else "late" if ask["said"] == "waits" and now - int(ask["created_at"]) >= TELL_LATE_MS else ""
+            if not state or room_id not in self.active_rooms or self._outbox.get(room_id) or not agents_may_answer(now):
+                continue
+            lines = TELL_LINES.get(str(ask["lang"])) or TELL_LINES["en"]
+            try:
+                self._post(room_id, lines[state], f"fish-tell-{hashlib.sha256(f'{state} {event_id}'.encode()).hexdigest()[:40]}", reply_to=event_id)
+            except MatrixError as error:
+                log.warning("saying what reached 殿下 in %s: %s", room_id, error)
+                continue
+            self.store.set_tell_said(event_id, state)
 
     def tell_elsewhere(self) -> None:
         """Give the numbers of the issues that could not be opened at once, and ask again for those that failed."""
