@@ -3713,8 +3713,9 @@ def what_is_new(text: str, answers: Sequence[str]) -> str:
     address = _ADDRESS_RE.match(text)
     text = text[address.end():] if address else re.sub(r"^\s*(?:老[師师]|先生)[，,]\s*", "", text)
     kept, lead = "", ""
-    # 「ca. 1850」 is one piece.
-    for sentence in re.split(r"(?<=[。！？!?\n])|(?<=\.)(?=\s+[^\W\d_a-z])", text):
+    # 「ca. 1850」 and 「!fish issue」 are one piece.
+    follows_new = False
+    for sentence in re.split(r"(?<=[。！？\n])|(?<=[.!?])(?=\s+[^\W\d_a-z])", text):
         words, facts = _said_parts(sentence)
         if re.search(r"[：:]\s*$", sentence):
             # What a colon leads to decides.
@@ -3723,11 +3724,13 @@ def what_is_new(text: str, answers: Sequence[str]) -> str:
         if sorry and _PLEDGE_RE.match(sentence) and not facts - known_facts:
             # To do better the next time belongs to the apology.
             continue
-        if facts - known_facts or len(words) > 1 and len(words - known_words) >= NEW_IN_SENTENCE * len(words):
+        if (facts - known_facts or len(words) > 1 and len(words - known_words) >= NEW_IN_SENTENCE * len(words)
+                or follows_new and re.search(r"[？?]\s*$", sentence)):
+            # A short question behind something new asks about that.
             kept += lead + sentence
-            lead = ""
+            lead, follows_new = "", True
         elif sentence.strip():
-            lead = ""
+            lead, follows_new = "", False
         elif kept:
             kept += sentence
     kept = re.sub(r"\n{3,}", "\n\n", kept).strip(" ，,、\n")

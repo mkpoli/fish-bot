@@ -27,6 +27,8 @@ def test_a_repetition_leaves_nothing(first, second):
      "写到 #70 了：https://github.com/mkpoli/fish-bot/issues/70#issuecomment-1"),
     ("這裡的數值是5。", "這裡的數值是-5。", "這裡的數值是-5。"),
     ("老师，标签加好了。", "老师，标签加好了。作者栏改成了空白，来源页还要再查。", "作者栏改成了空白，来源页还要再查。"),
+    ("这组您看可以吗？", "第二组六对合并成一条。您看可以吗？", "第二组六对合并成一条。您看可以吗？"),
+    ("It is not recorded.", "It is not recorded. Reply `!fish issue` with what to record.", "Reply `!fish issue` with what to record."),
     ("The scan is up.", "The scan is up. It is dated ca. 1850 by the library.", "It is dated ca. 1850 by the library."),
 ])
 def test_only_what_is_new_is_left(first, second, new):
