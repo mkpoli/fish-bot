@@ -193,3 +193,30 @@ def test_words_of_a_fault(line):
 @pytest.mark.parametrize("line", ["書掛上了嗎", "早安", "這個字真好看", "find the new book"])
 def test_words_of_no_fault(line):
     assert not fish_bot._TELLS_FAULT_RE.search(line)
+
+
+SOURCES = ["甲〈一〉，《某書》卷一", "乙〈二〉，《某書》卷二", "丙〈三〉，《某書》卷三", "丁〈四〉，《某書》卷四"]
+
+
+@pytest.mark.parametrize("sources, rules", [
+    (SOURCES, []), (SOURCES[:3], ["出處"]), ([SOURCES[0], SOURCES[0], *SOURCES[2:]], ["出處"]), (["甲", *SOURCES[1:]], ["出處"])])
+def test_in_a_poem_of_old_lines_each_line_has_its_own_source(sources, rules):
+    """29 December 2026, 05:31, a member on a 集句 with two lines of one poem: 「一句一出處，一花一世界」."""
+    found = verse.check("集句", "非必絲與竹\n山水有清音\n池塘生春草\n園柳變鳴禽", "\n".join(sources))
+    assert found.form == "集句" and [fault.rule for fault in found.faults] == rules
+
+
+def test_the_sources_go_out_under_the_poem(tmp_path):
+    bot, matrix, _ = make_bot(tmp_path, act=act("", poem="非必絲與竹\n山水有清音\n池塘生春草\n園柳變鳴禽", poem_form="集句", poem_reading="\n".join(SOURCES)))
+    trigger = event("魚，用集句寫首詩吧", event_id="$gathered")
+    bot.ingest(ROOM, trigger, backfilled=False)
+    bot.answer(ROOM, trigger)
+    assert sent(matrix)[-1].endswith("丁〈四〉，《某書》卷四）")
+    assert fish_bot.asks_for_poem("魚，集句一首") and not fish_bot.asks_for_poem("魚，集句是什麼")
+    assert all(map(fish_bot.asks_for_poem, ("魚，寫一首集句", "魚，來一首集句"))) and not fish_bot.asks_for_poem("魚，不要寫集句")
+
+
+@pytest.mark.parametrize("first, second, good", [
+    ("1. 甲〈一〉，《某書》卷一", "2. 甲〈一〉，《某書》卷一", False), ("唐·甲〈一〉", "甲〈一〉", False), ("甲〈一〉其五", "甲〈一〉其七", True)])
+def test_one_poem_is_one_however_it_is_written(first, second, good):
+    assert verse.check("集句", "非必絲與竹\n山水有清音\n池塘生春草\n園柳變鳴禽", "\n".join([first, second, *SOURCES[2:]])).good is good

@@ -423,7 +423,21 @@ def known_line(line: str) -> bool:
     return len(line) >= 5 and bool(kept) and all(kept[place >> 3] >> (place & 7) & 1 for place in _places(line))
 
 
-FORMS = ("絕句", "律詩", "對句", "古詩", "俳句", "시조", "lục bát", "English")
+FORMS = ("絕句", "律詩", "對句", "古詩", "集句", "俳句", "시조", "lục bát", "English")
+
+
+def gathered(text: str, sources: str, *, strict: bool = True) -> Verdict:
+    """A 集句, made of old lines: it rhymes, and each line comes from another poem, which is named."""
+    lines, named = lines_of(text), [one.strip() for one in sources.splitlines() if one.strip()]
+    found = old(text, strict=strict)
+    faults = [fault for fault in found.faults if fault.rule != "成句"]
+    if len(named) != len(lines) or not all(re.search(r"〈[^〉]+〉", one) for one in named):
+        faults.append(Fault("出處", f"{len(lines)}句要有{len(lines)}行出處，一句一行：作者〈篇名〉，書名卷數"))
+    else:
+        # The poet, the title and the number in a series; a dynasty or a number before the poet is none of it.
+        poems = [f"{part[1]}〈{part[2]}〉{part[3] or ''}" for one in named if (part := re.search(rf"([{HAN}]*)\s*〈([^〉]+)〉\s*(其[{HAN}]{{1,3}})?", one))]
+        faults += [Fault("出處", f"{one}用了不止一句，集句一句一出處") for one in dict.fromkeys(poems) if poems.count(one) > 1]
+    return dataclasses.replace(found, form="集句", faults=tuple(faults))
 
 
 def check(form: str, text: str, reading: str = "", *, strict: bool = True) -> Verdict:
@@ -437,6 +451,8 @@ def check(form: str, text: str, reading: str = "", *, strict: bool = True) -> Ve
         found = couplet(text, strict=strict)
     elif form == "古詩":
         found = old(text, strict=strict)
+    elif form == "集句":
+        return gathered(text, reading, strict=strict)
     elif form == "俳句":
         return haiku(text, reading)
     elif form == "시조":
