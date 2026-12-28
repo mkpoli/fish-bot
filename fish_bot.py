@@ -11616,15 +11616,16 @@ NEW_PLANE, NEW_PLANE_AT_MOST = 0x2A700, 1
 # One post in so many tells of a form with an entry that says something about it.
 TELL_OF_FORM = 5
 _TOLD_BOOK_RE = re.compile(r"《(?P<book>說文解字|集韻|廣韻|王仁昫切韻|宋本玉篇|新撰字鏡|類篇|康熙字典|五音集韻|洪武正韻|新修玉篇)》(?P<how>古文|籀文|亦作|或作|古作|俗作|今作|字同)")
+# Somebody named by surname and given name, and towns. Read beside the other words, since 王國維 and 百里奚 begin like one of them.
+_SURNAMED_RE = re.compile(
+    rf"(?:[歐欧][陽阳]|司[馬马徒空]|上官|[諸诸]葛|夏侯|皇甫|尉[遲迟]|公[孫孙]|令狐|慕容|宇文|[長长][孫孙]|百里|端木|[獨独]孤|南[宮宫])[{HAN}]{{1,2}}"
+    rf"|(?:[李王張张劉刘陳陈楊杨趙赵黃黄周吳吴徐孫孙胡朱高林何郭馬马羅罗梁宋鄭郑謝谢韓韩唐馮冯于董蕭萧程曹袁鄧邓許许傅沈曾彭呂吕蘇苏盧卢蔣蒋蔡賈贾丁魏薛葉叶閻阎余潘杜戴夏鍾钟汪田任姜范方石姚譚谭廖鄒邹熊金陸陆郝孔白崔康毛邱秦江史顧顾侯邵孟龍龙萬万段錢钱湯汤尹黎易常武喬乔賀贺賴赖龔龚文阮覃陶])[{HAN}]{{1,2}}")
+_TOWN_RE = re.compile(rf"(?:[{HAN}](?:州|波|陽|阳|江|京|海|山|津|門|门|溪|鳴|鸣|林|順|顺|興|兴))")
 # Words that name something and keep their characters though they stand in no brackets.
 _KEPT_WORDS_RE = re.compile(
     rf"[{HAN}]{{1,3}}年[間间]|珍字集覽|珍字集览|文献学書庫|[圖图][譜谱]|[誤误][寫写]|字嗨|組字器|组字器|大?[肥笨][魚鱼]|本[鯨鲸]鯨?|殿下|夥伴|伙伴|老[師师]|異體字?|异体字?"
     rf"|[說说]文(?:解字)?|(?:[廣广集切唐平禮礼]|洪武正|五音集|中原音|古今)[韻韵]|玉篇|[類类]篇|康熙|元史|字典|辭典|词典|[{HAN}]{{1,3}}(?:[語语]|[國国]|省|市|縣|县|大[學学]|出版社|博物[館馆]|[圖图][書书][館馆]|王|帝|朝|代)"
     rf"|[{HAN}]{{2}}切|[{HAN}]{{1,3}}(?=[韻韵攝摄紐纽][，。、的裡里]?|母|[平上去入][聲声])|[{HAN}]字|[{HAN}](?=[旁部頭头底韻韵聲声母])|(?<=[字從从部]){_LONE}(?!{_LONE})|[一二三四五六七八九十百千萬万億亿兆零〇兩两0-9]+[{HAN}]?"
-    # Somebody named by surname and given name, and towns.
-    rf"|(?:[歐欧][陽阳]|司[馬马徒空]|上官|[諸诸]葛|夏侯|皇甫|尉[遲迟]|公[孫孙]|令狐|慕容|宇文|[長长][孫孙]|百里|端木|[獨独]孤|南[宮宫])[{HAN}]{{1,2}}"
-    rf"|(?:[李王張张劉刘陳陈楊杨趙赵黃黄周吳吴徐孫孙胡朱高林何郭馬马羅罗梁宋鄭郑謝谢韓韩唐馮冯于董蕭萧程曹袁鄧邓許许傅沈曾彭呂吕蘇苏盧卢蔣蒋蔡賈贾丁魏薛葉叶閻阎余潘杜戴夏鍾钟汪田任姜范方石姚譚谭廖鄒邹熊金陸陆郝孔白崔康毛邱秦江史顧顾侯邵孟龍龙萬万段錢钱湯汤尹黎易常武喬乔賀贺賴赖龔龚文阮覃陶])[{HAN}]{{1,2}}"
-    rf"|(?:[{HAN}](?:州|波|陽|阳|江|京|海|山|津|門|门|溪|鳴|鸣|林|順|顺|興|兴))"
     # Countries, and who wrote or edited a book.
     r"|越南|朝[鮮鲜]|[韓韩]半[島岛]|日本|中[國国]|[臺台][灣湾]|香港|[廣广][東东西州]|[雲云]南|四川|福建|蒙古|西藏|新疆|北京|上海"
     rf"|[{HAN}]{{2,3}}(?=《|先生|教授|博士|那本|[這这]本|所著|[編编]著|校注)"
@@ -11648,18 +11649,18 @@ _ADDRESSED_RE = re.compile(rf"[{HAN}]{{1,3}}(?=老[師师]|君|兄|姐|哥|先�
 
 def _in_brackets(text: str) -> list[tuple[int, int]]:
     """What stands in brackets, with the brackets inside them. One that is never closed holds to the end of its line."""
-    spans, opened, start = [], 0, 0
+    spans, opened, start = [], [], 0
     for at, char in enumerate(text):
-        if char in "（(【[":
-            start = at if not opened else start
-            opened += 1
-        elif char in "）)】]" and opened:
-            opened -= 1
+        if (kind := "（(【[".find(char)) >= 0:
+            start = start if opened else at
+            opened.append("）)】]"[kind])
+        elif opened and char == opened[-1]:
+            opened.pop()
             if not opened:
                 spans.append((start, at + 1))
         elif char == "\n" and opened:
             spans.append((start, at))
-            opened = 0
+            opened = []
     return [*spans, (start, len(text))] if opened else spans
 
 
@@ -11675,7 +11676,7 @@ def lively(text: str, *, seed: str, used: Mapping[str, int] | None = None, about
     talked |= {char for word in _words_talked_about(about) for char in word}
     kept = _joined([*_as_written(text, _words_talked_about(about), names), *_in_brackets(text),
                     # From every character, since one name can begin inside another word.
-                    *(match.span() for at in range(len(text)) if (match := _KEPT_WORDS_RE.match(text, at)))])
+                    *(match.span() for words in (_KEPT_WORDS_RE, _SURNAMED_RE, _TOWN_RE) for at in range(len(text)) if (match := words.match(text, at)))])
     talked |= (RHYMES | INITIALS) if _SOUNDS_RE.search(text) or _SOUNDS_RE.search(about) else set()
     small_only = bool(_SHAPES_RE.search(text) or _SHAPES_RE.search(about))
     kept = _joined([*kept, *(match.span() for match in _ADDRESSED_RE.finditer(text)),
