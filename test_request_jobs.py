@@ -319,6 +319,13 @@ def test_a_turn_that_runs_out_after_saving_leaves_the_rest_as_a_job(room):
     assert here.titles == ["甲", "乙"] and here.said[-1].startswith("2 件都做完了")
 
 
+def test_a_finished_answer_that_offers_more_is_posted_and_makes_no_job(room):
+    answer = "千千结老师，这几种都有公开图像：字辨证篆 Commons 有六册。链接本鲸发主页，要看哪一本的细节再叫本鲸 🐳"
+    here = room((["甲"], said(answer)))
+    here.call("鱼，查查古今文字通释、字辨证篆、仓颉篇辑本以及补本、钦定音韵述微有哪些公开图像")
+    assert here.said == [answer] and here.store.job_lists() == []
+
+
 def test_a_turn_that_breaks_after_saving_does_not_save_again(room):
     here = room((["甲"], fish_bot.ModelError("timed out")), (["乙"], SAVED))
     here.call()
@@ -363,6 +370,10 @@ def test_reads_the_jobs_of_an_answer(value, jobs):
 @pytest.mark.parametrize(("line", "asks"), [
     ("等您再叫本鲸一声，本鲸就立刻补上", True), ("麻烦再叫本鲸一次就帮你挂上", True), ("please ping me once more", True),
     ("他说「再叫我一次」是什么意思？", False), ("這個字叫一聲調", False),
+    ("链接本鲸发主页，要看哪一本的细节再叫本鲸 🐳", False), ("有別的想查再叫我一聲", False),
+    ("Ping me again if you want more. If you want details, call me again", True), ("If you want details, call me again", False),
+    ("时间用完了。要看剩下的两本，再叫本鲸一声", True), ("还没查完，想看结果再叫我一次", True),
+    ("要看细节再叫本鲸。第二条还没存，再叫本鲸一声", True),
 ])
 def test_knows_a_request_to_be_called_again(line, asks):
     assert fish_bot._asks_to_be_called([line]) is asks

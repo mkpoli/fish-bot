@@ -2022,8 +2022,21 @@ _CALL_AGAIN_RE = re.compile(
     r"|\b(?:ping|call|poke) me (?:again|once more)\b", re.IGNORECASE)
 
 
+# 「要看哪一本的細節再叫本鯨」 offers more after a finished answer, unless the same sentence says that something is left.
+_OFFERS_MORE_RE = re.compile(
+    r"(?:[要想]|如果|若)[^。！!？?；;\n]{0,12}?(?:看|查|[問问]|知道|了解)|[別别]的|其[他它]|[細细][節节]"
+    r"|\b(?:if|when(?:ever)?) you(?:['’]d| would)? (?:want|need|like)\b", re.IGNORECASE)
+_SOMETHING_LEFT_RE = re.compile(r"[剩完]|[没沒未]|[繼继][續续]|\b(?:rest|left|finish|continue|unfinished)\b", re.IGNORECASE)
+
+
 def _asks_to_be_called(say: Iterable[str]) -> bool:
-    return any(_CALL_AGAIN_RE.search(_QUOTED_RE.sub("", line)) for line in say)
+    for line in say:
+        line = _QUOTED_RE.sub("", line)
+        for call in _CALL_AGAIN_RE.finditer(line):
+            sentence = re.split(r"[。！!？?；;\n]", line[:call.start()])[-1]
+            if _SOMETHING_LEFT_RE.search(sentence) or not _OFFERS_MORE_RE.search(sentence):
+                return True
+    return False
 
 
 # What the issue desk may have to do after a list, the least first: a later line does not lower it.
