@@ -5594,6 +5594,9 @@ class Matrix:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 data = response.read(limit + 1)
         except urllib.error.HTTPError as error:
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                code = json.loads(error.read(2000)).get("errcode")
+                raise MatrixError(error.code, f"download refused: {error.reason}", code=code) from None
             raise MatrixError(error.code, f"download refused: {error.reason}") from None
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as error:
             raise MatrixError(None, f"download failed: {getattr(error, 'reason', error)}") from None
@@ -24473,7 +24476,7 @@ class Bot:
         try:
             self.matrix.download(mxc)
         except MatrixError as error:
-            return error.status == 404
+            return error.status == 404 and error.code == "M_NOT_FOUND"
         return False
 
     def ensure_stickers(self, fetch: Any = None, stickers_dir: Path = STICKERS_DIR) -> None:
