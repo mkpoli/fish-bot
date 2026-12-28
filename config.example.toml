@@ -38,6 +38,10 @@ writes_per_person_per_hour = 4
 # A fine-grained token with Issues read/write on this repository only, and Metadata read-only.
 token_file = "/etc/fish-bot/github-token"
 repo = "mkpoli/glyph-atlas"
+# Members who choose the name GitHub shows, outside every repository, mode 600:
+# {"members": [{"accounts": ["@a:example.org"], "names": ["A"], "preferred": "B", "settled": true}]}
+# Until "settled" they are written as "a member". Without a readable file, issues name no participants.
+# preferred_names = "/etc/fish-bot/preferred-names.json"
 # The label that asks for a draft pull request, which a program on a maintainer's machine writes.
 # Empty turns asking for drafts off.
 draft_label = "fish-pr"
