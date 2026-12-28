@@ -1,0 +1,113 @@
+"""異體字 in her lines: picked anew for every line from the dictionaries, never in names, quotations or what is talked about."""
+import collections
+
+import pytest
+
+import fish_bot
+from fish_bot import LivelyForm, lively, lively_forms, tells_of_form
+from test_fish_bot import ROOM, act, arrive, event, issue_room, sent_texts, talk_to
+
+A, B = "@alice:example", "@bob:example"
+LINE = "查到啦，那張圖就在前面三頁的地方，春天的時候有人已經把它整理好了，您慢慢看就是。"
+
+
+def plain(text, chosen):
+    for one in chosen:
+        text = text.replace(one.form, one.base, 1)
+    return text
+
+
+def test_every_form_has_its_entry_and_only_the_form_changes():
+    text, chosen = lively(LINE, seed="1")
+    assert chosen and text != LINE and plain(text, chosen) == LINE
+    for one in chosen:
+        assert any(form == one.form and one.entry in entries for form, _, entries in lively_forms()[one.base])
+
+
+def test_the_same_line_is_sent_the_same_again_and_another_line_differs():
+    assert lively(LINE, seed="1") == lively(LINE, seed="1")
+    assert len({lively(LINE, seed=str(number))[0] for number in range(20)}) > 15
+
+
+def test_what_was_used_lately_comes_seldom():
+    used, seen = collections.Counter(), []
+    for number in range(60):
+        _, chosen = lively(LINE, seed=str(number), used=used)
+        for one in chosen:
+            seen.append(one.base + one.form)
+            used.update((one.base, one.base + one.form))
+    assert collections.Counter(seen).most_common(1)[0][1] <= len(seen) * 0.12
+
+
+@pytest.mark.parametrize("kept", [
+    "《前春集》", "「前面的圖」", "https://han.mkpo.li/taboo?q=春天", "春、前、圖", "⿱止舟", "（前春）", "前面 U+524D", "康熙年間", "春字"])
+def test_what_keeps_its_characters(kept):
+    for number in range(30):
+        assert kept in lively(f"{LINE}{kept}也在那裡，您慢慢看。", seed=str(number))[0]
+
+
+def test_what_the_member_talks_about_and_names_stay():
+    for number in range(30):
+        assert "春" in lively("春天這個寫法在那張圖裡也有，您慢慢看就是了。", seed=str(number), about="「春」怎麼寫")[0]
+        assert "前春老師" in lively("前春老師說得對，那張圖就在那個地方，您慢慢看。", seed=str(number), names=["前春"])[0]
+
+
+def test_only_chinese_and_not_too_many():
+    assert lively("これは前の図です、ゆっくり見てください。", seed="1")[1] == [] and lively("好的。", seed="1")[1] == []
+    for number in range(40):
+        text, chosen = lively(LINE * 4, seed=str(number))
+        assert len(chosen) <= fish_bot.FORMS_AT_MOST and sum(ord(one.form) >= fish_bot.NEW_PLANE for one in chosen) <= fish_bot.NEW_PLANE_AT_MOST
+
+
+@pytest.mark.parametrize("base, form", [("而", "髵"), ("洗", "侁"), ("含", "琀"), ("照", "瞾"), ("日", "囸"), ("後", "后"), ("學", "学")])
+def test_other_words_and_modern_forms_are_no_variants(base, form):
+    assert form not in [one for one, *_ in lively_forms().get(base, [])]
+
+
+def test_a_story_says_only_what_the_entry_has():
+    assert tells_of_form([LivelyForm("風", "𠙊", "《說文解字》古文")], lambda form: "") == "「𠙊」就是「風」，《說文解字》的古文。"
+    assert tells_of_form([LivelyForm("前", "歬", "《集韻》古作")], lambda form: "⿱止舟") == "「歬」就是「前」，《集韻》裡的「古作」，止在舟上。"
+    assert tells_of_form([LivelyForm("前", "歬", "《異體字字典》A00355-003")], lambda form: "⿱止舟") == ""
+
+
+def lively_room(tmp_path, line=LINE, **content):
+    bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=act(line, **content))
+    return bot, matrix, store
+
+
+def test_her_own_log_shows_the_plain_text_and_the_forms_beside_it(tmp_path):
+    bot, matrix, store = lively_room(tmp_path)
+    talk_to(bot, "大肥魚，那張圖在哪裡", "$1", sender=A)
+    sent = sent_texts(matrix)[-1]
+    (event_id, chosen), = store.lively_posts(ROOM)
+    assert sent != LINE and plain(sent.split("\n「")[0], chosen) == LINE
+    arrive(bot, event(sent, sender=bot.user_id, event_id=event_id))
+    assert [row["body"] for row in store.context(ROOM, fish_bot.now_ms() + 1000, 5)][-1] == LINE
+    arrive(bot, event(f"「{chosen[0].form}」是什麼字", sender=A, event_id="$2"))
+    row = store.context(ROOM, fish_bot.now_ms() + 1000, 5)[-1]
+    assert {"form": chosen[0].form, "stands_for": chosen[0].base, "entry": chosen[0].entry} in bot._forms_told(ROOM, row)
+
+
+def test_who_wants_it_plain_gets_it_plain_at_once(tmp_path):
+    bot, matrix, store = lively_room(tmp_path)
+    talk_to(bot, "大肥魚，別用異體字", "$1", sender=A)
+    assert sent_texts(matrix) == [LINE] and store.answer_wishes(A) == {"variants": "none"}
+
+
+@pytest.mark.parametrize("content", [{"issue": True}, {"feedback": True}])
+def test_what_notes_a_fault_stays_plain(tmp_path, content):
+    bot, matrix, store = lively_room(tmp_path, **content)
+    talk_to(bot, "大肥魚，那張圖壞了，打不開", "$1", sender=A)
+    assert store.lively_posts(ROOM) == []
+
+
+def test_an_apology_and_a_complaint_stay_plain(tmp_path):
+    bot, _, store = lively_room(tmp_path, line="對不起，是本鯨看錯了，那張圖就在前面三頁的地方，您慢慢看就是。")
+    talk_to(bot, "大肥魚，那張圖在哪裡", "$1", sender=A)
+    assert store.lively_posts(ROOM) == []
+
+
+def test_a_line_in_simplified_has_one_at_the_most(tmp_path):
+    bot, matrix, store = lively_room(tmp_path)
+    talk_to(bot, "大肥鱼，那张图在哪里，我找了很久", "$1", sender=A)
+    assert all(len(chosen) <= 1 for _, chosen in store.lively_posts(ROOM)) and "张" in sent_texts(matrix)[-1]
