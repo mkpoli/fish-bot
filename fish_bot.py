@@ -2039,7 +2039,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     can_tell = getattr(lookup, "tells", None) is not None and may_write
     if told == "on its way" and _claims(_SAYS_TOLD_RE, own):
         faults.append("You say that 殿下 was told, but the message has not arrived yet. Say that it is on its way to 殿下.")
-    elif can_tell and not told and not getattr(lookup, "told_before", False) and _claims(_SAYS_TOLD_RE, own):
+    elif can_tell and not told and (not getattr(lookup, "told_before", False) or _ASKS_TELL_RE.search(_own_lines(request))) and _claims(_SAYS_TOLD_RE, own):
         faults.append("You say that 殿下 was told, but nothing was sent. Call tell_dianxia now when the member wants 殿下 to know this, or leave the sentence out.")
     if can_tell and _CANNOT_TELL_RE.search(own):
         faults.append("You say that you cannot message 殿下. You can: call tell_dianxia now when the member wants 殿下 to know this, or leave the sentence out.")
@@ -2462,12 +2462,15 @@ TELL_LINES = {
     "en": {"told": "The matter from before has reached 殿下 by private message~ 🐳", "late": "The message to 殿下 has not arrived yet. It is sent again by itself, and I'll tell you when it is there~"},
 }
 _TELL_HOSTS_RE = re.compile(r"https://(?:matrix\.to|github\.com|(?:[\w-]+\.)*(?:glyphatlas\.org|mkpo\.li))(?:[/?#]\S*)?", re.ASCII)
-_TELLS = r"(?:告[訴诉]|[轉转]告|[轉转][給给]|[轉转][達达]|[傳传][達达]|[稟禀][報报]|私信|[說说]|[發发][給给]|[報报]告|通知|[回匯汇][報报])"
+_TELLS = r"(?:告[訴诉]|[轉转]告|[轉转][給给]|[轉转][達达]|[傳传][達达]|[稟禀][報报]|私信|[說说]|[發发](?:了?[消訊讯信私]?[息信]?)?[給给]|[報报]告|通知|[回匯汇][報报])"
 # 「已經告訴殿下了」 says that it has arrived.
 _SAYS_TOLD_RE = re.compile(
     rf"(?:已[經经]?|[剛刚]才?)[^。！？!?，,\n]{{0,8}}{_TELLS}[^。！？!?，,\n]{{0,6}}殿下|{_TELLS}(?:了|[過过])?殿下(?:[啦了]|[過过])"
-    r"|[跟和向][^。！？!?，,\n]{0,4}殿下(?:[說说][過过]?|[報报]告|[講讲])(?:了|啦|[過过])|殿下(?:已[經经]?)?(?:知道|收到|看到)(?:了|啦)|殿下に(?:は)?[^。\n]{0,10}(?:伝えた|伝えました|伝えておき(?:ました|まし|た)|伝えておいた|届いた|届きました|送った|送りました)|殿下\)?께[^.\n]{0,10}(?:전했|전달했|보냈|알렸)|đã (?:báo|nhắn|chuyển)[^.\n]{0,20}殿下"
-    r"|\b(?:told|informed|notified|messaged)\s+殿下|殿下 (?:has been (?:told|informed)|knows)|\b(?:passed|sent)\b[^.\n]{0,20}\bto 殿下|\bsent 殿下|(?:have|[’']ve|already) let 殿下 know", re.IGNORECASE)
+    r"|[跟和向][^。！？!?，,\n]{0,4}殿下(?:[說说][過过]?|[報报]告|[講讲])(?:了|啦|[過过])|殿下(?:已[經经]?)?(?:知道|收到|看到)(?:了|啦)|殿下に(?:は)?[^。\n]{0,10}(?:伝えた|伝えました|伝えておき(?:ました|まし|た)|伝えておいた|連絡した|連絡しました|報告した|報告しました|知らせた|知らせました|届いた|届きました|送った|送りました)|殿下\)?께[^.\n]{0,10}(?:전했|전달했|보냈|알렸)|đã (?:báo|nhắn|chuyển)[^.\n]{0,20}殿下"
+    r"|\b(?:told|informed|notified|messaged)\s+殿下|殿下 (?:has been (?:told|informed)|knows)|\b(?:passed|sent)\b[^.\n]{0,20}\bto 殿下|\bsent 殿下|\b(?:has )?reached 殿下|(?:have|[’']ve|already) let 殿下 know", re.IGNORECASE)
+# Somebody asks her now to tell 殿下, so what was told before does not count. 「你告訴殿下了嗎」 asks about before.
+_ASKS_TELL_RE = re.compile(
+    rf"{_TELLS}(?:一下|一[聲声])?[^。！？!?，,\n]{{0,4}}殿下(?!了|[過过])|[跟和向]殿下[^。！？!?，,\n]{{0,4}}{_TELLS}(?!了|[過过])|\b(?:tell|ask|message|inform)\s+殿下|\blet 殿下 know|殿下に[^。\n]{{0,12}}(?:伝えて|送って|知らせて)|殿下\)?께[^.\n]{{0,12}}(?:전해|알려|보내)", re.IGNORECASE)
 _CANNOT_TELL_RE = re.compile(
     r"(?:[沒没無无]法|不能|[沒没][辦办]法|不[會会]|[沒没]有?[^。\n]{0,4}(?:渠道|管道|途[徑径]))[^。！？!?\n]{0,10}(?:私信|私聊|[聯联][繫系絡络]|直接(?:告[訴诉]|找|跟))[^。！？!?\n]{0,6}殿下|私信不了殿下"
     r"|\b(?:can(?:no|')t|unable to)\b[^.\n]{0,20}\b(?:message|contact|reach|DM)\b[^.\n]{0,8}殿下|殿下に[^。\n]{0,10}(?:送れない|連絡できない)", re.IGNORECASE)
@@ -24904,7 +24907,7 @@ class Bot:
             if self.lookup is not None:
                 self.lookup.elsewhere, self.lookup.changes, self.lookup.asked_in = self.elsewhere, self.changes, event_id
             if self.tells is not None:
-                self.lookup.told_before = any(row["room_id"] == room_id and row["sent_version"] for row in self.store.tells(now_ms() - TELL_OPEN_MS))
+                self.lookup.told_before = any(row["room_id"] == room_id and row["sent_version"] >= row["version"] for row in self.store.tells(now_ms() - TELL_OPEN_MS))
             if self.tells is not None and (told := [row for row in self.store.tells(now_ms() - TELL_OPEN_MS) if row["room_id"] == room_id]):
                 facts = {**facts, "told_dianxia": [
                     {"id": row["id"], "asked_by": row["who"], "about": str(row["what"])[:120], "minutes_ago": (now_ms() - int(row["created_at"])) // 60_000,

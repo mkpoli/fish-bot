@@ -225,7 +225,7 @@ def test_the_log_has_no_words_of_the_matter(room, caplog):
 
 @pytest.mark.parametrize("say, state, bad", [
     ("我已經私信告訴殿下了", "on its way", True), ("已经告诉殿下啦", "on its way", True), ("這件事正在去殿下那裡的路上", "on its way", False),
-    ("我已經私信告訴殿下了", "told", False), ("已經私信告訴殿下了", "", True), ("已通知殿下", "on its way", True), ("我跟殿下說了", "on its way", True), ("殿下には伝えておきました", "on its way", True), ("我没办法直接私信殿下", "", True), ("I've told 殿下 already", "on its way", True)])
+    ("我已經私信告訴殿下了", "told", False), ("已經私信告訴殿下了", "", True), ("已通知殿下", "on its way", True), ("已經發消息給殿下了", "on its way", True), ("The matter has reached 殿下 by private message.", "on its way", True), ("殿下に報告しました", "on its way", True), ("我跟殿下說了", "on its way", True), ("殿下には伝えておきました", "on its way", True), ("我没办法直接私信殿下", "", True), ("I've told 殿下 already", "on its way", True)])
 def test_what_she_says_of_it_is_true(room, say, state, bad):
     room.lookup.told_dianxia = state
     faults = fish_bot.reply_faults(act(say), room.lookup, request="魚，跟殿下說一聲")
@@ -236,3 +236,10 @@ def test_it_is_off_until_it_is_switched_on(room):
     room.lookup.tells = None
     assert "tell_dianxia" not in {tool["name"] for tool in room.lookup.specs()}
     assert fish_bot.Config(user_id=USER, display_name="x").tell_dianxia is False
+
+
+@pytest.mark.parametrize("line, bad", [("請告訴殿下我想刪除帳號", True), ("魚，你告訴殿下了嗎", False), ("Please tell 殿下 that", True)])
+def test_a_new_wish_is_not_covered_by_an_old_message(room, line, bad):
+    room.lookup.told_dianxia, room.lookup.told_before = "", True
+    faults = fish_bot.reply_faults(act("已經告訴殿下了"), room.lookup, request=line)
+    assert any("nothing was sent" in fault for fault in faults) is bad
