@@ -1589,11 +1589,10 @@ _PUN_RE = re.compile(r"[虛虚]驚?[鯨鲸]|[吃受]了?一?[鯨鲸]|[鯨鲸](?:
 
 
 # Her names, which people write in one script whatever they write in themselves.
-_FISH_NAME_RE = re.compile(r"(?:大?肥|大笨?|本)?[魚鱼鯨鲸](?:姐姐|妹妹|基米)?")
 
 
 # 「这条要帮您开成 issue 吗？」, and a question what something is for.
-_SENTENCE_RE = re.compile(r"(?:[^。！？!?\n.]|\.(?!\s|$))+[。！？!?.]*")
+_REPLY_SENTENCE_RE = re.compile(r"(?:[^。！？!?\n.]|\.(?!\s|$))+[。！？!?.]*")
 _OPENS_RE = re.compile(r"[开開建提记記][^，。]{0,8}issue|(?:要不要|需要)[^，。]{0,8}issue|issue.*(?:しておく|作る|立てる)", re.IGNORECASE)
 _OFFER_EN_RE = re.compile(r"\b(?:shall|should|want me to|do you want)\b", re.IGNORECASE)
 _OPEN_EN_RE = re.compile(r"\b(?:open|file|create|raise|make|log|submit)(?:\s+[\w-]+){0,3}\s+issue\b|\bissue\s+(?:to be\s+)?(?:opened|filed|created|raised|made|logged|submitted)\b", re.IGNORECASE)
@@ -1609,11 +1608,11 @@ def _is_issue_offer(sentence: str) -> bool:
 
 def proposes_issue(text: str) -> bool:
     """Whether a reply asks a member if an issue is to be opened. Read sentence by sentence, so that a long reply costs no time."""
-    return any(_is_issue_offer(match.group()) for match in _SENTENCE_RE.finditer(text))
+    return any(_is_issue_offer(match.group()) for match in _REPLY_SENTENCE_RE.finditer(text))
 
 
 def without_issue_offer(text: str) -> str:
-    return _SENTENCE_RE.sub(lambda match: "" if _is_issue_offer(match.group()) else match.group(), text).strip()
+    return _REPLY_SENTENCE_RE.sub(lambda match: "" if _is_issue_offer(match.group()) else match.group(), text).strip()
 
 
 _WHAT_FOR_RE = re.compile(
@@ -2639,7 +2638,7 @@ def _nest_record_quotes(value: Any) -> Any:
 # What belongs to a request for a record: how many messages it is followed through, how close pictures were sent with
 # one of them, and how long the talk before it counts.
 REQUEST_MESSAGES = 40
-SENT_TOGETHER_MS = 180_000
+PICTURES_NEAR_MS = 180_000
 TALK_MS = 900_000
 EARLIER_TALK = re.compile(r"昨[天日晚]|前[天日幾几]|上次|上回|之前|以前|先前|きのう|この前|先日|yesterday|last time|earlier|the other day", re.I)
 
@@ -3662,7 +3661,7 @@ def validate_ids(text: str) -> str | None:
 
 # Whether a member asked for a write. The words that count are the member's own, with the bot's names, laughter,
 # stickers and a "please" taken out: a picture sent with a nickname asks for nothing.
-_FISH_NAME_RE = re.compile(r"@?[大小老死臭笨肥胖蠢傻呆乖]{0,6}[魚鱼鲸鯨]+(?:老[師师]|基米|[醬酱寶宝])?|\bbig fat fish\b|\bfish\b|대비어|딥식[이아]", re.IGNORECASE)
+_FISH_NAME_RE = re.compile(r"@?[大小老死臭笨肥胖蠢傻呆乖]{0,6}[魚鱼鲸鯨]+(?:老[師师]|基米|姐姐|妹妹|[醬酱寶宝])?|\bbig fat fish\b|\bfish\b|대비어|딥식[이아]", re.IGNORECASE)
 _NO_WORDS_RE = re.compile(
     r"^\[sticker\][^\n]*|^\[(?:image|video|audio)\](?:[\w()（） .-]*\.(?:jpe?g|png|gif|webp|bmp|heic|avif|tiff?|mp4|webm|mov|ogg|mp3|m4a)[ \t]*$)?|^\[file\]|\[(?![入補补見见誤误])[^\[\]\n]{1,8}\]"
     r"|@(?:[A-Za-z0-9_.-]+(?::[A-Za-z0-9.-]+)?|[^\s，。、！？：,!?:把加改入補补刪删]+)"
@@ -6160,7 +6159,7 @@ class Store:
                 if is_bot(str(row["sender"])):
                     found += [str(row["media"])] if row["media"] else []
                 else:
-                    found += together(str(row["sender"]), int(row["ts"]) - SENT_TOGETHER_MS, int(row["ts"]) + SENT_TOGETHER_MS)
+                    found += together(str(row["sender"]), int(row["ts"]) - PICTURES_NEAR_MS, int(row["ts"]) + PICTURES_NEAR_MS)
                 linked = re.findall(r"matrix\.to/#/[^\s/]+/(\$[^\s/?#<>()（）「」，。]+)", urllib.parse.unquote(str(row["body"])))
                 todo[:0] = [one for event_id in (str(row["reply_to"] or ""), *linked) if event_id for one in lines("event_id=?", event_id)]
             return found
@@ -6176,7 +6175,7 @@ class Store:
                 last = next((one for one in lines("ts BETWEEN ? AND ? AND msgtype='m.image' AND media<>'' ORDER BY ts DESC LIMIT 40", at - TALK_MS, at)
                              if not is_bot(str(one["sender"]))), None)
                 if last is not None and not row["reply_to"]:
-                    found += together(str(last["sender"]), int(last["ts"]) - SENT_TOGETHER_MS, at)
+                    found += together(str(last["sender"]), int(last["ts"]) - PICTURES_NEAR_MS, at)
             belong += found
         return list(dict.fromkeys(belong))
 
