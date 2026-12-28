@@ -135,6 +135,17 @@ def test_a_failure_waits_for_the_computer_which_tries_again(room):
     assert "#501" in sent_texts(room.matrix)[1]
 
 
+def test_too_many_is_never_the_last_word(room):
+    """27 December, 19:47: 「这条还没能开进 mkpoli/fish-bot：too many issues were opened just now; send it again later」."""
+    room.answers = [{"state": "refused", "why": "too many issues were opened just now; send it again later"}]
+    room.file()
+    said = sent_texts(room.matrix)
+    assert said == [fish_bot.ELSEWHERE_LINES["zh-Hant"]["failed"].format(repo="mkpoli/han-input")] and len(room.asked) == 1
+    room.hear(room.answer(room.asked[0]), after=5)
+    room.wait(60)
+    assert "#501" in sent_texts(room.matrix)[1]
+
+
 def test_a_refused_one_that_opens_later_is_told(room):
     room.answers = [{"state": "refused", "why": "x"}] * 2
     room.file()

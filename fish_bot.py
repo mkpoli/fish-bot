@@ -126,20 +126,14 @@ MAX_MESSAGE = 1800
 MAX_PROMPT = 800
 MAX_CONTEXT_CHARS = 40_000
 MAX_MESSAGE_CHARS = 8_000
-# Feedback nobody asked to have filed waits this long after the last issue. What someone asks for is
-# filed at once: the money a day may cost and the check for duplicates bound it.
-ISSUE_INTERVAL_SECONDS = 30
-# Feedback she notices without being asked: checked frequently with a low bar so real bugs,
-# bad crops, corpus requests, and UX ideas get filed proactively while leaving room for explicit asks.
-NOTICE_ROOM_SECONDS = 300
-NOTICES_PER_DAY = 0
 _REF_ID_RE = re.compile(
     r"Reference\s*ID\s*[:：]|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-",
     re.IGNORECASE,
 )
+# Issues, comments and handovers have no limit of number or time: the money a day may cost and the check for duplicates
+# bound them. Feedback she notices without being asked has a low bar, so that faults, bad crops and wishes are filed.
 NOTICE_CONFIDENCE = 0.70
 NOTED_CONFIDENCE = 0.50
-ISSUES_KEPT_FOR_ASKS = 2
 # A draft pull request is asked for by putting a label on its issue; a program on a maintainer's own
 # machine writes it (pr_worker.py). 0 = unlimited per person per day. The bot looks this often at
 # what became of each, for this many days, and tells the room.
@@ -2318,6 +2312,9 @@ class Elsewhere:
                 self.store.add_issue(row["repo"], number, row["title"], url, room_id, row["event_id"])
                 log.info("opened %s#%s for %s", row["repo"], number, row["event_id"])
         elif state in ("refused", "failed") and told_by not in str(row["heard"]).split():
+            if state == "refused" and str(content.get("why") or "").startswith("too many"):
+                # Its number says nothing against a text. It waits for its turn.
+                state = "failed"
             # The answer to an earlier try is still in the room and says nothing about this one.
             until = content.get("until") if content.get("waits") is True else 0
             until = until if isinstance(until, int) and not isinstance(until, bool) and 0 < until < now_ms() + 2 * 86_400_000 else 0
@@ -2553,8 +2550,10 @@ def _drawn_chars(value: Any) -> list[str]:
     return list(dict.fromkeys(item.strip() for item in items if isinstance(item, str) and 0 < len(item.strip()) <= 60 and "\n" not in item))[:20]
 
 
-# Tries the bot makes by itself for an issue it told the room about, and the wait before each.
+# Tries the bot makes by itself for an issue it told the room about, and the wait before each. A text that is ready and only
+# has to be written is tried each hour after that, until it is.
 OWED_WAITS = (60, 300, 1800)
+OWED_HOUR = 3600
 OWED_LINES = {
     "zh-Hans": "这条暂时没记上，本鲸自己会再试，好了把链接贴上来。",
     "zh-Hant": "這條暫時沒記上，本鯨自己會再試，好了把鏈接貼上來。",
@@ -4754,7 +4753,6 @@ class Config:
     context_messages: int = 120
     backfill_messages: int = 200
     min_confidence: float = 0.7
-    max_issues_per_day: int = 20
     file_feedback: bool = True
     max_drafts_per_day: int = 0
     draft_label: str = "fish-pr"
@@ -5014,7 +5012,6 @@ class Config:
             context_messages=max(20, min(500, int(field(limits, "context_messages", cls.context_messages)))),
             backfill_messages=max(0, min(2000, int(field(limits, "backfill_messages", cls.backfill_messages)))),
             min_confidence=_clamp(_finite(field(limits, "min_confidence", cls.min_confidence), cls.min_confidence), 0.0, 1.0),
-            max_issues_per_day=max(0, min(50, int(field(limits, "max_issues_per_day", cls.max_issues_per_day)))),
             file_feedback=field(limits, "file_feedback", cls.file_feedback) is True,
             max_drafts_per_day=max(0, min(20, int(field(limits, "max_drafts_per_day", cls.max_drafts_per_day)))),
             call_window_seconds=max(60, int(field(limits, "call_window_seconds", cls.call_window_seconds))),
@@ -7119,10 +7116,6 @@ class Store:
         """The kept calls from before a time, or tried more often than this."""
         return [str(row["event_id"]) for row in self.db.execute(
             "SELECT event_id FROM deferred WHERE created_at<? OR tries>=? AND due<=?", (before, tries, now_ms()))]
-
-    def last_issue_at(self) -> int:
-        row = self.db.execute("SELECT MAX(created_at) AS at FROM issues").fetchone()
-        return int(row["at"]) if row and row["at"] is not None else 0
 
     def recent_room_issue(self, room_id: str, since_ms: int) -> int | None:
         row = self.db.execute(
@@ -22750,34 +22743,15 @@ class Bot:
     def _notice(self, room_id: str, event_id: str, prompt: str, *, direct: bool = False,
                 after_chat: bool | None = None, wanted: bool = False) -> None:
         """Hand feedback to the issue desk: silent unless an issue is opened, commented, or closed.
-        `wanted` says that the turn found something to record, so a promise about it is answered for in the room.
-        Direct calls to the bot with feedback bypass the unasked-feedback per-room and interval cooldowns
-        so follow-up remarks right after an issue is filed are appended instead of silently dropped."""
+        `wanted` says that the turn found something to record, so a promise about it is answered for in the room."""
         if self.github is None or not self.config.file_feedback:
             return
         owed = False
         try:
-            now = now_ms()
-            read = self._feedback_read()
-            times = [at for at in read["times"] if now - at < 86_400_000]
-            last = read["rooms"].get(room_id, 0)
-            filed = self.store.last_issue_at()
             replied = direct if after_chat is None else after_chat
             promised = self._last_say.pop(room_id, "") if replied else ""
-            has_ref_id = bool(_REF_ID_RE.search(prompt))
             owed = bool(promised and promises_handover((promised,)))
             promised_note = owed or bool(promised and PROMISED_NOTE_RE.search(promised))
-            recent_followup = bool(direct and self.store.recent_room_issue(room_id, now - 3_600_000) is not None)
-            cooldown_hit = (not has_ref_id and not promised_note and not recent_followup) and (
-                now - last < NOTICE_ROOM_SECONDS * 1000
-                or (filed and now - filed < ISSUE_INTERVAL_SECONDS * 1000)
-            )
-            daily_hit = (not has_ref_id) and (NOTICES_PER_DAY > 0 and len(times) >= NOTICES_PER_DAY)
-            if daily_hit or cooldown_hit:
-                return
-            read["times"] = [*times, now]
-            read["rooms"][room_id] = now
-            self.store.set_setting("feedback-read", json.dumps(read))
             self.deliver(room_id, everything=True)
             full_prompt = f"{prompt}\n(Your chat reply just promised: {promised})"[:MAX_PROMPT] if promised else prompt
             self._after_chat_event = event_id if (replied or promised_note or bool(promised)) else ""
@@ -22946,7 +22920,8 @@ class Bot:
         self.store.set_setting("owed-issues", json.dumps(owed, ensure_ascii=False))
 
     def pay_owed(self) -> None:
-        """Try once more to open an issue the room was told about, one at a time; after the last try say it failed."""
+        """Try once more to open an issue the room was told about, one at a time. After the last try say that it failed, but
+        go on with one that is written and waits for GitHub alone."""
         self._tell_private()
         owed = self._owed()
         item = next((one for one in owed if one["due"] <= now_ms() and one["room_id"] in self.active_rooms), None)
@@ -22959,9 +22934,9 @@ class Bot:
             self.store.set_setting("owed-issues", json.dumps(rest, ensure_ascii=False))
             return
         item["tries"] += 1
-        last = item["tries"] >= len(OWED_WAITS)
+        last = item["tries"] >= len(OWED_WAITS) and not item["decision"].get("open")
         if not last:
-            item["due"] = now_ms() + OWED_WAITS[item["tries"]] * 1000
+            item["due"] = now_ms() + (OWED_WAITS[item["tries"]] if item["tries"] < len(OWED_WAITS) else OWED_HOUR) * 1000
         # Counted before the try, so that one that brings the bot down is not made forever.
         self.store.set_setting("owed-issues", json.dumps(rest if last else owed, ensure_ascii=False))
         fields = dict(item["decision"])
@@ -23026,17 +23001,14 @@ class Bot:
         return True
 
     def _feedback_read(self) -> dict[str, Any]:
-        """When feedback was last read unasked, kept in the database so a restart resets no limit: the
-        readings of the last day, each room's last, and when a room was pointed to an open issue."""
+        """When each room was last pointed to an open issue, for a day."""
         try:
             kept = json.loads(self.store.setting("feedback-read") or "{}")
         except ValueError:
             kept = {}
         kept = kept if isinstance(kept, dict) else {}
         day_ago = now_ms() - 86_400_000
-        return {"times": [at for at in kept.get("times", []) if isinstance(at, int)],
-                "rooms": {room: at for room, at in dict(kept.get("rooms", {})).items() if isinstance(at, int) and at >= day_ago},
-                "pointed": {key: at for key, at in dict(kept.get("pointed", {})).items() if isinstance(at, int) and at >= day_ago}}
+        return {"pointed": {key: at for key, at in dict(kept.get("pointed", {})).items() if isinstance(at, int) and at >= day_ago}}
 
     def _to_desk(self, room_id: str, event_id: str, prompt: str, sender: str, *, draft: bool = False,
                  question: IssueQuestion | None = None) -> None:
