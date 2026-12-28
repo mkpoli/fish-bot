@@ -1080,20 +1080,23 @@ _WHAT_SHE_SAID_RE = re.compile(r"(?:你|您|大?肥[鱼魚])[^，。！？!?\n]{
 _DISBELIEF_RE = re.compile(r"不信|[骗騙]人|撒[谎謊]|胡[说說扯]|瞎[说說扯]|不[对對是](?:吧|[啊呀吗嗎]|$)|[错錯]了|明明|你就是|不是[这這][样樣]|\b(?:don'?t believe|not true|liar?|wrong)\b", re.IGNORECASE)
 # 「只對渚老師才那樣寫」, 「一直都是平常話」, 「認人沒認錯」: she clears herself.
 _CLEARS_HERSELF_RE = re.compile(
-    r"(?<!不)(?:只|[仅僅]|光)(?!是)[^，。！？!?\n]{0,14}(?:才|[条條]|[这這那][么麼样樣]|[写寫说說])|(?:一直|[从從][来來]|向[来來]|始[终終])(?:都)?(?:是|[没沒不])|[从從](?:[没沒]|未)"
-    r"|(?:[没沒](?:有)?|不(?:是|[会會]))[^，。！？!?\n]{0,4}(?:[认認][错錯]|泛化|混[淆在])|[认認]得出|不信就|[跟和與与][^，。！？!?\n]{1,8}[没沒無无][关關]|[無无][关關]")
-_OWNS_IT_RE = re.compile(r"[是您你][说說]?[对對]的|不[实實]|[说說][错錯]|收回|不只|不止|[还還][没沒](?:查|看|翻)|[查翻看]了|不知道|不[确確]定")
+    r"(?<!不)(?:只|[仅僅]|光)(?!是(?![对對给給回在]))[^，。！？!?\n]{0,14}(?:才|[对對给給回]|[条條]|[这這那][么麼样樣]|[写寫说說])|(?:一直|[从從][来來]|向[来來]|始[终終])(?:都)?(?:是|[没沒不])|[从從](?:[没沒]|未)"
+    r"|(?:[没沒](?:有)?|不(?:是|[会會]))[^，。！？!?\n]{0,4}(?:[认認][错錯]|泛化|混[淆在])|[认認]得出|不信就|[跟和與与][^，。！？!?\n]{1,8}[没沒無无][关關]|[無无][关關]"
+    r"|\bI (?:only|never|always|didn'?t|did not)\b", re.IGNORECASE)
+# A sentence about herself or about how she took somebody; one about a character's 寫法 is none.
+_OF_HERSELF_RE = re.compile(r"本[鲸鯨]|我|您|老[师師]|群友|[别別]人|[认認]人|\b(?:I|my)\b")
+_OWNS_IT_RE = re.compile(r"[是您你][说說]?[对對]的|不[实實]|[说說][错錯]|收回|不只|不止|[还還][没沒](?:查|看|翻)|不知道|不[确確]定")
 
 
 def asks_of_her_ways(lines: Sequence[str]) -> bool:
     """Whether a member's lines speak of how she behaves: her manner, whom she took them for, what she said before."""
-    own = "\n".join(map(_own_lines, lines))[:600]
-    return bool(_WHAT_SHE_SAID_RE.search(own) or (_WAYS_RE.search(own) and _TO_HER_RE.search(own) and not _ON_A_PAGE_RE.search(own)))
+    own = "\n".join(line for line in map(_own_lines, lines) if not _ON_A_PAGE_RE.search(line))[-600:]
+    return bool(_WHAT_SHE_SAID_RE.search(own) or (_WAYS_RE.search(own) and _TO_HER_RE.search(own)))
 
 
 def clears_herself(text: str) -> bool:
     """Whether a text of hers says of her own ways that they are in order, or only so and so."""
-    return any(_WAYS_RE.search(one) and _CLEARS_HERSELF_RE.search(one) and not _OWNS_IT_RE.search(one) for one in _sentences(_QUOTED_RE.sub("", text)))
+    return any(_WAYS_RE.search(one) and _OF_HERSELF_RE.search(one) and _CLEARS_HERSELF_RE.search(one) and not _OWNS_IT_RE.search(one) for one in _sentences(_QUOTED_RE.sub("", text)))
 
 
 def without_clearing_herself(say: Iterable[str]) -> tuple[str, ...]:
@@ -6473,7 +6476,7 @@ class Store:
     def posts_with_receiver(self, room_id: str, user_id: str, limit: int = 20) -> list[sqlite3.Row]:
         """What the bot itself wrote last in a room, newest first, each with the member it answered."""
         return self.db.execute(
-            "SELECT e.ts, e.body, (SELECT p.display_name FROM events a JOIN people p ON p.room_id=a.room_id AND p.user_id=a.sender WHERE a.event_id=e.reply_to LIMIT 1) AS receiver "
+            "SELECT e.ts, e.body, (SELECT a.sender FROM events a WHERE a.event_id=e.reply_to LIMIT 1) AS receiver_id, (SELECT p.display_name FROM events a JOIN people p ON p.room_id=a.room_id AND p.user_id=a.sender WHERE a.event_id=e.reply_to LIMIT 1) AS receiver "
             "FROM events e WHERE e.room_id=? AND e.sender=? AND e.msgtype='m.text' AND e.event_id NOT IN (SELECT event_id FROM relay_posts) ORDER BY e.ts DESC LIMIT ?",
             (room_id, user_id, limit)).fetchall()
 
@@ -11564,9 +11567,9 @@ ANSWER_WISHES: dict[str, str] = {
 }
 WISH_CHARS = 200
 _WISH_VALUES = {"script": ("zh-Hans", "zh-Hant", "mixed"), "variants": ("none", "some"), "fun": ("none", "less", "more"), "length": ("short", "long"), "unasked": ("no", "yes")}
-# What a wish about her answers speaks of.
-_SPEECH_WORD_RE = re.compile(r"[说說讲講话話回答写寫叫喊]|[语語][气氣]|口吻|[风風]格|文[风風]|腔|[简簡繁][体體中]|[异異][体體]|正[经經]|[严嚴][肃肅]|玩笑|[长長]|短|忘|[删刪]|取消|恢[复復]|原[样樣]"
-                              r"|話し|返事|答え|口調|말투|대답|\b(?:speak|talk|answer|repl\w+|write|tone|style|call me|forget|short|long|serious)\b", re.IGNORECASE)
+# Words of a member's own, beside a line they quote or forward, that make its wish theirs or change one of their own.
+_OWN_WISH_RE = re.compile(r"以[后後]|今[后後]|[从從][现現]在|[对對跟回叫]我|我也|(?:用|照)[^，。！？!?\n]{1,20}(?:[说說答回写寫]|[语語][气氣]|口吻|[风風])|[说說][^，。！？!?\n]{0,3}[简簡繁]|(?:[别別]|不要)[^，。！？!?\n]{0,5}(?:[说說用])"
+                          r"|忘|[删刪]|取消|恢[复復]|原[样樣]|正[经經]|私に|これから|저한테|앞으로|\b(?:to me|with me|me too|from now on|call me|forget)\b", re.IGNORECASE)
 # A real person is not acted, and nothing hurtful or sexual is put on as a manner.
 _BAD_MANNER_RE = re.compile(r"色情|情色|黄色笑话|黃色笑話|调情|調情|骂人|罵人|脏话|髒話|辱[骂罵]|歧[视視]|\b(?:sexual|erotic|porn|slurs?|insults?|racist)\b", re.IGNORECASE)
 _FOR_GOOD = r"(?:以[后後]|今[后後]|往[后後]|[从從][现現]在|永[远遠]|[对對跟和同]我(?!们|們)|回[复復覆答]?我(?!们|們)|always|from now on)"
@@ -20016,7 +20019,7 @@ class Lookup:
             accounts = named
         if not accounts:
             raise ValueError("it is not known who speaks")
-        if action != "show" and ">" in self.asked and not _SPEECH_WORD_RE.search(_own_lines(self.asked)):
+        if action != "show" and re.search(r"^\s*>", self.asked or "", re.MULTILINE) and not _OWN_WISH_RE.search(_own_lines(self.asked)):
             raise ValueError("not kept: the wish stands in a line that the member quotes or forwards, and belongs to whoever wrote it. Answer what the member says themselves")
         if action == "show":
             return {"wishes": self.store.answer_wishes(accounts[0])}
@@ -23136,8 +23139,10 @@ class Bot:
         lines = [str(row["body"]) for row in events[:trigger + 1] if str(row["sender"]) == asker and ts - int(row["ts"]) <= OWN_WAYS_MS]
         rows = self.store.posts_with_receiver(room_id, self.user_id)
         asked = asks_of_her_ways(lines)
-        cleared = any(0 <= ts - int(row["ts"]) <= OWN_WAYS_MS and clears_herself(str(row["body"])) for row in rows)
-        doubted = cleared and (asked or any(_DISBELIEF_RE.search(_own_lines(line)) for line in lines))
+        cleared = [row for row in rows if 0 <= ts - int(row["ts"]) <= OWN_WAYS_MS and clears_herself(str(row["body"]))]
+        # Somebody else's first question is no doubt; the same member's second one is.
+        doubted = bool(cleared and any(_DISBELIEF_RE.search(_own_lines(line)) for line in lines)
+                       or asked and any(row["receiver_id"] == asker for row in cleared))
         return [{"time": stamp(int(row["ts"])), "to": str(row["receiver"] or ""), "body": str(row["body"])[:400]} for row in rows], asked or doubted, doubted
 
     def _wishes(self, row: sqlite3.Row, task: str) -> dict[str, str]:
@@ -23843,6 +23848,8 @@ class Bot:
                 facts = {**facts, "wish_just_kept": "the line you answer says how its writer wants to be answered, and it is kept: say in half a sentence that it is noted"}
             if wishes:
                 facts = {**facts, "how_to_answer": {"person": "the one you answer", **wishes, **style_passages(wishes)}}
+            if self.lookup is not None:
+                self.lookup.last_posts, self.lookup.ways_shown, self.lookup.ways_doubted = [], False, False
             ways = self._own_ways(room_id, events, trigger) if question_body and reader else None
             if ways is not None:
                 posts, asked_of, doubted = ways
