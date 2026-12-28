@@ -129,7 +129,7 @@ def test_an_answer_for_another_message_is_no_answer_and_an_end_beats_a_late_begi
     room.answers = [{"state": "drawing"}]
     room.messages(ROOM)
     assert room.shown[0]["content"]["state"] == "drawing"
-    assert fish_bot.Pages(room, USER)._answer(ROOM, "$w", "x")["state"] == "done"
+    assert fish_bot._errand_answer(room, USER, ROOM, "$w", fish_bot.PAGE_STATE_TYPE, "page_id", "x", "drawing")["state"] == "done"
 
 
 def test_a_doubtful_character_is_asked_about_once_and_no_other_is_lost(tmp_path):
