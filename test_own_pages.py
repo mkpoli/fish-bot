@@ -109,6 +109,31 @@ def test_a_missing_record_is_not_looked_for_in_the_browser(lookup, monkeypatch):
     assert "no page at this address" in lookup.run("read_page", {"url": "https://rare.glyphatlas.org/zh-Hant/R+FFFF"})["error"] and not room.asked
 
 
+def test_a_closed_part_is_named_as_such(lookup, monkeypatch):
+    monkeypatch.setattr(fish_bot, "_fetch_page_text", lambda *a, **k: pytest.fail("asked for"))
+    assert "not open" in lookup.run("read_page", {"url": "https://glyphatlas.org/admin"})["error"]
+
+
+def test_a_page_with_an_error_is_no_picture():
+    with pytest.raises(fish_bot.ModelError, match="answered 404"):
+        fish_bot.Looks(Room(done(status=404, w=10, h=10, size=5)), USER).look(ROOM, "$w", LINK, picture=True)
+
+
+def test_a_slow_page_is_not_waited_for_again():
+    room = Room({"state": "looking"})
+    looks = fish_bot.Looks(room, USER)
+    for _ in range(2):
+        with pytest.raises(fish_bot.ModelError):
+            looks.look(ROOM, "$w", LINK)
+    assert len(room.asked) == 1
+
+
+def test_a_page_that_leads_to_another_site_goes_through_the_browser(lookup, monkeypatch):
+    monkeypatch.setattr(fish_bot, "_fetch_page_text", lambda url, **_: {"title": "x", "content": "Loading...", "links": [], "moved": "https://han.mkpo.li/abbreviations"})
+    lookup.looks = fish_bot.Looks(Room(done("the list")), USER)
+    assert lookup.run("read_page", {"url": "https://rare.glyphatlas.org/old"})["text"] == "the list"
+
+
 def test_the_next_turn_reads_the_page_again(lookup):
     room = Room(done(), done("new"))
     lookup.looks = fish_bot.Looks(room, USER)
@@ -163,7 +188,7 @@ def test_an_address_without_a_page_is_said_to_be_that(lookup, monkeypatch):
 
 
 @pytest.mark.parametrize("url", ["https://glyphatlas.org/admin", "https://library.mkpo.li/x", "https://file.mkpo.li/x", "http://han.mkpo.li/", "https://a:b@han.mkpo.li/",
-                                 "https://han.mkpo.li.example.org/", "https://han.mkpo.li:8443/", "https://glyphatlas.org/api/x", "https://han.mkpo.li:x/", "https://glyphatlas.org/%2561dmin", "https://glyphatlas.org/zh-Hant/#/admin", "https://glyphatlas.org/admin%20", "https://matrix.glyphatlas.org/"])
+                                 "https://han.mkpo.li.example.org/", "https://han.mkpo.li:8443/", "https://glyphatlas.org/api/x", "https://han.mkpo.li:x/", "https://glyphatlas.org/%2561dmin", "https://glyphatlas.org/zh-Hant/#/admin", "https://glyphatlas.org/admin%20", "https://glyphatlas.org/zh-Hant/#%2Fadmin", "https://glyphatlas.org/admin%23x", "https://glyphatlas.org/admin:panel", "https://glyphatlas.org/zh-Hant/#!/api?x=1", "https://matrix.glyphatlas.org/"])
 def test_closed_parts_are_not_our_open_pages(url):
     assert not fish_bot.own_page(url)
 
@@ -189,7 +214,7 @@ def test_the_answer_of_that_day_is_sent_back():
     for said in ("The page is rendered in your browser, so I cannot see the list.", "本鲸看不到那页的内容", "这页打不开"):
         assert fish_bot._blind_to_page(said), said
     for said in ("这个页面在浏览器里渲染得很慢", "在浏览器里跑测试就行了", "这一页上那个略字的第三笔看不到头", "您给的旧书影打不开，我换了新链接", "I can't open the NLC scan, so I checked glyphatlas.org instead.",
-                 "想要在页面上看全部，可以点这里", "麻烦您到页面上点「导出」就能下载", "请您直接到页面上看结果", "这页现在列着 258 条，日本的 41 条。", "看过那页了，人的面板也开着", "手机看不清楚的话放大就好", "这个字的第三笔看不到出头"):
+                 "想要在页面上看全部，可以点这里", "抓下来是空壳的问题已经修好了。", "请您在页面上自己切换繁体或简体查看。", "这个页面里的图片看不到，字倒是都在", "麻烦您到页面上点「导出」就能下载", "请您直接到页面上看结果", "这页现在列着 258 条，日本的 41 条。", "看过那页了，人的面板也开着", "手机看不清楚的话放大就好", "这个字的第三笔看不到出头"):
         assert not fish_bot._blind_to_page(said), said
 
 

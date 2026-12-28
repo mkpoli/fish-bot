@@ -837,13 +837,13 @@ _BLIND_PAGE_RE = re.compile(
     r"(?:是|只有|只剩|成了|拿到|抓到)[^。！\n]{0,4}空[壳殼]|(?:浏览器|瀏覽器)[^。！\n]{0,8}(?:现算|現算|算出|渲染|生成)[^！\n]{0,40}(?:[看讀读抓拿][不没沒]|空[壳殼])"
     r"|(?:[这這那][个個]?[网網]?[页頁]面?|[链鏈連][接結][裡里]?)[^。！？!?\n]{0,12}(?:[看讀读抓][不沒没](?:到|了|見|见|全|出)|打不[开開])"
     r"|本[鲸鯨][^。！？!?\n]{0,8}(?:[看讀读抓][不沒没](?:到|了|見|见|出)|打不[开開])[^。！？!?\n]{0,8}(?:[页頁]|[链鏈連][接結]|[网網])"
-    r"|(?:[请請]|[麻][烦煩])[您你][^。！？!?\n]{0,10}(?:在|到|去)[页頁](?:面)?上[^。！？!?\n]{0,12}(?:[筛篩]|自己|[数數抄])"
+    r"|(?:[请請]|[麻][烦煩])[您你][^。！？!?\n]{0,10}(?:在|到|去)[页頁](?:面)?上[^。！？!?\n]{0,12}(?:[筛篩]|自己(?!切)|[数數抄])"
     r"|\b(?:can(?:no|['’])t|unable to)\s+(?:see|read|open|load|view)\b[^.!?\n]{0,12}\b(?:this|that|the|your) (?:page|link|site)\b"
     r"|\brendered in (?:the|your) browser\b[^.!?\n]{0,40}\b(?:can(?:no|['’])t|unable)\b", re.IGNORECASE)
 
 
 def _blind_to_page(own: str) -> bool:
-    return bool(_BLIND_PAGE_RE.search(own))
+    return any(_BLIND_PAGE_RE.search(sentence) and not re.search(r"已[经經]?修|修好|[图圖]片|字重|手[机機]", sentence) for sentence in re.split(r"(?<=[。！？!?\n])", own))
 
 
 OWN_SITE_PROOF_TOOLS = frozenset({"github_search", "github_read", "site_state", "read_page", "screenshot_page", "han_input_entries"})
@@ -1733,7 +1733,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
                       "before. Say only what is new; when nothing is, return an empty say with a reaction.")
     if getattr(lookup, "leave_given", False) and asks_leave_of_owner(own):
         faults.append("You ask about a permission or a credit line, and it was given by this person or asked of them already. Do not ask again: use what was said.")
-    if _blind_to_page(own) and any(own_page(link) for link in _ANY_LINK_RE.findall(f"{getattr(lookup, 'asked', '') or request}\n{text}")):
+    if _blind_to_page(own) and any(own_page(link) for link in _ANY_LINK_RE.findall(getattr(lookup, "asked", "") or request)):
         faults.append("You say that you cannot see one of our own pages, or ask the member to look at it for you. Our pages are open to you: read the link with "
                       "read_page, exactly as it was sent, and answer from what it shows. If the reading fails, say in one short line that it is noted and somebody "
                       "looks, and set \"issue\" to true. Do not say why it failed.")
@@ -2367,11 +2367,10 @@ OWN_PAGE_HOSTS = frozenset({
 })
 # Sites whose server sends every page whole.
 WHOLE_PAGE_HOSTS = frozenset({"rare.glyphatlas.org", "moji.mkpo.li", "writing-fails.mkpo.li", "sinolog.mkpo.li"})
-_CLOSED_PAGE_RE = re.compile(r"/(?:admin|account|login|log-in|signin|sign-in|logout|auth|oauth|settings|drafts?|inbox|moderation|api)(?:[/.;\s]|$)", re.IGNORECASE)
+_CLOSED_PAGE_RE = re.compile(r"/(?:admin|account|login|log-in|signin|sign-in|logout|auth|oauth|settings|drafts?|inbox|moderation|api)(?:[^\w-]|$)", re.IGNORECASE)
 LOOK_TAKEN_SECONDS, LOOK_SECONDS, LOOK_PAUSE = 20.0, 75.0, 1.0
 LOOK_KEPT_SECONDS = 600.0
 LOOK_OFF_SECONDS = 300.0  # the computer is not asked again for so long after it did not answer, since every room waits meanwhile
-OWN_PAGE_PART = 4_800  # characters of one answer of the tool as JSON, beside the address, the links and the notes
 OWN_PAGE_LINKS = 1_000
 OWN_PAGE_CHARS = 200_000
 LOOK_WHY = {
@@ -2388,16 +2387,24 @@ OWN_PAGE_UNREAD_NOTE = (
 
 def own_page(url: str) -> bool:
     """Whether an address is an open page of one of our sites."""
+    url = url.strip()
     try:
-        parts = urllib.parse.urlsplit(url.strip())
+        parts = urllib.parse.urlsplit(url)
         port = parts.port
     except ValueError:
         return False
-    path = parts.path + (f"/{parts.fragment}" if parts.fragment.startswith(("/", "!")) else "")
+    path = f"{parts.path}/#{parts.fragment}" if re.match(r"(?:/|!|%)", parts.fragment) else parts.path
     while (plain := urllib.parse.unquote(path)) != path:
         path = plain
+    path = path.replace("\\", "/").replace("#!", "#").replace("#", "/")
     return (parts.scheme == "https" and parts.hostname in OWN_PAGE_HOSTS and port in (None, 443) and "@" not in parts.netloc
-            and len(url) <= 1000 and not _CLOSED_PAGE_RE.search(path))
+            and len(url) <= 1000 and not re.search(r"[\x00-\x20\x7f]", url) and not _CLOSED_PAGE_RE.search(path))
+
+
+def closed_page(url: str) -> bool:
+    """Whether an address of one of our sites needs a sign-in. The answers of an open API are read like any other data."""
+    parts = urllib.parse.urlsplit(url.strip())
+    return parts.hostname in OWN_PAGE_HOSTS and not own_page(url) and not parts.path.startswith("/api/")
 
 
 def page_filters(url: str) -> dict[str, str]:
@@ -2445,13 +2452,13 @@ class Looks:
             taken = True
             if answer["state"] == "done":
                 log.info("a page of ours for %s was read in %.0f s", event_id, waited)
+                if picture and not 200 <= int(answer.get("status") or 0) < 400:
+                    raise ModelError(f"it answered {answer.get('status')}")
                 if not isinstance(answer.get("text"), str) or not own_page(str(answer.get("page") or "")):
                     raise ModelError("the reading failed")
                 return {**answer, "png": _errand_picture(self.matrix, answer)} if picture else answer
-        if taken:
-            raise ModelError("the page took too long")
         self.off_until = time.monotonic() + LOOK_OFF_SECONDS
-        raise ModelError("the computer that reads pages is off")
+        raise ModelError("the page took too long" if taken else "the computer that reads pages is off")
 
 
 def _drawn_chars(value: Any) -> list[str]:
@@ -15328,6 +15335,8 @@ class Lookup:
         if isinstance(result, dict) and "error" not in result:
             self.compendium_seen_codes.update(_extract_rcc_codes_from_result(result))
         self.ran.append(name)
+        if name not in SOURCE_READERS and name not in OWN_SITE_PROOF_TOOLS:
+            self.own_pages = {}  # It may have changed a page.
         if _saves(name) and isinstance(result, dict):
             if result.get("status") == "duplicate" or "already_added" in result:
                 self.existing.append(_saved_entry(name, args, result))
@@ -16067,6 +16076,10 @@ class Lookup:
                     "url": url,
                     "note": "This URL belongs to the private philology-library; use lib_search_library, lib_get_record, lib_read_page, or lib_list_categories to inspect it.",
                 }
+            if (urllib.parse.urlsplit(url).hostname or "") in OWN_PAGE_HOSTS:
+                url = re.sub(r"^http:", "https:", url.strip(), flags=re.IGNORECASE)
+            if closed_page(url):
+                return {"url": url, "error": "this part of our site is not open to visitors"}
             if own_page(url):
                 part = args.get("part")
                 return self._own_page(url, part=part if isinstance(part, int) and not isinstance(part, bool) else 1, find=text("find", limit=60, required=False))
@@ -18422,29 +18435,33 @@ class Lookup:
             text = "\n".join(line for at, before in zip(near, [None, *near]) for line in ([] if before is None or at == before + 1 else ["…"]) + [lines[at]])
         else:
             text = page["text"]
-        parts, room = [""], OWN_PAGE_PART
+        notes = [str(page.get("note") or ""), "" if page["whole"] else "This is not all of the page. Do not say that something is missing from it."]
+
+        def size(value: Any) -> int:
+            return len(json.dumps(value, ensure_ascii=False))
+
+        room = MAX_TOOL_RESULT - size(shown) - size(notes) - OWN_PAGE_LINKS - 300
+        parts, used = [""], 0
+        # A line that is longer than a part is cut. One character takes six at most.
         for line in text.split("\n"):
-            for at in range(0, max(1, len(line)), OWN_PAGE_PART // 2):
-                piece = line[at:at + OWN_PAGE_PART // 2]
-                size = len(json.dumps(f"{piece}\n", ensure_ascii=False))
-                if size > room and parts[-1]:
+            step = room - 10 if size(line) < room - 10 else (room - 10) // 6
+            for at in range(0, max(1, len(line)), step):
+                piece = f"{line[at:at + step]}\n"
+                if used and used + size(piece) > room:
                     parts.append("")
-                    room = OWN_PAGE_PART
-                parts[-1] += f"{piece}\n"
-                room -= size
+                    used = 0
+                parts[-1] += piece
+                used += size(piece)
         at = max(1, min(part, len(parts)))
+        if len(parts) > 1:
+            notes.append("Read the other parts too, or use find, before you say what the page has or lacks.")
+        if any(notes):
+            shown["note"] = " ".join(filter(None, notes))
         shown.update(text=parts[at - 1].removesuffix("\n"), part=at, parts=len(parts))
         if at == 1 and page["links"]:
             shown["links"] = page["links"][:15]
-            while shown["links"] and len(json.dumps(shown["links"], ensure_ascii=False)) > OWN_PAGE_LINKS:
+            while shown["links"] and size(shown["links"]) > OWN_PAGE_LINKS:
                 shown["links"].pop()
-        notes = [str(page.get("note") or "")]
-        if len(parts) > 1:
-            notes.append("Read the other parts too, or use find, before you say what the page has or lacks.")
-        if not page["whole"]:
-            notes.append("This is not all of the page. Do not say that something is missing from it.")
-        if note := " ".join(filter(None, notes)):
-            shown["note"] = note
         return shown
 
     def _open_own_page(self, url: str) -> dict[str, Any]:
@@ -18459,8 +18476,11 @@ class Lookup:
             if not own_page(str(found.get("moved") or url)):
                 missing.append("it leads to a page that is not open")
                 return None
+            if shows_human_check(found):
+                missing.append("it asks whether a person is there")
+                return None
             return {"title": found["title"], "text": str(found["content"])[:OWN_PAGE_CHARS], "links": found["links"],
-                    "whole": len(found["content"]) <= OWN_PAGE_CHARS and not found.get("cut")}
+                    "whole": len(found["content"]) <= OWN_PAGE_CHARS and not found.get("cut"), "host": urllib.parse.urlsplit(str(found.get("moved") or url)).hostname}
 
         def gone() -> bool:
             return any(re.search(r"answered (?:404|410)$", line) for line in missing)
@@ -18469,8 +18489,10 @@ class Lookup:
         host, page = urllib.parse.urlsplit(url).hostname, None
         if host in WHOLE_PAGE_HOSTS:
             page = sent()
-            if page is not None and page["text"].strip():
+            if page is not None and page["text"].strip() and page["host"] in WHOLE_PAGE_HOSTS:
                 return page
+            if "it leads to a page that is not open" in missing:
+                return {"error": "it leads to a page that is not open to visitors"}
         why = "no computer reads pages in this turn"
         if self.looks is not None and self.here and self.asked_in and not gone():
             try:
@@ -18478,10 +18500,10 @@ class Lookup:
                 if 200 <= int(seen.get("status") or 0) < 400:
                     links = [link[1] for link in seen.get("links") or [] if isinstance(link, list) and len(link) == 2 and isinstance(link[1], str)]
                     chars = seen.get("chars")
-                    if seen.get("whole") is not True and isinstance(chars, int) and chars > len(seen["text"]) and not page_filters(url):
+                    if seen.get("whole") is not True and isinstance(chars, int) and chars > len(seen["text"]) and not re.search(r"[?#]", url):
                         # A list too long for an event may come whole from the server.
                         page = sent()
-                        if page is not None and page["whole"] and len(page["text"]) >= 0.8 * chars:
+                        if page is not None and page["whole"] and len(page["text"]) >= chars:
                             return page
                     return {"title": str(seen.get("title") or ""), "text": seen["text"], "links": links, "whole": seen.get("whole") is True}
                 missing.append(f"{url} answered {seen.get('status')}")
@@ -18973,6 +18995,8 @@ class Lookup:
             raise ValueError("screenshots are only available on direct calls")
         if self.library is not None and self.library.matches_host(url):
             raise ValueError("cannot screenshot the private philology-library")
+        if closed_page(url):
+            raise ValueError("this part of our site is not open to visitors")
         parsed = urllib.parse.urlsplit(url.strip())
         if (parsed.hostname or "").lower() == "rare.glyphatlas.org":
             m = _RARE_RECORD_PATH.match(parsed.path or "")
@@ -20321,11 +20345,11 @@ class Bot:
                        if config.lookup_enabled else None)
         if self.lookup is not None:
             self.lookup.bot_user_id = config.user_id
+            self.lookup.looks = Looks(matrix, config.user_id) if config.read_own_pages else None
         self._drafts_due = 0.0
         # Whether issues can be opened in a repository, for each one GitHub gave an answer about.
         self.elsewhere = Elsewhere(store, matrix, config.user_id)
         self.pages = Pages(matrix, config.user_id) if config.text_pages else None
-        self.lookup.looks = Looks(matrix, config.user_id) if config.read_own_pages else None
         self._chats: list[float] = []
         self._user_chats: dict[str, list[float]] = {}
         self._room_chats: dict[str, list[float]] = {}
