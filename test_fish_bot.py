@@ -199,7 +199,7 @@ class FakeGitHub:
     def list_age_ms(self, repo):
         return 300_000
 
-    def issues_about(self, terms, repos):
+    def issues_about(self, terms, repos, kind="issue"):
         self.looked_for = [*getattr(self, "looked_for", []), (tuple(terms), tuple(repos))]
         return [one for one in getattr(self, "found", ()) if any(term.casefold() in f"{one['title']} {one['body']}".casefold() for term in terms)]
 

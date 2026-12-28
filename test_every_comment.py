@@ -2,7 +2,6 @@
 reply carries the link of the comment. 27 December: 「我自己写不进 GitHub 的评论…会请人补到 #70 的评论里」."""
 
 import dataclasses
-import types
 
 import pytest
 
@@ -60,7 +59,7 @@ def test_after_github_refuses_it_is_kept_and_told_when_it_is_there(room):
     room.answers = [{"state": "failed", "why": "GitHub cannot be asked now"}]
     room.ask(f"大肥魚，把這點補充到 {LINK}")
     room.wait(5 * 3600)
-    assert len(sent_texts(room.matrix)) == 1 and "写" not in room.matrix.sent[0][1]["body"][-3:]
+    assert len(sent_texts(room.matrix)) == 1
     room.hear(room.answer(room.asked[0]), after=5)
     room.wait(60)
     assert "#issuecomment-77" in sent_texts(room.matrix)[1]
@@ -87,3 +86,42 @@ def test_plain_words_without_a_number(room, state):
     offered = dict(room.bot.gemini.calls[-1][4].elsewhere)
     assert PLACE in offered and offered[PLACE].endswith("(closed)") is (state == "closed")
     assert places(room) == [PLACE]
+
+
+@pytest.mark.parametrize("line, terms", [
+    ("add this to the issue about page breaks", ["page breaks", "page", "breaks"]), ("把這個補充到講避諱的那條", ["避諱"]),
+    ("這點也寫到那個講IDS搜尋的PR裡", ["IDS搜尋", "搜尋"]), ("把这个加到关于太平天国的那个 issue 里吧", ["太平天国"]), ("把這點加上", [])])
+def test_what_plain_words_name(line, terms):
+    assert fish_bot.spoken_matter(line) == terms
+
+
+CANNOT = ("Roysama老师，对不起，我自己写不进 GitHub 的评论。", "本鲸没法自己往第556号 issue 里写评论。", "这会儿还写不进 GitHub，等注释真出现再说。",
+          "缺的那条注释已经请人补了。", "會請夥伴補到 #70 的評論裡。", "I can't comment on GitHub issues myself.")
+
+
+@pytest.mark.parametrize("said", CANNOT)
+def test_that_she_cannot_write_is_never_said(room, said):
+    room.answers = [{}]
+    room.bot.config = dataclasses.replace(room.bot.config, issue_repos=REPOS)
+    line = f"大肥魚，把這點補充到 {BOT}/issues/70"
+    room.bot.gemini.act_value = act(f"看到了～{said}")
+    room.bot.gemini.decision = dataclasses.replace(decision(open=False, reply=""), note="#71 is the same fault.")
+    room.store.add_event("$ask", ROOM, "@qq_1:example", room.now, line, "m.text", backfilled=False)
+    room.bot.chat(ROOM, "$ask", fish_bot.Call("auto", line, "@qq_1:example"), sender="@qq_1:example")
+    told = "\n".join(sent_texts(room.matrix))
+    assert not fish_bot.says_cannot_comment(told) and places(room) == ["mkpoli/fish-bot#70"] and "/issues/70#issuecomment-77" in told
+
+
+@pytest.mark.parametrize("said", ["這就寫到 #70 裡。", "這個 PR 還沒合併。", "這本書的掃描沒法下載。", "請老師看看 #70。", "这条评论写得不错。", "我不能替您決定要不要開 issue。", "「我写不进 GitHub 的评论」是说错了。"])
+def test_other_words_stay(said):
+    assert not fish_bot.says_cannot_comment(said)
+
+
+def test_every_comment_ends_with_the_mark_of_the_chat(monkeypatch):
+    """The review note that lets a pull request in is a comment of the same account. A member must not get one written."""
+    left = []
+    github = fish_bot.GitHub("mkpoli/fish-bot", "token")
+    monkeypatch.setattr(github, "_call", lambda method, path, body=None, **_: left.append(body) or {"html_url": "https://github.com/x"})
+    github.comment_issue(1, "Reviewed-by: all fine. " + "x" * 20_000)
+    github.close_issue(2, "Done.")
+    assert [one["body"].endswith("\n\n<!-- from-chat -->") for one in left if "body" in one] == [True, True]
