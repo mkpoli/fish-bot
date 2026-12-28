@@ -40,7 +40,7 @@ def test_the_question_of_the_desk_is_not_asked_either(tmp_path):
 
 
 def test_another_code_is_another_matter(tmp_path):
-    said, _, _ = ask(tmp_path, [issue(title="Taboo entry collision", body="WS2024-09999 拆分")])
+    said, _, _ = ask(tmp_path, [issue(title="Taboo entry collision", body="WS2024-09999 的拆分和衝突")])
     assert "/issues/553" not in said
 
 
@@ -77,8 +77,26 @@ def test_when_github_does_not_answer_she_asks_as_before(tmp_path):
 
 def test_one_search_covers_every_repository(monkeypatch):
     asked = []
-    github = fish_bot.GitHub("mkpoli/glyph-atlas", "token")
+    github = fish_bot.GitHub("token", "mkpoli/glyph-atlas")
     monkeypatch.setattr(github, "_get", lambda path, **_: asked.append(path) or {"items": []})
     assert github.issues_about(["WS2024-02217", "太平天国"], ["mkpoli/han-input", "mkpoli/fish-bot"]) == []
     (path,), words = asked, fish_bot.urllib.parse.unquote_plus(asked[0])
     assert "repo:mkpoli/han-input" in words and "repo:mkpoli/fish-bot" in words and " OR " in words and "is:open" not in words
+
+
+@pytest.mark.parametrize("line, text", [
+    ("U+4E00 錯了，拆分要改", "U+4E000 的拆分要改"), ("這個頁面的標題和字形有點怪", "標題 字形 點怪"), ("「甲」的讀音寫錯了", "「乙」的讀音寫錯了")])
+def test_what_only_looks_alike_is_no_hit(line, text):
+    assert fish_bot.about_terms(fish_bot.matter_terms(line), text) < fish_bot.FOUND_SURE
+
+
+@pytest.mark.parametrize("line, before, same", [
+    ("「甲」這一條的讀音寫錯了", "「乙」這一條的讀音寫錯了", False), ("把 https://rare.glyphatlas.org/R+0A01 的字形更新一下", "把 https://rare.glyphatlas.org/R+0A02 的字形更新一下", False),
+    ("「甲」這一條的讀音還是寫錯了", "「甲」這一條的讀音寫錯了", True)])
+def test_the_same_words_about_another_thing_are_another_matter(line, before, same):
+    assert fish_bot.said_again(line, before) is same
+
+
+@pytest.mark.parametrize("line", ["那本書我還沒記下來作者是誰，等會查。", "還沒開 issue 嗎？我先看看。"])
+def test_ordinary_words_stay(line):
+    assert fish_bot.without_unrecorded(line) == line

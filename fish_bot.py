@@ -3427,7 +3427,7 @@ def contradicts(text: str) -> bool:
 
 # 「建議已經補到 #526 裡」 says that a comment was written, and 「還沒開成 issue」 that there is no issue.
 _NOTE_CLAIM_RE = re.compile(r"[补補](?:[到进進]|在)[^，。！？!?\n]{0,8}(?:issue|#?\d{2,})[^，。！？!?\n]*", re.IGNORECASE)
-_NO_ISSUE_YET_RE = re.compile(r"[^。！？!?\n]*(?:[还還][没沒]|尚未)(?:[^，。！？!?\n]{0,4}[开開][^，。！？!?\n]{0,4}issue|有?[记記]下[来來])[^。！？!?\n]*[。！？!?～~]*", re.IGNORECASE)
+_NO_ISSUE_YET_RE = re.compile(r"[^。！？!?\n]*(?:[还還][没沒]|尚未)(?:[^，。！？!?\n]{0,4}[开開][^，。！？!?\n]{0,4}issue(?!\s*[了呢]?[嗎吗?？])|有?[记記]下[来來](?=\s*(?:[，,。！!～~\n]|$)))[^。！？!?\n]*[。！？!?～~]*", re.IGNORECASE)
 
 
 def says_unrecorded(text: str) -> bool:
@@ -7756,7 +7756,7 @@ _TITLE_STOPWORDS = frozenset({
 })
 
 
-_CODES_RE = re.compile(r"(?<![0-9A-Za-z])(?:[UR]\+[0-9A-F]{4,6}|L2/\d{2}-\d{3}|N\d{4}R?\d*|WS\d{4}|\d{5,6})(?![0-9A-Za-z])", re.IGNORECASE)
+_CODES_RE = re.compile(r"(?<![0-9A-Za-z])(?:[UR]\+[0-9A-F]{4,6}|L2/\d{2}-\d{3}|N\d{4}R?\d*|WS\d{4}[- #]{1,2}\d{5})(?![0-9A-Za-z])", re.IGNORECASE)
 _NAMED_THING_RE = re.compile(r"[「『《〈“]([^「」『』《》〈〉“”\n]{1,20})[」』》〉”]")
 # The words between which the things stand that a line is about.
 _BETWEEN_RE = re.compile(
@@ -7778,22 +7778,33 @@ def matter_terms(text: str) -> list[str]:
     return list({term.casefold(): term.strip() for term in reversed(found) if term.strip()}.values())[::-1]
 
 
+def _holds(text: str, term: str) -> bool:
+    """Whether a text has a term; a code or an English word only as a whole."""
+    term = re.escape(term.casefold())
+    return re.search(rf"(?<![0-9a-z]){term}(?![0-9a-z])" if term[-1:].isascii() else term, text.casefold()) is not None
+
+
 def about_terms(terms: Sequence[str], text: str) -> float:
     """How much of what a line names stands in an issue: a code or a long name counts twice. When the line has codes and
-    the issue none of them, it is about something else."""
-    text, codes = text.casefold(), [term.casefold() for term in terms if _CODES_RE.fullmatch(term)]
-    if codes and not any(code in text for code in codes):
-        return 0
-    return sum(2 if _CODES_RE.fullmatch(term) or not term.isascii() and len(term) > 2 else 1 for term in terms if term.casefold() in text)
+    the issue none of them, it is about something else, and so it is when only common short words agree."""
+    codes = [term for term in terms if _CODES_RE.fullmatch(term)]
+    held = [term for term in terms if _holds(text, term)]
+    weights = [2 if term in codes or not term.isascii() and len(term) > 2 else 1 for term in held]
+    return sum(weights) if 2 in weights and not (codes and not set(codes) & set(held)) else 0
+
+
+def _marks(text: str) -> set[str]:
+    """What a line singles out: codes, also in links, and what stands in quotation marks."""
+    return {found.casefold() for found in (*_CODES_RE.findall(urllib.parse.unquote(text)), *_NAMED_THING_RE.findall(text))}
 
 
 def said_again(line: str, before: str) -> bool:
-    """Whether a line says for the greater part what an earlier one said."""
+    """Whether a line says for the greater part what an earlier one said, and about the same thing."""
     def pairs(text: str) -> set[str]:
         own = re.sub(r"\W", "", _own_words(_LINK_RE.sub(" ", text)))
         return {own[at:at + 2] for at in range(len(own) - 1)}
     new, old = pairs(line), pairs(before)
-    return len(new) >= 6 and len(new & old) >= 0.6 * len(new)
+    return len(new) >= 6 and len(new & old) >= 0.6 * len(new) and _marks(line) == _marks(before)
 
 
 def similar_title(left: str, right: str) -> bool:
@@ -24309,14 +24320,15 @@ class Bot:
                 break
         terms = matter_terms(line)
         words = [word for word in normalize_title(title).split() if len(word) > 2 and word not in _TITLE_STOPWORDS | _TITLE_COMMON]
-        if best is None and (words or len(terms) > 1):
+        coded = any(_CODES_RE.fullmatch(term) for term in terms)
+        if best is None and (words or coded or len(terms) > 1):
             try:
-                listed = self.github.issues_about([*sorted(words, key=len, reverse=True)[:3], *terms], self.config.issue_repos or (self.github.repo,))
+                listed = self.github.issues_about([*terms[:4], *sorted(words, key=len, reverse=True)[:2]], self.config.issue_repos or (self.github.repo,))
             except GitHubError as error:
                 log.warning("looking for an issue on what was said in %s: %s", room_id, error)
                 return ""
             known = {str(one["url"]) for one in self.store.db.execute("SELECT url FROM issues WHERE event_id=?", (event_id,))}
-            ranked = sorted(((title and similar_title(title, one["title"]), about_terms(terms, f"{one['title']}\n{one['body']}"), one["state"] == "open", one["number"]), at)
+            ranked = sorted(((bool(title) and similar_title(title, one["title"]) and not (coded and not about_terms(terms, f"{one['title']}\n{one['body']}")), about_terms(terms, f"{one['title']}\n{one['body']}"), one["state"] == "open", one["number"]), at)
                             for at, one in enumerate(listed) if one["url"] not in known)
             if ranked and (ranked[-1][0][0] or ranked[-1][0][1] >= FOUND_SURE):
                 best = listed[ranked[-1][1]]
