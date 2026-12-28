@@ -10783,6 +10783,8 @@ def test_old_books_of_the_national_library_of_china_can_be_used():
     said = fish_bot.PERSONA_PROMPT
     assert "never tell a member that they cannot be used" in said and "public domain" in fish_bot.NLC_BY_HAND
     assert "forbid" not in fish_bot.NLC_BY_HAND
+    assert "from any library or from Wikimedia Commons" in said
+    assert all(map(fish_bot._of_nlc, ("https://guji.nlc.cn/x", "https://guji。nlc。cn/x", "https://READ.ｎｌｃ.cn./x"))) and not fish_bot._of_nlc("https://notnlc.cn/x")
 
 
 def test_post_populates_matrix_mentions_for_canonical_aliases_display_names_and_reply(tmp_path):

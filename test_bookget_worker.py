@@ -83,6 +83,8 @@ def test_books_of_the_national_library_of_china_are_refused(tmp_path: Path):
         "http://read.nlc.cn/allSearch/searchDetail?fid=412000002824",
         "https://READ.NLC.CN./x",
         "https://nlc.cn/x",
+        "https://guji。nlc。cn/x",
+        "https://read.ｎｌｃ.cn/x",
     ):
         ran: list[str] = []
         issue = {"number": 7, "title": "bookget: x", "body": url, "comments": [], "labels": [{"name": "bookget"}]}

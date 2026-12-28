@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.parse
 from pathlib import Path
 from typing import Any, Callable
@@ -211,11 +212,11 @@ def is_allowed_bookget_url(
 
 
 def refused_hosts(issue: dict[str, Any]) -> list[str]:
-    """Hosts named in the issue whose library does not allow this kind of download."""
+    """Hosts named in the issue whose pages are fetched one by one instead."""
     texts = [str(issue.get("body") or "")]
     texts += [str(c.get("body") or "") for c in issue.get("comments") or [] if isinstance(c, dict)]
     hosts: set[str] = set()
-    for raw in URL_RE.findall("\n".join(texts)):
+    for raw in URL_RE.findall(unicodedata.normalize("NFKC", "\n".join(texts)).replace("。", ".")):
         with contextlib.suppress(ValueError):
             parts = urllib.parse.urlsplit(raw)
             if parts.path.startswith(urllib.parse.urlsplit(REFUSED_TERMS_URL).path):
