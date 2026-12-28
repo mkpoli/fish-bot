@@ -1,5 +1,5 @@
 [Unit]
-Description=Download books queued via GitHub bookget label
+Description=Download books queued via GitHub issues labelled book scan
 
 [Service]
 Type=oneshot

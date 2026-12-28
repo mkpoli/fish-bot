@@ -14,12 +14,18 @@ uv run pytest -q
 
 People ask 大肥魚 for an issue in their own words. She opens it at once; when she is unsure, she asks one question and a plain answer (「好」, 「不用」) settles it. After half an hour the answer has to name her or reply to her; after a day the question lapses. `!fish` only calls her, like her name.
 
+Her token opens issues in `github.repo` only. For the other repositories she sends an event of type `io.github.mkpoli.fish_say.issue`; the listener of fish-say on the maintainer's computer opens the issue there and answers with `io.github.mkpoli.fish_say.issue_state`. While that computer is off the request waits, and the room gets the number when it comes. Members are not named in an issue.
+
+Pages of the project's own sites are read as a visitor sees them, with the filters in the address. Sites whose server sends whole pages are fetched directly. With `read_own_pages = true` the others are asked for with an event `io.github.mkpoli.fish_say.look`, and the listener of fish-say opens them in a headless browser and answers with the text. Without an answer it uses what the server sends, marked as incomplete, and notes the wish when that is too little.
+
 ## Posts by agents
 
 Agents post on the same account with [fish-say](https://github.com/mkpoli/fish-say). When its listener runs, their posts carry `io.github.mkpoli.fish_say.relay`. A direct reply to such a post waits up to 15 seconds for a reaction on it carrying `io.github.mkpoli.fish_say.receipt`:
 
 - With the reaction, the agent has the message. 大肥魚 says once an hour per person that it was passed on, and leaves the answer to the agent.
 - Without it, she answers as usual.
+
+A message that is no reply to such a post can still go on with it: a reply further down its thread, a picture sent soon after, or a line that points back (「根據我剛發的」) or names the same 《work》. When an agent answered that person in the room within the last half hour, 大肥魚 sends an event `io.github.mkpoli.fish_say.handover` with the IDs of the message and the post, and waits for the same reaction. If the agent then posts no answer within ten minutes, she answers after all.
 
 ## Deployment
 

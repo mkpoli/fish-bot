@@ -15,11 +15,9 @@ api_key_file = "/etc/fish-bot/deepseek-key"
 
 [compendium]
 # 珍字集覽 through its MCP endpoint. She reads it when the chat asks about it, and adds a record or a
-# sighting when someone asks her to, at most this many an hour, and this many for one person. Without a
+# sighting when someone asks her to. Without a
 # token_file she writes under one anonymous name that she keeps; with one, as the account it belongs to.
 endpoint = "https://rare.glyphatlas.org/mcp"
-writes_per_hour = 10
-writes_per_person_per_hour = 4
 
 # [library]
 # 文献学書庫 (philology-library) through its Cloudflare-Access-protected MCP endpoint.
@@ -38,6 +36,10 @@ writes_per_person_per_hour = 4
 # A fine-grained token with Issues read/write on this repository only, and Metadata read-only.
 token_file = "/etc/fish-bot/github-token"
 repo = "mkpoli/glyph-atlas"
+# Members who choose the name GitHub shows, outside every repository, mode 600:
+# {"members": [{"accounts": ["@a:example.org"], "names": ["A"], "preferred": "B", "settled": true}]}
+# Until "settled" they are written as "a member". Without a readable file, issues name no participants.
+# preferred_names = "/etc/fish-bot/preferred-names.json"
 # The label that asks for a draft pull request, which a program on a maintainer's machine writes.
 # Empty turns asking for drafts off.
 draft_label = "fish-pr"
@@ -105,9 +107,8 @@ enabled = true
 days = 365
 
 [lookup]
-# Web search, page reading and GitHub reads in answers to a call, at most this many an hour.
+# Web search, page reading and GitHub reads in answers to a call.
 enabled = true
-per_hour = 120
 
 [budget]
 # What model calls may cost in an ISO week (Monday–Sunday JST), in dollars at list price.
@@ -119,9 +120,7 @@ deepseek_weekly_usd = 2.0
 context_messages = 120
 backfill_messages = 200
 min_confidence = 0.7
-max_issues_per_day = 20
-# Feedback about the community's sites and tools is filed without anyone asking, at most three of
-# the day's issues.
+# Feedback about the community's sites and tools is filed without anyone asking.
 file_feedback = true
 # Drafts that may be asked for in a day, by everyone together; one person asks for one.
 max_drafts_per_day = 3

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local bookget download worker: watches GitHub issues labelled `bookget`, fetches digitized books
+"""Local bookget download worker: watches GitHub issues labelled `book scan`, fetches digitized books
 with `~/.local/bin/bookget` into the maintainer's incoming directory, and reports status back on the issue."""
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.parse
 from pathlib import Path
 from typing import Any, Callable
@@ -45,7 +46,6 @@ DENIED_HOSTS = frozenset({
     "127.0.0.1",
 })
 ALLOWED_HOST_SUFFIXES = (
-    "nlc.cn",
     "ndl.go.jp",
     "digital.archives.go.jp",
     "kokusho.nijl.ac.jp",
@@ -88,14 +88,16 @@ ALLOWED_HOST_SUFFIXES = (
 )
 IGNORED_FILENAMES = frozenset({"bookget.log", "urls.txt", "manifest.json", "catalog.txt", ".DS_Store"})
 VOLUME_PAGES_RE = re.compile(r"\b\d+/\d+\s+volume,\s+(\d+)\s+pages\b")
-HTTP_ONLY_HOSTS = frozenset({"read.nlc.cn"})
+# Books of the National Library of China are fetched page by page at a calm rate, which bookget does not do.
+REFUSED_HOST_SUFFIXES = ("nlc.cn",)
+REFUSED_TERMS_URL = "https://guji.nlc.cn/popularization/popular_statement"
 MIN_FREE_GB = 10
 
 
 @dataclasses.dataclass(frozen=True)
 class Config:
     repo: str = "mkpoli/glyph-atlas"
-    label: str = "bookget"
+    label: str = "book scan"
     bookget: Path = dataclasses.field(default_factory=lambda: Path("~/.local/bin/bookget").expanduser())
     out_dir: Path = dataclasses.field(default_factory=lambda: Path("/mnt/m/Received/bookget"))
     state_dir: Path = dataclasses.field(default_factory=lambda: Path("~/.local/state/bookget-worker").expanduser())
@@ -150,10 +152,10 @@ class Hub:
 
     def ensure_labels(self, repo: str, label: str) -> None:
         for name, desc, color in (
-            (label, "Queued for local bookget download", "0E8A16"),
-            (f"{label}-working", "bookget download in progress", "FBCA04"),
-            (f"{label}-done", "bookget download completed", "1D76DB"),
-            (f"{label}-failed", "bookget download failed", "D93F0B"),
+            (label, "Book to be fetched", "0E8A16"),
+            (f"{label}-working", "Book is being fetched", "FBCA04"),
+            (f"{label}-done", "Book is fetched", "1D76DB"),
+            (f"{label}-failed", "Book could not be fetched", "D93F0B"),
         ):
             run_gh(["label", "create", name, "-R", repo, "--description", desc, "--color", color, "--force"])
 
@@ -190,7 +192,7 @@ def is_allowed_bookget_url(
         ip = None
     if ip is not None:
         return False  # require allowlisted domain names, never raw IPs
-    if not _host_matches_allowlist(host, allowed_suffixes):
+    if _host_matches_allowlist(host, REFUSED_HOST_SUFFIXES) or not _host_matches_allowlist(host, allowed_suffixes):
         return False
     if resolver is not None:
         try:
@@ -209,16 +211,20 @@ def is_allowed_bookget_url(
     return True
 
 
-def normalize_bookget_url(url: str) -> str:
-    """Downgrade known HTTP-only library hosts (e.g. read.nlc.cn, where port 443 times out) to http://."""
-    try:
-        parts = urllib.parse.urlsplit(url)
-    except ValueError:
-        return url
-    host = (parts.hostname or "").rstrip(".").lower()
-    if parts.scheme == "https" and host in HTTP_ONLY_HOSTS and parts.port is None:
-        return urllib.parse.urlunsplit(("http", parts.netloc, parts.path, parts.query, parts.fragment))
-    return url
+def refused_hosts(issue: dict[str, Any]) -> list[str]:
+    """Hosts named in the issue whose pages are fetched one by one instead."""
+    texts = [str(issue.get("body") or "")]
+    texts += [str(c.get("body") or "") for c in issue.get("comments") or [] if isinstance(c, dict)]
+    hosts: set[str] = set()
+    for raw in URL_RE.findall(unicodedata.normalize("NFKC", "\n".join(texts)).replace("。", ".")):
+        with contextlib.suppress(ValueError):
+            parts = urllib.parse.urlsplit(raw)
+            if parts.path.startswith(urllib.parse.urlsplit(REFUSED_TERMS_URL).path):
+                continue
+            host = (parts.hostname or "").rstrip(".").lower()
+            if _host_matches_allowlist(host, REFUSED_HOST_SUFFIXES):
+                hosts.add(host)
+    return sorted(hosts)
 
 
 def extract_urls(
@@ -234,7 +240,7 @@ def extract_urls(
     urls: list[str] = []
     for text in texts:
         for raw in URL_RE.findall(text):
-            cleaned = normalize_bookget_url(raw.rstrip(".,;:!?`'\"）)】》」』"))
+            cleaned = raw.rstrip(".,;:!?`'\"）)】》」』")
             if cleaned not in seen and is_allowed_bookget_url(cleaned, resolver=resolver):
                 seen.add(cleaned)
                 urls.append(cleaned)
@@ -367,6 +373,14 @@ class BookgetWorker:
             with contextlib.suppress(OSError):
                 self._save_retries(data)
 
+    def _restore_retry(self, number: int, entry: dict[str, Any] | None) -> None:
+        data = self._load_retries()
+        data.pop(str(number), None)
+        if entry is not None:
+            data[str(number)] = entry
+        with contextlib.suppress(OSError):
+            self._save_retries(data)
+
     def _stall_count(self, number: int) -> int:
         entry = self._load_retries().get(str(number))
         if not isinstance(entry, dict):
@@ -409,7 +423,7 @@ class BookgetWorker:
         with contextlib.suppress(Exception):
             self._transition(number, f"{self.config.label}-failed", known_labels)
         with contextlib.suppress(Exception):
-            self.hub.comment(self.config.repo, number, f"bookget worker: {reason}")
+            self.hub.comment(self.config.repo, number, f"Download failed: {reason}")
         return "failed"
 
     def process_issue(self, issue: dict[str, Any]) -> str:
@@ -422,6 +436,14 @@ class BookgetWorker:
 
         try:
             urls = extract_urls(issue, resolver=self.resolver)
+            refused = refused_hosts(issue)
+            refusal = (
+                f"addresses of {', '.join(refused)} are not taken by this request and are handled separately."
+                if refused
+                else ""
+            )
+            if not urls and refusal:
+                return self._fail(number, refusal, known)
             if not urls:
                 return self._fail(number, "no allowed downloadable source URLs found in this issue.", known)
 
@@ -435,7 +457,9 @@ class BookgetWorker:
                 )
 
             slug = slugify(title)
-            dest = self.config.out_dir / f"issue-{number}-{slug}"
+            # A title may change between two runs; the pages already saved stay where they are.
+            begun = sorted(self.config.out_dir.glob(f"issue-{number}-*"))
+            dest = begun[0] if begun else self.config.out_dir / f"issue-{number}-{slug}"
             log_path = self.config.state_dir / "logs" / f"issue-{number}.log"
             started = time.monotonic()
             total_new_files = 0
@@ -481,8 +505,7 @@ class BookgetWorker:
                 self.hub.comment(
                     self.config.repo,
                     number,
-                    f"bookget download complete ({succeeded}/{len(urls)} URL(s), {total_new_files} new file(s), {size_mb:.1f} MB in {elapsed}s).\n"
-                    f"Saved under `bookget/issue-{number}-{slug}`.",
+                    f"Download complete ({succeeded}/{len(urls)} URL(s), {total_new_files} new file(s), {size_mb:.1f} MB in {elapsed}s)." + (f"\n{refusal}" if refusal else ""),
                 )
                 return "done"
 
@@ -494,7 +517,7 @@ class BookgetWorker:
                 self.hub.comment(
                     self.config.repo,
                     number,
-                    f"bookget worker: download continues on the next run ({succeeded}/{len(urls)} URL(s) complete, "
+                    f"Download continues on the next run ({succeeded}/{len(urls)} URL(s) complete, "
                     f"{total_new_files} new file(s), {size_mb:.1f} MB in {elapsed}s). So far: {summary}.",
                 )
                 return "continuing"
@@ -506,19 +529,20 @@ class BookgetWorker:
                     self.hub.comment(
                         self.config.repo,
                         number,
-                        f"bookget worker: temporary stall ({succeeded}/{len(urls)} URL(s) complete, 0 new file(s) in {elapsed}s); "
+                        f"Download paused ({succeeded}/{len(urls)} URL(s) complete, 0 new file(s) in {elapsed}s); "
                         f"will retry ({stalls}/{self.config.max_stall_retries}) after {wait_min}m cooldown. So far: {summary}.",
                     )
                     return "continuing"
             return self._fail(
                 number,
-                f"download incomplete ({succeeded}/{len(urls)} URL(s) succeeded, {total_new_files} new file(s), {size_mb:.1f} MB in {elapsed}s). "
-                f"Failures: {summary}. Full log saved locally on the worker.",
+                f"incomplete ({succeeded}/{len(urls)} URL(s) succeeded, {total_new_files} new file(s), {size_mb:.1f} MB in {elapsed}s). "
+                f"{summary}."
+                + (f" {refusal}" if refusal else ""),
                 known,
             )
         except Exception as err:
             log.exception("error processing #%s", number)
-            return self._fail(number, f"internal worker error ({type(err).__name__}); see local worker logs.", known)
+            return self._fail(number, f"internal error ({type(err).__name__}).", known)
 
     def recover_stale_working(self, now: dt.datetime | None = None) -> int:
         working_label = f"{self.config.label}-working"
@@ -537,9 +561,27 @@ class BookgetWorker:
             if current - updated >= cutoff:
                 number = int(issue["number"])
                 known = _issue_label_names(issue) | {working_label}
+                # A restart of the computer ends a run without a word. Saved pages are kept, so queue the job again.
+                before = self._load_retries().get(str(number))
+                # The count is stored first: without it the job could be queued forever, so it fails below instead.
+                if self._stall_count(number) < self.config.max_stall_retries and self._record_stall(number):
+                    try:
+                        self._transition(number, self.config.label, known)
+                    except Exception:
+                        log.warning("could not queue #%s again; trying on the next run", number)
+                        self._restore_retry(number, before)
+                        continue
+                    with contextlib.suppress(Exception):
+                        self.hub.comment(
+                            self.config.repo,
+                            number,
+                            "Download: the last run was cut off; it continues with the next one.",
+                        )
+                    recovered += 1
+                    continue
                 self._fail(
                     number,
-                    f"job exceeded {self.config.stale_minutes} minutes in `{working_label}` and was marked failed; re-add `{self.config.label}` to retry.",
+                    f"it ran for more than {self.config.stale_minutes} minutes; add the label `{self.config.label}` to try again.",
                     known,
                 )
                 recovered += 1
@@ -558,9 +600,9 @@ class BookgetWorker:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Poll GitHub issues labelled `bookget` and fetch books locally.")
+    parser = argparse.ArgumentParser(description="Poll GitHub issues labelled `book scan` and fetch books locally.")
     parser.add_argument("--repo", default="mkpoli/glyph-atlas")
-    parser.add_argument("--label", default="bookget")
+    parser.add_argument("--label", default=Config.label)
     parser.add_argument("--bookget", type=Path, default=Path("~/.local/bin/bookget").expanduser())
     parser.add_argument("--out-dir", type=Path, default=Path("/mnt/m/Received/bookget"))
     parser.add_argument("--ensure-labels", action="store_true")
