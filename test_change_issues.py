@@ -117,9 +117,33 @@ def test_the_same_change_twice_is_asked_for_once(room):
     assert len(room.changes) == 1
 
 
-def test_when_a_try_was_made_already_it_stands_there(room):
-    room.text = TEXT.replace("lacks 吉", "lacks 佶") + FOOT
-    assert room.change(replace=[{"old": "lacks 吉", "new": "lacks 佶"}])["unchanged"] is True and room.changes == []
+def test_a_turn_that_is_run_again_writes_nothing_twice(room):
+    room.replies = [{}]
+    first = room.change(replace=[{"old": "吉", "new": "吉 and 佶"}], append="More.")
+    room.text = room.changes[0]["body"] + FOOT
+    assert room.change(replace=[{"old": "吉", "new": "吉 and 佶"}], append="More.") == first and len(room.changes) == 1
+
+
+@pytest.mark.parametrize("args", [
+    {"replace": [{"old": "Item 3", "new": "The page"}]}, {"title": "https://example.com/?token=secret"}, {"append": "https://example.com/?token=secret"},
+    {"add_labels": "bug"}, {"add_labels": 5}])
+def test_a_request_with_nothing_left_in_it_is_not_sent(room, args):
+    assert "error" in room.change(**args) and room.changes == []
+
+
+def test_a_failure_of_an_earlier_try_does_not_end_the_next(room):
+    room.replies = [{"state": "failed", "waits": True, "why": "GitHub takes nothing just now"}, {}]
+    assert room.change("close")["status"] == "waiting"
+    assert room.change("close")["ok"] is True
+
+
+def test_a_long_failure_is_reminded_of_each_hour(room):
+    room.replies = [{"state": "failed", "waits": True}]
+    room.change("close")
+    room.wait(1800)
+    assert len(room.changes) == 1
+    room.wait(1900)
+    assert len(room.changes) == 2 and sent_texts(room.matrix) == []
 
 
 @pytest.mark.parametrize("reply", [[], [{"state": "failed", "waits": True, "why": "GitHub takes nothing just now"}]])

@@ -2477,26 +2477,30 @@ class Changes:
     def __init__(self, store: Store, matrix: Any, user_id: str) -> None:
         self.store, self.matrix, self.user_id = store, matrix, user_id
 
-    def ask(self, room_id: str, event_id: str, place: str, act: str, wanted: dict[str, Any]) -> sqlite3.Row:
+    @staticmethod
+    def number(event_id: str, request: dict[str, Any]) -> str:
+        """The number of a change: the same request for the same message has the same one."""
+        return hashlib.sha256(json.dumps([event_id, request], sort_keys=True, default=str).encode()).hexdigest()[:40]
+
+    def ask(self, change_id: str, room_id: str = "", event_id: str = "", place: str = "", act: str = "", wanted: dict[str, Any] | None = None) -> sqlite3.Row:
         """Ask for a change and wait shortly for the answer. The row says how it went: `done`, `refused`, `failed` while GitHub
-        takes nothing, or nothing yet."""
-        text = json.dumps(wanted, ensure_ascii=False, sort_keys=True)
-        change_id = hashlib.sha256(json.dumps([event_id, place, act, text]).encode()).hexdigest()[:40]
-        self.store.keep_change(change_id, event_id, room_id, place, act, text)
+        takes nothing, or nothing yet. One that is known goes out as it was."""
+        if wanted is not None:
+            self.store.keep_change(change_id, event_id, room_id, place, act, json.dumps(wanted, ensure_ascii=False, sort_keys=True))
         row = self.store.change(change_id)
         if row["state"] in ("done", "refused"):
             return row
         if self.send(row):
             for pause in ISSUE_PAUSES:
                 time.sleep(pause)
-                self._look(room_id)
+                self._look(str(row["room_id"]))
                 if self.store.change(change_id)["state"]:
                     break
         return self.store.change(change_id)
 
     def send(self, row: sqlite3.Row) -> bool:
         change_id, tries = str(row["change_id"]), int(row["tries"]) + 1
-        self.store.set_change(change_id, tries=tries, sent_at=now_ms())
+        self.store.set_change(change_id, tries=tries, sent_at=now_ms(), state="")
         content = {**json.loads(row["wanted"]), "event_id": row["event_id"], "change_id": change_id, "place": row["place"], "act": row["act"]}
         try:
             self.matrix.send(row["room_id"], content, f"fish-ch-{change_id}-{tries}", CHANGE_TYPE)
@@ -2518,7 +2522,7 @@ class Changes:
 
     def hear(self, room_id: str, event: dict[str, Any]) -> None:
         """Keep what the computer reports about a change."""
-        content = event.get("content")
+        content, told_by = event.get("content"), str(event.get("event_id") or "")
         if event.get("sender") != self.user_id or not isinstance(content, dict) or not isinstance(content.get("change_id"), str):
             return
         row = self.store.change(content["change_id"])
@@ -2530,8 +2534,9 @@ class Changes:
             if isinstance(url, str) and re.fullmatch(rf"https://github\.com/{repo}/(?:issues|pull)/{number}(?:#issuecomment-\d+)?", url, re.IGNORECASE):
                 self.store.set_change(row["change_id"], state="done", url=url, why="")
                 log.info("%s of %s for %s", row["act"], row["place"], row["event_id"])
-        elif state in ("refused", "failed"):
-            self.store.set_change(row["change_id"], state=state, why=_one_line(content.get("why"), 200))
+        elif state in ("refused", "failed") and told_by not in str(row["heard"]).split():
+            # The answer to an earlier try is still in the room and says nothing about this one.
+            self.store.set_change(row["change_id"], state=state, why=_one_line(content.get("why"), 200), heard=f"{row['heard']} {told_by}".strip()[-2000:])
 
 
 # A whole text is drawn by a fixed program on a maintainer's computer. An event of the first type carries the text, and events
@@ -6099,6 +6104,7 @@ class Store:
                 state TEXT NOT NULL DEFAULT '',
                 why TEXT NOT NULL DEFAULT '',
                 url TEXT NOT NULL DEFAULT '',
+                heard TEXT NOT NULL DEFAULT '',
                 told INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS elsewhere (
@@ -17158,12 +17164,19 @@ class Lookup:
             raise ValueError(f"action is one of {', '.join(CHANGE_ACTS)}")
         if type(number) is not int or number <= 0 or type(comment) is not int or comment < 0 or (act == "edit_comment") != bool(comment):
             raise ValueError("number is the number of the issue, and comment the id of a comment for edit_comment only")
+        for key in ("replace", "add_labels", "remove_labels"):
+            if not isinstance(args.get(key) or [], list):
+                raise ValueError(f"{key} is a list")
+        place = f"{repo}#{number}"
+        change_id = self.changes.number(self.asked_in, {**args, "repo": repo})
+        if self.changes.store.change(change_id) is not None:
+            return self._changed(place, self.changes.ask(change_id))
         wanted: dict[str, Any] = {}
         if act == "close":
             wanted["reason"] = "not_planned" if args.get("reason") == "not_planned" else "completed"
         elif act != "reopen":
             pieces, more = args.get("replace") or [], str(args.get("append") or "").strip()
-            if not isinstance(pieces, list) or any(not isinstance(piece, dict) or not isinstance(piece.get("old"), str) or not piece["old"].strip()
+            if any(not isinstance(piece, dict) or not isinstance(piece.get("old"), str) or not piece["old"].strip()
                                                    or not isinstance(piece.get("new"), str) for piece in pieces):
                 raise ValueError("replace is a list of {old, new}")
             if pieces or more:
@@ -17176,14 +17189,14 @@ class Lookup:
                 before = text = her_part(whole)
                 for piece in pieces:
                     old, new = piece["old"].replace("\r\n", "\n"), self.elsewhere.public(self.here, self.asked_in, piece["new"])
-                    if new.strip() and new in text and (old not in text or old in new):
-                        continue  # An earlier try has written it.
                     if text.count(old) != 1:
                         raise ValueError(f"not changed: 「{old[:80]}」 stands {text.count(old)} times in the text. Copy a longer piece exactly")
                     text = text.replace(old, new)
                 if more:
-                    more = self.elsewhere.public(self.here, self.asked_in, more)
-                    text = text if text.endswith(more) else f"{text}\n\n{more}"
+                    more = self.elsewhere.public(self.here, self.asked_in, more).strip()
+                    if not more:
+                        raise ValueError("not changed: nothing is left of append without its link, which carries a key")
+                    text = text if text.endswith(f"\n\n{more}") else f"{text}\n\n{more}"
                 if not text.strip() or len(text) > MAX_BODY:
                     raise ValueError("not changed: the text would be empty or too long")
                 if text != before:
@@ -17194,14 +17207,18 @@ class Lookup:
                 wanted["comment"] = comment
             else:
                 if title := " ".join(str(args.get("title") or "").split()):
-                    wanted["title"] = self.elsewhere.public(self.here, self.asked_in, title)[:MAX_TITLE]
+                    wanted["title"] = self.elsewhere.public(self.here, self.asked_in, title).strip()[:MAX_TITLE]
+                    if not wanted["title"]:
+                        raise ValueError("not changed: nothing is left of the title without its link, which carries a key")
                 for key in ("add_labels", "remove_labels"):
                     if names := [str(name).strip() for name in args.get(key) or [] if str(name).strip()]:
                         wanted[key] = names
             if not wanted or act == "edit_comment" and "body" not in wanted:
                 raise ValueError("say what to change: title, replace, append or labels")
-        place = f"{repo}#{number}"
-        row = self.changes.ask(self.here, self.asked_in, place, act, wanted)
+        return self._changed(place, self.changes.ask(change_id, self.here, self.asked_in, place, act, wanted))
+
+    def _changed(self, place: str, row: sqlite3.Row) -> dict[str, Any]:
+        """How a change went, for her answer."""
         if row["state"] == "done":
             self.changes.store.set_change(row["change_id"], told=1)
             return {"ok": True, "url": row["url"], "changed": place, "note": "it is written; say what changed and give the link"}
@@ -26094,12 +26111,13 @@ class Bot:
         """Give the links of the changes that could not be made at once, and ask again for those nobody answered."""
         now = now_ms()
         for row in self.store.changes_untold():
-            if not row["state"]:
-                if now - int(row["sent_at"]) >= ISSUE_AGAIN_SECONDS * 1000:
+            if row["state"] in ("", "failed"):
+                # The computer goes on by itself after a failure, so it is only reminded, and seldom when it is off for long.
+                if now - int(row["sent_at"]) >= (OWED_HOUR if row["state"] or int(row["tries"]) > 6 else ISSUE_AGAIN_SECONDS) * 1000:
                     self.changes.send(row)
                 continue
             room_id, event_id = str(row["room_id"]), str(row["event_id"])
-            if row["state"] == "failed" or room_id not in self.active_rooms | {self.config.inbox_room} or not agents_may_answer(now):
+            if room_id not in self.active_rooms | {self.config.inbox_room} or not agents_may_answer(now):
                 continue
             lines = CHANGE_LINES.get(self._language(room_id, event_id)) or CHANGE_LINES["en"]
             try:
