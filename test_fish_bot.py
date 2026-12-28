@@ -11603,6 +11603,23 @@ def test_roadmap_editions_limited_to_one_part_keep_the_limit():
     assert [e["edition"] for e in out] == ["明刻本（內閣文庫）"]
 
 
+def test_the_receipt_of_an_edit_tells_a_part_from_the_whole_book():
+    whole = {"edition": "明刻本", "holder": "甲館", "href": "https://a.example/whole"}
+    part = {"edition": "明刻本", "part": "隸書序", "pages": "3-8", "holder": "乙館", "href": "https://a.example/part"}
+    args = {"target_type": "edition", "work_title": "甲書", "op": "patch"}
+
+    def receipt(**more):
+        out = fish_bot._roadmap_edition("edit_roadmap_entry", {**args, **more}, {"live_now": [whole, part]})
+        return out["edition"], out["holder"], out["link"]
+
+    assert receipt(edition_match="明刻本（隸書序）", patch={"brief": "序"}) == ("明刻本（隸書序）", "乙館", "https://a.example/part")
+    assert receipt(edition_match="明刻本", patch={"brief": "全書"}) == ("明刻本", "甲館", "https://a.example/whole")
+    cleared = fish_bot._roadmap_edition("edit_roadmap_entry", {**args, "edition_match": "明刻本（隸書序）", "patch": {"part": "", "pages": ""}},
+                                        {"live_now": [whole]})
+    assert (cleared["edition"], cleared["holder"]) == ("明刻本", "甲館")
+    assert receipt(op="add_edition", patch={"edition": "明刻本", "part": "隸書序"}) == ("明刻本（隸書序）", "乙館", "https://a.example/part")
+
+
 def test_a_whole_book_proposal_shows_beside_a_part_of_the_same_scan(tmp_path, monkeypatch):
     store = fish_bot.Store(tmp_path / "part.db")
     lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", memory=False, roadmap_endpoint="https://glyphatlas.org")
@@ -11671,6 +11688,10 @@ def test_roadmap_works_are_found_by_their_other_titles(tmp_path, monkeypatch):
     assert submitted("甲書別題 抄本") == [("甲書", ["甲書舊題", "甲書別題"])]
     assert submitted("丁書提要 刻本") == [("丁書", ["丁書提要"])]
     assert submitted("戊書別名") == [("戊書", ["戊書別名"])]
+    # An edition written after the titles keeps them, for itself and for the submission.
+    overrides += [{**work, "work_title": "戊書", "patch": {"aliases": ["戊書別名"]}},
+                  {"target_type": "edition", "op": "add_edition", "work_title": "戊書", "patch": {"edition": "抄本"}}]
+    assert found("戊書別名") == [("戊書", "抄本")] and submitted("戊書別名") == [("戊書", ["戊書別名"])]
 
     posted = []
     lookup.allow_roadmap_submit = True

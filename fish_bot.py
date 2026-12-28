@@ -2815,6 +2815,12 @@ def _public_link(*urls: Any) -> str:
     return urllib.parse.quote(url, safe="%/:?#[]@!$&'()*+,;=~") if re.search(r"[^\w!-~]", url) else url
 
 
+def _edition_label(entry: dict[str, Any]) -> str:
+    """An edition's name with the part of the book it is limited to, which tells it from the whole book."""
+    name, extent = str(entry.get("edition") or ""), str(entry.get("part") or entry.get("pages") or "")
+    return f"{name}（{extent}）" if name and extent else name
+
+
 def _roadmap_edition(tool: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     """What a write to the Roadmap did to an edition: its name, holder and link; `also`, its other address; `id`, its
     submission; `work`, the curated work it belongs to; `replaces`, how the write names the edition it changes or
@@ -2844,13 +2850,17 @@ def _roadmap_edition(tool: str, args: dict[str, Any], result: dict[str, Any]) ->
     def is_it(entry: dict[str, Any]) -> bool:
         """Whether an edition as it stands now is the one this write changed."""
         name, addresses = str(entry.get("edition") or ""), {str(entry.get(key) or "") for key in ("href", "iiif")} - {""}
-        return name == edition if edition else bool(match and any(match in one for one in (name, *addresses))
+        return name == edition if edition else bool(match and any(match in one for one in (_edition_label(entry), *addresses))
+                                                   or {"part", "pages"} & patch.keys() and name and match.startswith(f"{name}（")
                                                    or addresses & {str(patch.get("href") or ""), str(patch.get("iiif") or "")})
 
     found = [entry for entry in live or [] if is_it(entry)]
+    # Under one name the whole book and each of its parts are told apart by the part.
+    meant = _edition_label({"edition": edition, "part": patch.get("part"), "pages": patch.get("pages")}) if edition else match
+    found = [entry for entry in found if _edition_label(entry) == meant] or found
     now = found[0] if len(found) == 1 else {}
     # A write that changed several editions at once names them all, without the link of any one.
-    edition = edition or str(now.get("edition") or "、".join(str(entry.get("edition") or "") for entry in found) or match)
+    edition = _edition_label(now) or edition or "、".join(_edition_label(entry) for entry in found) or match
     link = _public_link(patch.get("href"), now.get("href"), patch.get("iiif"), now.get("iiif"))
     return {**out, "edition": "" if _NO_EDITION_RE.fullmatch(edition) or edition.startswith("https://") else edition,
             "holder": str(patch.get("holder") or now.get("holder") or "").strip(), "link": link, "also": _public_link(patch.get("iiif"), now.get("iiif")),
@@ -13160,6 +13170,8 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
     if not overrides:
         return entries
     out = [dict(e) for e in entries]
+    # Other titles written before the work has an entry, as for one known only from a member's submission.
+    ahead: dict[str, Any] = {}
     for ov in overrides:
         if not isinstance(ov, dict):
             continue
@@ -13197,6 +13209,8 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                             e["title"] = dest
                             _set_other_titles(e, titles)
             elif op == "patch":
+                if "aliases" in patch and not any(e.get("title") == work_title for e in out):
+                    ahead[work_title] = patch["aliases"]
                 for e in out:
                     if e.get("title") != work_title:
                         continue
@@ -13215,7 +13229,7 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                 existing = [e for e in out if e.get("title") == work_title]
                 stage = str(existing[0].get("stage") or "") if existing else ""
                 default_credit = str(existing[0].get("credit") or "") if existing else ""
-                other_titles = list(existing[0].get("other_titles") or []) if existing else []
+                other_titles = existing[0].get("other_titles") if existing else ahead.get(work_title)
                 ed_label = str(patch.get("edition") or "")
                 href = str(patch.get("href") or "")
                 out = [
@@ -13240,8 +13254,8 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                         "status": str(patch.get("status") or "planned"),
                         "source": href,
                         **{k: str(patch[k]) for k in ("part", "pages") if patch.get(k)},
-                        **({"other_titles": other_titles} if other_titles else {}),
                     })
+                    _set_other_titles(out[-1], other_titles)
                 continue
             ed_match = str(ov.get("edition_match") or "").strip()
             if not ed_match:
@@ -17668,7 +17682,7 @@ class Lookup:
             log.info("reading the Roadmap after an edit: %s", error)
             return "not read; look it up with site_state before you say what the entry shows"
         overrides = [ov for ov in data.get("overrides") or [] if isinstance(ov, dict)] if isinstance(data, dict) else []
-        return [{key: entry[key] for key in ("edition", "holder", "href", "iiif", "brief", "status") if entry.get(key)}
+        return [{key: entry[key] for key in ("edition", "part", "pages", "holder", "href", "iiif", "brief", "status") if entry.get(key)}
                 for entry in _apply_roadmap_overrides(self._roadmap_entries(), overrides) if entry.get("title") == title][:8]
 
     def _han_input_entries(self, kind: str, query: str) -> dict[str, Any]:
