@@ -70,6 +70,31 @@ def test_anything_new_is_a_new_matter(night, more):
     assert not again(night, **more)
 
 
+@pytest.mark.parametrize("said, before, same", [
+    (AGAIN, REPORT, True), (REPORT, AGAIN, True), (AGAIN + "、", AGAIN, True), ("帮我把这个加到fish-bot的issue #116上面", "帮我把这个加到fish-bot的issue #117上面", False),
+    ("帮我记一下这个bug：页面打开是空白的", "帮我记一下这个bug：页面打开是乱码的", False), ("帮我记一下这个bug：页面打开是乱码的", "帮我记一下这个bug", False), ("记一下", "记一下", False)])
+def test_the_same_request_has_the_same_words(said, before, same):
+    assert fish_bot.asks_the_same(said, before) is same
+
+
+def test_a_question_under_something_else_is_about_that(night):
+    night.line("PR #64 已经合并", "$other", sender=night.bot.user_id)
+    night.line("写好了吗？", "$q", "$other")
+    assert not night.bot._asked_again(ROOM, "$q")
+    night.line("这条要写到 mkpoli/fish-bot#116，还没写上", "$wait", sender=night.bot.user_id)
+    night.line("写好了吗？", "$q2", "$wait")
+    assert night.bot._asked_again(ROOM, "$q2")
+
+
+def test_the_link_of_another_comment_is_not_the_answer(night):
+    night.store.set_elsewhere("$first", f"{BOT}#116", state="opened", number=116, url=URL, told="number")
+    night.line("把「云」的事也记到116上", "$b")
+    night.store.keep_elsewhere("$b", f"{BOT}#116", ROOM, "Comment on #116", "y", "zh-Hans")
+    night.store.set_elsewhere("$b", f"{BOT}#116", state="failed", until=fish_bot.now_ms() + 600_000, told="later")
+    assert again(night, "你还没有写上")
+    assert URL not in sent_texts(night.matrix)[-1] and "10 分钟" in sent_texts(night.matrix)[-1]
+
+
 def test_nothing_was_asked_before(night):
     night.store.db.execute("DELETE FROM elsewhere")
     assert not again(night, "你还没有写上")
@@ -78,7 +103,7 @@ def test_nothing_was_asked_before(night):
 @pytest.mark.parametrize("text, first", [
     ("浪已渐平，伏惟珍重。🐳", True), ("笔搁三回墨未干，催声又到耳边传。", True), ("风向东北，浪高两尺，海面还算平。Roysama老师，已经写上去了", True),
     ("十二月廿八，晴。这次改用简体", True), ("Misura老師，東邊日出，西邊雨；維基有字", False), ("已经写上了，在 #116。风平浪静。", False),
-    ("这个字是对的，不用再改了。", False), ("已经改好了，您再看看吧。", False), ("Roysama老师，波浪何来，细查即明。表上写的是巛", True)])
+    ("这个字是对的，不用再改了。", False), ("已经改好了，您再看看吧。", False), ("查无此字，尚待核实。", False), ("字形相近，异体共存。", False), ("一月三日，晴，见于《集韵》。", False), ("风向标这个词怎么写", False), ("Roysama老师，波浪何来，细查即明。表上写的是巛", True)])
 def test_the_answer_comes_before_the_play(text, first):
     assert fish_bot.plays_first(text) is first
     assert any("begins with verse" in fault for fault in fish_bot.reply_faults(act(text), None, request="写好了吗")) is first
@@ -101,7 +126,8 @@ def test_the_mixture_is_no_fault_to_file(night, body):
     assert len(said) == 1 and "故意" in said[0] and "白话" in said[0].replace("話", "话") and not night.places
 
 
-@pytest.mark.parametrize("body", ["网页的简体繁体切换有问题，加issue", "搜索框输简体搜不到繁体，回答说没有", "这个字简体和繁体不一样", "繁体的「鯨」怎么写", "文言里这个字怎么读"])
+@pytest.mark.parametrize("body", ["网页的简体繁体切换有问题，加issue", "搜索框输简体搜不到繁体，回答说没有", "这个字简体和繁体不一样", "繁体的「鯨」怎么写", "文言里这个字怎么读", "你查一下这个字在繁体里的写法，回答我", "大肥鱼，你觉得这个字简体和繁体是不是混了？",
+                                  "你刚发的图片里简体和繁体混了，加issue", "你怎么把《说文》和文言搞混了"])
 def test_a_page_or_a_character_may_be_the_matter(body):
     assert not fish_bot.complains_of_script(body)
 
@@ -114,6 +140,6 @@ def test_no_promise_of_one_script():
 
 def test_the_checks_are_quick():
     began = time.perf_counter()
-    for text in ("你还" * 4000, "回复繁" * 3000, "简体问" * 3000, "月" * 9000, "怎么都" * 3000):
+    for text in ("你还" * 4000, "回复繁" * 3000, "简体问" * 3000, "月" * 9000, "怎么都" * 3000, "这条" * 3000):
         fish_bot.complains_of_script(text), fish_bot.plays_first(text), fish_bot._NOT_THERE_RE.fullmatch(text)
     assert time.perf_counter() - began < 1

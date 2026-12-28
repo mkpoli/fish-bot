@@ -1034,11 +1034,16 @@ _FORM_WISH_RE = re.compile(r"(?:大肥[鱼魚]|本[鲸鯨]|回[复復覆答]|房
 # 「简中问繁中答」, 「你还用的繁体回答」: a complaint about the script of her answers. The variety is meant, so none is a fault to file.
 _SCRIPT_COMPLAINT_RE = re.compile(
     r"(?:[简簡繁][体體中]|文言)[^。！？!?\n]{0,10}[问問][^。！？!?\n]{0,8}(?:[简簡繁][体體中]|文言)[^。！？!?\n]{0,4}[答回]"
-    r"|(?:[你您鱼魚鲸鯨]|回[复復覆答])[^。！？!?\n]{0,12}(?:[简簡繁][体體中]|文言)[^。！？!?\n]{0,8}(?:[答回]|切[换換]|混|[乱亂])")
-_ON_A_PAGE_RE = re.compile(r"[网網][页頁站]|[页頁]面|界面|搜索|搜[寻尋]|按[钮鈕]|[词詞]典|字[体體]文件")
+    r"|(?:[你您鱼魚鲸鯨]|回[复復覆答])[^。！？!?，,\n]{0,6}用的?[^。！？!?，,\n]{0,3}(?:[简簡繁][体體中]|文言)[^。！？!?，,\n]{0,3}(?:[答回]|作答)"
+    r"|(?:你|您|大肥[鱼魚])?的?回[复復覆答][^。！？!?，,\n]{0,4}(?:[简簡繁][体體中]?|文言)[^。！？!?，,\n]{0,8}(?:切[换換]|[乱亂])")
+_ON_A_PAGE_RE = re.compile(r"[网網][页頁站]|[页頁]面|界面|搜索|搜[寻尋]|按[钮鈕]|[词詞字]典|字[体體]文件|[图圖]片|字?表[里裡的上]|[书書]名|[条條]目|[输輸]入法")
 MIXED_LINES = {
     "zh-Hans": "简体、繁体、文言混着来是故意的，这里写法越多越好玩～哪句文言不好懂，说一声，本鲸用白话再讲一遍 🐳",
     "zh-Hant": "簡體、繁體、文言混着來是故意的，這裏寫法越多越好玩～哪句文言不好懂，說一聲，本鯨用白話再講一遍 🐳",
+    "ja": "簡体も繁体も文語も混ぜて書くのは、わざとだよ。いろんな書き方があるほうが楽しいから～ 読みにくいところは言ってくれたら言い直すね 🐳",
+    "ko": "간체, 번체, 문언을 섞어 쓰는 건 일부러 그러는 거예요. 읽기 어려운 문언은 말해 주면 쉬운 말로 다시 할게요~ 🐳",
+    "vi": "Mình cố ý viết lẫn giản thể, phồn thể và văn ngôn cho vui. Câu nào khó đọc cứ nói, mình viết lại cho dễ hiểu nha~ 🐳",
+    "en": "The mix of Simplified, Traditional and Classical Chinese is on purpose, the more ways of writing the better~ If a classical line is hard to read, say so and you get it in plain words 🐳",
 }
 
 
@@ -1051,12 +1056,14 @@ def complains_of_script(text: str) -> bool:
 
 # A line of verse, of a sea report or of a logbook. As ornament it is welcome; in place of an answer it says nothing.
 _VERSE_RE = re.compile(r"([\u3400-\u9fff]{4,7})[，,]([\u3400-\u9fff]{4,7})[。！!～~；;]?")
-_PLAIN_WORD_RE = re.compile(r"[了的是您你我吗嗎吧呢这這那不没沒就也还還都请請可]")
-_SEA_RE = re.compile(r"[风風]向|浪高|海面[^，。]{0,4}平|[正一二三四五六七八九十冬腊臘]+月[^，。]{1,4}[，,]\s*[晴阴陰雨雪][。，,]")
+_PLAIN_WORD_RE = re.compile(r"[了的是您你我吗嗎吧呢这這那不没沒就也还還都请請可无無此暂暫收存留待考核记記附同异異见見]")
+_SEA_RE = re.compile(r"[风風]向[偏东東南西北]|浪高|海面[^，。]{0,4}平|[正一二三四五六七八九十冬腊臘]+月[^，。]{1,4}[，,]\s*[晴阴陰雨雪][。，,]")
 
 
 def _plays(sentence: str) -> bool:
     verse = _VERSE_RE.fullmatch(sentence.strip(" 🐳✨～~"))
+    if re.search(r"[《「『“]", sentence):
+        return False
     return bool(_SEA_RE.search(sentence) or verse and len(verse[1]) == len(verse[2]) and not _PLAIN_WORD_RE.search(sentence))
 
 
@@ -1702,7 +1709,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if complains_of_script(request) and (act.issue or act.feedback or re.search(r"[该該][^。！？\n]{0,8}[用跟][^。！？\n]{0,6}[简簡繁]|[记記]下|issue", own)):
         faults.append("A member minds the mixture of scripts in your answers. It is meant so, and nothing is filed or promised about it: set \"issue\" and \"feedback\" "
                       "to false, say in one friendly sentence that the mixture is on purpose, and offer to put hard Classical Chinese into plain words.")
-    if asked.strip() and plays_first(own):
+    if asked.strip() and plays_first("\n".join(act.say)):
         faults.append("Your reply begins with verse or a sea report. The first sentence gives the answer; put the play into the wording or after it.")
     if _SORRY_RE.search(own) and _PUN_RE.search(own):
         faults.append("You apologise and joke in one reply. Say plainly what was wrong and what it is now, without puns.")
@@ -2010,9 +2017,24 @@ NOTE_LINES = {
 }
 # 「你还没有写上」, 「写好了吗」, 「编号呢」: a member waits for what she said she would write.
 _NOT_THERE_RE = re.compile(
-    r"(?:大?肥?[鱼魚][，,]?|[你您]|怎[么麼]|[为為]什[么麼]|到底|都|[这這]?[条條]?|@\S+\s)*[还還]?(?:是|根本)?(?:[没沒]有?|未)(?:[写寫开開加补補发發][上好进進到出]?|[评評][论論])(?:[评評][论論]|issue|上去)?[啊呀呢吧吗嗎了]*[。！？!?～~…\s]*"
+    r"(?:大?肥?[鱼魚][，,]?|[你您]|怎[么麼]|[为為]什[么麼]|到底|都|[这這][条條]|[这這](?![条條])|[条條]|@\S+\s)*[还還]?(?:是|根本)?(?:[没沒]有?|未)(?:[写寫开開加补補发發][上好进進到出]?|[评評][论論])(?:[评評][论論]|issue|上去)?[啊呀呢吧吗嗎了]*[。！？!?～~…\s]*"
     r"|(?:[写寫开開加补補发發][上好完][了]?(?:[吗嗎没沒][有]?)|(?:[编編][号號]|[链鏈連][接结結])(?:呢|在哪[里裡]?))[。！？!?～~…\s]*"
     r"|(?:it'?s |is it |you )?(?:still )?(?:not|haven'?t|hasn'?t|isn'?t)(?: been)? (?:there|written|posted|open(?:ed)?)(?: it)?(?: yet)?[.!?\s]*", re.IGNORECASE)
+# What a repetition may add: where the thing is to be written.
+_ADDS_PLACE_RE = re.compile(r"[，,、\s]*(?:[放加写寫记記补補][到在进進入]?)?\s*(?:fish-?bot|[\w./-]*/[\w.-]+)?\s*(?:的)?\s*(?:issue|#)?\s*#?\d{0,6}\s*(?:上面|[里裡]面|下面|上|[里裡]|[后後]面)?", re.IGNORECASE)
+
+
+def asks_the_same(said: str, before: str) -> bool:
+    """Whether a request repeats an earlier one in the same words. The longer of the two may only add the place."""
+    here, there = _bare(said), _bare(before)
+    if len(min(here, there, key=len)) < 8:
+        return False
+    if here == there:
+        return True
+    short, long = sorted((" ".join(said.split()).rstrip("。！!～~、， "), " ".join(before.split()).rstrip("。！!～~、， ")), key=len)
+    return long.startswith(short) and bool(_ADDS_PLACE_RE.fullmatch(long[len(short):]))
+
+
 AGAIN_LINES = {
     "zh-Hans": {"there": "已经写上了，在这里：{url} 🐳", "waits": "还在排队，没有漏掉，写好马上给链接。会写到这里：{place} 🐳",
         "until": "刚才写得太多，这会儿要排队，大约 {when}后写到 {place}，写好给链接 🐳", "too": "这条也排上了～ 🐳"},
@@ -2219,7 +2241,7 @@ class Elsewhere:
     @staticmethod
     def later(row: sqlite3.Row, lang: str) -> str:
         """What the room hears when there is no number yet: why it waits once, and after that only that it waits too."""
-        if row["state"] == "failed" and row["until"]:
+        if row["state"] == "failed" and int(row["until"]) > now_ms():
             lines = AGAIN_LINES.get(lang) or AGAIN_LINES["en"]
             return lines["until"].format(place=row["repo"], when=in_a_while(int(row["until"]), lang)) if row["first"] else lines["too"]
         lines = elsewhere_lines(str(row["repo"]), lang)
@@ -22343,19 +22365,24 @@ class Bot:
     def _asked_again(self, room_id: str, event_id: str) -> bool:
         """Answer a member who asks again for what was already sent to GitHub: how it stands, with the link. No second
         request goes out for it, since each would become a comment of its own."""
-        row = self.store.db.execute("SELECT sender, body, ts FROM events WHERE event_id=?", (event_id,)).fetchone()
+        row = self.store.db.execute("SELECT sender, body, ts, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
         if row is None:
             return False
         said = " ".join(_own_lines(str(row["body"])).split())[:300]
-        waits = bool(_NOT_THERE_RE.fullmatch(said))
-        asked = [one for one in self.store.asked_elsewhere(room_id, str(row["sender"]), int(row["ts"]))
-                 if waits or len(_bare(said)) >= 8 and difflib.SequenceMatcher(None, _bare(said), _bare(_own_lines(str(one["said"])))).ratio() >= 0.75]
+        asked = self.store.asked_elsewhere(room_id, str(row["sender"]), int(row["ts"]))
+        if _NOT_THERE_RE.fullmatch(said):
+            if row["reply_to"]:
+                # 「写好了吗」 under something else is about that.
+                above = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (row["reply_to"],)).fetchone()
+                asked = [one for one in asked if one["event_id"] == row["reply_to"] or above and str(one["repo"]) in str(above["body"])]
+        else:
+            asked = [one for one in asked if asks_the_same(said, _own_lines(str(one["said"])))]
         if not asked:
             return False
-        place = str(asked[0]["repo"])
-        matter = [one for one in asked if one["repo"] == place and ("#" in place or similar_title(str(one["title"]), str(asked[0]["title"])))]
+        place, first = str(asked[0]["repo"]), _own_lines(str(asked[0]["said"]))
+        matter = [one for one in asked if one["repo"] == place and (one is asked[0] or asks_the_same(first, _own_lines(str(one["said"]))))]
         found = next((one for one in matter if one["state"] == "opened"), matter[0])
-        if found["state"] == "refused":
+        if found["state"] == "refused" or found["state"] == "failed" and "did not take" in str(found["why"]):
             return False
         repo, _, number = place.partition("#")
         lines = AGAIN_LINES.get(self._language(room_id, event_id)) or AGAIN_LINES["en"]
@@ -24093,8 +24120,8 @@ class Bot:
         line = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
         if line is not None and complains_of_script(str(line["body"])):
             if not quiet:
-                self._tell(room_id, event_id, MIXED_LINES.get(self._language(room_id, event_id)) or MIXED_LINES["zh-Hant"], tag="script")
-            self.store.mark_handled(event_id, "script")
+                self._tell(room_id, event_id, MIXED_LINES.get(self._language(room_id, event_id)) or MIXED_LINES["en"], tag="script")
+                self.store.mark_handled(event_id, "script")
             return
         try:
             self.refresh(room_id, limit=50)
