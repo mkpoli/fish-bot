@@ -4902,7 +4902,6 @@ def test_a_joke_that_names_a_record_is_no_request_and_the_record_is_opened_first
     ["肥鱼 记一下", "[image] a.jpg"], ["@大肥魚加進R+2092", "[image] a.jpg"], ["魚", "[image] 幫我加進 R+2092 https://example.com/a.png"],
     ["是二部亖字", "[image] a.jpg", "鱼"], ["@大肥魚 把這張放到 R+2092", "[image] a.jpg"], ["大肥魚 這是 R+2092 的原圖", "[image] a.jpg"],
     ["大肥魚 更新一下 R+2092 的描述"], ["魚 R+2092 を削除して"], ["@alice把這張加進珍字集覽，魚", "[image] a.jpg"], ["把這張圖加進 R+203B", "[image] a.jpg", "魚"], ["Fish, add this one please", "[image] a.jpg"], ["魚 この字を追加して", "[image] a.jpg"],
-    ["[群聊的聊天记录]\n=== 消息 1 ===\n[发送者] 讠㐅\n這是真的可以入珍字了hh\n\n加，字是 脚 交換 月 卩 位置"],
 ])
 def test_what_members_really_write_still_asks(tmp_path, monkeypatch, lines):
     bot, _ = asked_bot(tmp_path, monkeypatch, [(MEMBER, line, "") for line in lines])
@@ -9757,9 +9756,8 @@ def test_forwarded_chatlog_and_quoted_bot_names_do_not_trigger_direct_call():
     call = fish_bot.call_of(ev(quoted_then_call), USER, "大肥魚", aliases=fish_bot.DEFAULT_ALIASES)
     assert call is not None and "查一下" in call.prompt
 
-    # 5. Explicit Matrix m.mentions still triggers even with a forwarded record.
-    call_m = fish_bot.call_of(ev(forwarded, mentions=[USER]), USER, "大肥魚", aliases=fish_bot.DEFAULT_ALIASES)
-    assert call_m is not None
+    # 5. A bridge can make a mention of an old @ in the record, which calls nobody either.
+    assert fish_bot.call_of(ev(forwarded, mentions=[USER]), USER, "大肥魚", aliases=fish_bot.DEFAULT_ALIASES) is None
 
 
 def test_persona_understands_yishu_without_saying_it():
