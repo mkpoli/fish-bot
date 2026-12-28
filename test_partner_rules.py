@@ -59,6 +59,6 @@ def test_the_rules_are_in_every_prompt_and_hold_nothing_internal():
     ("大肥鱼，✴️ 是什么意思", "那是负责的伙伴在自己所发的帖子里使用的记号，我没问过他们，不敢乱说。", True), ("What does the sign at the end mean?", "I never asked them, sorry.", True),
     ("大肥鱼，✴️ 是什么意思", "这个记号说的是哪个模型写的：✴️ 是 Claude，🐳 是本鲸自己。", False), ("这个字怎么读", "没有书证，本鲸不敢乱说。", False),
     ("✴️ 是谁？", "不是我发的，我也不清楚。", True), ("这个字 ⿰日月 后面那个记号什么意思？", "古书里没见过这个字形，不敢乱说。", False), ("这个标点符号怎么读？", "没有书证，不敢乱说。", False),
-    ("このマークの意味は？", "分からないですね。", False), ("Can you check the sign on this stele?", "I haven't asked them yet, maybe the curator knows.", False), ("帮我查一下这个字～✨", "本鲸不知道出处。", False)])
+    ("このマークの意味は？", "分からないですね。", False), ("Can you check the sign on this stele?", "I haven't asked them yet, maybe the curator knows.", False), ("帮我查一下这个字～✨", "本鲸不知道出处。", False), ("What is the design at the end of the chapter?", "I don't know.", False), ("Is the post signed?", "I don't know.", False), ("这个标点符号放在结尾是什么意思？", "本鲸不确定。", False)])
 def test_she_answers_about_her_own_posts(request_, say, fault):
     assert any("how the partners post" in line for line in fish_bot.reply_faults(act(say), None, request=request_)) is fault

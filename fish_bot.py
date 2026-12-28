@@ -1681,9 +1681,9 @@ _NEVER_ASKED_RE = re.compile(
 _NO_IDEA_RE = re.compile(r"不知道|不清楚|不敢[乱亂确確][说說猜定]|不太?[确確]定|わからない|分からない|知らない|모르겠|không (?:biết|rõ)|\b(?:don['’]t know|not sure|no idea)\b", re.IGNORECASE)
 _POST_SIGN = "[✴🐋✨🌀⚡🔮🟣🌙🐱🎨💠🫧🌱🔴🧪📨🐳]"
 _ASKS_ABOUT_SIGN_RE = re.compile(
-    rf"{_POST_SIGN}.{{0,20}}(?:什[么麼]|甚麼|啥|[谁誰]|哪|意思|何|誰|なに|뭐|무엇|무슨|누구|là gì|nghĩa|mean|who|what)|(?:什[么麼]|甚麼|啥|what|who|mean).{{0,20}}{_POST_SIGN}"
-    r"|(?:末尾|[结結]尾|帖子|[发發]帖|消息|最後|最后|文末|投稿|글 끝|cuối (?:bài|tin)|at the end|(?:your|the) (?:posts?|messages?)).{0,20}(?:[记記符][号號]|[图圖][标標]|表情|マーク|記号|絵文字|기호|표시|이모지|ký hiệu|biểu tượng|sign|symbol|emoji|icon)"
-    r"|(?:[记記符][号號]|[图圖][标標]|表情|マーク|記号|絵文字|기호|표시|이모지|ký hiệu|biểu tượng|sign|symbol|emoji|icon).{0,20}(?:末尾|[结結]尾|文末|at the end)", re.IGNORECASE | re.DOTALL)
+    rf"{_POST_SIGN}.{{0,20}}(?:什[么麼]|甚麼|啥|[谁誰]|[誰谁]的|意思|何|誰|なに|뭐|무엇|무슨|누구|là gì|nghĩa|mean|who|what)|(?:什[么麼]|甚麼|啥|what|who|mean).{{0,20}}{_POST_SIGN}"
+    r"|(?:末尾|[结結]尾|帖子|[发發]帖|消息|最後|最后|文末|投稿|글 끝|cuối (?:bài|tin)|at the end|(?:your|the) (?:posts?|messages?)).{0,20}(?:[记記][号號]|[图圖][标標]|表情|マーク|記号|絵文字|기호|표시|이모지|ký hiệu|biểu tượng|\b(?:sign|symbol|emoji|icon)s?\b)"
+    r"|(?:[记記][号號]|[图圖][标標]|表情|マーク|記号|絵文字|기호|표시|이모지|ký hiệu|biểu tượng|\b(?:sign|symbol|emoji|icon)s?\b).{0,20}(?:末尾|[结結]尾|文末|at the end)", re.IGNORECASE)
 
 
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
