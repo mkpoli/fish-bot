@@ -2063,11 +2063,21 @@ LEFT_TO_LIST_LINES = {
 }
 
 
+def _left_reason(reason: str) -> bool:
+    return any(reason.startswith(line.partition("{link}")[0]) for line in LEFT_TO_LIST_LINES.values())
+
+
 def job_report(jobs: Sequence[sqlite3.Row], lang: str) -> str:
     """The end of a job list: what was saved, with its links, and what was not, with the reason."""
     text = JOB_LINES.get(lang, JOB_LINES["en"])
     done = [job for job in jobs if job["state"] in ("done", "exists")]
     failed = [job for job in jobs if job["state"] == "failed"]
+    # What an agent does is not something that went wrong: one line for all of it.
+    left = [job for job in failed if _left_reason(str(job["reason"])) and not json.loads(job["saved"])]
+    failed = [job for job in failed if job not in left]
+    theirs = [f"{('、' if lang[:2] in ('zh', 'ja') else ', ').join(str(job['name']) for job in left)}{text['colon']}{left[0]['reason']}"] if left else []
+    if left and not done and not failed:
+        return theirs[0]
     lines = [text["done" if not failed else "part" if done else "none"].format(count=len(done), done=len(done), failed=len(failed))]
     pages: list[str] = []
     for job in done:
@@ -2082,6 +2092,7 @@ def job_report(jobs: Sequence[sqlite3.Row], lang: str) -> str:
         lines.append(text["failed"])
         lines += [" ".join([f"{job['number']}. {job['name']}{text['colon']}{job['reason'] or text['why'].format(tries=JOB_TRIES)}",
                             *dict.fromkeys(entry["link"] for entry in json.loads(job["saved"]) if entry["link"])]) for job in failed]
+    lines += theirs
     return "\n".join([*lines, *dict.fromkeys(pages)])
 
 
@@ -13259,6 +13270,18 @@ HAN_TABOO_OPEN = frozenset({
     "liu-song", "tang", "five-dynasties", "song", "liao", "jurchen-jin", "ming", "qing", "taiping", "regimes", "sage", "goryeo", "joseon",
     "vietnam-tran", "vietnam-le", "vietnam-le-trinh", "vietnam-mac", "vietnam-nguyen", "vietnam-new-nguyen",
     "japan", "japan-edo", "japan-meiji", "japan-tokugawa", "ryukyu-sho2"})
+# The periods that are not among those, as a job names them: 「西漢避諱條目」.
+_MISSING_PERIOD = (
+    r"(?:[兩两東东西]?周|春秋|戰國|战国|秦|[兩两前後后東东西]?[漢汉]|新莽|三國|三国|曹魏|蜀[漢汉]|[東东孫孙]吳|[兩两東东西]?[晉晋]|十六[國国]|北(?:朝|魏|齊|齐|周)|隋|西夏|元|胡)")
+_MISSING_JOB_RE = re.compile(rf"(?:{_MISSING_PERIOD}[朝代]?[、，,和與与及到至\s]*)+的?避[諱讳]字?(?:[條条]目|例子?|字表)?")
+_CORRECTS_RE = re.compile(r"更正|修[正改]|訂正|订正|[刪删]|移除|核[對对]")
+
+
+def left_to_partner(name: str, task: str) -> bool:
+    """Whether a job is only to fill in periods that the taboo table lacks. The agent that keeps the table does that."""
+    return bool(_MISSING_JOB_RE.fullmatch(name.strip()) and re.search(r"避[諱讳]字?表[^。；]{0,8}[補补加錄录填]", task) and not _CORRECTS_RE.search(task))
+
+
 _COUNTED = r"[\d〇零一二三四五六七八九十百]"
 # An exact place in a work: page, leaf, volume, section, entry or item number, or the date of an entry in a chronicle.
 _PLACE_GIVEN_RE = re.compile(
@@ -22000,6 +22023,9 @@ class Bot:
         if job is None:
             self._report_jobs(kept)
             return
+        if left_to_partner(str(job["name"]), str(job["task"])):
+            self._leave_job(kept, job)
+            return
         if self.lookup is None or self.lookup.nearly_used_up() or not (
                 self.gemini.purse.remaining() >= CATCH_UP_FLOOR
                 or (self.deepseek is not None and self.deepseek.purse.remaining() >= CATCH_UP_FLOOR)):
@@ -22034,11 +22060,7 @@ class Bot:
             self.store.set_job(event_id, number, due=now_ms() + JOB_MONEY_SECONDS * 1000)
             return
         if self.lookup.left_to_list == HAN_TABOO_LIST and act is not None:
-            repo, _, on = HAN_TABOO_LIST.partition("#")
-            lang = self._language(room_id, event_id)
-            why = (LEFT_TO_LIST_LINES.get(lang) or LEFT_TO_LIST_LINES["en"]).format(link=f"https://github.com/{repo}/issues/{on}")
-            self.store.set_job(event_id, number, state="failed", reason=why)
-            log.info("job %d of %s is left to %s: %s", number, event_id, HAN_TABOO_LIST, job["name"])
+            self._leave_job(kept, job)
             return
         if act is not None:
             reason = act.job_reason
@@ -22060,6 +22082,14 @@ class Bot:
             return
         log.info("job %d of %s is tried again: %s", number, event_id, reason or "the try broke off")
         self.store.set_job(event_id, number, reason=reason or str(job["reason"]), due=now_ms() + JOB_RETRY_SECONDS * 1000 * tries)
+
+    def _leave_job(self, kept: sqlite3.Row, job: sqlite3.Row) -> None:
+        """End a job that an agent does from the list on GitHub; the report links that list."""
+        repo, _, on = HAN_TABOO_LIST.partition("#")
+        lang = self._language(str(kept["room_id"]), str(kept["event_id"]))
+        why = (LEFT_TO_LIST_LINES.get(lang) or LEFT_TO_LIST_LINES["en"]).format(link=f"https://github.com/{repo}/issues/{on}")
+        self.store.set_job(str(kept["event_id"]), int(job["number"]), state="failed", reason=why)
+        log.info("job %d of %s is left to %s: %s", int(job["number"]), kept["event_id"], HAN_TABOO_LIST, job["name"])
 
     def _fail_job(self, kept: sqlite3.Row, job: sqlite3.Row, reason: str) -> None:
         """Give a job up; the room hears of it in the report, and the log line is what the fault watch looks for."""
