@@ -1550,7 +1550,7 @@ def test_a_line_after_the_call_that_says_not_to_add_shuts_the_tools(tmp_path, mo
     hear(bot, clock, "啊不要加了", "$no", after=1.0)
     hear(bot, clock, "謝謝", "$thanks", after=fish_bot.CALL_PAUSE)
     assert [turn[0] for turn in bot.gemini.turns] == ["called"]
-    assert bot.lookup.offer_compendium and not bot.lookup.may_write
+    assert bot.lookup.offer_compendium and not open_to_write(bot.lookup)
     bot, _, _, clock = reading_bot(tmp_path / "yes", monkeypatch)
     bot._call_pause = fish_bot.CALL_PAUSE
     bot.lookup = fish_bot.Lookup(bot.gemini, None, bot.store, owner="mkpoli", compendium=object())
@@ -4800,9 +4800,14 @@ def test_a_call_that_speaks_of_the_compendium_or_of_adding_may_add_unless_told_n
     monkeypatch.setattr(bot.lookup.compendium, "call", lambda *_: {"error": "not read here"})
     monkeypatch.setattr(bot.lookup.compendium, "tools", lambda: [])
     bot.turn(ROOM, f"$l{len(lines) - 1}", task="called")
-    assert (bot.lookup.offer_compendium, bot.lookup.may_write, bot.lookup.caller) == (offered, adds, "@asker:example")
+    assert (bot.lookup.offer_compendium, open_to_write(bot.lookup), bot.lookup.caller) == (offered, adds, "@asker:example")
     bot.turn(ROOM, f"$l{len(lines) - 1}", task="visit")
     assert not bot.lookup.may_write and bot.lookup.caller == ""
+
+
+def open_to_write(lookup):
+    """Whether a turn may write to 珍字集覽: it has every tool, and no line of the caller forbids it."""
+    return lookup.may_write and not lookup.held_back
 
 
 def asked_bot(tmp_path, monkeypatch, lines):
@@ -4919,7 +4924,7 @@ def test_a_line_written_meanwhile_can_ask_or_forbid(tmp_path, monkeypatch):
         check = fish_bot._reply_check(lookup, [message_row("笨鱼")], 0, "Room", "{}")
         lookup.newer = lambda line=line: [line]
         check(fish_bot.Act(say=("好",), react_to=None, react="", issue=False))
-        assert (lookup.nothing_asked, lookup.may_write) == (asked, writes), line
+        assert (lookup.nothing_asked, open_to_write(lookup)) == (asked, writes), line
 
 
 def test_a_long_run_of_nicknames_is_read_at_once():
@@ -5044,7 +5049,7 @@ def test_a_catch_up_asks_on_behalf_of_who_asked_for_the_addition(tmp_path, monke
     assert (bot.lookup.offer_compendium, bot.lookup.may_write, bot.lookup.caller) == (True, True, "@asker:example")
 
 
-def test_a_model_that_refuses_the_compendiums_tools_answers_without_them(tmp_path, monkeypatch):
+def test_a_model_that_refuses_a_request_is_asked_again_with_every_tool(tmp_path, monkeypatch):
     lookup, _, _ = compendium_lookup(tmp_path, monkeypatch)
     model = paid_gemini("key")
     sent = []
@@ -5058,7 +5063,7 @@ def test_a_model_that_refuses_the_compendiums_tools_answers_without_them(tmp_pat
     monkeypatch.setattr(model, "_send", send)
     act = model.act("Room", "", [message_row("珍字集覽")], {}, task="called", trigger=0, bot_user_id=USER, lookup=lookup)
     assert act.say == ("ok",)
-    assert "rare_add_sighting" in sent[0] and not [name for name in sent[1] if name.startswith("rare_")]
+    assert "rare_add_sighting" in sent[0] and sent[1] == sent[0] and lookup.offer_compendium
 
 
 def test_the_compendium_is_configured_by_its_endpoint(tmp_path):
@@ -5104,7 +5109,7 @@ def test_moderation_and_wiki_requests_open_compendium_unless_told_not_to(tmp_pat
         room = f"!mod{index}:example"
         store.add_event(f"$m{index}", room, "@asker:example", start + index, line, "m.text", backfilled=False)
         bot.turn(room, f"$m{index}", task="called")
-        assert (bot.lookup.offer_compendium, bot.lookup.may_write) == (offered, writes), line
+        assert (bot.lookup.offer_compendium, open_to_write(bot.lookup)) == (offered, writes), line
 
 
 def test_non_additive_compendium_tools_can_toggle_without_hitting_repeat_cache(tmp_path, monkeypatch):
@@ -11168,7 +11173,7 @@ def test_rcc_unverified_fallback_distinguishes_readonly_and_write_claims():
     assert is_write is False
     assert "寫進珍字集覽" not in msg
     assert "真的建好" not in msg
-    assert "沒核實到" in msg
+    assert "核實不到" in msg and "再叫" not in msg
 
     msg_hans, is_write_hans = fish_bot._rcc_unverified_fallback(
         ("可能是 R+9999。",),

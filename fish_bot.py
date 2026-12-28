@@ -687,11 +687,11 @@ def _rcc_unverified_fallback(
         }.get(lang, default_msg)
         return msg, True
     if has_write_claim and not asked:
-        default_msg = "老師，本鯨剛才寫的回答有一處跟查到的對不上，就先沒發。您再問一次，本鯨重新查 🐳"
+        default_msg = "老師，這一題本鯨查了兩遍，寫出來的跟查到的還是對不上，沒把握的就不報了 🐳"
         msg = {
-            "zh-Hans": "老师，本鲸刚才写的回答有一处跟查到的对不上，就先没发。您再问一次，本鲸重新查 🐳",
+            "zh-Hans": "老师，这一题本鲸查了两遍，写出来的跟查到的还是对不上，没把握的就不报了 🐳",
             "zh-Hant": default_msg,
-            "en": "Part of the answer I had written didn't match what I found, so I held it back — ask me again and I'll look it up afresh 🐳",
+            "en": "I looked this up twice, and what I wrote still didn't match what I found, so I leave out what I can't be sure of 🐳",
         }.get(lang, default_msg)
         return msg, True
     if has_write_claim:
@@ -702,11 +702,11 @@ def _rcc_unverified_fallback(
             "en": "I had not actually written it to the Rare Character Compendium in this turn, so no record exists yet. I'm writing it now and will tell you when it's done 🐳",
         }.get(lang, default_msg)
         return msg, True
-    default_msg = "老師，本鯨剛才差點報出這輪查詢裡沒核實到的珍字集覽編號，先攔住了。麻煩您再叫本鯨一次，或指定具體字形或編號，我再核對回復 🐳"
+    default_msg = "老師，本鯨查了兩遍，還是核實不到要報的珍字集覽編號，就不報了。給個字形或編號，本鯨照著查 🐳"
     msg = {
-        "zh-Hans": "老师，本鲸刚才差点报出这轮查询里没核实到的珍字集览编号，先拦住了。麻烦您再叫本鲸一次，或指定具体字形或编号，我再核对回复 🐳",
+        "zh-Hans": "老师，本鲸查了两遍，还是核实不到要报的珍字集览编号，就不报了。给个字形或编号，本鲸照着查 🐳",
         "zh-Hant": default_msg,
-        "en": "I caught myself about to cite Rare Character Compendium codes not verified in this turn's lookups — please ping me again or name a specific glyph or code and I'll re-check 🐳",
+        "en": "I looked twice and could not confirm the Rare Character Compendium codes I was about to name, so I leave them out. Give me a glyph or a code and I'll look it up 🐳",
     }.get(lang, default_msg)
     return msg, False
 
@@ -1788,6 +1788,9 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             and _reply_language(asked, room_name=room_name).startswith("zh") and language_of(own) == "ja"
             and not re.search(r"日[语語文本]|翻[译譯]|[译譯]", request)):
         faults.append("The caller wrote Chinese and only quoted Japanese. Answer in the caller's language.")
+    if getattr(lookup, "may_write", False) and (_asks_to_be_called(act.say) or _lacks_tools(act.say)):
+        faults.append("You ask a member to call you again, or say that a tool is missing. You have all your tools in this turn: read the list again, make the call and finish the "
+                      "work now. What cannot be finished now goes into `jobs`, and goes on by itself. Never ask anybody to call you again.")
     if proposes_issue(own) and not re.search(r"issue|[遗遺][书書]|イシュー|이슈", asked, re.IGNORECASE):
         faults.append("You ask a member whether to open an issue. A clear wish or fault is noted at once: set \"issue\" to true and say in plain words that you "
                       "note it, without the word issue and without a title. Only for a doubtful remark ask, in one short plain question, whether to note it down.")
@@ -2842,6 +2845,29 @@ def _asks_to_be_called(say: Iterable[str]) -> bool:
     return False
 
 
+# 「这轮只有查看的工具」, 「這一輪手上沒有寫入的工具」, "I have no write tools in this turn"
+_LACKS_TOOLS_RE = re.compile(
+    r"(?:[这這本][一]?[轮輪次回趟]|手[上头頭边邊]|目前|[现現]在|[刚剛]才)[^。！？!?\n]{0,16}(?:只有|只能|[没沒](?:有|[给給])?|缺)[^。！？!?\n]{0,14}工具"
+    r"|工具[^。！？!?\n，,]{0,8}(?:[没沒][有]?(?:[开開给給]|在)|不在|[还還]?[没沒][到来來])[^。！？!?\n]{0,8}"
+    r"|[没沒]有?[^。！？!?\n，,]{0,4}(?:[写寫]入?|[编編][辑輯]|修改|拆分|合[并併])[^。！？!?\n，,]{0,4}工具"
+    r"|\b(?:no|without|lack(?:ing)?|(?:don['’]t|do not) have)\b[^.!?\n]{0,20}\b(?:write|writing|editing|edit)[^.!?\n]{0,10}\btools?\b", re.IGNORECASE)
+
+
+def _lacks_tools(say: Iterable[str]) -> bool:
+    """Whether an answer says that a tool is missing in this turn."""
+    return any(_LACKS_TOOLS_RE.search(_QUOTED_RE.sub("", line)) for line in say)
+
+
+def without_put_offs(say: Sequence[str]) -> tuple[str, ...]:
+    """An answer without the sentences that ask for another call or speak of missing tools. One made only of them stays."""
+    kept = []
+    for line in say:
+        rest = "".join(sentence for sentence in _sentences(line) if not (_asks_to_be_called((sentence,)) or _lacks_tools((sentence,)))).strip()
+        if _HAS_LETTER_RE.search(rest):
+            kept.append(rest)
+    return tuple(kept) or tuple(say)
+
+
 # What the issue desk may have to do after a list, the least first: a later line does not lower it.
 _DESK_ORDER = ("", "notice", "issue", "draft")
 # The two posts of a job list: `start` when it is taken up, the others in the report at its end.
@@ -3031,7 +3057,8 @@ def _reply_check(lookup: Any, events: Sequence[sqlite3.Row], trigger: int | None
         if lines:
             lookup.asked += "\n" + "\n".join(lines)
             if any(_told_not_to_write(line) for line in lines):
-                lookup.may_write = False
+                lookup.held_back = next(line for line in reversed(lines) if _told_not_to_write(line))
+                lookup.held_told = False
             elif getattr(lookup, "nothing_asked", "") and lookup.unasked_with is not None:
                 lookup.nothing_asked = lookup.unasked_with(lines)
         note = reply_correction(act, lookup, request=request, room_name=room_name, shown=shown)
@@ -3850,20 +3877,20 @@ FAILED_LINES: dict[str, dict[str, str]] = {
         "en": "Sorry, I hit a snag just now—I'll try again in a minute! 🐳",
     },
     "issue": {
-        "zh-Hant": "剛才幫您記這件事時出錯了，晚點可以再叫本鯨試一次喔 🐳",
-        "zh-Hans": "刚才帮您记这件事时出错了，晚点可以再叫本鲸试一次喔 🐳",
-        "ja": "さっきメモするときにエラーになっちゃった…少ししたらまた声かけてね 🐳",
-        "ko": "방금 적다가 오류가 났어… 조금 있다가 다시 불러줘 🐳",
-        "vi": "Vừa nãy mình ghi lại bị lỗi mất rồi… lát nữa gọi mình thử lại nhé 🐳",
-        "en": "Sorry, noting that failed just now—feel free to ask me again in a bit! 🐳",
+        "zh-Hant": "剛才幫您記這件事時出錯了，還沒記上 🐳",
+        "zh-Hans": "刚才帮您记这件事时出错了，还没记上 🐳",
+        "ja": "さっきメモするときにエラーになって、まだ書けていないよ 🐳",
+        "ko": "방금 적다가 오류가 나서 아직 못 적었어 🐳",
+        "vi": "Vừa nãy mình ghi lại bị lỗi nên chưa ghi được 🐳",
+        "en": "Sorry, noting that failed just now, so it isn't noted yet 🐳",
     },
     "hard": {
-        "zh-Hant": "剛才出了點小狀況沒能處理好，可以稍後再叫大肥魚一次喔 🐳",
-        "zh-Hans": "刚才出了点小状况没能处理好，可以稍后再叫大肥鱼一次喔 🐳",
-        "ja": "ごめん、エラーでうまく返せなかった…少ししたらまた呼んでね 🐳",
-        "ko": "미안, 오류가 나서 제대로 답하지 못했어… 잠시 후 다시 불러줘 🐳",
-        "vi": "Xin lỗi, gặp lỗi nên mình chưa xử lý được… lát nữa gọi lại nhé 🐳",
-        "en": "Sorry, something went wrong on my end—please try calling me again in a bit! 🐳",
+        "zh-Hant": "剛才出了點小狀況，這件事沒能處理好 🐳",
+        "zh-Hans": "刚才出了点小状况，这件事没能处理好 🐳",
+        "ja": "ごめん、エラーでうまく返せなかった 🐳",
+        "ko": "미안, 오류가 나서 제대로 답하지 못했어 🐳",
+        "vi": "Xin lỗi, gặp lỗi nên mình chưa xử lý được 🐳",
+        "en": "Sorry, something went wrong on my end and this isn't done 🐳",
     },
 }
 # Catching up: a call she could not answer, for want of money or because the model failed, is kept and
@@ -4224,11 +4251,17 @@ def _own_words(line: str) -> str:
 
 def _asks_write(line: str) -> bool:
     if _told_not_to_write(line):
-        return False
+        return _asks_beside_refusal(line)
     words = _own_words(line)
     # A record's number alone says where a picture goes; beside other words, those must ask.
     return bool(words) and (bool(_ASKS_WRITE_RE.search(words)) or (
         _RECORD_NUMBER_RE.search(words) is not None and not _POINTS_RE.sub("", _RECORD_NUMBER_RE.sub("", words))))
+
+
+def _asks_beside_refusal(line: str) -> bool:
+    """Whether a line that forbids a write asks for another one beside it: 「給 R+0E06 加上出處，標籤不要改」."""
+    clauses = re.split(r"[，。,;；!！?？\n]", _BOOK_TITLE_RE.sub("《》", spoken(line)))
+    return any(_ASKS_WRITE_RE.search(_own_words(clause)) and not _told_not_to_write(clause) for clause in clauses)
 
 
 def nothing_asked(lines: Sequence[str], *, unanswered: Sequence[str] = (), still_open: Sequence[str] = (), quoted: str = "",
@@ -10574,13 +10607,6 @@ class Gemini(Model):
                     raise
                 last = error
                 log.warning("chat answer unusable: %s", error)
-                if (isinstance(error, ModelError) and error.status == 400 and lookup is not None
-                        and lookup.offer_compendium and "previous_interaction_id" not in body):
-                    # Should the model refuse the compendium's tools, the turn goes on without them.
-                    log.warning("answering without the tools of 珍字集覽")
-                    lookup.offer_compendium = False
-                    body["tools"] = lookup.specs()
-                    continue
                 spoiled = answer.get("id") if answer is not None else None
                 if answer is not None and lookup is not None and isinstance(spoiled, str) and not _interaction_calls(answer):
                     # The stored answer holds the words already; asking for their shape is quicker than
@@ -11939,14 +11965,24 @@ class Compendium:
     def tools(self) -> list[dict[str, Any]]:
         """Its tools, read again every hour, with the instructions it gives on initialize."""
         if time.monotonic() - self._tools_at >= COMPENDIUM_TOOLS_SECONDS:
-            started = self._send("initialize", {"protocolVersion": COMPENDIUM_PROTOCOL, "capabilities": {},
-                                                "clientInfo": {"name": "glyph-atlas-fish-bot", "version": "1"}})
-            self.instructions = str(started.get("instructions") or "")
-            listed = self._send("tools/list").get("tools")
-            self._tools = ([tool for tool in listed if isinstance(tool, dict) and isinstance(tool.get("name"), str)]
-                           if isinstance(listed, list) else [])
-            self._tools_at = time.monotonic()
+            try:
+                self._read_tools()
+            except CompendiumError as error:
+                if not self._tools:
+                    raise
+                # The list of the last hour is as good as a new one.
+                log.warning("the tools of 珍字集覽 stay as they were read last: %s", error)
+                self._tools_at = time.monotonic() - COMPENDIUM_TOOLS_SECONDS + 60
         return self._tools
+
+    def _read_tools(self) -> None:
+        started = self._send("initialize", {"protocolVersion": COMPENDIUM_PROTOCOL, "capabilities": {},
+                                            "clientInfo": {"name": "glyph-atlas-fish-bot", "version": "1"}})
+        self.instructions = str(started.get("instructions") or "")
+        listed = self._send("tools/list").get("tools")
+        self._tools = ([tool for tool in listed if isinstance(tool, dict) and isinstance(tool.get("name"), str)]
+                       if isinstance(listed, list) else [])
+        self._tools_at = time.monotonic()
 
     def writes(self, name: str) -> bool:
         """Whether a tool changes the compendium: every one not marked read-only."""
@@ -12085,21 +12121,31 @@ class PhilologyLibrary:
     def tools(self) -> list[dict[str, Any]]:
         """Read-only and allowlisted write tools, refreshed every hour with the server instructions."""
         if time.monotonic() - self._tools_at >= LIBRARY_TOOLS_SECONDS:
-            started = self._send("initialize", {"protocolVersion": COMPENDIUM_PROTOCOL, "capabilities": {},
-                                                "clientInfo": {"name": "glyph-atlas-fish-bot", "version": "1"}})
-            self.instructions = str(started.get("instructions") or "")
-            listed = self._send("tools/list").get("tools")
-            self._tools = [
-                tool for tool in (listed if isinstance(listed, list) else [])
-                if isinstance(tool, dict)
-                and isinstance(tool.get("name"), str)
-                and (
-                    (isinstance(tool.get("annotations"), dict) and tool["annotations"].get("readOnlyHint") is True)
-                    or tool["name"] in self.LIBRARY_WRITE_TOOLS
-                )
-            ]
-            self._tools_at = time.monotonic()
+            try:
+                self._read_tools()
+            except CompendiumError as error:
+                if not self._tools:
+                    raise
+                # The list of the last hour is as good as a new one.
+                log.warning("the tools of the library stay as they were read last: %s", error)
+                self._tools_at = time.monotonic() - LIBRARY_TOOLS_SECONDS + 60
         return self._tools
+
+    def _read_tools(self) -> None:
+        started = self._send("initialize", {"protocolVersion": COMPENDIUM_PROTOCOL, "capabilities": {},
+                                            "clientInfo": {"name": "glyph-atlas-fish-bot", "version": "1"}})
+        self.instructions = str(started.get("instructions") or "")
+        listed = self._send("tools/list").get("tools")
+        self._tools = [
+            tool for tool in (listed if isinstance(listed, list) else [])
+            if isinstance(tool, dict)
+            and isinstance(tool.get("name"), str)
+            and (
+                (isinstance(tool.get("annotations"), dict) and tool["annotations"].get("readOnlyHint") is True)
+                or tool["name"] in self.LIBRARY_WRITE_TOOLS
+            )
+        ]
+        self._tools_at = time.monotonic()
 
     def check(self) -> int:
         """Contact the MCP endpoint and return the number of read-only tools."""
@@ -14933,6 +14979,11 @@ class Lookup:
         self.offer_compendium = False
         self.may_write = False
         self.write_asked = False
+        # A line of the caller that says not to write, and whether she was told of it in this turn.
+        self.held_back = ""
+        self.held_told = False
+        # Whether the tools of a site could not be read in this turn.
+        self.tools_missing = False
         # Why the caller's lines ask for no write, as nothing_asked() says it.
         self.nothing_asked = ""
         self.unasked_with = None
@@ -15506,6 +15557,7 @@ class Lookup:
                                            props, required))
             except CompendiumError as error:
                 self.paused = self.paused or isinstance(error, PausedError)
+                self.tools_missing = True
                 log.warning("reading the tools of 珍字集覽: %s", error)
         if self.library is not None:
             try:
@@ -15658,6 +15710,19 @@ class Lookup:
                 "anything was added. Answer what they said; if they may want it recorded, ask one short question that names the record "
                 "or the character, and write it when they say yes")
 
+    def _held(self) -> str:
+        """Why a line that says not to write stops this write. A line that asks for one thing and forbids another
+        stops only the first try, since she reads better than a pattern what it forbids."""
+        if not self.held_back:
+            return ""
+        line = self.held_back[:300]
+        if not _asks_beside_refusal(self.held_back):
+            return f"not written: the member said not to: 「{line}」. Write nothing to 珍字集覽 for this message"
+        if self.held_told:
+            return ""
+        self.held_told = True
+        return f"not written yet: the member's message also forbids something: 「{line}」. Read again what it asks for and what it forbids, then make only the calls it asks for"
+
     def open_records(self, codes: Sequence[str]) -> list[dict[str, Any]]:
         """The records of 珍字集覽 whose numbers a message gives, read before anything is said about them."""
         opened: list[dict[str, Any]] = []
@@ -15718,6 +15783,9 @@ class Lookup:
         if self.compendium.writes(name):
             if not self.may_write:
                 return {"error": "you may add to or change 珍字集覽 only when someone asks you to"}
+            held = self._held()
+            if held:
+                return {"error": held}
             clears_ids = name == "edit_record" and args.get("ids") == []
             given_ids = args.get("ids")
             if name in ("add_record", "edit_record") and isinstance(given_ids, list):
@@ -23510,17 +23578,21 @@ class Bot:
                          if direct and row["sender"] in callers]
                 withdrawn = {sender for sender, line in after if _told_not_to_write(line)}
                 # 珍字集覽 is offered on every direct turn, so that a request needs no set phrase such as
-                # 「入珍」. A line that says not to add or edit shuts the writes, and a write that nothing
-                # in the caller's lines asks for is refused when it is tried (Lookup._unasked).
+                # 「入珍」, and always with every tool. A write that a line forbids (Lookup._held) or that nothing in the
+                # caller's lines asks for (Lookup._unasked) is refused when it is tried.
                 newest = dict(asked)
                 willing = [sender for sender, line in newest.items() if not _told_not_to_write(line) and sender not in withdrawn]
                 asking = [sender for sender in willing if any(COMPENDIUM_ADD.search(line) for who, line in [*asked, *after] if who == sender)]
                 caller_text = "\n".join(line for _, line in [*asked, *after])
                 self.lookup.offer_compendium = direct
-                self.lookup.may_write = direct and bool(willing)
+                self.lookup.may_write = direct
+                refusing = [line for line in (*newest.values(), *(line for _, line in after)) if _told_not_to_write(line)]
+                self.lookup.held_back = refusing[-1] if direct and not willing and refusing else ""
+                self.lookup.held_told = False
                 self.lookup.write_asked = bool(asking)
                 self.lookup.caller = (asking[:1] or willing[-1:] or list(newest)[-1:] or [""])[0]
                 self.lookup.told = False
+                self.lookup.tools_missing = False
                 self.lookup._library_told = False
                 self.lookup.library_writes_succeeded.clear()
                 self.lookup.allow_screenshot = direct
@@ -23785,6 +23857,9 @@ class Bot:
                         "hallucinated RCC write claim" if is_write_claim else "unverified RCC code reference",
                         room_id, event_id, fabricated, sorted(written), sorted(seen),
                     )
+                    if task == "called" and job is None and self._nothing_done(event_id) and not getattr(self.lookup, "write_asked", False):
+                        # Nothing was done yet, so the same question is taken up again from the start, by itself.
+                        raise ModelError("the answer named records that nothing showed")
                     act = dataclasses.replace(act, say=(honest,))
                     if is_write_claim and act.jobs is None and getattr(self.lookup, "write_asked", False):
                         owed = f"{', '.join(fabricated)} was claimed, and no write returned it"
@@ -23946,7 +24021,11 @@ class Bot:
                 return dataclasses.replace(act, jobs=None)
             jobs = (*(int(row["number"]) for row in (self.store.jobs(str(kept["event_id"])) if kept is not None else ())
                       if row["state"] == "waiting"), *(dataclasses.replace(job, number=0) for job in new))
-        if jobs is None and self.lookup.may_write and not self.lookup.nothing_asked and (owed or (self.lookup.ran and _asks_to_be_called(act.say))):
+        put_off = _asks_to_be_called(act.say) or _lacks_tools(act.say) or (self.lookup.tools_missing and self.lookup.write_asked and not self.lookup.saved)
+        refused = bool(self.lookup.held_back) and not _asks_beside_refusal(self.lookup.held_back)
+        if put_off and jobs is None and (self.lookup.nothing_asked or refused):
+            act = dataclasses.replace(act, say=without_put_offs(act.say))
+        if jobs is None and self.lookup.may_write and not self.lookup.nothing_asked and not refused and (owed or put_off):
             jobs = (Job(text["rest"], f"{owed or ' '.join(act.say)[:400]}. Do what this message asks for and is not saved yet: {line[:300]}"),)
             if kept is not None:
                 # It joins what is waiting already.
