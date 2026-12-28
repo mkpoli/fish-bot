@@ -114,6 +114,25 @@ def test_a_poem_without_its_form_is_not_sent(tmp_path):
     assert sent(matrix) == [fish_bot.POEM_FAILED_LINES["zh-Hant"]] and not store.poems(ROOM)
 
 
+def test_how_often_she_tried_is_not_said(tmp_path):
+    """29 December 2026, 05:20: 「詩寫了三回都沒合上律，本鯨不拿不合律的湊數，換個題目再試～」 under an answer that was whole."""
+    whole = "四句都出自《昭明文選》卷二十二「遊覽」類。"
+    _, matrix, _ = answer(tmp_path, "魚，寫首詩吧", GOOD.replace("夜分", "夜深"), say=f"{whole}詩寫了三回都沒合上律，換個題目再試～")
+    assert sent(matrix) == [whole]
+    others = ("改了兩個字，頁面上了。", "這首詩不合律，第三句失粘。", "我试了两次没成功，现在终于查到了。", "你可以再试试这个题目。", "这首诗写了三回都不成问题。", "杜甫改了三稿还是不押韵。")
+    assert fish_bot.without_tries(others) == others
+
+
+def test_what_stands_before_the_lead_stays(tmp_path):
+    _, matrix, _ = answer(tmp_path, "魚，寫首詩吧", GOOD.replace("夜分", "夜深"), say="查到了，是東韻。順便寫了一首：")
+    assert sent(matrix) == ["查到了，是東韻。"]
+
+
+def test_a_line_that_leads_up_to_a_poem_falls_with_it(tmp_path):
+    _, matrix, _ = answer(tmp_path, "魚，寫首詩吧", GOOD.replace("夜分", "夜深"), say="這首七絕獻給你：", name="$other")
+    assert sent(matrix) == [fish_bot.POEM_FAILED_LINES["zh-Hant"]]
+
+
 @pytest.mark.parametrize("line, wishes, say", [
     ("魚，那部書的頁面打不開了", {}, "某某老師，那部書掛上了"), ("魚，不要寫詩，那部書掛上了嗎", {}, "某某老師，那部書掛上了"), ("又錯了，笨魚", {}, "某某老師，那部書掛上了"),
     ("魚，那部書呢", {ROOM: {"poems": "none"}}, "某某老師，那部書掛上了"), ("魚，那部書呢", {MEMBER: {"poems": "none"}}, "某某老師，那部書掛上了"),

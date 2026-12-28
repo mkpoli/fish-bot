@@ -82,3 +82,40 @@ def test_a_forwarded_wish_is_nobodys_wish(tmp_path):
     assert lookup.store.answer_wishes(A) == {}
     lookup.asked = "> 大肥鱼，说简体\n\n大肥鱼，以后也这样回答我"
     assert lookup.run("answer_wish", {"action": "save", "script": "zh-Hans"})["wishes"] == {"script": "zh-Hans"}
+
+
+DENIAL = "allen老师，这回写的是平实简体啦，异体字那毛病早就关掉了，您往上翻几条不都挺正常的嘛～ 🐳"
+
+
+@pytest.mark.parametrize("line, denies", [
+    (DENIAL, True), ("本鯨沒有用異體字。", True), ("异体字那毛病我早就关掉了，不会再犯。", True), ("异体字已经给您关掉了，以后都写平常字。", False), ("您說得對，那幾條還是異體字，不正常。", False),
+    ("這個字沒有異體字。", False), ("網站現在正常了，您再開一次。", False),
+    ("这个写法挺正常的。", False), ("刚才那条语音挺正常的呀。", False), ("现代规范字表不用这个异体字。", False), ("这个异体字现在已经不用了。", False),
+    ("翻译起来挺正常的呀。", False), ("我不会写那个生僻字。", False), ("异体字早就关系到字库兼容。", False), ("我这次没用异体字。", False)])
+def test_what_denies_her_characters(line, denies):
+    assert fish_bot.denies_forms(line) is denies
+
+
+def test_her_characters_are_never_denied(tmp_path):
+    """29 December 2026, 05:20: 「异体字那毛病早就关掉了」, forty seconds after a post with four of them."""
+    bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=act(DENIAL))
+    store.add_lively_post(ROOM, "$own", "還請老師指正", [fish_bot.LivelyForm("正", "𧾸", "《異體字字典》A02067-004")])
+    talk_to(bot, "大肥鱼，你在说繁体的时候已经陷入异体无法自拔", "$1", sender=A)
+    assert sent_texts(matrix) == [fish_bot.UNCHECKED_LINES["zh-Hans"]]
+    lookup = checked_lookup(tmp_path, ran=())
+    lookup.last_forms = ["𧾸 for 正"]
+    assert any("𧾸 for 正" in fault for fault in reply_faults(act(DENIAL), lookup, request="鱼"))
+
+
+@pytest.mark.parametrize("line", ["鱼在说繁体的时候已经陷入异体无法自拔", "你又满篇异体字"])
+def test_a_word_on_her_characters_is_a_complaint(line):
+    assert fish_bot.complains_of_script(line)
+
+
+@pytest.mark.parametrize("line", ["魚，這個字的異體字有哪些", "鱼，帮我查查异体字字典"])
+def test_a_question_on_variants_is_none(line):
+    assert not fish_bot.complains_of_script(line)
+
+
+def test_being_sent_to_look_shows_her_posts():
+    assert asks_of_her_ways(["鱼你自己看看正不正常"])
