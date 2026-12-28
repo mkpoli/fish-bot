@@ -68,7 +68,7 @@ def test_what_sets_no_script_stays(text):
     assert not fish_bot.sets_one_script(text) and fish_bot.without_script_rule(text) == text
 
 
-@pytest.mark.parametrize("content", ["在中文房间只用简体。", "回复时一律用繁体。", "Always answer in Simplified Chinese in this room.", "大肥魚要用規範字。", "回复时不要用异体字。"])
+@pytest.mark.parametrize("content", ["在中文房间只用简体。", "回复时一律用繁体。", "Always answer in Simplified Chinese in this room.", "大肥魚要用規範字。", "回复时不要用异体字。", "大肥魚不要再用異體字。", "這個群以後不要用簡體。", "Reply only in Simplified Chinese."])
 def test_nobody_teaches_one_script(tmp_path, content):
     lookup = checked_lookup(tmp_path)
     with pytest.raises(ValueError, match="nobody sets one Chinese script"):
@@ -84,7 +84,8 @@ def test_an_older_summary_is_read_without_the_promise(tmp_path):
     assert fish_bot.without_script_rule(EPISODE).endswith("追加评论。")
 
 
-@pytest.mark.parametrize("text", ["是本鲸的错。以后在这个房间里，只用简体。", "是本鲸的错。我以后只用简体。", "是本鲸的错。本鲸以后只用简体不再混用繁体。"])
+@pytest.mark.parametrize("text", ["是本鲸的错。以后在这个房间里，只用简体。", "是本鲸的错。我以后只用简体。", "是本鲸的错。本鲸以后只用简体不再混用繁体。", "是本鲸的错。本鲸只用简体了。",
+                                  "是本鲸的错。大肥鱼只能用简体。", "是本鲸的错。以后都用简体回答。", "是本鲸的错。I will always use simplified Chinese, no exceptions."])
 def test_a_promise_in_other_words_is_cut_too(text):
     assert fish_bot.without_script_rule(text) == "是本鲸的错。"
 
@@ -110,3 +111,7 @@ def test_traditional_uses_the_words_of_the_mainland():
     assert scripts.write("软件、网络、信息、默认、视频、链接、服务器", "zh-Hant") == "軟件、網絡、信息、默認、視頻、鏈接、服務器"
     lines = [line for value in vars(fish_bot).values() if isinstance(value, dict) for line in value.values() if isinstance(line, str)]
     assert not [line for line in lines if any(word in line for word in ("軟體", "網路", "資訊", "預設", "連結", "介面", "伺服器"))]
+
+
+def test_what_follows_a_promise_stays():
+    assert fish_bot.without_script_rule("本鯨以後只用繁體，另外 #123 好了。") == "另外 #123 好了。"

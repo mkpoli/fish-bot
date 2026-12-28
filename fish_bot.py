@@ -1003,15 +1003,19 @@ def _vow_in(clause: str) -> bool:
 
 
 # Nobody sets one script for a room, and she promises none: variety of written forms is welcome.
-_ONE_SCRIPT = (r"(?:只|全|都|[统統]一|一律|[统統][统統]|必[须須])(?:[会會要]|[应應][该該]?)?(?:使)?[用写寫说說发發回](?:成)?(?:[简簡繁正][体體]|[简簡繁]中)"
-               r"(?![^，。；！？\n]{0,4}了)")
+_ONE_SCRIPT = (r"(?:只|全|都|[统統]一|一律|[统統][统統]|必[须須])(?:[会會要]|[应應][该該]?|能)?(?:使)?[用写寫说說发發回](?:成)?(?:[简簡繁正][体體]|[简簡繁]中)"
+               r"(?![写寫说說发發回]了)")
+# What still belongs to the rule after its clause: 「，书名也一样」.
+_RULE_REST = r"[^，。！？!?\n]*(?:，[^，。！？!?\n]*(?:[书書]名|也(?:一[样樣]|[照用])|不再)[^，。！？!?\n]*)*"
 _GAP = r"[^。！？!?\n不没沒别別]"
 _SCRIPT_RULE_RE = re.compile(
     rf"[^，。；！？,;!?\n]*?(?:(?:房[间間里裡]?|[这這本][个個]?(?:群|[频頻]道)|群[里裡]){_GAP}{{0,14}}?"
     # What she says of a book or a table is no rule for her.
-    rf"|(?:本[鲸鯨]|大肥[鱼魚]|(?<!自)我)(?:(?![书書字表页頁条條网網站看查]){_GAP}){{0,12}}?|(?:回[复復覆答]|回我){_GAP}{{0,6}}?){_ONE_SCRIPT}[^。！？!?\n]*"
-    r"|[^.!?\n]*\b(?:only|always|exclusively) (?:answer|reply|write|speak|use)\b[^.!?\n]{0,30}\b(?:simplified|traditional)\b[^.!?\n]*", re.IGNORECASE)
-_NO_RULE_RE = re.compile(rf"[不没沒未拒别別]{_GAP}*{_ONE_SCRIPT}|[吗嗎]$|如果|要是|\b(?:not|never|no)\b|n['’]t", re.IGNORECASE)
+    rf"|(?:本[鲸鯨]|大肥[鱼魚]|(?<!自)我)(?:(?![书書字表页頁条條网網站看查]){_GAP}){{0,12}}?|(?:回[复復覆答]|回我){_GAP}{{0,6}}?){_ONE_SCRIPT}{_RULE_REST}"
+    rf"|[^，。；！？,;!?\n]*?{_ONE_SCRIPT}[字中文]{{0,2}}(?:回[复復覆答我]|答|[说說][话話]){_RULE_REST}"
+    r"|[^.!?。！？\n]*\b(?:answer|reply|write|speak)\b[^.!?\n]{0,12}\bonly\b[^.!?\n]{0,20}\b(?:simplified|traditional)\b[^.!?\n]*"
+    r"|[^.!?。！？\n]*\b(?:only|always|exclusively) (?:answer|reply|write|speak|use)\b[^.!?\n]{0,30}\b(?:simplified|traditional)\b[^.!?\n]*", re.IGNORECASE)
+_NO_RULE_RE = re.compile(rf"[不没沒未拒别別]{_GAP}*{_ONE_SCRIPT}|[吗嗎]$|如果|要是|[刚剛]才|昨天|上次|(?:\b(?:not|never|no)|n['’]t)\s+(?:\w+\s+){{0,2}}(?:only|always|exclusively)\b", re.IGNORECASE)
 ANY_SCRIPT_LINE = "一种写法哪够玩？这里简体、繁体、异体都欢迎，本鲸偏要混着写～ 🐳"
 
 
@@ -1023,8 +1027,8 @@ def _script_rules(text: str) -> list[tuple[int, int]]:
 
 
 # A wish about the forms she writes in: 「大肥魚要用規範字」, 「別用異體字」.
-_FORM_WISH_RE = re.compile(r"(?:大肥[鱼魚]|本[鲸鯨]|回[复復覆答]|房[间間])[^。！？\n]{0,24}(?:(?:[规規][范範]|[标標][准準]|通行)(?:漢字|汉字|字|[写寫]法)"
-                           r"|(?:不要|[别別不]再?|停止|避免|少)(?:使?用|[写寫]|[混夹夾])[^。！？\n]{0,6}(?:[异異][体體]|俗字|[简簡繁]))")
+_FORM_WISH_RE = re.compile(r"(?:大肥[鱼魚]|本[鲸鯨]|回[复復覆答]|房[间間]|群|[频頻]道|[这這][里裡])[^。！？\n]{0,24}(?:(?:[规規][范範]|[标標][准準]|通行)(?:漢字|汉字|字|[写寫]法)"
+                           r"|(?:(?:不要|[别別不])再?|停止|避免|少)(?:使?用|[写寫]|[混夹夾])[^。！？\n]{0,6}(?:[异異][体體]|俗字|[简簡繁]))")
 
 
 def sets_one_script(text: str) -> bool:
@@ -1042,7 +1046,7 @@ def without_script_rule(text: str) -> str:
         before = re.sub(r"[，,；;、\s]+$", "", text[:start])
         after = text[end:]
         if not before or before[-1] in "。！？!?.":
-            after = after[1:]
+            after = after[1:].lstrip("，, ")
         text = before + after
     return text.strip()
 
@@ -10377,6 +10381,7 @@ _AS_WRITTEN_RE = re.compile(
     r"|[@#][^\s:@#]+:[A-Za-z0-9.-]+"
     r"|`[^`]*`|「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|\"[^\"\n]*\""
     r"|《[^》]*》"
+    rf"|'[^'\n]*{_LONE}[^'\n]*'"
     r"|(?m:^[ \t]*>.*$)"
     rf"|(?P<list>(?<!{_LONE}){_LONE}(?:\s?[、/／=→←]\s?{_LONE})+(?!{_LONE}))"
     rf"|[（(]{_LONE}[）)]"
@@ -10414,6 +10419,11 @@ def _as_written(text: str, words: Iterable[str], names: Iterable[str] = ()) -> l
         if end is not None:
             spans.append((at, end))
         at = end or at + 1
+    return _joined(spans)
+
+
+def _joined(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Spans in order, those that touch as one."""
     merged: list[tuple[int, int]] = []
     for start, end in sorted(spans):
         if merged and start <= merged[-1][1]:
@@ -10482,7 +10492,7 @@ def in_writers_script(texts: Sequence[str], request: str = "", *, earlier: Itera
             out.append(text)
             continue
         parts, at = [], 0
-        for start, end in _as_written(text, words, names):
+        for start, end in _joined([*_as_written(text, words, names), *_exact_lines(text)]):
             parts += [scripts.write(text[at:start], script), text[start:end]]
             at = end
         out.append("".join([*parts, scripts.write(text[at:], script)]))
@@ -10504,17 +10514,34 @@ VARIED_WORDS = """
 內容 之內 國內 圖片 圖上 看圖 配圖 書上 看書 讀書 讀過 讀起來 寫得 寫成 寫作 寫了 寫著 寫過 抄寫 改寫 查過 查到 查了 查看 檢查 核對 確認 確定 準確 清楚 分清 看清 溫暖 涼快 青綠 乾淨 安靜 冷靜 靜靜
 線索 路線 網絡 網頁 鏈接 頁面 數據 信息 軟件 視頻 條目 檔案 資料 編號 記號 符號 號碼 標記 標準 樣子 模樣 一樣 照樣 同樣 花樣 變樣 圓滿 滿意 滿足 不滿 充滿 熱鬧 熱心 辛勞 勞駕 勞煩
 有趣 奇怪 怪不得 奇妙 妙極 美妙 好奇 驚奇 吃驚 吃飯 好吃 愛好 可愛 喜愛 歡迎 歡喜 喜歡 快樂 高興 高手 高見 厲害 笑話 好笑 玩笑 可惡 害羞 慚愧 羞愧 恐怕 害怕 仔細 詳細 細節 簡單 複雜 雜亂 容易 難得 難怪 難說 困難
-幫忙 幫您 幫助 幫手 夥伴 老師 諸位 各位 朋友 我們 你們 他們 咱們 人們 本鯨 肥魚 大肥魚 小魚 鯨魚 海裡 水裡 游過來 游回來 擺尾巴 噴水 甩尾巴 浪花 魚群 群裡 一群 群眾 眾人 觀眾 觀察 觀點 參考 參與 參看
+幫忙 幫您 幫助 幫手 夥伴 老師 諸位 各位 朋友 我們 你們 他們 咱們 人們 本鯨 肥魚 大肥魚 小魚 鯨魚 游過來 游回來 擺尾巴 噴水 甩尾巴 浪花 魚群 群裡 一群 群眾 眾人 觀眾 觀察 觀點 參考 參與 參看
 將來 將要 即將 發表 發出 發來 發給 開發 出發 轉發 轉達 轉眼 傳來 傳給 流傳 變動 改變 選擇 挑選 擔心 負擔 稱呼 稱讚 讚嘆 贊成 贊同 舉例 舉手 圍觀 周圍 範圍 單獨 獨自 獨特 特別 分別 區別 別的 別人 個別 差別 告別
 圖書 藏書 古書 舊書 新舊 舊時 依舊 仍舊 故事 事情 本事 往事 往往 往後 往前 往下 前往 遲早 遲到 早晚 答應 反應 適應 效果 有效 腳步 進步 逐步 一步 走過 走走 叫做 叫作 叫來 教您 請教 指教 賜教 帶來 帶著 帶走 看著 跟著 接著 等著 留著 留下 留意 留心 收留 保留
 聲音 大聲 出聲 一聲 掌聲 歡聲 雙方 一雙 靈活 靈感 機靈 心靈 顯得 顯然 明顯 顯示 隱約 辭典 推辭 繞過 體會 體驗 具體 全體 大體 身體 氣氛 語氣 天氣 口氣 力氣 生氣 客氣 運氣 夢想 做夢 睡夢 白日夢 寶貝 寶庫 珍寶 珍貴 寶貴 畫面 圖畫 筆畫 動筆 下筆 文筆 隨筆 筆記 紙上 紙面 翻開 翻看 翻譯 翻書 翻到 考慮 考證 考察 證據 數數 算是 算了 打算 計算 概括 大概 一概 暫且 斷定 判斷 不斷 敘述 啟發 啟示 慎重 謹慎 恆心 省略 略微 大略 戰略 忽略 草草 冊子 一冊 上冊 煙霧 燈火 蹤跡 痕跡 筆跡 足跡 遺跡 奇跡 鄰居 牆上 窗外 晚安 早安 遍地 一遍 遍布 普遍 最佳 灶邊 江邊 海邊 天邊 無邊 野外 飛快 飛來 珍惜
 現在 出現 剛才 剛剛 剛從 剛好 書影 頁碼 掃描 編碼 搜索 修復 錯誤 東西 單子 進度 進展 詢問 討論 聊天 話題 語言 詞語 說話 話說 且說 這會兒 一會兒 那會兒 這時 難道 絕不 決不 偏要 誰家
 出處 表裡 首頁 查查 找來 看見 聽見 遇見 見過 風浪 浪靜 深處 遠處 近處 高處 幾處 三處 發現了 睡醒 醒來 歇會兒 慢慢來 趕快 趕緊 趕上 辛苦 繞一圈 遊玩 熱騰騰 新鮮 鮮美 細看 細細 顯眼 眼熟 臉熟
-這 還 沒 會 個 們 過 讓 給 請 嗎 幫 該 處 條 對 裡 查 點 聽 趕 誰 連 仍 您
+這 還 沒 會 個 們 過 讓 給 請 嗎 幫 該 處 條 對 查 聽 趕 誰 連 仍 您
 """
 _FORM_TALK_RE = re.compile(r"[异異][体體]|[简簡]化|[繁简簡正][体體]|[字写寫][形法]|偏旁|部[件首]|俗字|古字|本字|通假|假借|[讀读]音|反切|缺[笔筆]|[\u2ff0-\u2fff\u31ef]|U\+|[⺀-⻳]")
 # A vote, a command, and an entry of a list, which is a title or a record as somebody gave it.
-_EXACT_LINE_RE = re.compile(r"投票|表[决決]|[贊赞]成[／/、，]|反[对對][／/、，]|回[复復覆][「“]|(?:^|\s)[/!！][a-z]+|^\s*(?:\d+[.、．)）]|[-・•*·])")
+_EXACT_LINE_RE = re.compile(
+    r"投票|表[决決]|(?:同意|[贊赞]成|反[对對])\s*[：:／/、，]|[／/]\s*(?:同意|[贊赞]成|反[对對])|回[复復覆]\s*[：:「“『]|(?:^|\s)[/!！][a-z]+"
+    r"|^\s*(?:\d+[.、．)）]|[（(][\d一二三四五六七八九十]+[）)]|[一二三四五六七八九十]{1,3}[、.．]|[①-⑳㈠-㈩]|[-・•*·])")
+
+
+def _exact_lines(text: str) -> list[tuple[int, int]]:
+    """The lines of a text that keep every character."""
+    out, at = [], 0
+    for line in text.splitlines(keepends=True):
+        if _EXACT_LINE_RE.search(line):
+            out.append((at, at + len(line)))
+        at += len(line)
+    return out
+
+
+# A character a message is about: 「點的字形」, 「你說的對字」, or one that stands alone.
+_DISCUSSED_RE = re.compile(rf"{_LONE}(?=的(?:字[形源音義义]|[写寫]法|[异異][体體]|本字|[简簡繁][体體]|部首|[读讀]音|[缺]?[笔筆][画畫顺順]))|(?:(?<=[的是「『“])|(?:(?<=^)|(?<=\s))){_LONE}(?=字)"
+                           rf"|(?<!{_LONE}){_LONE}(?!{_LONE})")
 
 
 class WrittenForms:
@@ -10525,32 +10552,46 @@ class WrittenForms:
         scripts = chinese_scripts()
         self.words = {written: word for word in VARIED_WORDS.split() for written in (word, scripts.write(word, "zh-Hans"))}
         self._words_re = re.compile("|".join(sorted(self.words, key=lambda word: (-len(word), word))))
+        # Forms that are plain Simplified or Traditional too, such as 国 and 声.
+        self._scripts = {scripts.write(char, "zh-Hans") for char in self.forms} | set(self.forms)
         self.root = {form: char for char, others in self.forms.items() for form in others}
 
     def plain(self, text: str) -> str:
         """A text with its varied forms folded together, to compare two texts."""
         return chinese_scripts().write("".join(self.root.get(char, char) for char in text), "zh-Hans")
 
-    def vary(self, text: str, key: str, *, words: Iterable[str] = (), names: Iterable[str] = ()) -> str:
+    def family(self, char: str) -> str:
+        """The Traditional character a form belongs to."""
+        return self.root.get(char) or chinese_scripts().write(char, "zh-Hant")
+
+    def discussed(self, text: str, request: str) -> set[str]:
+        """The characters a message is about, each by its family. A form she would only write for fun is there for a reason
+        when it is there already."""
+        said = [char for char in _DISCUSSED_RE.findall(_UPLOADED_RE.sub(" ", request)) + _DISCUSSED_RE.findall(text)]
+        return {self.family(char) for char in said} | {self.root[char] for char in text + request if char in self.root and char not in self._scripts}
+
+    def vary(self, text: str, key: str, *, request: str = "", names: Iterable[str] = ()) -> str:
         """A line in forms picked for this message alone; `key` makes a second try of the same message the same."""
         # Not for secrets: the picks only have to differ from message to message.
         pick = random.Random(hashlib.sha256(f"{key}\n{text}".encode()).digest())
-        mixing, odd = pick.uniform(0.35, 0.75), pick.uniform(0.72, 1.0)
+        mixing, odd = pick.uniform(0.35, 0.75), pick.uniform(0.85, 1.0)
         kept = [False] * len(text)
-        for start, end in _as_written(text, words, names):
+        called = [found.span() for name in names if len(name) > 1 for found in re.finditer(re.escape(name), text)]
+        for start, end in [*_as_written(text, _words_talked_about(request), names), *called, *_exact_lines(text)]:
             kept[start:end] = [True] * (end - start)
-        at = 0
-        for line in text.splitlines(keepends=True):
-            if _EXACT_LINE_RE.search(line):
-                kept[at:at + len(line)] = [True] * len(line)
-            at += len(line)
+        about = self.discussed(text, request)
+        alone = not _FORM_TALK_RE.search(f"{request}\n{text}")
         # Each place that can change: the forms it can take beside its own, the other script first.
         places: list[tuple[int, str, str]] = []
         for found in self._words_re.finditer(text):
             start, end = found.span()
-            if any(kept[start:end]) or _FORM_TALK_RE.search(text[max(0, start - 1):end + 1]):
+            if (any(kept[start:end]) or _FORM_TALK_RE.search(text[max(0, start - 1):end + 1]) or (end - start == 1 and not alone)
+                    # 「皇后面前」 has no 後面 in it.
+                    or (text[start] == "后" and text[max(0, start - 1):start] in tuple("皇王太母天帝"))):
                 continue
             for place, (char, simple) in enumerate(zip(self.words[found[0]], chinese_scripts().write(found[0], "zh-Hans")), start):
+                if char in about:
+                    continue
                 other = simple if text[place] == char else char
                 odds = "".join(form for form in self.forms.get(char, "") if form not in (text[place], other))
                 if odds or other != text[place]:
@@ -18669,7 +18710,7 @@ class Lookup:
                 raise ValueError(
                     "not saved: this names somebody else, and people choose their own name. Decline in one short line without repeating it. "
                     "The speaker's own name goes into user_identity. If only a thing is named, such as a book, save again with names='a thing'")
-            if wishes_one_standard(content):
+            if wishes_one_standard(f"{topic}。{content}"):
                 raise ValueError("not saved: nobody sets one Chinese script for a room or for your replies. Simplified, Traditional and variant forms "
                                  "stand side by side here. Give a friendly, playful no in one line")
             if LESSON_INJECTION_RE.search(topic) or LESSON_INJECTION_RE.search(content):
@@ -18709,7 +18750,7 @@ class Lookup:
 
         out: dict[str, Any] = {
             "notes": [{"about": label(str(fact["subject"])), "note": self.store.normalize_aliases(str(fact["text"])),
-                       "since": local_day(int(fact["updated_at"]))} for fact in facts],
+                       "since": local_day(int(fact["updated_at"]))} for fact in facts if not wishes_one_standard(str(fact["text"]))],
             "earlier": [{"room": self.store.room(str(episode["room_id"]))[0] or "another room",
                          "when": local_day(int(episode["end_ts"])),
                          "summary": without_script_rule(self.store.normalize_aliases(str(episode["summary"])))}
@@ -23006,7 +23047,7 @@ class Bot:
             row = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (item["voice"],)).fetchone()
             names = [str(person["display_name"]) for person in self.store.db.execute(
                 "SELECT display_name FROM people WHERE room_id=? AND user_id<>?", (room_id, self.user_id)) if str(person["display_name"]).strip()]
-            varied = written_forms().vary(line, item["key"], words=_words_talked_about(str(row["body"])) if row else (), names=names)
+            varied = written_forms().vary(line, item["key"], request=str(row["body"]) if row else "", names=names)
         except Exception:
             log.exception("varying the forms of a line")
             return content
