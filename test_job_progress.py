@@ -1,0 +1,220 @@
+"""「let fish able to confirm progress」: how far a job is comes from the agent's line, and "not made" is never guessed."""
+
+import json
+
+import pytest
+
+import fish_bot
+from test_fish_bot import ROOM, USER, act, sent_texts
+from test_tell_dianxia import Account
+from test_tell_dianxia import Room as Telling
+
+MINUTE = 60_000
+MEMBER = "@reader:example"
+
+
+class Room(Telling):
+    """The room with the board of the jobs. `replies` are what the computer reports, one for each look."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        super().__init__(tmp_path, monkeypatch)
+        self.replies, self.chunk = [], []
+        self.bot.lookup.progress = self.lookup.progress = self.progress = fish_bot.Progress(self.store, self.matrix, USER)
+        self.matrix.messages = lambda room_id, limit=0, from_token=None: self.look()
+
+    def look(self):
+        if self.replies:
+            self.chunk.insert(0, self.event(**self.replies.pop(0)))
+        return {"chunk": self.chunk}
+
+    def event(self, state, sender=USER, event_id="", **more):
+        return {"type": fish_bot.PROGRESS_STATE_TYPE, "sender": sender, "content": {"event_id": event_id or f"$ask{self.count}", "state": state, **more}}
+
+    def board(self, *jobs, at=0):
+        self.progress.hear_board({"at": at or self.now, "jobs": [
+            {"id": f"j{n}", "title": "白文點校本", "state": "running", "line": "", "at": 0, "ref": "", "ref_state": "", "event_id": "", "room_id": "", "owner": "idle", **job}
+            for n, job in enumerate(jobs)]})
+
+    def ask(self, line="魚，白文做得怎麼樣了", about="白文點校本", reply_to="", **args):
+        self.count += 1
+        self.store.add_event(f"$ask{self.count}", ROOM, MEMBER, self.now, line, "m.text", backfilled=False, **({"reply_to": reply_to} if reply_to else {}))
+        self.lookup.asked_in, self.lookup.caller = f"$ask{self.count}", MEMBER
+        return self.lookup.run("job_progress", {"about": about, **args})
+
+    @property
+    def asked(self):
+        return [content for _, kind, content in self.matrix.events if kind == fish_bot.PROGRESS_TYPE]
+
+
+@pytest.fixture
+def room(tmp_path, monkeypatch):
+    return Room(tmp_path, monkeypatch)
+
+
+def test_a_fresh_line_is_given_at_once(room):
+    room.board({"line": "點校完成一半", "at": room.now - 30 * MINUTE})
+    done = room.ask()
+    assert done["confirmed"] is True and done["line"] == "點校完成一半" and done["line_written"] == fish_bot.stamp(room.now - 30 * MINUTE)
+    assert room.asked == [] and not room.lookup.unconfirmed
+
+
+@pytest.mark.parametrize("state, confirmed", [("sent", True), ("stopped", True), ("ready", False), ("waiting", False)])
+def test_only_an_ended_job_does_not_age(room, state, confirmed):
+    room.board({"line": "已送出", "state": state, "at": room.now - 40 * 3_600_000})
+    assert room.ask()["confirmed"] is confirmed
+
+
+def test_an_old_line_is_asked_about_and_the_answer_comes_under_the_question(room):
+    """白文, 28 December 2026: the file was made and sent, and she said that nobody had begun."""
+    room.board({"line": "準備中", "at": room.now - 5 * 3_600_000})
+    done = room.ask()
+    assert done["confirmed"] is False and "Never say that it is not made" in done["note"] and sum(room.pauses) <= 6
+    assert room.asked == [{"event_id": "$ask1", "job": "j0"}]
+    faults = fish_bot.reply_faults(act("這件事還沒開始做"), room.lookup, request="白文做得怎麼樣了")
+    assert any("nobody confirmed" in fault for fault in faults)
+    room.now += MINUTE
+    room.bot.tell_progress()
+    assert sent_texts(room.matrix) == []
+    room.progress.hear(ROOM, room.event("answered", line="做好了，已經發到群裡", at=room.now, job="j0", job_state="sent"))
+    room.bot.tell_progress()
+    room.bot.tell_progress()
+    (text,) = sent_texts(room.matrix)
+    assert "做好了，已經發到群裡" in text and fish_bot.stamp(room.now) in text
+
+
+def test_an_answer_at_once_is_said_in_the_turn(room):
+    room.board({"line": "準備中", "at": room.now - 5 * 3_600_000})
+    room.replies = [{"state": "asked", "owner": "working"}, {"state": "answered", "line": "做好了", "at": room.now, "job_state": "ready"}]
+    done = room.ask()
+    assert done["confirmed"] is True and done["line"] == "做好了" and done["state"] == "ready"
+    room.now += 11 * MINUTE
+    room.bot.tell_progress()
+    assert sent_texts(room.matrix) == []
+
+
+@pytest.mark.parametrize("state, after", [("silent", MINUTE), ("gone", MINUTE), ("", 10 * MINUTE)])
+def test_a_silence_gives_the_last_line_unconfirmed_and_a_late_answer_follows(room, state, after):
+    room.board({"line": "等掃描", "at": room.now - 5 * 3_600_000})
+    room.ask()
+    if state:
+        room.progress.hear(ROOM, room.event(state))
+    room.now += after
+    room.bot.tell_progress()
+    room.bot.tell_progress()
+    (text,) = sent_texts(room.matrix)
+    assert "等掃描" in text and "還沒確認" in text and not fish_bot._NOT_MADE_RE.search(text)
+    room.now += 30 * MINUTE
+    room.progress.hear(ROOM, room.event("answered", line="掃描到了，今天做", at=room.now))
+    room.bot.tell_progress()
+    assert "掃描到了" in sent_texts(room.matrix)[1]
+
+
+def test_a_job_without_a_line_is_asked_by_its_number(room):
+    room.board()
+    assert room.ask(ref="mkpoli/glyph-atlas#12")["confirmed"] is False
+    assert room.asked == [{"event_id": "$ask1", "ref": "mkpoli/glyph-atlas#12"}]
+    room.now += 10 * MINUTE
+    room.bot.tell_progress()
+    assert sent_texts(room.matrix) == [fish_bot.PROGRESS_LINES["zh-Hant"]["nothing"]]
+
+
+def test_the_question_carries_no_word_of_the_member(room):
+    room.board()
+    room.ask(line="魚，我那本很私密的書呢", about="很私密的書")
+    assert room.asked == [{"event_id": "$ask1"}]
+
+
+def test_a_computer_that_is_off_is_not_asked(room):
+    room.board({"line": "準備中", "at": room.now - 9 * 3_600_000}, at=room.now - 8 * 3_600_000)
+    assert "cannot be reached" in room.ask()["note"] and room.asked == [] and room.lookup.unconfirmed
+
+
+def test_which_one_is_asked_when_two_fit_and_the_thread_decides(room):
+    room.board({"title": "廣韻點校", "line": "一", "at": room.now}, {"title": "廣韻點校二", "line": "二", "at": room.now, "event_id": "$began"})
+    assert len(room.ask(about="廣韻點校")["which"]) == 2
+    assert room.ask(about="廣韻點校", reply_to="$began")["line"] == "二"
+
+
+@pytest.mark.parametrize("line", ["見 ~/projects/a/b.md", "寫在/home/x/y", "w85:pM 在做", "花了 $3", "token 在這", "日志:/var/log/fish.log", "config=/srv/a/b", "￥500", "在w1:p2运行中", "读取/data/private/out.txt", "拿到token了", "api-key=xyz"])
+def test_private_lines_stay_out(room, line):
+    room.board({"line": line, "at": room.now})
+    assert room.progress.board()["jobs"][0]["line"] == ""
+
+
+@pytest.mark.parametrize("sender, more", [("@other:example", {}), (USER, {"event_id": "$unknown"})])
+def test_only_the_own_account_answers(room, sender, more):
+    room.board({"line": "準備中", "at": 1})
+    room.ask()
+    room.progress.hear(ROOM, room.event("answered", sender=sender, line="假的", at=1, **more))
+    assert room.store.progress_ask("$ask1")["state"] == ""
+
+
+def test_an_older_board_does_not_replace_a_newer_one(room):
+    room.board({"line": "新"})
+    room.progress.hear_board({"at": room.now - 1, "jobs": []})
+    room.progress.hear_board({"at": True, "jobs": []})
+    assert len(room.progress.board()["jobs"]) == 1
+
+
+def test_it_is_off_until_it_is_switched_on(room):
+    assert "job_progress" in {tool["name"] for tool in room.lookup.specs()}
+    room.lookup.progress = None
+    assert "job_progress" not in {tool["name"] for tool in room.lookup.specs()}
+    room.bot.tell_progress()
+    assert isinstance(room.matrix, Account) and json.loads(fish_bot.FILTER)["account_data"]["types"] == [fish_bot.TOLD_KEY, fish_bot.JOBS_KEY]
+
+
+@pytest.mark.parametrize("line", ["上線了 https://han.mkpo.li/taboo/a", "做了12/20頁", "已經合併 mkpoli/glyph-atlas#12"])
+def test_links_and_counts_are_not_private(line):
+    assert not fish_bot._PRIVATE_LINE_RE.search(line)
+
+
+def test_a_job_of_a_private_room_is_known_there_only(room):
+    room.board({"line": "準備中", "at": room.now, "room_id": "!private:example", "ref": "a/b#9"})
+    assert "line" not in room.ask(ref="a/b#9")
+    room.progress.shared = lambda room_id: room_id == "!private:example"
+    assert room.ask(ref="a/b#9")["line"] == "準備中"
+
+
+def test_one_message_asks_about_one_job(room):
+    room.board({"title": "廣韻點校", "line": "一", "at": 1}, {"title": "集韻索引", "line": "二", "at": 1})
+    room.replies = [{"state": "answered", "line": "做好了", "at": 1, "job_state": "sent"}]
+    assert room.ask(about="廣韻點校")["line"] == "做好了"
+    second = room.lookup.run("job_progress", {"about": "集韻索引"})
+    assert second["line"] == "二" and second["confirmed"] is False and len(room.asked) == 1 and room.lookup.unconfirmed
+
+
+def test_a_silence_at_once_is_said_once(room):
+    room.board({"line": "等掃描", "at": 1})
+    room.replies = [{"state": "silent"}]
+    room.ask()
+    room.bot.tell_progress()
+    assert sent_texts(room.matrix) == []
+
+
+def test_a_question_that_was_not_sent_promises_nothing(room, monkeypatch):
+    room.board({"line": "等掃描", "at": 1})
+
+    def refuse(*_, **__):
+        raise fish_bot.MatrixError(500, "no")
+
+    monkeypatch.setattr(room.matrix, "send", refuse)
+    assert "promise no answer" in room.ask()["note"] and room.pauses == [] and room.store.progress_ask("$ask1") is None
+
+
+def test_a_room_asks_only_so_often(room):
+    room.board()
+    for _ in range(fish_bot.PROGRESS_ASKS_PER_HOUR + 2):
+        room.ask()
+    assert len(room.asked) == fish_bot.PROGRESS_ASKS_PER_HOUR
+
+
+@pytest.mark.parametrize("line, denies", [("まだ作業中です", False), ("まだ始めたばかり", False), ("还没动静", False), ("还没人动工", True), ("這件還沒開始", True), ("まだ作られていません", True), ("まだ作られています", False)])
+def test_what_says_that_nothing_is_made(line, denies):
+    assert bool(fish_bot._NOT_MADE_RE.search(line)) is denies
+
+
+def test_a_line_without_a_time_is_not_confirmed(room):
+    room.board({"line": "已送出", "state": "sent"})
+    done = room.ask()
+    assert done["confirmed"] is False and "line_written" not in done
