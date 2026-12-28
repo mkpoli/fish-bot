@@ -16,6 +16,8 @@ People ask 大肥魚 for an issue in their own words. She opens it at once; when
 
 Her token opens issues in `github.repo` only. For the other repositories she sends an event of type `io.github.mkpoli.fish_say.issue`; the listener of fish-say on the maintainer's computer opens the issue there and answers with `io.github.mkpoli.fish_say.issue_state`. While that computer is off the request waits, and the room gets the number when it comes. Members are not named in an issue.
 
+Pages of the project's own sites are read as a visitor sees them, with the filters in the address. Sites whose server sends whole pages are fetched directly. With `read_own_pages = true` the others are asked for with an event `io.github.mkpoli.fish_say.look`, and the listener of fish-say opens them in a headless browser and answers with the text. Without an answer the wish is noted.
+
 ## Posts by agents
 
 Agents post on the same account with [fish-say](https://github.com/mkpoli/fish-say). When its listener runs, their posts carry `io.github.mkpoli.fish_say.relay`. A direct reply to such a post waits up to 15 seconds for a reaction on it carrying `io.github.mkpoli.fish_say.receipt`:
