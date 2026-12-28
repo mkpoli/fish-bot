@@ -2946,20 +2946,11 @@ def _roadmap_edition(tool: str, args: dict[str, Any], result: dict[str, Any]) ->
         """Whether an edition as it stands now is the one this write changed."""
         name, addresses = str(entry.get("edition") or ""), {str(entry.get(key) or "") for key in ("href", "iiif")} - {""}
         return name == edition if edition else bool(match and any(match in one for one in (_edition_label(entry), *addresses))
-                                                   or {"part", "pages"} & patch.keys() and name and match.startswith(f"{name}（")
                                                    or addresses & {str(patch.get("href") or ""), str(patch.get("iiif") or "")})
 
     found = [entry for entry in live or [] if is_it(entry)]
-    # Under one name the whole book and each of its parts are told apart by the part.
-    meant = _edition_label({"edition": edition, "part": patch.get("part"), "pages": patch.get("pages")}) if edition else match
-    limits = {key: str(patch[key] or "") for key in ("part", "pages") if key in patch}
-    if limits and not edition:
-        # The write changed the part itself, so the edition is the one that has the new part now.
-        found = [entry for entry in found if all(str(entry.get(key) or "") == value for key, value in limits.items())] or found
-        if all(match != str(entry.get("edition") or "") for entry in found):
-            # The write named a part, so a whole book under the same name was left alone.
-            found = [entry for entry in found if _edition_label(entry) != str(entry.get("edition") or "")] or found
-    found = [entry for entry in found if _edition_label(entry) == meant] or found
+    # The list says which edition the write changed; the names and links are for an answer that does not say.
+    found = [entry for entry in live or [] if entry.get("changed")] or found
     now = found[0] if len(found) == 1 else {}
     # A write that changed several editions at once names them all, without the link of any one.
     edition = _edition_label(now) or edition or "、".join(_edition_label(entry) for entry in found) or match
@@ -13569,6 +13560,7 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                         "status": str(patch.get("status") or "planned"),
                         "source": href,
                         **{k: str(patch[k]) for k in ("part", "pages") if patch.get(k)},
+                        "changed_by": str(ov.get("id") or ""),
                     })
                     _set_other_titles(out[-1], other_titles)
                 continue
@@ -13593,6 +13585,7 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                 out = [e for e in out if not any(e is c for c in chosen)]
             elif op == "patch":
                 for e in chosen:
+                    e["changed_by"] = str(ov.get("id") or "")
                     for k in ("edition", "holder", "href", "iiif", "brief", "credit", "status"):
                         if k in patch:
                             e[k] = str(patch[k] or "")
@@ -18055,7 +18048,7 @@ class Lookup:
         if status in (200, 201):
             self._site_json_cache.clear()
             title = str(clean_patch.get("merge_into") or clean_patch.get("title") or work_title)
-            return {"ok": True, "override": data.get("override"), "roadmap_url": roadmap_url, "live_now": self._live_editions(base, title)}
+            return {"ok": True, "override": data.get("override"), "roadmap_url": roadmap_url, "live_now": self._live_editions(base, title, str((data.get("override") or {}).get("id") or ""))}
         return {
             "ok": False,
             "status": status,
@@ -18086,16 +18079,20 @@ class Lookup:
         # Submissions beyond the first hundred were not read, so nothing is said about a scan that is not among these.
         return found if any(row["link"] for row in found) else [{**row, "scan": ""} for row in found]
 
-    def _live_editions(self, base: str, title: str) -> list[dict[str, str]] | str:
-        """The editions of a work as the Roadmap shows them after an edit, so a reply quotes that and not the chat."""
+    def _live_editions(self, base: str, title: str, override_id: str = "") -> list[dict[str, Any]] | str:
+        """The editions of a work as the Roadmap shows them after an edit, so a reply quotes that and not the chat; `changed`
+        marks the one the edit was about, which comes first."""
         try:
             data = _site_json(f"{base}/api/roadmap/submissions?limit=100", timeout=10.0)
         except (ModelError, ValueError, OSError) as error:
             log.info("reading the Roadmap after an edit: %s", error)
             return "not read; look it up with site_state before you say what the entry shows"
         overrides = [ov for ov in data.get("overrides") or [] if isinstance(ov, dict)] if isinstance(data, dict) else []
-        return [{key: entry[key] for key in ("edition", "part", "pages", "holder", "href", "iiif", "brief", "status") if entry.get(key)}
-                for entry in _apply_roadmap_overrides(self._roadmap_entries(), overrides) if entry.get("title") == title][:8]
+        rows = [entry for entry in _apply_roadmap_overrides(self._roadmap_entries(), overrides) if entry.get("title") == title]
+        ours = [bool(override_id) and entry.get("changed_by") == override_id for entry in rows]
+        return [{**{key: entry[key] for key in ("edition", "part", "pages", "holder", "href", "iiif", "brief", "status") if entry.get(key)},
+                 **({"changed": True} if mine else {})}
+                for mine, entry in sorted(zip(ours, rows, strict=True), key=lambda pair: not pair[0])][:8]
 
     def _han_input_entries(self, kind: str, query: str) -> dict[str, Any]:
         """Taboo entries, split radicals or dialect characters as han.mkpo.li shows them now."""
@@ -20445,7 +20442,7 @@ class Lookup:
                     ]
                     out_rm["query"] = query
                     out_rm["matched_count"] = len(c_hits) + len(p_hits)
-                    out_rm["curated_matches"] = c_hits[:25]
+                    out_rm["curated_matches"] = [{k: v for k, v in e.items() if k not in ("changed_by", "narrowed")} for e in c_hits[:25]]
                     if p_hits:
                         out_rm["community_matches"] = p_hits[:15]
                     qs = urllib.parse.urlencode({"q": query, "limit": 15})

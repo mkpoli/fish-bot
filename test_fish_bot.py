@@ -11525,7 +11525,7 @@ def test_edit_roadmap_entry_and_apply_overrides_in_site_state(tmp_path, monkeypa
         fish_bot, "_roadmap_post",
         lambda ep, path, tok, body, **kw: (posted.append((path, body)) or (201, {"override": {"id": "ov-1", **body}})),
     )
-    monkeypatch.setattr(lookup, "_live_editions", lambda base, title: [{"edition": title}])
+    monkeypatch.setattr(lookup, "_live_editions", lambda base, title, *_: [{"edition": title}])
     res = lookup.run("edit_roadmap_entry", {
         "target_type": "work",
         "work_title": "清代試帖・奏疏・檔案（手寫文獻）",
@@ -11603,27 +11603,33 @@ def test_roadmap_editions_limited_to_one_part_keep_the_limit():
     assert [e["edition"] for e in out] == ["明刻本（內閣文庫）"]
 
 
-def test_the_receipt_of_an_edit_tells_a_part_from_the_whole_book():
-    whole = {"edition": "明刻本", "holder": "甲館", "href": "https://a.example/whole"}
-    part = {"edition": "明刻本", "part": "隸書序", "pages": "3-8", "holder": "乙館", "href": "https://a.example/part"}
-    args = {"target_type": "edition", "work_title": "甲書", "op": "patch"}
+def test_the_receipt_of_an_edit_tells_a_part_from_the_whole_book(tmp_path, monkeypatch):
+    whole = {"title": "甲書", "edition": "明刻本", "holder": "甲館", "href": "https://a.example/whole", "status": "planned"}
+    part = {**whole, "part": "隸書序", "pages": "3-8", "holder": "乙館", "href": "https://a.example/part"}
+    lookup = fish_bot.Lookup(None, None, fish_bot.Store(tmp_path / "receipt.db"), owner="mkpoli", memory=False,
+                             roadmap_endpoint="https://glyphatlas.org", roadmap_token="tok-secret")
+    lookup.allow_roadmap_submit = True
+    monkeypatch.setattr(lookup, "_roadmap_entries", lambda: [dict(whole), dict(part)])
+    saved = []
+    monkeypatch.setattr(fish_bot, "_roadmap_post",
+                        lambda ep, path, tok, body, **kw: (saved.append({"id": "ov-1", **body}) or (201, {"override": saved[-1]})))
+    monkeypatch.setattr(fish_bot, "_site_json", lambda *_, **__: {"overrides": saved[-1:]})
 
-    def receipt(**more):
-        out = fish_bot._roadmap_edition("edit_roadmap_entry", {**args, **more}, {"live_now": [whole, part]})
+    def receipt(match="", op="patch", **patch):
+        args = {"target_type": "edition", "work_title": "甲書", "op": op, "edition_match": match, "patch": patch}
+        out = fish_bot._roadmap_edition("edit_roadmap_entry", args, lookup.run("edit_roadmap_entry", args))
         return out["edition"], out["holder"], out["link"]
 
-    assert receipt(edition_match="明刻本（隸書序）", patch={"brief": "序"}) == ("明刻本（隸書序）", "乙館", "https://a.example/part")
-    assert receipt(edition_match="明刻本", patch={"brief": "全書"}) == ("明刻本", "甲館", "https://a.example/whole")
-    cleared = fish_bot._roadmap_edition("edit_roadmap_entry", {**args, "edition_match": "明刻本（隸書序）", "patch": {"part": "", "pages": ""}},
-                                        {"live_now": [whole]})
-    assert (cleared["edition"], cleared["holder"]) == ("明刻本", "甲館")
-    changed = fish_bot._roadmap_edition("edit_roadmap_entry", {**args, "edition_match": "明刻本（隸書序）", "patch": {"part": "隸書跋"}},
-                                        {"live_now": [whole, {**part, "part": "隸書跋"}]})
-    assert (changed["edition"], changed["holder"], changed["link"]) == ("明刻本（隸書跋）", "乙館", "https://a.example/part")
-    unnamed = fish_bot._roadmap_edition("edit_roadmap_entry", {**args, "edition_match": "明刻本（隸書序）", "patch": {"part": ""}},
-                                        {"live_now": [whole, {**part, "part": ""}]})
-    assert (unnamed["edition"], unnamed["holder"]) == ("明刻本（3-8）", "乙館")
-    assert receipt(op="add_edition", patch={"edition": "明刻本", "part": "隸書序"}) == ("明刻本（隸書序）", "乙館", "https://a.example/part")
+    theirs = ("乙館", "https://a.example/part")
+    named = "明刻本（隸書序）"
+    assert receipt("明刻本", brief="全書") == ("明刻本", "甲館", "https://a.example/whole")
+    assert receipt(named, brief="序") == (named, *theirs)
+    assert receipt(named, edition="明刻本", brief="序") == (named, *theirs)
+    assert receipt(named, part="隸書跋") == ("明刻本（隸書跋）", *theirs)
+    assert receipt(named, part="") == ("明刻本（3-8）", *theirs)
+    assert receipt(named, part="", pages="") == ("明刻本", *theirs)
+    assert receipt(op="add_edition", edition="明刻本", part="隸書跋", holder="丙館", href="https://a.example/new") == (
+        "明刻本（隸書跋）", "丙館", "https://a.example/new")
 
 
 def test_a_whole_book_proposal_shows_beside_a_part_of_the_same_scan(tmp_path, monkeypatch):
