@@ -20,8 +20,6 @@ effort = "high"
 claude = "~/.local/bin/claude"
 claude_home = "~/.claude"
 claude_model = "claude-opus-5-5"
-# Optional Matrix room to notify via fish-say when a draft PR is opened.
-# notify_room = "#zh:glyphatlas.org"
 
 # Optional: test tools for the agent, which has no network to install any. Fill the directory once with
 #   uv pip install --python /usr/bin/python3 --target ~/.local/share/fish-pr/tools pytest ruff
