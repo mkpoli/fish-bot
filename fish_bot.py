@@ -13473,7 +13473,8 @@ def _set_other_titles(entry: dict[str, Any], aliases: Any) -> None:
 
 def _roadmap_address(raw: Any) -> str:
     """A link in the form in which the Roadmap compares two of them (normalizeUrl in glyph-atlas's roadmap.js)."""
-    text = urllib.parse.unquote(str(raw or "")).strip()
+    # Encoded as a browser encodes it, so the readable form of a link equals the other one.
+    text = urllib.parse.quote(str(raw or "").strip(), safe="%/:?#[]@!$&'()*+,;=~")
     try:
         parts = urllib.parse.urlsplit(text)
         host = (parts.hostname or "").removeprefix("www.")
