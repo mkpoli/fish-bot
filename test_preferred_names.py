@@ -37,10 +37,12 @@ def member(*names, preferred="", settled=False, accounts=(ANNA,)):
     ("由林小樹提出", "由a member提出"),
     ("@Anna Example said", "a member said"),
     ("sent by tree\\_li", "sent by a member"),
+    ("Rene\u0301 Weiß", "a member"),
+    ("RENÉ WEISS", "a member"),
     ("Joanna Examples is somebody else", "Joanna Examples is somebody else"),
 ])
 def test_a_name_that_is_not_settled_becomes_a_member(listed, text, public):
-    listed(member("Anna Example", "林小樹", "tree_li"))
+    listed(member("Anna Example", "林小樹", "tree_li", "René Weiß", "René Weiss"))
     assert fish_bot.for_github(text) == public
 
 
@@ -54,6 +56,19 @@ def test_the_settled_name_is_used_without_a_restart_and_stays_whole(listed):
 def test_a_name_that_is_only_wished_for_is_not_used_yet(listed):
     listed(member("Anna", preferred="Lin", settled=False))
     assert fish_bot.for_github("Anna") == "a member"
+
+
+def test_a_name_two_members_share_is_hidden_until_both_have_settled(listed):
+    listed(member("Lin", "Lin B", preferred="Lin", settled=True, accounts=["@b:x.example"]), member("Lin"))
+    assert fish_bot.for_github("Lin and Lin B") == "a member and Lin"
+
+
+def test_an_entry_needs_no_account_and_aliases_count(listed, tmp_path):
+    listed({"names": ["Anna"], "settled": False}, member("Carl"))
+    store = fish_bot.Store(tmp_path / "chat.sqlite3")
+    store.db.execute("INSERT INTO identities(canonical, aliases, mxids, updated_at) VALUES('Carl C.', '[\"Charly\"]', ?, 1)", (json.dumps([ANNA]),))
+    store.tell_names()
+    assert fish_bot.for_github("Anna, Carl C., Charly") == "a member, a member, a member"
 
 
 def test_every_name_the_account_ever_had_counts(listed, tmp_path):
