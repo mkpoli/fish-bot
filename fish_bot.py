@@ -1673,17 +1673,17 @@ NOTE_LINES = {
 ISSUE_PAUSES = (1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 3.0, 4.0, 4.0)
 ISSUE_AGAIN_SECONDS = 600
 ELSEWHERE_LINES = {
-    "zh-Hans": {"failed": "这条会直接开在 {repo}。GitHub 现在连不上，已经排上了，一开好就把编号给您～ 🐳",
+    "zh-Hans": {"failed": "这条会直接开在 {repo}。现在在排队，一开好就把编号给您～ 🐳",
                 "later": "这条会直接开在 {repo}。工作坊现在没开，一开就开，到时把编号给您～ 🐳", "opened": "之前说的那条开好了：#{number}: {url}", "refused": "这条还没能开进 {repo}：{why}"},
-    "zh-Hant": {"failed": "這條會直接開在 {repo}。GitHub 現在連不上，已經排上了，一開好就把編號給您～ 🐳",
+    "zh-Hant": {"failed": "這條會直接開在 {repo}。現在在排隊，一開好就把編號給您～ 🐳",
                 "later": "這條會直接開在 {repo}。工作坊現在沒開，一開就開，到時把編號給您～ 🐳", "opened": "之前說的那條開好了：#{number}: {url}", "refused": "這條還沒能開進 {repo}：{why}"},
-    "ja": {"failed": "これは {repo} に直接立てるよ。GitHub にいまつながらないけど順番待ちに入れたから、立ったら番号を知らせるね～ 🐳",
+    "ja": {"failed": "これは {repo} に直接立てるよ。いま順番待ちだから、立ったら番号を知らせるね～ 🐳",
                 "later": "これは {repo} に直接立てるよ。工房がいま閉まってるから、開いたらすぐ立てて番号を知らせるね～ 🐳", "opened": "前に言ってた件、立てたよ：#{number}: {url}", "refused": "この件はまだ {repo} に立てられてないよ：{why}"},
-    "ko": {"failed": "이건 {repo}에 바로 올릴게요. 지금은 GitHub에 연결이 안 돼서 줄을 세워 뒀고, 올라가면 번호를 알려 드릴게요~ 🐳",
+    "ko": {"failed": "이건 {repo}에 바로 올릴게요. 지금은 순서를 기다리는 중이고, 올라가면 번호를 알려 드릴게요~ 🐳",
                 "later": "이건 {repo}에 바로 올릴게요. 지금은 작업실이 닫혀 있어서 열리면 올리고 번호를 알려 드릴게요~ 🐳", "opened": "전에 말한 이슈를 올렸어요: #{number}: {url}", "refused": "이건 아직 {repo}에 올리지 못했어요: {why}"},
-    "vi": {"failed": "Việc này sẽ mở thẳng ở {repo}. Giờ chưa kết nối được GitHub nên mình xếp hàng rồi, mở xong là báo số nha~ 🐳",
+    "vi": {"failed": "Việc này sẽ mở thẳng ở {repo}. Giờ đang xếp hàng, mở xong là báo số nha~ 🐳",
                 "later": "Việc này sẽ mở thẳng ở {repo}. Xưởng đang đóng, mở là mình tạo ngay rồi báo số nha~ 🐳", "opened": "Issue nói lúc trước đã mở: #{number}: {url}", "refused": "Việc này chưa mở được ở {repo}: {why}"},
-    "en": {"failed": "This one goes straight into {repo}. GitHub cannot be reached right now, so it is queued, and you get the number once it is open~ 🐳",
+    "en": {"failed": "This one goes straight into {repo}. It is waiting in the queue, and you get the number once it is open~ 🐳",
                 "later": "This one goes straight into {repo}. The workshop is closed right now; it is opened there as soon as that opens, and you get the number then~ 🐳",
            "opened": "The issue from before is open: #{number}: {url}", "refused": "This one could not be opened in {repo} yet: {why}"},
 }
