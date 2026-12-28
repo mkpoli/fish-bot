@@ -209,3 +209,21 @@ def test_a_sticker_of_a_fact_needs_the_fact(tmp_path, name, say, shown):
     uploaded(store, name)
     ask(bot, "魚，那個怎麼樣了")
     assert sent(matrix) == shown
+
+
+@pytest.mark.parametrize("say, name", [
+    ("這個避諱字少了最後一筆", "missing"), ("這兩個是同一個字的異體", "variant"), ("這個字的讀音有三個", "rhyme"), ("一共 128條，都在這裡", "abacus"),
+    ("左邊木右邊每，⿰木每", "blocks"), ("這是拓片上的字", "rubbing"), ("畫好了，您看看", "painter")])
+def test_what_an_answer_is_about_has_its_sticker(say, name):
+    assert name in fish_bot.sticker_event("魚，看看這個", say)[1]
+
+
+def test_a_picture_is_not_claimed_where_none_was_drawn():
+    assert fish_bot.bears_out("painter", "畫好了，您看看") and not fish_bot.bears_out("painter", "明天再看看")
+
+
+def test_every_picture_is_the_one_that_is_listed():
+    import hashlib
+    from pathlib import Path
+    folder = Path(fish_bot.__file__).parent / "stickers"
+    assert all(hashlib.sha256((folder / f"{one.name}.png").read_bytes()).hexdigest() == one.sha256 for one in fish_bot.STICKERS if (folder / f"{one.name}.png").exists())
