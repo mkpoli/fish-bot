@@ -2365,7 +2365,7 @@ PROGRESS_DAYS = 7
 PROGRESS_POSTS_SHOWN = 4
 _WHEN = r"(?:什[么麼麽][时時]候|啥[时時]候|[几幾何][时時]|哪[天日])"
 _ASKS_PROGRESS_RE = re.compile(
-    rf"{_WHEN}|[进進]度|[进進]展|(?:好|完|完成|上[线線綫綾]|[动動]工|[开開]始|做|弄|修|更新)(?:了|好|完){{0,3}}(?:[吗嗎沒没]|[?？])|做到(?:哪|什)|[还還][没沒]"
+    rf"{_WHEN}|[进進]度|[进進]展|[情][况況](?:怎|如何)|(?:好|完|完成|上[线線綫綾]|[动動]工|[开開]始|做|弄|修|更新)(?:了|好|完){{0,3}}(?:[吗嗎沒没]|[?？])|做到(?:哪|什)|[还還][没沒]"
     r"|いつ|進捗|できた|언제|진행|bao giờ|khi nào|tiến độ|\b(?:when|progress|status|eta|(?:done|ready|live|finished) yet|is [^?\n]{1,40} (?:done|ready|live|up))\b", re.IGNORECASE)
 # The words of the question itself, and what is set before a picture's text.
 _PROGRESS_WORDS_RE = re.compile(
@@ -9526,7 +9526,7 @@ class Gemini(Model):
 # The owner, the agents, the programs and she herself all write on GitHub with one account, so its name tells nobody who wrote.
 SHARED_ACCOUNT = "mkpoli"
 HER_NOTE = "you (大肥魚), with the shared account of the project"
-SHARED_NOTE = "the shared account of the project: an agent, a program or 殿下, not known which"
+SHARED_NOTE = "a note of the team (夥伴), with the shared account of the project; not known to be 殿下's own words"
 # What she adds at the very end; the same words quoted further up are somebody's talk about them.
 _FROM_HER_RE = re.compile(r"^(?:<!-- from-chat [0-9a-f]+ -->|From the Matrix discussion in \[#.*\d{4}-\d\d-\d\d\.)\s*\Z", re.MULTILINE)
 # 「殿下在评论里写了」, 「最後一條是殿下那邊的回話」.
@@ -9839,7 +9839,7 @@ class GitHub:
                 comments += answer if isinstance(answer, list) else []
         hidden = self._hidden_comments(repo, number) if comments else set()
         result["comments"] = [{"author": written_by(str((comment.get("user") or {}).get("login") or ""), str(comment.get("body") or "")),
-                               "body": str(comment.get("body") or "")[:600]}
+                               "written": str(comment.get("created_at") or "")[:16], "body": str(comment.get("body") or "")[:600]}
                               for comment in [one for one in comments if isinstance(one, dict) and one.get("id") not in hidden][-5:]]
         return result
 
@@ -14196,7 +14196,8 @@ class Lookup:
                       {"repo": repo, "path": {"type": "string", "description": "empty for the top directory"},
                        "ref": {"type": "string", "description": "a branch, tag or commit; empty for the default branch"}},
                       ["repo"]),
-                _tool("github_item", "Read an issue or pull request with its latest comments.",
+                _tool("github_item", "Read an issue or pull request with its latest comments, oldest first. How things stand is what the newest comment about it says: "
+                      "an older one, or the body, that says otherwise no longer holds. Read it again before you say that something is missing or not made.",
                       {"repo": repo, "number": {"type": "integer"}}, ["repo", "number"]),
             ]
         return tools
@@ -21532,7 +21533,12 @@ class Bot:
             if asks_progress(question_body):
                 week = [r for r in self.store.agent_posts(now_ms() - PROGRESS_DAYS * 86_400_000, limit=5_000)
                         if str(r["room_id"]) in {room_id, *self.active_rooms} and not str(r["body"]).startswith(OWN_LINES)]
-                if on_this := posts_on(question_body, week):
+                on_this = posts_on(question_body, week)
+                above = str(_column(events[trigger], "reply_body") or "") if trigger is not None else ""
+                if not on_this and above:
+                    # 「問你夥伴啊，進度」 is about what the line above is about.
+                    on_this = posts_on(above, week)
+                if on_this:
                     facts = {**facts, "agent_posts_on_this": [
                         {"time": stamp(int(r["ts"])), "room": self._room(str(r["room_id"]))[0] or str(r["room_id"]), "body": str(r["body"])[:600],
                          **({"links": links} if (links := sorted(dict.fromkeys(_LINK_RE.findall(str(r["body"]))), key=lambda one: "github.com" not in one)[:4]) else {})}

@@ -4,7 +4,7 @@ written with the shared account, and went by one that was wrong."""
 import pytest
 
 import fish_bot
-from test_fish_bot import checked_lookup, faults
+from test_fish_bot import ROOM, USER, act, arrive, checked_lookup, event, faults, issue_room
 
 HERS = "### Progress check\n\n---\nFrom the Matrix discussion in [#中文](https://matrix.to/#/!r) on 2026-12-28.\n\n<!-- from-chat 956b -->"
 PROGRAM = "No draft pull request came of this: 文件也尚未生成。"
@@ -68,3 +68,21 @@ def test_hidden_comments_do_not_crowd_out_the_others(monkeypatch):
 
     monkeypatch.setattr(github, "_call", call)
     assert [one["body"] for one in github.item("mkpoli/glyph-atlas", 7)["comments"]] == ["c1"]
+
+
+def test_the_comments_carry_their_time(monkeypatch):
+    assert all("written" in one for one in github(monkeypatch)["comments"])
+
+
+def test_a_bare_question_takes_its_subject_from_the_line_above(tmp_path):
+    """09:22: 「问你伙伴啊，进度」 under her line about the 白文 files, which a tab had reported as made."""
+    bot, _, store, _ = issue_room(tmp_path, desk=None, act_value=act("已經做好，等站主決定。"))
+    now = fish_bot.now_ms()
+    made = "@渚老师，白文的xlsx和PDF已经做好，共304条。要先请站主看过，现在还不能发出来。"
+    for number, body in enumerate([made, *(f"樂譜頁第{one}則" for one in range(12))]):
+        store.add_event(f"$p{number}", ROOM, USER, now - 50_000_000 + number, body, "m.text", backfilled=False)
+        store.add_relay_post(f"$p{number}")
+    store.add_event("$hers", ROOM, USER, now - 60_000, "Roysama老师，#682 还开着，白文那份 xlsx 和 PDF 还没生成。", "m.text", backfilled=False)
+    arrive(bot, {**event("鱼，问你伙伴啊，进度", sender="@r:example", event_id="$q"),
+                 "content": {"msgtype": "m.text", "body": "鱼，问你伙伴啊，进度", "m.relates_to": {"m.in_reply_to": {"event_id": "$hers"}}}})
+    assert [one["body"] for one in bot.gemini.room_facts["agent_posts_on_this"]] == [made]
