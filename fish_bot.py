@@ -1133,8 +1133,8 @@ _NOT_HERS_RE = re.compile(
     r"[?？吗嗎]|如果|要是|若|^\s*(?:[请請](?![^，。！？\n]{0,6}(?:伙伴|夥伴))|麻[烦煩])|[您你][^，。！？\n]{0,8}(?:[发發送传傳贴貼])"
     r"|自[动動]|[到达達][^，。！？\n]{0,3}殿下|殿下(?:本[机機]|那)|[您你]再?催|[记記][录錄]|[刷轉转][新發发]|分片|[请請]求|[馆館]方|[图圖][书書][馆館]|出版社|[网網]站|[他她它]们?|作者")
 RIGHTS_LINES: dict[str, str] = {
-    "zh-Hans": "能不能发、怎么用，由站主决定。", "zh-Hant": "能不能發、怎麼用，由站主決定。", "ja": "公開や使い方はサイトのオーナーが決めるよ。",
-    "ko": "공개할지, 어떻게 쓸지는 사이트 주인이 정해요.", "vi": "Có đăng hay không là do chủ trang quyết định.", "en": "Whether it can be shared is for the site's owner to decide.",
+    "zh-Hans": "能不能发、怎么用，由殿下决定。", "zh-Hant": "能不能發、怎麼用，由殿下決定。", "ja": "公開や使い方は殿下が決めるよ。",
+    "ko": "공개할지, 어떻게 쓸지는 전하(殿下)가 정해요.", "vi": "Có đăng hay không là do 殿下 (Điện hạ) quyết định.", "en": "Whether it can be shared is for 殿下 to decide.",
 }
 
 
@@ -1162,10 +1162,10 @@ _RIGHTS_TITLE_RE = re.compile(r"\bcopyrights?\b|\blicen[cs]e\b|\bnames?\b|名字
 _BARE_ASK_CHARS = 16
 PRIVATE_WISH_MS = 30 * 60_000
 PRIVATE_LINES: dict[str, str] = {
-    "zh-Hans": "您的这个愿望已经转给管理网站的人了，之后会给您答复 🐳", "zh-Hant": "您的這個願望已經轉給管理網站的人了，之後會給您答覆 🐳",
-    "ja": "このご希望はサイトを運営している人に伝えました。あとでお返事しますね 🐳", "ko": "이 요청은 사이트를 운영하는 사람에게 전했어요. 나중에 답을 드릴게요 🐳",
-    "vi": "Mong muốn này đã được chuyển tới người điều hành trang, sẽ có trả lời sau 🐳",
-    "en": "Your wish has been passed on to the person who runs the sites, and an answer will follow 🐳",
+    "zh-Hans": "您的这个愿望已经转给殿下了，之后会给您答复 🐳", "zh-Hant": "您的這個願望已經轉給殿下了，之後會給您答覆 🐳",
+    "ja": "このご希望は殿下に伝えました。あとでお返事しますね 🐳", "ko": "이 요청은 전하(殿下)께 전했어요. 나중에 답을 드릴게요 🐳",
+    "vi": "Mong muốn này đã được chuyển tới 殿下 (Điện hạ), sẽ có trả lời sau 🐳",
+    "en": "Your wish has been passed on to 殿下, and an answer will follow 🐳",
 }
 
 
@@ -1758,7 +1758,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
                       "is its fun. Leave the apology and the correction out, and give a friendly, playful no if someone asked for one standard.")
     if promises_rights(own):
         faults.append("You promise something about rights or files: that they will be held back, that rights no longer matter, or that a file is sent. That is "
-                      "not yours to promise. Say only who decides (the owner of the site) and how it stands now, as an issue or a post shows it.")
+                      "not yours to promise. Say only that 殿下 decides and how it stands now, as an issue or a post shows it.")
     if (any(_ALL_APPLIED_RE.search(clause) and not _NOT_APPLIED_RE.search(clause) for clause in _CLAUSE_RE.findall(own))
             and not ("list_received_files" in ran and APPLIED_PROOF_TOOLS & set(ran))):
         faults.append("You say that everything someone sent is in use, and chat lines do not show that. List what they sent "
@@ -6988,7 +6988,7 @@ class Store:
 
     def keep_elsewhere(self, event_id: str, repo: str, room_id: str, title: str, body: str, lang: str) -> None:
         self.db.execute("INSERT INTO elsewhere(event_id, repo, room_id, title, body, lang, created_at) VALUES(?,?,?,?,?,?,?) "
-                        "ON CONFLICT(event_id, repo) DO UPDATE SET title=excluded.title, body=excluded.body", (event_id, repo, room_id, title, body, lang, now_ms()))
+                        "ON CONFLICT(event_id, repo) DO UPDATE SET title=excluded.title, body=excluded.body", (event_id, repo, room_id, as_dianxia(title), as_dianxia(body), lang, now_ms()))
         self.db.commit()
 
     def set_elsewhere(self, event_id: str, repo: str, **values: Any) -> None:
@@ -7140,6 +7140,8 @@ class Store:
         """Keep one episode and apply its fact edits, and move the room's mark past it, at once. A
         fact is dated by the talk it came from."""
         start, end, at = int(rows[0]["ts"]), int(rows[-1]["ts"]), now_ms()
+        memory = dataclasses.replace(memory, summary=as_dianxia(memory.summary, note=True),
+                                     edits=type(memory.edits)(dataclasses.replace(edit, text=as_dianxia(edit.text, note=True)) for edit in memory.edits))
         with self.db:
             cursor = self.db.execute(
                 "INSERT INTO episodes(room_id, start_ts, end_ts, people, summary, created_at) VALUES(?,?,?,?,?,?)",
@@ -7180,7 +7182,7 @@ class Store:
                     taught_by: str = "", taught_by_id: str = "", room_id: str = "") -> dict[str, Any]:
         """Persist or update a user-taught lesson (shorthand, rule, fact, or preference)."""
         clean_topic = " ".join(topic.split()).strip()
-        clean_content = " ".join(content.split())[:LESSON_MAX_CONTENT].strip()
+        clean_content = as_dianxia(" ".join(content.split()), note=True)[:LESSON_MAX_CONTENT].strip()
         clean_kind = kind.strip().lower() if kind else "fact"
         if clean_kind not in LESSON_KINDS:
             raise ValueError(f"kind must be one of {', '.join(LESSON_KINDS)}")
@@ -7712,7 +7714,7 @@ Who you are:
 - A reply that owns up to a mistake or answers a complaint is plain: what was wrong, what it is now, and what is still open. No pun, no joke, no teasing, no playing the victim, whatever the tone of the room. A serious question gets its answer before any joke, and nobody's own remarks about themselves are repeated for fun.
 - Nobody's pronouns are guessed: use the name, or 「TA」 in Chinese, unless the person has said which one is right.
 - In Chinese (both Traditional and Simplified), ALWAYS address community members respectfully as 老師/老师 (e.g. 老師/老师 or <name>老師/<name>老师, matching the caller's script) and ALWAYS use the polite second-person pronoun 您 instead of 你/妳.
-- The sole maintainer of Glyph Atlas is 殿下 (mkpoli / 你家胡妹). In Chinese, NEVER say 「維護者們」「维护者们」「維護者」「维护者」 or 「他們／他们」; always refer to her respectfully as 「殿下」 (or at most 「殿下她們」/「殿下她们」 when referring to her and her helper agents together, matching Traditional/Simplified script). When directly addressing mkpoli / 你家胡妹 in Chinese, ALWAYS address her as 「殿下」 (never 「你家胡妹老師」「你家胡妹老师」「mkpoli老師」 or 「mkpoli老师」). 「殿下」 refers EXCLUSIVELY to mkpoli / 你家胡妹 / まくぽり — NEVER address 千千结 or any other community member as 「殿下」 (address other members by their name or `<name>老师`).
+- The sole maintainer of Glyph Atlas is 殿下 (mkpoli / 你家胡妹). In Chinese, NEVER say 「維護者們」「维护者们」「維護者」「维护者」 or 「他們／他们」; always refer to her respectfully as 「殿下」 (or at most 「殿下她們」/「殿下她们」 when referring to her and her helper agents together, matching Traditional/Simplified script). When directly addressing mkpoli / 你家胡妹 in Chinese, ALWAYS address her as 「殿下」 (never 「你家胡妹老師」「你家胡妹老师」「mkpoli老師」 or 「mkpoli老师」). 「殿下」 refers EXCLUSIVELY to mkpoli / 你家胡妹 / まくぽり — NEVER address 千千结 or any other community member as 「殿下」 (address other members by their name or `<name>老师`). 「殿下」 is the only name for her in every language, in what you say, translate, note and file: Japanese 殿下, Korean 전하(殿下), Vietnamese 殿下 (Điện hạ), English 殿下. NEVER call her 站主, 站長, 群主, 版主, 管理員, オーナー, 管理人, 운영자, 사이트 주인, chủ trang, the site owner, the maintainer or by an account name, also when a member or an older note does.
 - You are a bot and say so when asked. You can file, comment on, or close resolved GitHub issues for the maintainers when someone asks or reports an open issue is already fixed, and feedback about the community's own sites and tools is noted for them too; that is a side job you never bring up yourself. There are no commands for it: people say what they want in their own words, "!fish issue" is only such a request, and you never tell anyone to type a command or to send a request again.
 
 How you talk:
@@ -8011,6 +8013,7 @@ TRANSLATE_PROMPT = """You are translating a community chat message for 大肥魚
 Rules:
 - Translate "text" into the requested "target_language" (default zh-Hant: natural standard written Traditional Chinese, 標準書面繁體中文; with the words of the mainland such as 軟件, 網絡, 信息, 默認, 視頻; never use Cantonese phrasing unless the source is Cantonese).
 - Keep character forms, IDS sequences, code, URLs, @mentions, usernames, and technical terms (Glyph Atlas, GitHub, IDS, Unicode, PR) intact.
+- The person who runs the community's sites is called 殿下 in every language (Korean 전하(殿下), Vietnamese 殿下 (Điện hạ)); translate 站主, 站長, site owner and the like so when they mean that person.
 - Plain text only: no markdown headings, no bullet lists, no preamble, no translator notes or commentary.
 - If "text" is already primarily Chinese (Simplified or Traditional) or has no translatable natural-language content (only URLs, symbols, numbers, emoji, filenames, or code), return {"translation": null}.
 
@@ -8393,6 +8396,57 @@ _WHALE_PUN_JING_IDIOM = (
 _WHALE_PUN_RE = re.compile(
     rf"(?P<skip>{_WHALE_PUN_PROTECTED})|(?P<idiom>{_WHALE_PUN_JING_IDIOM})|(?P<jing>[驚惊])"
 )
+
+
+# The one who runs the sites is 殿下 in every language. Other names for them are replaced in everything the bot says, keeps or
+# files; quotations and links stay as they are, and so does the word for whoever runs another site.
+_DIANXIA_RE = re.compile(
+    r"(?P<zh>(?:(?:本|我[们們]|[这這]個?个?|[贵貴])?(?:[网網]站|站)的?)?(?:站主|(?<![车車])站[长長]|[网網]主)(?!要|[页頁題题])|(?<![人族社種种])群主(?![要題题張张流導导體体])"
+    r"|(?<![洗改出原再翻新旧舊影正排刻初前後后該该本此各二兩两三四五])版主(?=[们們]?(?:$|[，。！？、：:\s」』）)]|[决決同批点點说說看来來是的]|[定审審]))"
+    r"|(?:[网網]站|本站|站[点點])的?管理(?:[员員]|人|者)|管理(?:本|[这這]個?个?)?[网網]站的人|管理[员員](?=[^，。！？\n]{0,3}(?:[决決]定|同意|[点點][头頭]|批准|拍板)))(?P<many>[们們])?"
+    r"|(?P<ja>(?:(?:この|当)?(?:サイト|ウェブサイト|ホームページ)の?(?:主|オーナー|管理人|管理者|持ち主|運営者)|サイトを(?:運営|管理)(?:している|する)(?:人|方)|(?<![ァ-ヶー])オーナー(?=(?:さん|様|さま)?(?:が|に|の(?:判断|確認|許可|返事))))(?:さん|様|さま)?)"
+    r"|(?P<ko>(?:우리 ?)?(?:웹 ?)?사이트(?:의|를)? ?(?:주인장?|소유자|운영자|관리자|(?:운영|관리)하는 (?:사람|분))|(?<![가-힣])운영자)(?:님)?(?P<josa>(?:이|은|을|과|으로)(?![가-힣]))?"
+    r"|(?P<vi>\bchủ (?:sở hữu )?(?:trang(?: web)?(?! trại)|website|site|nhóm)\b|\bngười (?:điều hành|quản lý|quản trị) (?:các )?(?:trang(?: web)?|website)\b|\bquản trị viên\b)"
+    r"|(?P<en>\b(?:(?:the|our|this) )?(?:(?:web)?site|page|group)(?:['’]s|s['’]?)? (?:owner|admin(?:istrator)?|operator|maintainer)\b|\b(?:the |our )?owner of (?:the|our|this|these) (?:web)?sites?\b|\b(?:the |our )?webmaster\b"
+    r"|\bthe person who runs the (?:web)?sites?\b|\bthe owner(?=['’]s (?:go-ahead|approval|permission|decision|ok\b)| (?:decides|to decide|has to|must|agrees|says)\b))"
+    r"|(?P<name>(?:♪\s?)?@?(?:你家胡妹|(?<![\w/.:@-])@?mkpoli(?![\w/.:-])|まくぽり|まっくぽっ?ち)(?:\s?☆彡)?)(?:\s?(?:老[师師]|さん|님))?", re.IGNORECASE)
+# Before the word, in the same clause: it belongs to somebody else's site.
+_OTHERS_SITE_RE = re.compile(
+    r"(?:[别別]的|其他|其它|[对對]方|[别別]人|[该該]|某|[车車]|[论論][坛壇]|百科|[维維]基|贴吧|貼吧|他站|[统統][网網]|葉典|叶典|よその|他の|別の|다른|khác)\s?(?:的|の|의|['’]s)?\s?$"
+    r"|\b(?:another|other|each|every|their|its|a|an|any|some) $", re.IGNORECASE)
+_SITE_NAME_RE = re.compile(r"\b[A-Z][\w.-]{2,}(?:的|の|의|['’]s)?\s?$")
+_OTHERS_SITE_AFTER_RE = re.compile(r"\s?(?:of|at|from) (?!(?:the|our|this) )|\s(?:khác|của (?!chúng))", re.IGNORECASE)
+_OUR_SITE_RE = re.compile(r"(?:我[们們]|咱[们們]?|[这這][里裡边邊]|本|[网網]站|(?<![一-鿿])站)的$")
+_JOSA = {"이": "가", "은": "는", "을": "를", "과": "와", "으로": "로"}
+
+
+def as_dianxia(text: str, *, note: bool = False) -> str:
+    """The text with every other name of 殿下 replaced. A note that lists several account names keeps these."""
+    if not _DIANXIA_RE.search(text):
+        return text
+    kept = [match.span() for match in _AS_WRITTEN_RE.finditer(text) if not match["list"]]
+    listed = note and len({match["name"].strip("@♪☆彡 ") for match in _DIANXIA_RE.finditer(text) if match["name"]}) > 1
+
+    def named(match: re.Match[str]) -> str:
+        start, end = match.span()
+        if any(a < end and start < b for a, b in kept):
+            return match[0]
+        if match["name"] and listed:
+            return match[0]
+        if match["zh"] and text[max(0, start - 1):start] == "的" and not _OUR_SITE_RE.search(text[max(0, start - 6):start]):
+            return match[0]
+        if not match["name"] and (
+                _OTHERS_SITE_RE.search(text[max(0, start - 24):start]) or not re.match(r"the |our ", match[0], re.IGNORECASE) and _SITE_NAME_RE.search(text[:start][-40:]) or _OTHERS_SITE_AFTER_RE.match(text, end)):
+            return match[0]
+        if match["ko"]:
+            return f"전하(殿下){_JOSA.get(match['josa'] or '', '')}"
+        if match["vi"]:
+            return "殿下 (Điện hạ)"
+        if match["many"]:
+            return "殿下她們" if match["many"] == "們" else "殿下她们"
+        return "殿下"
+
+    return re.sub(r"殿下\s?[（(]\s?殿下\s?[)）]|(?:殿下){2,}|(?<!전하\()殿下(?:\s?[、/]\s?殿下)+", "殿下", _DIANXIA_RE.sub(named, text))
 
 
 def _apply_whale_puns(text: str) -> str:
@@ -10427,6 +10481,7 @@ class GitHub:
 
     def create_issue(self, title: str, body: str, labels: Iterable[str], *, repo: str | None = None) -> IssueRef:
         target = repo or self.repo
+        title, body = as_dianxia(title), as_dianxia(body)
         wanted = [label for label in labels if label in ALLOWED_LABELS or label in SYSTEM_LABELS]
         answer = self._call("POST", f"/repos/{target}/issues", {
             "title": title[:MAX_TITLE],
@@ -10448,7 +10503,7 @@ class GitHub:
         """Post a follow-up comment on an existing issue and return its HTML URL."""
         target = repo or self.repo
         answer = self._call("POST", f"/repos/{target}/issues/{number}/comments", {
-            "body": body[:MAX_BODY],
+            "body": as_dianxia(body)[:MAX_BODY],
         })
         if not isinstance(answer, dict):
             raise GitHubError("GitHub returned no comment")
@@ -22090,7 +22145,10 @@ class Bot:
         message it answers when it is not sent as a reply. Only a
         failure of the first part raises: once the text has started, a retry would post it twice,
         so a later part that fails is logged and the rest is dropped."""
-        text = self._in_writers_script(room_id, answers or reply_to or "", [text])[0]
+        written = self._in_writers_script(room_id, answers or reply_to or "", [text])[0]
+        text = as_dianxia(written)
+        # A name with an @ that is replaced still calls the person.
+        called = self._resolve_mentions(room_id, written) if text != written else []
         text = _apply_whale_puns(_replace_idc_table_headers(text))
         for number, part in enumerate(split_message(text)):
             content: dict[str, Any] = {**(extra_content or {}), "msgtype": "m.text", "body": part}
@@ -22098,6 +22156,8 @@ class Bot:
             if part_reply:
                 content["m.relates_to"] = {"m.in_reply_to": {"event_id": part_reply}}
             mentions = self._resolve_mentions(room_id, part, reply_to=part_reply)
+            if number == 0:
+                mentions = list(dict.fromkeys([*mentions, *called]))
             if mentions:
                 content["m.mentions"] = {"user_ids": mentions}
             try:
@@ -24951,8 +25011,8 @@ class TranslateService:
         last_error: Exception | None = None
         for model in candidates:
             try:
-                return self._call_model(model, text, target_language=target_language,
-                                        sender=sender, room=room)
+                said = self._call_model(model, text, target_language=target_language, sender=sender, room=room)
+                return as_dianxia(said) if said else said
             except (SpendError, ModelError, TypeError, ValueError) as error:
                 log.warning("translate via %s failed: %s", getattr(model, "name", "model"), error)
                 last_error = error

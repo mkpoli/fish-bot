@@ -1,0 +1,55 @@
+"""The one who runs the sites has one name in every language."""
+
+import pytest
+
+import fish_bot
+from test_fish_bot import ROOM, act, issue_room, sent_texts
+
+
+@pytest.mark.parametrize("before, after", [
+    ("等站主決定後才會上線。", "等殿下決定後才會上線。"), ("要等站长点头才发。", "要等殿下点头才发。"), ("已开 han-input #563 等站长（殿下）决定", "已开 han-input #563 等殿下决定"),
+    ("問群主有沒有公開過", "問殿下有沒有公開過"), ("这要网站管理员决定", "这要殿下决定"), ("已经转给管理网站的人了", "已经转给殿下了"), ("由站主們看", "由殿下她們看"),
+    ("サイトのオーナーが決めるよ。", "殿下が決めるよ。"), ("サイト管理人さんに伝えました", "殿下に伝えました"), ("サイトを運営している人に伝えました", "殿下に伝えました"),
+    ("사이트 주인이 정해요.", "전하(殿下)가 정해요."), ("사이트를 운영하는 사람에게 전했어요", "전하(殿下)에게 전했어요"), ("운영자님은 바빠요", "전하(殿下)는 바빠요"),
+    ("là do chủ trang quyết định", "là do 殿下 (Điện hạ) quyết định"), ("It is for the site's owner to decide.", "It is for 殿下 to decide."),
+    ("I need the site owner's go-ahead", "I need 殿下's go-ahead"), ("the owner decides", "殿下 decides"), ("你家胡妹老师说的", "殿下说的"), ("thanks to mkpoli!", "thanks to 殿下!"), ("榜首还是♪ まくぽり ☆彡 8407", "榜首还是殿下 8407"), ("群主殿下 想问下", "殿下 想问下"), ("我们网站的站长定", "殿下定")])
+def test_every_other_name_becomes_dianxia(before, after):
+    assert fish_bot.as_dianxia(before) == after
+    assert fish_bot.as_dianxia(after) == after
+
+
+@pytest.mark.parametrize("text", [
+    "兩版因避諱字改動而稱改版主要有安永本與文久本", "他写的是「等站主决定」", "> 站主什么时候来\n快了", "字統网的站长回信了", "其他网站的站长也这么写", "上海火车站站长的手稿",
+    "https://github.com/mkpoli/fish-bot/issues/116", "mkpoli/fish-bot#116", "file.mkpo.li", "漢字人群主要用這個形", "Discord 的管理员把他請進來了", "the owner of the book pressed a seal here",
+    "The owner's seal is on the first leaf.", "a site owner in Japan", "GlyphWiki's site owner answered", "GlyphWiki的站长", "之前青雀古籍的站長說大學有這種", "探測改成204不再洗版主控台404", "chủ trang trại", "この本のオーナーシップ", "殿下慢走"])
+def test_other_people_and_quotations_stay(text):
+    assert fish_bot.as_dianxia(text) == text
+
+
+def strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list, tuple)):
+        for one in value.values() if isinstance(value, dict) else value:
+            yield from strings(one)
+
+
+def test_no_fixed_line_has_another_name():
+    lines = [line for name, value in vars(fish_bot).items() if name.isupper() and isinstance(value, (dict, tuple, list)) for line in strings(value)]
+    assert len(lines) > 100
+    assert [line for line in lines if any(not match["name"] for match in fish_bot._DIANXIA_RE.finditer(line)) and fish_bot.as_dianxia(line) != line] == []
+
+
+def test_what_is_sent_kept_and_filed_has_the_name(tmp_path):
+    bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=act("好"))
+    bot._post(ROOM, "已經做好，等站主決定。", "k")
+    assert sent_texts(matrix)[-1] == "已經做好，等殿下決定。"
+    store.save_lesson("白文", "文件等站主決定")
+    assert store.db.execute("SELECT content FROM lessons").fetchone()[0] == "文件等殿下決定"
+    store.keep_elsewhere("$a", "mkpoli/han-input", ROOM, "Wait for the site owner", "The site owner decides.", "en")
+    assert store.db.execute("SELECT title, body FROM elsewhere").fetchone()[:] == ("Wait for 殿下", "殿下 decides.")
+
+
+def test_a_note_about_the_accounts_keeps_them():
+    line = "mkpoli 在 QQ 叫你家胡妹，由站主決定"
+    assert fish_bot.as_dianxia(line, note=True) == "mkpoli 在 QQ 叫你家胡妹，由殿下決定"
