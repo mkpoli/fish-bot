@@ -1,5 +1,7 @@
 """The one who runs the sites has one name in every language."""
 
+import time
+
 import pytest
 
 import fish_bot
@@ -14,7 +16,8 @@ from test_fish_bot import ROOM, act, issue_room, sent_texts
     ("là do chủ trang quyết định", "là do 殿下 (Điện hạ) quyết định"), ("It is for the site's owner to decide.", "It is for 殿下 to decide."),
     ("I need the site owner's go-ahead", "I need 殿下's go-ahead"), ("the owner decides", "殿下 decides"), ("站主要求改", "殿下要求改"), ("本站長會回覆您。", "殿下會回覆您。"), ("站長期望明天上線。", "殿下期望明天上線。"),
     ("ウェブマスターに伝えました。", "殿下に伝えました。"), ("管理人さんに伝えました", "殿下に伝えました"), ("관리자가 정해요", "전하(殿下)가 정해요"), ("Your site-owner will decide.", "殿下 will decide."), ("你家胡妹老师说的", "殿下说的"), ("thanks to mkpoli!", "thanks to 殿下!"), ("榜首还是♪ まくぽり ☆彡 8407", "榜首还是殿下 8407"), ("群主殿下 想问下", "殿下 想问下"), ("我们网站的站长定", "殿下定"),
-    ("這個站主已經確認了", "殿下已經確認了"), ("版主还没回", "殿下还没回"), ("要等運營者決定", "要等殿下決定"), ("由管理者決定", "由殿下決定"), ("運営者が決めます", "殿下が決めます"), ("管理者さんに伝えました", "殿下に伝えました"), ("网站负责人说", "殿下说"), ("殿下（mkpoli / 你家胡妹）", "殿下"), ("thanks mkpoli.", "thanks 殿下."), ("サイト主が言った", "殿下が言った"),
+    ("這個站主已經確認了", "殿下已經確認了"), ("版主还没回", "殿下还没回"), ("问mkpoli老师", "问殿下"), ("これはmkpoliのサイト", "これは殿下のサイト"), ("mkpoli님께", "殿下께"), ("GlyphAtlas 站长决定了。", "GlyphAtlas 殿下决定了。"),
+    ("Ask the site owner PR #12 is open.", "Ask 殿下 PR #12 is open."), ("Ask site owner to check.", "Ask 殿下 to check."), ("It is up to the site owner of course.", "It is up to 殿下 of course."), ("要等運營者決定", "要等殿下決定"), ("由管理者決定", "由殿下決定"), ("運営者が決めます", "殿下が決めます"), ("管理者さんに伝えました", "殿下に伝えました"), ("网站负责人说", "殿下说"), ("殿下（mkpoli / 你家胡妹）", "殿下"), ("thanks mkpoli.", "thanks 殿下."), ("サイト主が言った", "殿下が言った"),
     ("the admin of the site", "殿下"), ("The owner of the repo mkpoli/han-input decided.", "殿下 decided."), ("chủ web", "殿下 (Điện hạ)")])
 def test_every_other_name_becomes_dianxia(before, after):
     assert fish_bot.as_dianxia(before) == after
@@ -26,7 +29,8 @@ def test_every_other_name_becomes_dianxia(before, after):
     "https://github.com/mkpoli/fish-bot/issues/116", "mkpoli/fish-bot#116", "file.mkpo.li", "漢字人群主要用這個形", "Discord 的管理员把他請進來了", "the owner of the book pressed a seal here",
     "The owner's seal is on the first leaf.", "a site owner in Japan", "GlyphWiki's site owner answered", "GlyphWiki的站长", "之前青雀古籍的站長說大學有這種", "探測改成204不再洗版主控台404", "chủ trang trại", "この本のオーナーシップ", "殿下慢走", "車站長椅", "網站主頁改好了", "본인이 관리하는 자료", "本站長期開放",
     "這個站長達三公里", "出版主編", "網站主動推送通知。", "管理人才培訓已完成。", "サイトの主要機能を更新しました。", "サイトの主な機能", "這一站主要收喃字", "网站管理者手册", "网站主题改了",
-    "He wrote 'the site owner' in his message.", "mkpoli@example.com", "下一站主要看碑刻", "地铁站站长室", "加油站站长", "系统管理员", "數據庫管理者", "店の管理者が言った", "数据库管理员", "图书管理员", "这群主意不错", "另一个网站的站长说", "他們網站的管理員", "お店のオーナーが言った",
+    "He wrote 'the site owner' in his message.", "mkpoli@example.com", "下一站主要看碑刻", "地铁站站长室", "加油站站长", "系统管理员", "數據庫管理者", "本站长久维护", "這個站長條圖", "管理員密碼", "和群主播", "土地オーナーが売却した", "オーナー権限が必要", "このサイトの主目的は記録です", "管理人がいるマンション", "카페 운영자가 말했어요", "관리자모드", "quản trị viên diễn đàn", "chủ trang sức",
+    "The group owner of the book club", "店の管理者が言った", "数据库管理员", "图书管理员", "这群主意不错", "另一个网站的站长说", "他們網站的管理員", "お店のオーナーが言った",
     "アパートの管理人さんが言った", "他サイトの管理人が回答", "아파트 관리자가 말했어요", "관리자 권한", "chủ trang sách", "quản trị viên hệ thống", "example.com's site owner", "the site owner for GlyphWiki", "the owner decides whether to sell the book"])
 def test_other_people_and_quotations_stay(text):
     assert fish_bot.as_dianxia(text) == text
@@ -70,3 +74,9 @@ def test_a_reply_and_a_held_reply_have_the_name(tmp_path):
 def test_a_note_about_the_accounts_keeps_them():
     line = "mkpoli 在 QQ 叫你家胡妹，由站主決定"
     assert fish_bot.as_dianxia(line, note=True) == "mkpoli 在 QQ 叫你家胡妹，由殿下決定"
+
+
+def test_many_quotations_take_no_time():
+    begun = time.monotonic()
+    fish_bot.as_dianxia("「甲」" * 8000 + "站长 " * 8000)
+    assert time.monotonic() - begun < 1.5

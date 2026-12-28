@@ -8403,29 +8403,29 @@ _WHALE_PUN_RE = re.compile(
 # files; quotations and links stay as they are, and so does the word for whoever runs another site.
 _DIANXIA_RE = re.compile(
     r"(?P<zh>(?:(?:本|我[们們]的?|[这這]個?个?|[贵貴])?[网網]站的?|[这這][個个](?=站))?(?:"
-    r"站主(?![页頁题題體体流机機办辦动動编編力营營張张]|要(?!求|確|确|先|決|决|點|点|看|同意|說|说|親|亲))|(?<![车車驛驿本])(?<![车車驛驿]站)站[长長](?![达達][\d一二三四五六七八九十百千數数兩两]|期(?![望待]))"
-    r"|本站[长長](?!期)|(?<![人族社種种])群主(?![要題题張张流導导體体意攻动動])"
+    r"站主(?![页頁题題體体流机機办辦动動编編力营營張张]|要(?!求|確|确|先|決|决|點|点|看|同意|說|说|親|亲))|(?<![车車驛驿本])(?<![车車驛驿]站)站[长長](?![达達][\d一二三四五六七八九十百千數数兩两]|期(?!望)|[久得篇條条寬宽這这什])"
+    r"|本站[长長](?![期久得篇])|(?<![人族社種种])群主(?![要題题張张流導导體体播意攻动動])"
     r"|(?<![洗改出原再翻新旧舊影正排刻初前後后該该本此各二兩两三四五])版主(?=[们們]?(?:$|[，。！？、：:\s」』）)]|[决決同批点點说說看来來是的还還没沒]|[定审審])))"
-    r"|(?:本|我[们們]的?|[这這]個?个?|[贵貴])?[网網]站的?(?:主人|管理者|所有者|[擁拥]有者|老[闆板]|[負负][責责]人|[維维][護护]者|[運运][營营]者)(?!手[册冊])|管理(?:本|[这這]個?个?)?[网網]站的人|(?:(?:本|我[们們]的?|[这這]個?个?|[贵貴])?[网網]站的?|本站的?)?管理[员員](?!手[册冊]|[权權限])|[運运][營营]者|(?:管理|運営)者(?!手[册冊]|さん|様|さま))(?P<many>[们們])?"
-    r"|(?P<ja>(?:(?:この|当)?(?:サイト|ウェブサイト|ホームページ)の?(?:ぬし|オーナー|管理人|管理者|持ち主|運営者|主(?!要|な|力|題|体|たる|に(?![伝聞確言お相渡報頼任])))|サイトを(?:運営|管理)(?:して(?:い)?る|する)(?:人|方)"
-    r"|(?<![ァ-ヶー])オーナー(?![ァ-ヶー])|(?:ウェブ|Web)(?:マスター|管理人)|(?<![一-鿿])(?:管理[人者]|運営者)(?=さん|様|さま|が|に|の[判確許返]))(?:さん|様|さま)?)"
+    r"|(?:本|我[们們]的?|[这這]個?个?|[贵貴])?[网網]站的?(?:主人|管理者|所有者|[擁拥]有者|老[闆板]|[負负][責责]人|[維维][護护]者|[運运][營营]者)(?!手[册冊])|管理(?:本|[这這]個?个?)?[网網]站的人|(?:(?:本|我[们們]的?|[这這]個?个?|[贵貴])?[网網]站的?|本站的?)?管理[员員](?!手[册冊]|[权權]|密[码碼])|[運运][營营]者|(?:管理|運営)者(?!手[册冊]|[权權]|密[码碼]|さん|様|さま))(?P<many>[们們])?"
+    r"|(?P<ja>(?:(?:この|当)?(?:サイト|ウェブサイト|ホームページ)の?(?:ぬし|オーナー|管理人|管理者|持ち主|運営者|主(?!要|な|力|題|体|たる|目|軸|言|画|メ|人|旨|張|に(?![伝聞確言お相渡報頼任])))|サイトを(?:運営|管理)(?:して(?:い)?る|する)(?:人|方)"
+    r"|(?<![ァ-ヶー一-鿿])オーナー(?![ァ-ヶー一-鿿])|(?:ウェブ|Web)(?:マスター|管理人)|(?<![一-鿿])(?:管理[人者]|運営者)(?=さん|様|さま|が(?!い)|に|の[判確許返]))(?:さん|様|さま)?)"
     r"|(?P<ko>(?:우리 ?)?(?:웹 ?)?(?:사이트|홈페이지)(?:의|를)? ?(?:주인장?|소유[자주]|운영자|관리자|(?:운영|관리)하는 (?:사람|분))|(?<![가-힣])(?:운영자|관리자|주인장|웹 ?마스터))(?:님)?(?P<josa>(?:이|은|을|과|으로)(?![가-힣]))?"
-    r"|(?P<vi>\b(?:(?:chủ|admin) (?:sở hữu |của )?(?:trang(?: web)?(?! (?:trại|sách|báo|thiết|phục|trí|nhã|trọng|bìa))|web(?:site)?|site|nhóm)|(?:người )?(?:điều hành|quản lý|quản trị) (?:các )?(?:trang(?: web)?|website)|quản trị viên(?! (?:hệ thống|mạng|cơ sở|máy chủ)))\b)"
+    r"|(?P<vi>\b(?:(?:chủ|admin) (?:sở hữu |của )?(?:trang(?: web)?(?! (?:trại|sách|báo|thiết|phục|trí|nhã|trọng|bìa|điểm|sức))|web(?:site)?|site|nhóm)|(?:người )?(?:điều hành|quản lý|quản trị) (?:các )?(?:trang(?: web)?|website)|quản trị viên(?! (?:hệ thống|mạng|cơ sở|máy chủ|diễn đàn|thư viện|trang)))\b)"
     r"|(?P<en>\b(?:(?:the|our|this|your) )?(?:(?:web)?site|page|group|repo(?:sitory)?)(?:['’]s|s['’]?)?[ -](?:owner|admin(?:istrator)?|operator|maintainer)\b|\b(?:the |our )?(?:owner|admin|maintainer) of (?:the|our|this|these) (?:(?:web)?sites?|repo(?:sitory)?(?: mkpoli/[\w.-]+)?)\b"
     r"|\b(?:the |our |your )?(?:web|site[ -]?)master\b|\bthe person (?:who runs|running) (?:the|this|our) (?:web)?sites?\b|\bthe owner(?=['’]s (?:go-ahead|approval|permission|decision|ok\b)| (?:decides|to decide|has to|must|agrees|says|will)\b))"
-    r"|(?P<name>(?:♪\s?)?@?(?:你家胡妹(?!妹)|(?<![\w/.:@-])@?mkpoli(?![\w/@-]|[.:]\w)|まくぽり|まっくぽっ?ち)(?:\s?☆彡)?)(?:\s?(?:老[师師]|さん|님))?", re.IGNORECASE)
+    r"|(?P<name>(?:♪\s?)?@?(?:你家胡妹(?!妹)|(?<![A-Za-z0-9_/.:@-])@?mkpoli(?![A-Za-z0-9_/@-]|[.:]\w)|まくぽり|まっくぽっ?ち)(?:\s?☆彡)?)(?:\s?(?:老[师師]|さん|님))?", re.IGNORECASE)
 # Before the word, in the same clause: it belongs to somebody else's site.
 _OTHERS_SITE_RE = re.compile(
     r"(?:[别別]的|其他|其它|[对對]方|[别別]人|[该該]|某|[车車]|[论論][坛壇]|百科|[维維]基|贴吧|貼吧|他站|[统統][网網]|葉典|叶典|よその|他の|別の|他|다른|그|khác)\s?(?:的|の|의|['’]s)?\s?$"
     r"|\b(?:another|other|each|every|their|its|a|an|any|some) $", re.IGNORECASE)
-_SITE_NAME_RE = re.compile(r"(?:\b[A-Z][\w.-]{2,}|\b[\w-]+\.[a-z][\w.-]*)(?:的|の|의|['’]s)?\s?$")
-_OTHERS_SITE_AFTER_RE = re.compile(r"\s?(?:of|at|from) (?!(?:the|our|this) )|\s?(?:for |\()(?-i:[A-Z])|\s[\w-]+/[\w.-]+|\s(?-i:[A-Z])[\w.-]+|\s(?:khác|của (?!chúng))", re.IGNORECASE)
-_OUR_SITE_RE = re.compile(r"(?:我[们們]|咱[们們]?|[这這][里裡边邊]|本|[网網]站|(?<![一-鿿])站)的$")
+_SITE_NAME_RE = re.compile(r"(?:\b(?!(?:Glyph ?Atlas|Atlas|Ask|Tell|Wait|The|Our|This|Dear|Please|Only|And|But|When|Until|Because|Since|Then|Let|Hello|Thanks)\b)[A-Z][\w.-]{2,}|\b[\w-]+\.[a-z][\w.-]*)(?:的|の|의|['’]s)?\s?$")
+_OTHERS_SITE_AFTER_RE = re.compile(r"[ ]?(?:of|from) (?!(?:the|our|this|course)\b)|[ ]of the (?!(?:web)?site|repo|project)|\s?(?:for |\()(?-i:[A-Z])|[ ](?!mkpoli/)[\w-]+/[\w.-]+(?= |$)|[ ](?:Wikipedia|Facebook|GlyphWiki)\b|\s(?:khác|của (?!chúng))", re.IGNORECASE)
+_OUR_SITE_RE = re.compile(r"(?:我[们們]站?|咱[们們]?站?|[这這][里裡边邊]|本|[网網]站|(?<![一-鿿])站)的$")
 # What may stand right before the bare word when it means 殿下: 等站長, 問群主. After a noun (加油站站長, 系統管理員) it is another post.
 _BEFORE_DIANXIA = frozenset("等请請问問由经經让讓找给給告诉訴知是和跟与與同向要待看被叫得凭憑听聽归歸只先就但而了候醒托报報到为為因如若按照据據从從对對把将將在说說连連也都还還没沒有需求帮幫替于於称稱喊见見谢謝迎过過达達前后後天晚事時时会會能可以及或")
-_OTHER_POST_RE = re.compile(r"の$|(?:아파트|서버|시스템|네트워크|데이터베이스|DB|도서관|건물|프로젝트) $", re.IGNORECASE)
-_OTHER_USE_RE = re.compile(r" (?:권한|계정|페이지|모드|메뉴)")
-_OF_A_BOOK_RE = re.compile(r"\b(?:books?|manuscripts?|cop(?:y|ies)|shop|collection|seals?|scrolls?)\b", re.IGNORECASE)
+_OTHER_POST_RE = re.compile(r"の$|(?:아파트|서버|시스템|네트워크|데이터베이스|DB|도서관|건물|프로젝트|카페|방|채널|식당|가게)(?:의)? $", re.IGNORECASE)
+_OTHER_USE_RE = re.compile(r" ?(?:권한|계정|페이지|모드|메뉴|화면|패널|기능|설정)")
+_OF_A_BOOK_RE = re.compile(r"\b(?:books?|manuscripts?|cop(?:y|ies)|shop|houses?|sales?|collection|seals?|scrolls?)\b", re.IGNORECASE)
 _SINGLE_QUOTED_RE = re.compile(r"(?<!\w)'[^'\n]+'(?!\w)")
 _JOSA = {"이": "가", "은": "는", "을": "를", "과": "와", "으로": "로"}
 
@@ -8435,11 +8435,15 @@ def as_dianxia(text: str, *, note: bool = False) -> str:
     if not _DIANXIA_RE.search(text):
         return text
     kept = [match.span() for match in _AS_WRITTEN_RE.finditer(text) if not match["list"]] + [match.span() for match in _SINGLE_QUOTED_RE.finditer(text)]
+    ends = sorted(kept)
+    starts = [start for start, _ in ends]
+    reach = list(itertools.accumulate((end for _, end in ends), max))
     listed = note and len({match["name"].strip("@♪☆彡 ").casefold() for match in _DIANXIA_RE.finditer(text) if match["name"]}) > 1
 
     def named(match: re.Match[str]) -> str:
         start, end = match.span()
-        if any(a < end and start < b for a, b in kept):
+        nearest = bisect.bisect_left(starts, end)
+        if nearest and reach[nearest - 1] > start:
             return match[0]
         if match["name"] and listed:
             return match[0]
