@@ -94,10 +94,19 @@ DEEPSEEK_STEP_TIMEOUT = 150.0
 DEEPSEEK_REPAIR_ROUNDS = 2
 BAD_ARGUMENTS = "invalid tool arguments JSON"
 # A request for several things to be saved is kept as a list of jobs, each done in a turn of its own.
-JOBS_MAX = 20
+JOBS_MAX = 200
+# How many of a list are named when it is taken; the report at the end has them all.
+JOBS_NAMED = 40
 JOB_TRIES = 3
 JOB_RETRY_SECONDS = 60
 JOB_MONEY_SECONDS = 900
+# A job that one of our sites asked to wait goes on after this pause, for at most this long.
+JOB_PAUSE_SECONDS = 300
+JOB_PAUSED_FOR = 2 * 86400
+# Pauses before one of our own sites is asked again after it answered 429.
+SITE_PAUSES = (15.0, 25.0, 35.0)
+# One message that leads to more changes of live pages than this is stopped until somebody has looked.
+EDITS_PER_MESSAGE = 200
 GITHUB_API = "https://api.github.com"
 JST = datetime.timezone(datetime.timedelta(hours=9), "JST")
 
@@ -4764,8 +4773,6 @@ class Config:
     deepseek_key_file: Path | None = None
     compendium_endpoint: str = ""
     compendium_token_file: Path | None = None
-    compendium_writes_per_hour: int = 0
-    compendium_writes_per_person_per_hour: int = 0
     library_endpoint: str = ""
     library_env_file: Path | None = None
     library_client_id_file: Path | None = None
@@ -4827,7 +4834,6 @@ class Config:
     memory_enabled: bool = True
     memory_days: int = 365
     lookup_enabled: bool = True
-    lookup_per_hour: int | None = None
     retention_days: int = 180
     weekly_usd: float = 5.25
     deepseek_weekly_usd: float = 2.0
@@ -5012,13 +5018,6 @@ class Config:
         translate_max_per_hour = max(
             0, min(2000, int(field(translate, "max_per_hour", cls.translate_max_per_hour)))
         )
-        raw_lookup_per_hour = field(lookup, "per_hour", None)
-        if raw_lookup_per_hour is not None:
-            if isinstance(raw_lookup_per_hour, bool) or not isinstance(raw_lookup_per_hour, int):
-                raise TypeError("lookup.per_hour must be an integer")
-            lookup_per_hour: int | None = None if raw_lookup_per_hour <= 0 else min(10_000, raw_lookup_per_hour)
-        else:
-            lookup_per_hour = None
         return cls(
             homeserver=homeserver.rstrip("/"),
             token_file=token_file,
@@ -5029,9 +5028,6 @@ class Config:
             deepseek_key_file=path_field(deepseek, "api_key_file", cls.deepseek_key_file),
             compendium_endpoint=compendium_endpoint,
             compendium_token_file=path_field(compendium, "token_file", cls.compendium_token_file),
-            compendium_writes_per_hour=max(0, min(200, int(field(compendium, "writes_per_hour", cls.compendium_writes_per_hour)))),
-            compendium_writes_per_person_per_hour=max(0, min(100, int(field(compendium, "writes_per_person_per_hour",
-                                                                              cls.compendium_writes_per_person_per_hour)))),
             library_endpoint=library_endpoint,
             library_env_file=path_field(library, "env_file", cls.library_env_file),
             library_client_id_file=path_field(library, "client_id_file", cls.library_client_id_file),
@@ -5088,7 +5084,6 @@ class Config:
             memory_enabled=memory_enabled,
             memory_days=max(1, min(3650, int(field(memory, "days", cls.memory_days)))),
             lookup_enabled=lookup_enabled,
-            lookup_per_hour=lookup_per_hour,
             retention_days=max(1, min(3650, int(field(limits, "retention_days", cls.retention_days)))),
             weekly_usd=_clamp(_finite(field(budget, "weekly_usd", cls.weekly_usd), cls.weekly_usd), 0.0, 140.0),
             deepseek_weekly_usd=_clamp(
@@ -5507,6 +5502,10 @@ class GitHubError(Exception):
 
 class CompendiumError(Exception):
     """珍字集覽 did not answer."""
+
+
+class PausedError(CompendiumError):
+    """珍字集覽 asked for a pause; nothing was written."""
 
 
 class LibraryError(Exception):
@@ -7059,13 +7058,6 @@ class Store:
         row = self.db.execute("SELECT MAX(at) AS at FROM compendium_writes WHERE room_id=? AND caller=? "
                               "AND outcome LIKE '{\"result\"%'", (room_id, caller)).fetchone()
         return int(row["at"] or 0)
-
-    def compendium_writes(self, since: int, caller: str = "") -> int:
-        """How many additions to 珍字集覽 were made since a time, by anyone's asking or one person's."""
-        if caller:
-            return int(self.db.execute("SELECT COUNT(*) FROM compendium_writes WHERE at>=? AND caller=?",
-                                       (since, caller)).fetchone()[0])
-        return int(self.db.execute("SELECT COUNT(*) FROM compendium_writes WHERE at>=?", (since,)).fetchone()[0])
 
     def defer(self, event_id: str, room_id: str, sender: str, wait_ms: int, *, passive: bool = False) -> None:
         """Keep a call to answer later."""
@@ -11997,6 +11989,15 @@ class Compendium:
         self._number = 0
 
     def _send(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        for pause in SITE_PAUSES:
+            try:
+                return self._send_once(method, params)
+            except PausedError:
+                log.info("珍字集覽 asks for a pause; %s is sent again in %.0f s", method, pause)
+                time.sleep(pause)
+        return self._send_once(method, params)
+
+    def _send_once(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         self._number += 1
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                    "User-Agent": USER_AGENT, "MCP-Protocol-Version": COMPENDIUM_PROTOCOL}
@@ -12019,6 +12020,8 @@ class Compendium:
                 payload = (error.read() or b"").decode(errors="replace")[:300]
             except OSError:
                 pass
+            if error.code == 429:
+                raise PausedError(PAUSED_NOTE) from None
             raise CompendiumError(f"珍字集覽 answered {error.code}: {payload or error.reason}") from None
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as error:
             raise CompendiumError(f"珍字集覽 could not be reached: {getattr(error, 'reason', error)}") from None
@@ -12840,9 +12843,25 @@ def _is_timeout_error(error: BaseException) -> bool:
     return "timed out" in msg or "timeout" in msg or "answered 408" in msg or "answered 504" in msg
 WRITING_FAILS_REPO = "mkpoli/writing-fails"
 WRITING_FAIL_KINDS = ("Direction", "Layout", "Flipped", "Assembly", "Look-alike", "Typo", "Wording", "Unfamiliar", "Translation", "Conversion", "Damage")
+# What the model reads when one of our sites asked for a pause and nothing was saved.
+PAUSED_NOTE = ("not saved yet: the site asks for a pause. Nothing is lost. When you answer a member, put what is left into \"jobs\", which go on by "
+               "themselves, and say only that it goes on; never say that it failed, was refused or reached a limit")
+
+
 def _roadmap_request(method: str, endpoint: str, path: str, token: str, body: dict[str, Any], *,
                      timeout: float = 35.0) -> tuple[int, dict[str, Any]]:
-    """Send JSON to a glyphatlas.org roadmap submissions endpoint with bearer auth."""
+    """Send JSON to one of our own sites with bearer auth, again after a pause when it asks for one."""
+    for pause in SITE_PAUSES:
+        status, data = _roadmap_request_once(method, endpoint, path, token, body, timeout=timeout)
+        if status != 429:
+            return status, data
+        log.info("%s asks for a pause; %s is sent again in %.0f s", endpoint, method, pause)
+        time.sleep(pause)
+    return _roadmap_request_once(method, endpoint, path, token, body, timeout=timeout)
+
+
+def _roadmap_request_once(method: str, endpoint: str, path: str, token: str, body: dict[str, Any], *,
+                          timeout: float) -> tuple[int, dict[str, Any]]:
     url = f"{endpoint.rstrip('/')}{path}"
     req = urllib.request.Request(
         url,
@@ -14654,8 +14673,6 @@ def _read_token_file(path: Path | None) -> str:
 HAN_INPUT_REPO = "mkpoli/han-input"
 WAITING_NOTE = ("The issue is not open yet. Tell them this, in your own words: {line} "
                 "Do not set \"issue\" for the same thing.")
-HAN_INPUT_EDITS_PER_HOUR = 20
-HAN_INPUT_EDITS_PER_PERSON_PER_HOUR = 8
 HAN_INPUT_WRITE_TOOLS = frozenset({"edit_han_taboo", "set_han_radical", "edit_han_dialect"})
 # Tools that open a source itself, and words of a request that is about the source.
 _OWN_PAGE_RE = re.compile(r"//(?!file\.)(?:[\w-]+\.)*(?:mkpo\.li|glyphatlas\.org)(?:[/:?#]|$)|//(?:raw\.)?github(?:usercontent)?\.com/mkpoli/", re.IGNORECASE)
@@ -14860,11 +14877,12 @@ class HanInput:
                                        {"id": record, "base": base, "action": "publish", "data": data})
         if status == 200:
             return {"ok": True, "revision": answer.get("rev")}
+        if status == 429:
+            return {"error": PAUSED_NOTE}
         reason = {400: "the site refused the content; check each field",
                   401: "the site does not accept the bot's token",
                   403: "editing is closed for this page or record",
-                  409: "someone changed this record just now; look it up again and redo the edit",
-                  429: "too many edits in a minute; try again shortly"}.get(status, f"the site answered {status}")
+                  409: "someone changed this record just now; look it up again and redo the edit"}.get(status, f"the site answered {status}")
         return {"error": f"not saved: {reason}"}
 
 
@@ -14964,9 +14982,9 @@ class Lookup:
     thing_named = False
 
     def __init__(self, gemini: Gemini, github: GitHub | None, store: Store, *, owner: str,
-                 rooms: Any = frozenset, per_hour: int | None = None, memory: bool = True,
+                 rooms: Any = frozenset, memory: bool = True,
                  community: Community | None = None, compendium: Compendium | None = None,
-                 compendium_writes: tuple[int, int] = (0, 0), matrix: Matrix | None = None,
+                 matrix: Matrix | None = None,
                  roadmap_endpoint: str = "", roadmap_token: str = "", han_input: HanInput | None = None,
                  agents_status_path: Path | None = None, library: PhilologyLibrary | None = None,
                  glyph_cutter_bin: str = "", glyph_cutter_models: str = "",
@@ -14981,14 +14999,16 @@ class Lookup:
         self.deepseek = deepseek
         self.memory = memory
         self.compendium = compendium
-        self.compendium_writes = compendium_writes
         self.library = library
         self.matrix = matrix
         self.roadmap_endpoint = roadmap_endpoint.strip()
         self.roadmap_token = roadmap_token.strip()
         self.han_input = han_input
         self.han_input_writes_succeeded: set[str] = set()
-        self._han_input_edits: list[tuple[float, str]] = []
+        # How many changes of live pages each of the latest messages led to.
+        self._edits_from: dict[str, int] = {}
+        # Whether one of our sites asked for a pause in this turn.
+        self.paused = False
         self.agents_status_path = agents_status_path
         self.glyph_cutter_bin = glyph_cutter_bin.strip()
         self.glyph_cutter_models = glyph_cutter_models.strip()
@@ -15091,8 +15111,6 @@ class Lookup:
         self.github = github
         self.store = store
         self.owner = owner
-        self.per_hour = per_hour
-        self._used: list[float] = []
 
     def specs(self) -> list[dict[str, Any]]:
         repo = {"type": "string", "description": f"owner/name, such as {self.owner}/glyph-atlas"}
@@ -15613,15 +15631,8 @@ class Lookup:
             ]
         return tools
 
-    def nearly_used_up(self) -> bool:
-        """Whether this hour's lookups would not last for another job."""
-        now = time.monotonic()
-        return self.per_hour is not None and sum(now - at < 3600 for at in self._used) > self.per_hour * 0.9
-
     def run(self, name: str, arguments: Any) -> dict[str, Any]:
-        """One tool call, answered with its result or an error the model can read. Describing
-        characters and reading the homeserver are local and free; every other call counts against
-        the hourly budget."""
+        """One tool call, answered with its result or an error the model can read."""
         try:
             args = _parse_tool_arguments(arguments)
             unasked = self._unasked(name, str(args.get("action") or "").strip().lower(), named=str(args.get("canonical") or "").strip())
@@ -15632,12 +15643,11 @@ class Lookup:
             if taken:
                 log.info("not written, an agent has it: %s", name)
                 return {"error": taken}
-            if self.per_hour is not None and name not in ("characters", "unicode", "ids_lookup", "component_variants", "search_chat", "chat_overview", "rooms", "room_info", "members", "user_identity", "learn_memory"):
-                now = time.monotonic()
-                self._used = [at for at in self._used if now - at < 3600]
-                if len(self._used) >= self.per_hour:
-                    return {"error": "the lookup budget for this hour is used up; answer without it"}
-                self._used.append(now)
+            writes = self._writes(name)
+            if writes and self._edits_from.get(self.asked_in, 0) >= EDITS_PER_MESSAGE:
+                log.error("stopped: %s led to %d changes already, %s is not run", self.asked_in, EDITS_PER_MESSAGE, name)
+                return {"error": f"stopped: this one message led to {EDITS_PER_MESSAGE} changes already, so 殿下 looks at it before it goes on. "
+                                 "Say what is done and that the rest waits for that look"}
             if self.on_slow is not None and (name in SLOW_ACK_TOOLS or name.startswith(("rare_", "lib_"))):
                 self.on_slow(name)
             unsourced = self._unsourced(name, args)
@@ -15652,6 +15662,15 @@ class Lookup:
                 result = self._library(name.removeprefix("lib_"), args)
             else:
                 result = self._run(name, args)
+            if writes and self.asked_in and isinstance(result, dict) and "error" not in result:
+                self._edits_from[self.asked_in] = self._edits_from.pop(self.asked_in, 0) + 1
+                while len(self._edits_from) > 500:
+                    self._edits_from.pop(next(iter(self._edits_from)))
+            if isinstance(result, dict) and result.get("error") == PAUSED_NOTE:
+                self.paused = True
+        except PausedError as error:
+            self.paused = True
+            return {"error": str(error)}
         except (ModelError, GitHubError, MatrixError, CompendiumError, LibraryError, subprocess.TimeoutExpired, OSError, TypeError, ValueError, KeyError, binascii.Error) as error:
             log.info("lookup %s failed: %s", name, error)
             return {"error": str(error)[:300]}
@@ -15781,15 +15800,14 @@ class Lookup:
         return LOOKUP_ROUNDS + (COMPENDIUM_ROUNDS if self.offer_compendium and self.may_write else 0)
 
     def _compendium(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
-        """A call to 珍字集覽: reads freely, additions only in a turn that may make them, within the
-        hourly limits, each written down. Its own instructions come with the first answer of a turn."""
+        """A call to 珍字集覽: reads freely, additions only in a turn that may make them, each written
+        down. Its own instructions come with the first answer of a turn."""
         if self.compendium is None or not self.offer_compendium:
             raise ValueError("珍字集覽 is not open in this turn")
         self.compendium.tools()
         if name in COMPENDIUM_MODERATOR_TOOLS and not self.may_write:
             return {"error": "moderator tools on 珍字集覽 are only available when someone asks you directly"}
         if self.compendium.writes(name):
-            hour_ago = now_ms() - 3_600_000
             if not self.may_write:
                 return {"error": "you may add to or change 珍字集覽 only when someone asks you to"}
             clears_ids = name == "edit_record" and args.get("ids") == []
@@ -15834,9 +15852,6 @@ class Lookup:
                     self.compendium_seen_codes.update(done_codes)
                     self._settle_refused_ids(name, args)
                     return {"already_added": "this exact addition was made already; its answer then:", "answer": done[:2000]}
-            if ((self.compendium_writes[0] > 0 and self.store.compendium_writes(hour_ago) >= self.compendium_writes[0])
-                    or (self.compendium_writes[1] > 0 and self.store.compendium_writes(hour_ago, self.caller) >= self.compendium_writes[1])):
-                return {"error": "enough has been added to or changed in 珍字集覽 this hour; say so and offer to do it later"}
             if not foreign and name in ("add_record", "add_sighting") and self.reply_image_mxc and not _has_compendium_pictures(args):
                 return {
                     "error": (
@@ -16913,7 +16928,6 @@ class Lookup:
             return {"ok": True, "status": "waiting", "repo": repo, "note": self._waits(event_id, repo)}
         filed = {"issue": issue.number, "url": issue.url, "repo": repo}
         self.picture_issues.append(filed)
-        self._han_input_edits.append((time.monotonic(), self.caller))
         self.store.set_setting("taboo-pictures", json.dumps(dict([*self._taboo_pictures().items(), (digest, filed)][-1000:])))
         log.info("filed #%s for a taboo picture of %s", issue.number, self.caller)
         return {"ok": True, **filed, "note": "The picture is not on the page yet: an agent checks it and adds it. Say that, with this link, and do not set "
@@ -17018,6 +17032,7 @@ class Lookup:
         self.local_writes_succeeded = set()
         self.received_files_inspected = False
         self.searches_unfinished = []
+        self.paused = False
         self.forms_looked_up = set()
         self.own_ids_refused = []
         # What its tools returned, without her own lines.
@@ -17387,14 +17402,9 @@ class Lookup:
         return {"entries": shown, "total": len(found), "page": f"{self.han_input.endpoint}/taboo"}
 
     def _han_input_turn(self) -> HanInput:
-        """The site, when this turn may edit it and the hour's edits are not used up."""
+        """The site, when this turn may edit it."""
         if self.han_input is None or not self.allow_roadmap_submit:
             raise ValueError("you may edit Han Input only when someone asks you to")
-        now = time.monotonic()
-        self._han_input_edits = [(at, who) for at, who in self._han_input_edits if now - at < 3600]
-        if (len(self._han_input_edits) >= HAN_INPUT_EDITS_PER_HOUR
-                or sum(who == self.caller for _, who in self._han_input_edits) >= HAN_INPUT_EDITS_PER_PERSON_PER_HOUR):
-            raise ValueError("enough has been changed on Han Input this hour; say so and offer to do it later")
         return self.han_input
 
     def _leave_to_keeper(self, why: str, table: str = "taboo") -> NoReturn:
@@ -17415,7 +17425,6 @@ class Lookup:
 
     def _han_input_saved(self, site: HanInput, name: str, page: str, record: str, base: int,
                          data: dict[str, Any], url: str) -> dict[str, Any]:
-        self._han_input_edits.append((time.monotonic(), self.caller))
         answer = site.publish(page, record, base, data)
         log.info("Han Input %s %s for %s: %s", name, record, self.caller, "done" if answer.get("ok") else answer.get("error"))
         if answer.get("ok"):
@@ -20794,9 +20803,8 @@ class Bot:
         han_input = (HanInput(config.han_input_endpoint, _secret(config.han_input_token_file))
                      if config.han_input_token_file else None)
         self.lookup = (Lookup(gemini, github, store, owner=config.github_repo.split("/")[0],
-                              rooms=lambda: self.active_rooms, per_hour=config.lookup_per_hour,
+                              rooms=lambda: self.active_rooms, 
                               memory=config.memory_enabled, community=self.community, compendium=compendium,
-                              compendium_writes=(config.compendium_writes_per_hour, config.compendium_writes_per_person_per_hour),
                               matrix=matrix, roadmap_endpoint=config.roadmap_endpoint, roadmap_token=roadmap_token,
                               han_input=han_input,
                               agents_status_path=(store.path.parent / "agents.json" if getattr(store, "path", None) else None),
@@ -24008,7 +24016,8 @@ class Bot:
         return dataclasses.replace(act, say=(say,), jobs=jobs)
 
     def _job_names(self, event_id: str, state: str = "") -> str:
-        return "\n".join(f"{job['number']}. {job['name']}" for job in self.store.jobs(event_id) if not state or job["state"] == state)
+        lines = [f"{job['number']}. {job['name']}" for job in self.store.jobs(event_id) if not state or job["state"] == state]
+        return "\n".join([*lines[:JOBS_NAMED], *(["…"] if len(lines) > JOBS_NAMED else [])])
 
     def _change_jobs(self, event_id: str, jobs: Sequence[int | Job], source: str) -> None:
         """Bring an open list to what its owner now wants: only what is waiting can still change."""
@@ -24081,7 +24090,7 @@ class Bot:
         if left_to_partner(str(job["name"]), str(job["task"])):
             self._leave_job(kept, job)
             return
-        if self.lookup is None or self.lookup.nearly_used_up() or not (
+        if self.lookup is None or not (
                 self.gemini.purse.remaining() >= CATCH_UP_FLOOR
                 or (self.deepseek is not None and self.deepseek.purse.remaining() >= CATCH_UP_FLOOR)):
             self.store.hold_jobs(now_ms() + JOB_MONEY_SECONDS * 1000)
@@ -24113,6 +24122,11 @@ class Bot:
             self.store.set_job(event_id, number, saved=json.dumps(saved, ensure_ascii=False), **({} if counted else {"tries": tries - 1}))
         if not counted:
             self.store.set_job(event_id, number, due=now_ms() + JOB_MONEY_SECONDS * 1000)
+            return
+        if (self.lookup.paused and not self.lookup.saved and (act is None or act.job_state != "saved")
+                and now_ms() - int(kept["created_at"]) < JOB_PAUSED_FOR * 1000):
+            log.info("job %d of %s waits: a site asked for a pause", number, event_id)
+            self.store.set_job(event_id, number, tries=tries - 1, due=now_ms() + JOB_PAUSE_SECONDS * 1000)
             return
         if self.lookup.left_to_list == HAN_TABOO_LIST and act is not None:
             self._leave_job(kept, job)
