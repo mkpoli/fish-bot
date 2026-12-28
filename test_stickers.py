@@ -29,6 +29,9 @@ def ask(bot, line, name="$call"):
     ("还有德川將軍的諱也缺末筆", "記下了，某某老师～那日本那边就不只明治一条了", "work noted"),
     ("鱼，早稻田那个你也可以挂上", "某某 老师，早稻田那部也挂上了：《附释文互注礼部韵略》", "entered"),
     ("肥鱼，怎么没收 ⿺𰻞也", "某某 老师，本鲸查过啦，珍字集覽里确实还没有这条记录", "not found"),
+    ("鱼，那这个有打算优化/改进之类吗", "某某老师，本鲸翻了一圈 ids-input、han-compose 和 glyph-atlas 的 issue，都没找到关于 ㇯ 的改进条目", "not found"),
+    ("魚 找一下例子", "某某老師，本鯨查到了：三門灣鄉音裡有這個字", "source found"),
+    ("鱼，还有吗", "某某老师，本鲸翻了一遍，又找到两条同一批的占位记录，释义都没找到", "source found"),
     ("大肥鱼，前情提要", "欢迎来到 Glyph Atlas 社区✨ 我们是一群喜欢东亚古文字的朋友，收集抄本与刻本里的字形，既有汉字、罕字和未编码字形，也聊西夏文。那部书已上线了。", ""),
     ("> 千千结老师，有公开图像，谢谢\n这个本子呢", "这个本子在上海图书馆", ""),
 ])
@@ -41,7 +44,7 @@ def test_every_sticker_of_the_table_exists():
     assert {name for *_, names in fish_bot.STICKER_EVENTS for name in names} | set(fish_bot.WAIT_STICKERS) <= known
 
 
-@pytest.mark.parametrize("line", ["不是那個意思", "这个还是混乱的，鱼", "又错了，笨鱼", "鱼，你能不能问下我的版权", "你还用的繁体回答", "大肥魚 stop spamming"])
+@pytest.mark.parametrize("line", ["不是那個意思", "大肥魚 ） (￣ー￣)", "这个还是混乱的，鱼", "又错了，笨鱼", "鱼，你能不能问下我的版权", "你还用的繁体回答", "大肥魚 stop spamming", "大肥魚，別發表情了", "大肥魚，你的貼圖有版權問題"])
 def test_no_sticker_under_a_complaint_or_a_question_of_rights(tmp_path, line):
     bot, matrix, store = make_bot(tmp_path, act=act("已经改好了", sticker="yay"))
     uploaded(store)
@@ -135,3 +138,56 @@ def test_a_quiet_room_gets_a_sticker_in_place_of_the_waiting_line(tmp_path, monk
         assert sent(matrix) == ["salute"] and lines == ["久等了"]
     else:
         assert sent(matrix) == [] and lines == [fish_bot.WORKING_LINES["zh-Hant"], "久等了"]
+
+
+@pytest.mark.parametrize("line", ["麻煩老師幫我看一下", "這個字已經從表裡移除了", "2330", "https://www"])
+def test_plain_lines_are_neither_a_complaint_nor_a_joke(line):
+    assert not fish_bot.no_sticker_under(line) and fish_bot.sticker_event(line)[0] == ""
+
+
+@pytest.mark.parametrize("say", ["沒找到出處", "找不到出处", "某某老师，翻了三处，都没找到"])
+def test_nothing_found_is_not_a_find(say):
+    assert fish_bot.sticker_event("魚 查一下", say)[0] == "not found"
+
+
+def test_a_quoted_wish_for_a_sticker_does_not_lift_the_pause(tmp_path):
+    bot, matrix, store = make_bot(tmp_path, act=act("好", sticker="yay"))
+    uploaded(store)
+    bot._sticker_sent(ROOM, "ok")
+    ask(bot, "> 發那個表情\n大肥魚，查一下這個字")
+    assert sent(matrix) == []
+
+
+def test_a_sticker_alone_is_no_answer_to_a_question(tmp_path, caplog):
+    bot, matrix, store = make_bot(tmp_path, act=act(sticker="stare"))
+    uploaded(store)
+    ask(bot, "大肥魚，這個字怎麼讀？")
+    assert sent(matrix) == []
+    assert "the answer was empty" in caplog.text
+
+
+def _heard(bot, line, name="$heard"):
+    bot.ingest(ROOM, event(line, event_id=name), backfilled=False)
+    return name
+
+
+def test_a_turn_with_a_waiting_sticker_has_no_second_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(fish_bot, "WORKING_ACK_DELAY", 0.0)
+    bot, matrix, store = make_bot(tmp_path)
+    uploaded(store)
+    bot.lookup = fish_bot.Lookup(FakeWeb(), None, store, owner="mkpoli")
+
+    def looks_up(*_, lookup=None, **__):
+        lookup.on_slow("web_search")
+        return fish_bot.Act(say=("找到了，出處在這裡",), react_to=None, react="", issue=False, sticker="yay")
+
+    bot.gemini.act = looks_up
+    ask(bot, "大肥魚 查一下這個")
+    assert len(sent(matrix)) == 1
+
+
+def test_a_sticker_that_waits_to_go_out_counts(tmp_path):
+    bot, _, store = make_bot(tmp_path)
+    uploaded(store)
+    bot._outbox[ROOM] = [{"sticker": "yay"}]
+    assert not bot._sticker_due(ROOM, "大肥魚!")
