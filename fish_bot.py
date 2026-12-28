@@ -5694,65 +5694,73 @@ class Store:
 
     def request_pictures(self, room_id: str, event_ids: Iterable[str], bot_user_id: str = "") -> list[str]:
         """The pictures that belong to a request: those of its messages, of the messages they answer or link, and
-        those the same person sent together with one of them. The asker's own lines of the last minutes are part of
-        the request, and one that answers nothing can also mean the last picture somebody posted before it; neither
-        holds for a request about an earlier day."""
+        those the same person sent together with one of them. Unless it answers a picture, the asker's own lines
+        of the last minutes count too, and for one that answers nothing also the last picture somebody posted
+        before it; neither holds for a request about an earlier day."""
         def lines(where: str, *values: Any) -> list[sqlite3.Row]:
             return self.db.execute("SELECT event_id, sender, ts, body, media, reply_to FROM events WHERE room_id=? AND " + where,
                                    (room_id, *values)).fetchall()
 
-        found: dict[str, None] = {}
-
         def is_bot(sender: str) -> bool:
             return sender == bot_user_id or _looks_like_bot(sender, self.any_display_name(sender) or "")
 
-        def together(sender: str, start: int, end: int) -> None:
-            found.update((str(row["media"]), None) for row in
-                         lines("sender=? AND ts BETWEEN ? AND ? AND msgtype='m.image' AND media<>'' ORDER BY ts", sender, start, end))
+        def together(sender: str, start: int, end: int) -> list[str]:
+            return [str(row["media"]) for row in
+                    lines("sender=? AND ts BETWEEN ? AND ? AND msgtype='m.image' AND media<>'' ORDER BY ts", sender, start, end)]
 
-        asked = [row for one in dict.fromkeys(event_ids) if one for row in lines("event_id=?", one)]
-        todo, seen = list(asked), set[str]()
-        earlier = any(EARLIER_TALK.search(str(row["body"])) for row in asked)
-        if not earlier:
-            for row in asked:
-                todo += lines("sender=? AND ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 12", row["sender"], int(row["ts"]) - TALK_MS, row["ts"])
-        while todo and len(seen) < REQUEST_MESSAGES:
-            row = todo.pop(0)
-            if str(row["event_id"]) in seen:
-                continue
-            seen.add(str(row["event_id"]))
-            if is_bot(str(row["sender"])):
-                found.update({str(row["media"]): None} if row["media"] else {})
-            else:
-                together(str(row["sender"]), int(row["ts"]) - SENT_TOGETHER_MS, int(row["ts"]) + SENT_TOGETHER_MS)
-            linked = re.findall(r"matrix\.to/#/[^\s/]+/(\$[A-Za-z0-9_-]+)", urllib.parse.unquote(str(row["body"])))
-            todo += [one for event_id in (str(row["reply_to"] or ""), *linked) if event_id for one in lines("event_id=?", event_id)]
-        for row in asked if not earlier else ():
-            if row["reply_to"]:
-                continue
-            at = int(row["ts"])
-            for last in lines("ts BETWEEN ? AND ? AND msgtype='m.image' AND media<>'' ORDER BY ts DESC LIMIT 40", at - TALK_MS, at):
-                sender = str(last["sender"])
-                if not is_bot(sender):
-                    together(sender, int(last["ts"]) - SENT_TOGETHER_MS, at)
-                    break
-        return list(found)
+        def of(todo: list[sqlite3.Row]) -> list[str]:
+            """The pictures of messages and of all they answer or link."""
+            found, seen = [], set[str]()
+            while todo and len(seen) < REQUEST_MESSAGES:
+                row = todo.pop(0)
+                if str(row["event_id"]) in seen:
+                    continue
+                seen.add(str(row["event_id"]))
+                if is_bot(str(row["sender"])):
+                    found += [str(row["media"])] if row["media"] else []
+                else:
+                    found += together(str(row["sender"]), int(row["ts"]) - SENT_TOGETHER_MS, int(row["ts"]) + SENT_TOGETHER_MS)
+                linked = re.findall(r"matrix\.to/#/[^\s/]+/(\$[^\s/?#<>()（）「」，。]+)", urllib.parse.unquote(str(row["body"])))
+                todo[:0] = [one for event_id in (str(row["reply_to"] or ""), *linked) if event_id for one in lines("event_id=?", event_id)]
+            return found
+
+        belong: list[str] = []
+        for row in [row for one in dict.fromkeys(event_ids) if one for row in lines("event_id=?", one)]:
+            sender, at = str(row["sender"]), int(row["ts"])
+            # What the asker wrote since, such as the link to the source, is part of the request.
+            found = of([row, *lines("sender=? AND ts BETWEEN ? AND ? ORDER BY ts LIMIT 12", sender, at, at + TALK_MS)])
+            on_picture = any(one["media"] for one in lines("event_id=?", row["reply_to"])) if row["reply_to"] else False
+            if not on_picture and not EARLIER_TALK.search(str(row["body"])):
+                found += of(lines("sender=? AND ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 12", sender, at - TALK_MS, at))
+                last = next((one for one in lines("ts BETWEEN ? AND ? AND msgtype='m.image' AND media<>'' ORDER BY ts DESC LIMIT 40", at - TALK_MS, at)
+                             if not is_bot(str(one["sender"]))), None)
+                if last is not None and not row["reply_to"]:
+                    found += together(str(last["sender"]), int(last["ts"]) - SENT_TOGETHER_MS, at)
+            belong += found
+        return list(dict.fromkeys(belong))
 
     def quoted_lines(self, room_id: str, quote: str) -> list[sqlite3.Row]:
         """The messages of a room that hold a quoted passage, oldest first. Too short a passage finds nothing."""
-        parts = [part for part in re.split(r"\s+|…+|\.{3,}", quote) if part]
-        longest = max(parts, key=len, default="")[:60]
-        if len(longest) < (10 if re.search(r"[\u3040-\u9fff]", longest) else 16):
+        parts = [re.sub(r"\s+", "", part) for part in re.split(r"…+|\.{3,}", quote)]
+        longest = max(parts, key=len, default="")
+        if len(longest) < (10 if re.search(r"[\u3040-\u9fff\uac00-\ud7a3\U00020000-\U0003ffff]", longest) else 16):
             return []
-        rows = self.db.execute("SELECT event_id, sender, ts, body FROM events WHERE room_id=? AND instr(body, ?)>0 ORDER BY ts LIMIT 50",
-                               (room_id, longest)).fetchall()
-        return [row for row in rows if all(part in str(row["body"]) for part in parts)]
+        bare = "body"
+        for space in (" ", "\n", "\r", "\t", "\u00a0", "\u3000"):
+            bare = f"replace({bare}, char({ord(space)}), '')"
+        rows = self.db.execute(f"SELECT event_id, sender, ts, body, {bare} AS bare FROM events WHERE room_id=? AND instr(bare, ?)>0 "
+                               "ORDER BY ts", (room_id, longest)).fetchall()
+        return [row for row in rows if all(part in str(row["bare"]) for part in parts)]
+
+    def names_of(self, name: str) -> set[str]:
+        """A name and the other names registered for the same person, in lower case."""
+        wanted = name.strip().lstrip("@").casefold()
+        entry = self.find_identity(wanted)
+        return {wanted, *(one.casefold() for one in (entry["canonical"], *entry["aliases"]))} if entry else {wanted}
 
     def senders_called(self, name: str) -> set[str]:
         """The accounts a name stands for in the chat, by its display names and the registered identities."""
-        wanted = name.strip().lstrip("@").casefold()
-        entry = self.find_identity(wanted)
-        names = {wanted, *(one.casefold() for one in (entry["canonical"], *entry["aliases"]))} if entry else {wanted}
+        names, entry = self.names_of(name), self.find_identity(name) or self.find_identity(name.strip().lstrip("@"))
         return {*(entry["mxids"] if entry else ()),
                 *(str(row["user_id"]) for row in self.db.execute("SELECT DISTINCT user_id, display_name FROM people")
                   if str(row["display_name"]).strip().casefold() in names)}
@@ -14545,9 +14553,10 @@ class Lookup:
                 if any(_SHAPED_RE.search(str(ids)) for ids in args.get("ids") or ()):
                     answer = {**answer, **self._show_card(answer)}
                 if foreign:
-                    answer = {"left_out": f"{', '.join(foreign)} was posted in another talk, so it was not put on the record. Tell the "
-                                          "member in one short line that no picture was added there, and that a reply to the right "
-                                          "picture with this request adds it. Do not say that this picture was added", **answer}
+                    answer = {"left_out": f"{', '.join(foreign)} was posted in another talk, so it was not put on the record. "
+                                          + ("The other pictures were added." if _has_compendium_pictures(args) else
+                                             "Tell the member in one short line that no picture was added, and that a reply to the right "
+                                             "picture with this request adds it."), **answer}
                 if writers:
                     answer = {"writers_corrected": writers, **answer}
                 if parts:
@@ -14793,7 +14802,7 @@ class Lookup:
         if not lines or any(str(line["sender"]) in known for line in lines):
             return via
         first = str(lines[0]["sender"])
-        if first != self.bot_user_id and author.casefold() in str(lines[0]["body"]).casefold():
+        if first != self.bot_user_id and any(name in str(lines[0]["body"]).casefold() for name in self.store.names_of(author)):
             return via  # A passed-on talk names its own writers.
         name = self.store.canonical_name(self.store.display_name(self.here, first) or "", first)
         if not name or name == first:
@@ -21771,11 +21780,10 @@ class Bot:
                     str(_column(request, "reply_body") or "") if request and _column(request, "reply_sender") != self.user_id else "",
                 )
                 if direct:
-                    # The caller's lines right around the call are part of what they ask.
-                    at = int(events[trigger]["ts"])
-                    self.lookup.request_events = list(dict.fromkeys([event_id, str(events[trigger]["event_id"]), *(
-                        str(row["event_id"]) for row in events
-                        if (str(row["sender"]), str(row["body"])) in {*asked, *after} and (several or abs(int(row["ts"]) - at) <= 600_000))]))
+                    # The calls that a catch-up answers, each by its newest message.
+                    calls = {(str(row["sender"]), str(row["body"])): str(row["event_id"]) for row in events} if several else {}
+                    self.lookup.request_events = list(dict.fromkeys([event_id, str(events[trigger]["event_id"]),
+                                                                     *(calls[one] for one in asked if one in calls)]))
                 # A job was asked for in the turn that listed it.
                 if direct and job is None:
                     answered = [*called_lines, *(line for _, line in after)]

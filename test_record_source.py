@@ -25,6 +25,7 @@ def desk(tmp_path, monkeypatch):
     for user, name in ((ASKER, "NGWU YOH"), (OTHER, "渚"), (USER, "大肥魚")):
         store.set_display_name(ROOM, user, name)
     store.set_identity("Misura", aliases=["NGWU YOH", "NGWO YONG"])
+    store.set_identity("渚", aliases=["Sylvan"])
 
     def say(event_id, sender, at, body, *, media="", reply_to=""):
         store.add_event(event_id, ROOM, sender, at, body, "m.image" if media else "m.text", backfilled=False, media=media, reply_to=reply_to)
@@ -50,6 +51,13 @@ def test_the_picture_of_another_talk_stays_off_the_record_and_the_quoted_post_ke
     assert written["vias"] == [{"author": "大肥魚", "quote": POST}] and written["place"] == "第4頁"
 
 
+def test_a_right_picture_beside_a_foreign_one_is_kept_and_not_denied(desk):
+    _, _, say, write = desk
+    say("$page", ASKER, MORNING + MINUTE, "[image] page.jpg", media=PAGE)
+    answer, written = write("$ask", pictures=[{"url": SUTRA}, {"url": PAGE}])
+    assert written["pictures"] == [{"url": PAGE}] and SUTRA in answer["left_out"] and "no picture was added" not in answer["left_out"]
+
+
 def test_with_a_picture_of_its_own_the_request_is_sent_back_once(desk):
     _, _, say, write = desk
     say("$page", OTHER, MORNING - 60 * MINUTE, "[image] page.jpg", media=PAGE)
@@ -69,6 +77,10 @@ def test_with_a_picture_of_its_own_the_request_is_sent_back_once(desk):
     ([("$page", OTHER, -1, "[image] p.jpg", PAGE, ""), ("$add", ASKER, 1, "@大肥魚，加", "", "")], "$add", [PAGE]),
     # A link to the message with the picture.
     ([("$page", OTHER, -300, "[image] p.jpg", PAGE, ""), ("$add", ASKER, 1, f"加 https://matrix.to/#/{ROOM}/$page?via=example", "", "")], "$add", [PAGE]),
+    ([("$old:example.org", OTHER, -300, "[image] p.jpg", PAGE, ""), ("$add", ASKER, 1, f"加 https://matrix.to/#/{ROOM}/$old:example.org?via=a", "", "")],
+     "$add", [PAGE]),
+    # The source follows while she works, also for yesterday's matter.
+    ([("$page", OTHER, -300, "[image] p.jpg", PAGE, ""), ("$more", ASKER, 1, f"出處 https://matrix.to/#/{ROOM}/$page", "", "")], "$ask", [PAGE]),
     # Yesterday's matter is not the picture that happens to stand above the request.
     ([("$page", OTHER, -1, "[image] p.jpg", PAGE, "")], "$ask", []),
     # An answer to a line without a picture names that line.
@@ -78,6 +90,8 @@ def test_with_a_picture_of_its_own_the_request_is_sent_back_once(desk):
       ("$card", "@idsbot:example", -1, "[image] ⿰惠羽", "mxc://example/card", "$is"), ("$add", ASKER, 1, "那就入珍吧", "", "")], "$add", [PAGE]),
     ([("$page", OTHER, -9, "[image] p.jpg", PAGE, ""), ("$own", USER, -2, "[image] pdf-page-9.png", "mxc://example/own", ""),
       ("$card", "@idsbot:example", -1, "[image] ⿰惠羽", "mxc://example/card", ""), ("$add", ASKER, 1, "加", "", "")], "$add", [PAGE]),
+    # The picture a request answers rules out the one the same person asked about a little earlier.
+    ([("$page", OTHER, -300, "[image] p.jpg", PAGE, ""), ("$before", ASKER, -5, "加", "", "$sutra"), ("$add", ASKER, 1, "加", "", "$page")], "$add", [PAGE]),
     # Long before.
     ([("$page", OTHER, -30, "[image] p.jpg", PAGE, ""), ("$add", ASKER, 1, "加", "", "")], "$add", []),
 ])
@@ -86,6 +100,13 @@ def test_which_pictures_belong_to_a_request(desk, lines, request_id, theirs):
     for event_id, sender, minutes, body, media, reply_to in lines:
         say(event_id, sender, MORNING + minutes * MINUTE, body, media=media, reply_to=reply_to)
     assert store.request_pictures(ROOM, [request_id], USER) == theirs
+
+
+def test_one_caller_who_speaks_of_yesterday_does_not_close_the_talk_of_another(desk):
+    _, store, say, _ = desk
+    say("$page", "@third:example", MORNING - 2 * MINUTE, "[image] p.jpg", media=PAGE)
+    say("$add", OTHER, MORNING + MINUTE, "加")
+    assert store.request_pictures(ROOM, ["$ask", "$add"], USER) == [PAGE]
 
 
 def test_an_edit_whose_only_picture_is_foreign_leaves_the_pictures_of_the_record():
@@ -98,6 +119,8 @@ def test_an_edit_whose_only_picture_is_foreign_leaves_the_pictures_of_the_record
     ("Misura", "昨天你說加 是不是沒加到珍字集覽", "Misura"),            # A registered second name of the writer.
     ("渚", "昨天你說加 是不是沒加到珍字集覽", "Misura"),
     ("@someone_on_x", "昨天你說加 是不是沒加到珍字集覽", "@someone_on_x"),  # Nobody of the chat: a passed-on post.
+    ("渚", "I found this character on page four of the old book.", "Misura"),
+    ("Sylvan", "這個字在贛州的族譜裏見過", "Sylvan"),                    # The same with another of the writer's names.
     ("渚", "加", "渚"),                                               # Too short to find its message by.
     ("渚", "這句話沒有人在這個房間裏說過", "渚"),
     ("渚", "這個字在贛州的族譜裏見過", "渚"),                            # A passed-on talk names its writer.
@@ -105,6 +128,7 @@ def test_an_edit_whose_only_picture_is_foreign_leaves_the_pictures_of_the_record
 def test_the_via_names_the_writer_of_the_quoted_message(desk, author, quote, written):
     _, _, say, write = desk
     say("$bundle", ASKER, MORNING - MINUTE, "群聊記錄\n渚: 這個字在贛州的族譜裏見過")
+    say("$english", ASKER, MORNING - MINUTE, "I found this character on\npage four of the old book.")
     answer, row = write("$ask", vias=[{"author": author, "quote": quote}])
     assert row["vias"][0]["author"] == written and ("writers_corrected" in answer) == (author != written)
 
