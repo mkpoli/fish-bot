@@ -1176,7 +1176,7 @@ POEM_TRIES, POEM_LINES, POEM_CHARS = 3, 12, 400
 # On two weeks of real answers the middle values give a poem to one in four of those that tell of work, a find or a greeting.
 POEM_REST_MS = {"less": 12 * 3_600_000, "": 1_800_000, "more": 600_000}
 POEM_SHARE = {"less": 25, "": 60, "more": 90}
-_POEM_WORD = r"(?:[诗詩]|[绝絕]句|律[诗詩]|[对對][联聯句]|俳句|川柳|시조|삼행시|시(?=\s*(?:한|하나|를|좀|써))|lục bát|\bthơ\b|\bpoems?\b|\bverses?\b|\bhaiku\b|\blimerick\b)"
+_POEM_WORD = r"(?:集句|[诗詩]|[绝絕]句|律[诗詩]|[对對][联聯句]|俳句|川柳|시조|삼행시|시(?=\s*(?:한|하나|를|좀|써))|lục bát|\bthơ\b|\bpoems?\b|\bverses?\b|\bhaiku\b|\blimerick\b)"
 _ASKS_POEM_RE = re.compile(
     rf"(?:[写寫作来來赋賦吟题題和对對]|再[来來]|[给給]我|想[看听聽要])[^，。！？!?\n]{{0,10}}{_POEM_WORD}|{_POEM_WORD}[^，。！？!?\n]{{0,6}}(?:[来來]一|一首|一句|詠|よんで|詠んで|作って|書いて|써|지어)"
     rf"|集句[^，。！？!?\n]{{0,6}}(?:[一兩两幾几]?首|[来來]一)|(?:俳句|川柳|句)[をも]?[^。！？\n]{{0,6}}(?:詠|作|書|ひとつ|一つ)|\b(?:write|compose|make|give|another|viết|làm)\b[^.!?\n]{{0,30}}{_POEM_WORD}", re.IGNORECASE)
@@ -1212,7 +1212,7 @@ def poem_verdict(act: Act, request: str) -> verse.Verdict:
     if act.poem_form == "free":
         wanted = _QUOTED_RE.sub("", _own_lines(request))
         return verse.Verdict("free", () if (found := _FREE_VERSE_RE.search(wanted)) and not _NO_FREE_RE.search(wanted[:found.start()]) else (verse.Fault("form", f"free verse only when it is asked for; else one of {', '.join(verse.FORMS)}"),))
-    return verse.check(act.poem_form, in_traditional(act.poem), act.poem_reading)
+    return verse.check(act.poem_form, in_traditional(act.poem), in_traditional(act.poem_reading) if act.poem_form == "集句" else act.poem_reading)
 
 
 def in_traditional(text: str) -> str:
@@ -17849,7 +17849,7 @@ class Lookup:
         if name == "check_verse":
             self.poem_checks = getattr(self, "poem_checks", 0) + 1
             form, written = text("form"), in_traditional(str(args.get("text") or "")[:POEM_CHARS])
-            verdict = verse.check(form, written, str(args.get("reading") or "")[:800])
+            verdict = verse.check(form, written, in_traditional(str(args.get("reading") or "")[:800]) if form == "集句" else str(args.get("reading") or "")[:200])
             return {"passes": verdict.good, "form": verdict.form, "faults": list(map(str, verdict.faults)), "allowed": list(verdict.notes),
                     "rhymes": [{"char": char, "rhyme": rhyme, "反切": fanqie} for char, rhyme, fanqie in verdict.rhymes], **verse.advice(form, written)}
         if name == "rhyme_book":
