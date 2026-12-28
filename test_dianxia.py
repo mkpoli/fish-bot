@@ -16,7 +16,7 @@ from test_fish_bot import ROOM, act, issue_room, sent_texts
     ("là do chủ trang quyết định", "là do 殿下 (Điện hạ) quyết định"), ("It is for the site's owner to decide.", "It is for 殿下 to decide."),
     ("I need the site owner's go-ahead", "I need 殿下's go-ahead"), ("the owner decides", "殿下 decides"), ("站主要求改", "殿下要求改"), ("本站長會回覆您。", "殿下會回覆您。"), ("站長期望明天上線。", "殿下期望明天上線。"),
     ("ウェブマスターに伝えました。", "殿下に伝えました。"), ("管理人さんに伝えました", "殿下に伝えました"), ("관리자가 정해요", "전하(殿下)가 정해요"), ("Your site-owner will decide.", "殿下 will decide."), ("你家胡妹老师说的", "殿下说的"), ("thanks to mkpoli!", "thanks to 殿下!"), ("榜首还是♪ まくぽり ☆彡 8407", "榜首还是殿下 8407"), ("群主殿下 想问下", "殿下 想问下"), ("我们网站的站长定", "殿下定"),
-    ("這個站主已經確認了", "殿下已經確認了"), ("版主还没回", "殿下还没回"), ("问mkpoli老师", "问殿下"), ("これはmkpoliのサイト", "これは殿下のサイト"), ("mkpoli님께", "殿下께"), ("GlyphAtlas 站长决定了。", "GlyphAtlas 殿下决定了。"),
+    ("這個站主已經確認了", "殿下已經確認了"), ("版主还没回", "殿下还没回"), ("故須站主審看後才能發布", "故須殿下審看後才能發布"), ("应站长要求", "应殿下要求"), ("问mkpoli老师", "问殿下"), ("これはmkpoliのサイト", "これは殿下のサイト"), ("mkpoli님께", "殿下께"), ("GlyphAtlas 站长决定了。", "GlyphAtlas 殿下决定了。"),
     ("Ask the site owner PR #12 is open.", "Ask 殿下 PR #12 is open."), ("Ask site owner to check.", "Ask 殿下 to check."), ("It is up to the site owner of course.", "It is up to 殿下 of course."), ("要等運營者決定", "要等殿下決定"), ("由管理者決定", "由殿下決定"), ("運営者が決めます", "殿下が決めます"), ("管理者さんに伝えました", "殿下に伝えました"), ("网站负责人说", "殿下说"), ("殿下（mkpoli / 你家胡妹）", "殿下"), ("thanks mkpoli.", "thanks 殿下."), ("サイト主が言った", "殿下が言った"),
     ("the admin of the site", "殿下"), ("The owner of the repo mkpoli/han-input decided.", "殿下 decided."), ("chủ web", "殿下 (Điện hạ)")])
 def test_every_other_name_becomes_dianxia(before, after):
