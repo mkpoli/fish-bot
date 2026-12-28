@@ -2282,6 +2282,8 @@ class Elsewhere:
         # Counted first, so that an answer lost on the way is asked for under a new key.
         self.store.set_elsewhere(event_id, repo, tries=int(row["tries"]) + 1, sent_at=now_ms(), state="", why="")
         try:
+            # Cleaned once more: the list of names may have changed while the request waited.
+            content = {name: for_github(value) if name in ("title", "body") and isinstance(value, str) else value for name, value in content.items()}
             self.matrix.send(row["room_id"], content, f"fish-is-{key}", ISSUE_TYPE)
         except MatrixError as error:
             log.warning("asking for an issue in %s: %s", repo, error)
@@ -4833,6 +4835,7 @@ class Config:
     deepseek_weekly_usd: float = 2.0
     translate_listen: str = ""
     translate_token_file: Path | None = None
+    preferred_names_file: Path | None = None
     translate_max_per_hour: int = 0
 
     @classmethod
@@ -4955,6 +4958,7 @@ class Config:
         if key_file is None:
             raise ValueError("gemini.api_key_file is required")
         github_token = path_field(github, "token_file", cls.github_token_file)
+        preferred_names = path_field(github, "preferred_names", cls.preferred_names_file)
         homeserver = field(matrix, "homeserver", cls.homeserver)
         if not isinstance(homeserver, str) or not homeserver.startswith(("http://", "https://")):
             raise ValueError("matrix.homeserver must be an http(s) URL")
@@ -5021,6 +5025,7 @@ class Config:
             homeserver=homeserver.rstrip("/"),
             token_file=token_file,
             gemini_key_file=key_file,
+            preferred_names_file=preferred_names,
             gemini_model=str(field(gemini, "model", cls.gemini_model)),
             gemini_url=str(field(gemini, "url", cls.gemini_url)),
             deepseek_key_file=path_field(deepseek, "api_key_file", cls.deepseek_key_file),
@@ -5999,6 +6004,7 @@ class Store:
             );
         """)
         self.db.execute("CREATE TABLE IF NOT EXISTS relay_posts(event_id TEXT PRIMARY KEY, at INTEGER NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS names_borne(user_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(user_id, name))")
         columns = {row["name"] for row in self.db.execute("PRAGMA table_info(events)")}
         for column in ("media", "reply_to"):
             if column not in columns:
@@ -6954,6 +6960,19 @@ class Store:
             (room_id, user_id, name),
         )
         self.db.commit()
+        if PREFERRED_NAMES.heard(user_id, [name]):
+            self.db.execute("INSERT OR IGNORE INTO names_borne(user_id, name) VALUES(?,?)", (user_id, name))
+            self.db.commit()
+
+    def tell_names(self) -> None:
+        """Give the list of preferred names every name an account has had in the rooms."""
+        for row in self.db.execute("SELECT user_id, display_name AS name FROM people UNION SELECT user_id, name FROM names_borne").fetchall():
+            if PREFERRED_NAMES.heard(str(row["user_id"]), [str(row["name"])]):
+                self.db.execute("INSERT OR IGNORE INTO names_borne(user_id, name) VALUES(?,?)", (row["user_id"], row["name"]))
+        self.db.commit()
+        for identity in self.list_identities():
+            for account in identity.get("mxids") or ():
+                PREFERRED_NAMES.heard(str(account), [str(identity.get("canonical") or ""), *map(str, identity.get("aliases") or ())])
 
     def know(self, user_ids: Iterable[str]) -> None:
         """Mark people as no longer new."""
@@ -7271,7 +7290,7 @@ class Store:
 
     def keep_elsewhere(self, event_id: str, repo: str, room_id: str, title: str, body: str, lang: str) -> None:
         self.db.execute("INSERT INTO elsewhere(event_id, repo, room_id, title, body, lang, created_at) VALUES(?,?,?,?,?,?,?) "
-                        "ON CONFLICT(event_id, repo) DO UPDATE SET title=excluded.title, body=excluded.body", (event_id, repo, room_id, without_account_ids(as_dianxia(title)), without_account_ids(as_dianxia(body)), lang, now_ms()))
+                        "ON CONFLICT(event_id, repo) DO UPDATE SET title=excluded.title, body=excluded.body", (event_id, repo, room_id, for_github(as_dianxia(title)), for_github(as_dianxia(body)), lang, now_ms()))
         self.db.commit()
 
     def set_elsewhere(self, event_id: str, repo: str, **values: Any) -> None:
@@ -10797,7 +10816,7 @@ class GitHub:
               accept: str = "application/vnd.github+json", timeout: float | None = None) -> Any:
         if body is not None and path.startswith("/repos/"):
             # Every issue and comment leaves here, whoever wrote its text.
-            body = {key: without_account_ids(value) if key in ("title", "body") and isinstance(value, str) else value
+            body = {key: for_github(value) if key in ("title", "body") and isinstance(value, str) else value
                     for key, value in body.items()}
         data = None if body is None else json.dumps(body).encode()
         attempts = 2 if method.upper() == "GET" else 1
@@ -10892,7 +10911,7 @@ class GitHub:
 
     def create_issue(self, title: str, body: str, labels: Iterable[str], *, repo: str | None = None) -> IssueRef:
         target = repo or self.repo
-        title, body = as_dianxia(title), as_dianxia(body)
+        title, body = for_github(as_dianxia(title)), for_github(as_dianxia(body))
         wanted = [label for label in labels if label in ALLOWED_LABELS or label in SYSTEM_LABELS]
         answer = self._call("POST", f"/repos/{target}/issues", {
             "title": title[:MAX_TITLE],
@@ -20340,6 +20359,143 @@ def without_account_ids(text: str) -> str:
     return _ACCOUNT_RE.sub("", _ACCOUNT_IN_BRACKETS_RE.sub("", _ACCOUNT_LINK_RE.sub(r"\1", text)))
 
 
+# How a member is written on GitHub whose own answer about a name is still open.
+A_MEMBER = "a member"
+_LETTER = "A-Za-z0-9\u00c0-\u052f\u1e00-\u1fff"
+
+
+class PreferredNames:
+    """Members who are written on GitHub under a name of their choice, from a private file:
+    {"members": [{"accounts": ["@…"], "names": ["…"], "preferred": "…", "settled": true}]}.
+    The file is read again when it changes. Without a readable file no participants are named."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._path: Path | None = None
+        self._seen: tuple[int, int] | None = None
+        self._members: list[dict[str, Any]] | None = None
+        self._heard: dict[str, set[str]] = {}
+        self._pattern: re.Pattern[str] | None = None
+        self._written: dict[str, str] = {}
+        self._broken = False
+
+    def use(self, path: Path | None) -> None:
+        with self._lock:
+            self._path, self._seen, self._members, self._pattern, self._broken = path, None, None, None, False
+            self._written, self._heard = {}, {}
+        if path is None:
+            log.warning("no [github] preferred_names file is set: issues name no participants")
+
+    @staticmethod
+    def _checked(data: Any) -> list[dict[str, Any]]:
+        members = data.get("members") if isinstance(data, dict) else None
+        if not isinstance(members, list):
+            raise ValueError("no list of members")
+        out = []
+        for member in members:
+            accounts = member.get("accounts", member.get("account", []))
+            accounts = [accounts] if isinstance(accounts, str) else accounts
+            names, preferred, settled = member.get("names", []), member.get("preferred", ""), member.get("settled", False)
+            if (not isinstance(accounts, list) or not isinstance(names, list) or not (accounts or names)
+                    or not all(isinstance(one, str) and one.strip() for one in [*accounts, *names])
+                    or not isinstance(preferred, str) or not isinstance(settled, bool) or settled and not preferred.strip()):
+                raise ValueError("a member without account, names or a settled name")
+            out.append({"accounts": {one.strip() for one in accounts}, "names": {one.strip() for one in names},
+                        "written": preferred.strip() if settled else A_MEMBER})
+        return out
+
+    def _read(self) -> None:
+        """Take over the file when it changed. What is wrong with it is logged without its contents."""
+        if self._path is None:
+            return
+        try:
+            stat = self._path.stat()
+            seen = (stat.st_mtime_ns, stat.st_size)
+            if seen == self._seen:
+                return
+            self._seen = seen
+            self._members = self._checked(json.loads(self._path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, AttributeError, TypeError) as error:
+            if not self._broken:
+                log.error("the file of preferred names cannot be used (%s): issues name no participants", type(error).__name__)
+            # A list read before keeps hiding the names; only the line of participants stops.
+            self._seen, self._broken = None, True
+            return
+        self._broken = False
+        self._build()
+
+    @staticmethod
+    def _key(name: str) -> str:
+        return " ".join(unicodedata.normalize("NFKC", name).replace("\\", "").split()).casefold()
+
+    def _build(self) -> None:
+        written: dict[str, str] = {}
+        raw: set[str] = set()
+        # A name two members share is hidden while one of them has not settled theirs.
+        members = sorted(self._members or (), key=lambda member: member["written"] != A_MEMBER)
+        for member in members:
+            forms = set(member["names"]).union(*(self._heard.get(account, ()) for account in member["accounts"]))
+            for name in forms:
+                # One character alone is a word of its own far too often to be taken for a name.
+                if len(name) >= 2:
+                    raw.add(name)
+                    written.setdefault(self._key(name), member["written"])
+        for member in members:
+            # A name already right is left whole, also when a shorter one stands in it.
+            if member["written"] != A_MEMBER:
+                raw.add(member["written"])
+                written.setdefault(self._key(member["written"]), member["written"])
+        self._written = written
+        looks = {form for name in raw | set(written) for form in (name, unicodedata.normalize("NFC", name), unicodedata.normalize("NFD", name))}
+
+        def shape(name: str) -> str:
+            body = r"\s+".join("".join(re.escape(char) if char.isalnum() else r"\\?" + re.escape(char) for char in word) for word in name.split())
+            before = rf"(?<![{_LETTER}])" if re.match(f"[{_LETTER}]", name) else ""
+            after = rf"(?![{_LETTER}])" if re.search(rf"[{_LETTER}]\Z", name) else ""
+            return f"{before}@?{body}{after}"
+
+        self._pattern = re.compile("|".join(shape(name) for name in sorted(looks, key=len, reverse=True)), re.IGNORECASE) if looks else None
+
+    def heard(self, account: str, names: Iterable[str]) -> bool:
+        """Names an account goes by or went by in the rooms. Whether the account is on the list."""
+        with self._lock:
+            self._read()
+            listed = any(account in member["accounts"] for member in self._members or ())
+            new = {name.strip() for name in names if name.strip()} - self._heard.get(account, set())
+            if new:
+                self._heard.setdefault(account, set()).update(new)
+                if listed:
+                    self._build()
+            return listed
+
+    def ready(self) -> bool:
+        """Whether the list can be trusted, so that participants may be named."""
+        with self._lock:
+            self._read()
+            return self._members is not None and not self._broken
+
+    def written(self, text: str) -> str:
+        """The text with the names of these members as they want them, or as a member."""
+        with self._lock:
+            self._read()
+            if self._pattern is None:
+                return text
+
+            def one(match: re.Match[str]) -> str:
+                said = self._key(match.group())
+                return self._written.get(said) or self._written.get(said.removeprefix("@")) or A_MEMBER
+
+            return self._pattern.sub(one, text)
+
+
+PREFERRED_NAMES = PreferredNames()
+
+
+def for_github(text: str) -> str:
+    """A title or text as it may stand in public: no chat accounts, and members under the name they want."""
+    return PREFERRED_NAMES.written(without_account_ids(text))
+
+
 def issue_body(decision: Decision, room_id: str, room_name: str, events: list[sqlite3.Row],
                names: dict[str, str], day: str, *, bot_user_id: str = "") -> str:
     """The model's body with a provenance footer a maintainer can follow back to the room."""
@@ -20358,11 +20514,16 @@ def issue_body(decision: Decision, room_id: str, room_name: str, events: list[sq
             mentioned.append(display)
         if display not in fallback and len(fallback) < 5:
             fallback.append(display)
-    participants = mentioned or fallback
+    may_name = PREFERRED_NAMES.ready()
+    participants = list(dict.fromkeys(for_github(name) for name in mentioned or fallback))
     people = ", ".join(participants) if participants else "the room"
+    named = f" Participants: {people}."
+    if not may_name:
+        log.warning("the issue names no participants: the file of preferred names is missing or broken")
+        named = ""
     label = (room_name or "Matrix room").replace("[", "\\[").replace("]", "\\]")
     room = f"[#{label}]({_room_link(room_id)})"
-    footer = f"\n\n---\nFrom the Matrix discussion in {room} on {day}. Participants: {people}."
+    footer = f"\n\n---\nFrom the Matrix discussion in {room} on {day}.{named}"
     body = body_text
     if footer.strip() not in body:
         body = body[:max(0, MAX_BODY - len(footer))].rstrip() + footer
@@ -25856,6 +26017,8 @@ def main(argv: list[str] | None = None) -> None:
     github = None
     if config.github_token_file and config.github_token_file.exists():
         github = GitHub(_secret(config.github_token_file), config.github_repo)
+    PREFERRED_NAMES.use(config.preferred_names_file)
+    store.tell_names()
     bot = Bot(config, store, matrix, gemini, github, State(args.state), deepseek)
     translate_server: http.server.HTTPServer | None = None
     translate_store: Store | None = None
