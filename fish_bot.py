@@ -1496,7 +1496,7 @@ _FISH_NAME_RE = re.compile(r"(?:大?肥|大笨?|本)?[魚鱼鯨鲸](?:姐姐|妹
 _SENTENCE_RE = re.compile(r"(?:[^。！？!?\n.]|\.(?!\s|$))+[。！？!?.]*")
 _OPENS_RE = re.compile(r"[开開建提记記][^，。]{0,8}issue|(?:要不要|需要)[^，。]{0,8}issue|issue.*(?:しておく|作る|立てる)", re.IGNORECASE)
 _OFFER_EN_RE = re.compile(r"\b(?:shall|should|want me to|do you want)\b", re.IGNORECASE)
-_OPEN_EN_RE = re.compile(r"\b(?:open|file|create|raise|make|log|submit)(?:ed|d)?\b", re.IGNORECASE)
+_OPEN_EN_RE = re.compile(r"\b(?:open|file|create|raise|make|log|submit)(?:\s+[\w-]+){0,3}\s+issue\b|\bissue\s+(?:to be\s+)?(?:opened|filed|created|raised|made|logged|submitted)\b", re.IGNORECASE)
 
 
 def _is_issue_offer(sentence: str) -> bool:

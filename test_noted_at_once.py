@@ -92,6 +92,7 @@ def test_a_noted_matter_is_not_asked_about_any_more(tmp_path):
 
 
 def test_an_offer_to_explain_an_issue_is_no_offer_to_open_one():
+    assert "without the word issue" not in faults("Do you want me to explain the issue with the open menu?", "What does HTTP 404 mean?")
     assert "without the word issue" not in faults("Do you want me to explain the issue?", "What does HTTP 404 mean?")
     assert "without the word issue" in faults("Shall I open an issue for this?", "the page is broken")
     assert "without the word issue" in faults("Do you want an issue opened for this?", "the page is broken")
