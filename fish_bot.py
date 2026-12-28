@@ -5910,6 +5910,8 @@ STICKER_EVENTS: tuple[tuple[str, str, re.Pattern[str], tuple[str, ...]], ...] = 
     ))
 # Stickers that state a fact, and what her line has to say for them.
 STICKERS_OF_FACT = {"found": "source found", "live": "live"}
+STICKERS_OF_DEEDS = ("live", "launch", "baton", "repair")
+_NOT_YET_RE = re.compile(r"[還还][沒没未]|尚未|未(?:能|[開开]|上)|[沒没]有?(?:[開开上修交轉转])|[等待].{0,12}(?:後|后|再|[時时])|まだ|아직|chưa|n[’']t\b|\bnot\b|\bonce\b|\bwhen it\b", re.IGNORECASE)
 # What goes out while she looks something up, in place of the waiting line.
 WAIT_STICKERS = ("salute", "inspect", "read", "books", "thinking", "glasses", "coffee", "camera")
 # How much of her answer says what it is about. A word deep in a long one belongs to a detail.
@@ -5955,6 +5957,12 @@ def sticker_event(said: str, say: str = "") -> tuple[str, tuple[str, ...]]:
         event = "source found" if some and some.start() < nothing.start() else "not found"
         return next((name, names) for name, _, _, names in STICKER_EVENTS if name == event)
     return event, names
+
+
+def bears_out(sticker: str, say: str) -> bool:
+    """Whether her line lets a sticker stand that states a fact. The others always may."""
+    wanted = STICKERS_OF_FACT.get(sticker)
+    return (wanted is None or sticker_event("", say)[0] == wanted) and not (sticker in STICKERS_OF_DEEDS and _NOT_YET_RE.search(say))
 
 
 def longest_unsent(names: Iterable[str], sent_at: Mapping[str, int]) -> list[str]:
@@ -25021,7 +25029,7 @@ class Bot:
             saved = self.lookup is not None and bool(self.lookup.local_writes_succeeded)
             if act.sticker == "note" and not (saved or act.issue or act.pr or act.feedback or act.jobs or self._direct_write_handled(act)):
                 act = dataclasses.replace(act, sticker="")
-            if act.sticker in STICKERS_OF_FACT and not asks_for_sticker(sticker_line) and sticker_event("", "\n".join(act.say))[0] != STICKERS_OF_FACT[act.sticker]:
+            if act.sticker and not asks_for_sticker(sticker_line) and not bears_out(act.sticker, "\n".join(act.say)):
                 act = dataclasses.replace(act, sticker="")
             if mood and not act.sticker and task in ("called", "follow"):
                 act = dataclasses.replace(act, sticker=self._fitting_sticker(room_id, sticker_line, act, noted=saved or act.issue))
@@ -26197,7 +26205,7 @@ class Bot:
         say = "\n".join(act.say)
         if not say or apologises(say):
             return ""
-        return next((name for name in self._stickers_free(room_id, sticker_event(said, say)[1]) if noted or name != "note"), "")
+        return next((name for name in self._stickers_free(room_id, sticker_event(said, say)[1]) if (noted or name != "note") and bears_out(name, say)), "")
 
     def _sticker_content(self, name: str) -> dict[str, Any] | None:
         uploaded = self.store.stickers().get(name)
