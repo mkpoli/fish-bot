@@ -11933,9 +11933,10 @@ MANNER_TALK_MS = 2 * 3_600_000
 
 
 def manner_note(manner: str, name: str, lang: str) -> str:
-    """The line that says for whom a manner is."""
+    """The line that says for whom a manner is. A book is named when its style is a known one; another title may have been said in private."""
     book = re.search(r"《[^《》\n]{1,20}》", manner)
-    with_book, without = MANNER_NOTES.get(lang) or MANNER_NOTES["en"]
+    book = book if book and any(style.search(book[0]) for style, _ in STYLE_PASSAGES) else None
+    with_book, without = MANNER_NOTES.get(lang) or MANNER_NOTES["zh-Hant" if lang.startswith("zh") else "en"]
     return with_book.format(name=name, book=book[0]) if book else without.format(name=name)
 
 
@@ -25330,9 +25331,12 @@ class Bot:
         if lang.startswith("zh") and wishes.get("script") in ("zh-Hans", "zh-Hant"):
             lang = wishes["script"]
         name = self.store.canonical_name(self.store.display_name(room_id, str(row["sender"])) or "", str(row["sender"]))
-        note = manner_note(wishes["manner"], name, lang) if name else ""
-        lately = self.store.db.execute("SELECT 1 FROM events WHERE room_id=? AND sender=? AND ts>=? AND instr(body, ?)>0", (room_id, self.user_id, now_ms() - MANNER_TALK_MS, note)).fetchone()
-        return "" if lately else note
+        if not name:
+            return ""
+        said = [str(one["body"]) for one in self.store.db.execute("SELECT body FROM events WHERE room_id=? AND sender=? AND ts>=?", (room_id, self.user_id, now_ms() - MANNER_TALK_MS))]
+        # In whatever language the talk had it.
+        notes = [manner_note(wishes["manner"], name, other) for other in MANNER_NOTES]
+        return "" if any(note in body for body in said for note in notes) else manner_note(wishes["manner"], name, lang)
 
     def _forms_allowed(self, event_id: str, act: Act, task: str) -> int:
         """How many 異體字 a line of this answer may have. None in what tells of a fault or notes one, and none for who wants it plain."""

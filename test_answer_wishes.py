@@ -102,6 +102,8 @@ def test_a_manner_says_once_in_a_talk_for_whom_it_is(tmp_path):
 def test_the_note_without_a_book_and_in_other_languages():
     assert fish_bot.manner_note("武俠口吻", "渚", "zh-Hans") == "（应渚之请，换了口吻）"
     assert fish_bot.manner_note("like a pirate", "Alice", "en") == "(in the manner Alice asked for)"
+    assert fish_bot.manner_note("用《元史》", "渚", "zh") == "（應渚之請，用《元史》體）"
+    assert "內部" not in fish_bot.manner_note("像《內部草稿》那樣", "渚", "zh-Hant")
 
 
 def test_the_annals_come_first_for_that_book():
