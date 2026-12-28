@@ -5,7 +5,7 @@ import time
 import pytest
 
 import fish_bot
-from test_fish_bot import ROOM, act, issue_room, make_bot, sent_texts
+from test_fish_bot import ROOM, act, compendium_lookup, issue_room, make_bot, sent_texts
 
 
 @pytest.mark.parametrize("before, after", [
@@ -123,3 +123,13 @@ def test_no_account_of_hers_reaches_an_issue(tmp_path):
     store.dianxia = frozenset({account})
     written = fish_bot.Elsewhere(store, None, "@fish:example")._as_dianxia(f"By {account}, see https://matrix.to/#/{account} and @owner.of-it. None of it, @owner.of-items said.")
     assert written == "By 殿下, see 殿下 and 殿下. None of it, @owner.of-items said."
+
+
+@pytest.mark.parametrize("name", ["merge_records", "remove_record"])
+def test_records_are_merged_and_retired_on_the_site(tmp_path, monkeypatch, name):
+    lookup, server, store = compendium_lookup(tmp_path, monkeypatch)
+    monkeypatch.setattr(lookup.compendium, "writes", lambda _: True)
+    assert "more than 100 edits" in lookup.run(f"rare_{name}", {"record": "R+06C2"})["error"]
+    assert name not in [params.get("name") for method, params, _ in server.requests if method == "tools/call"]
+    store.dianxia = frozenset({lookup.caller})
+    assert "more than 100 edits" not in str(lookup.run(f"rare_{name}", {"record": "R+06C2"}))
