@@ -48,8 +48,38 @@ def test_a_pull_request(room, line):
     assert places(room) == ["mkpoli/fish-bot#77"]
 
 
+def test_the_link_of_a_comment_on_a_pull_request_counts(room):
+    room.answers = [{"number": 77, "url": f"{BOT}/pull/77#issuecomment-5"}]
+    room.ask(f"大肥魚，把這點補充到 {BOT}/pull/77")
+    assert f"{BOT}/pull/77#issuecomment-5" in sent_texts(room.matrix)[-1]
+
+
+@pytest.mark.parametrize("line, found", [
+    ("把 PR 77 的問題補充到 han-input#526", ("mkpoli/fish-bot#77", "mkpoli/han-input#526")),
+    ("把 PR 78 的問題補充到 han-input#526", ("mkpoli/han-input#526",)),
+    ("把這點補充到 fish-bot#7 和 fish-bot#70", ("mkpoli/fish-bot#7", "mkpoli/fish-bot#70")),
+    ("把這點補充到 #70 和 PR #77", ("mkpoli/fish-bot#70", "mkpoli/fish-bot#77")),
+    ("add this problem to fish-bot#70", ("mkpoli/fish-bot#70",))])
+def test_which_places_a_line_names(room, line, found):
+    room.store.add_event("$post", ROOM, "@bigfatfish:example", room.now - 60_000, f"改好了：{BOT}/pull/77", "m.text", backfilled=False)
+    room.store.add_event("$above", ROOM, "@qq_2:example", room.now - 50_000, f"看 {BOT}/issues/70", "m.text", backfilled=False)
+    room.store.add_event("$ask", ROOM, "@qq_1:example", room.now, line, "m.text", backfilled=False, reply_to="$above")
+    assert room.bot._linked_places("$ask") == found
+
+
+def test_several_places_need_their_texts():
+    raw = '{"open": false, "note": "x", "reply": "", "title": "", "body": ""}'
+    with pytest.raises(ValueError):
+        fish_bot.parse_decision(raw, [], linked=("a/b#1", "a/b#2"))
+    assert fish_bot.parse_decision(raw, [], linked=("a/b#1",)).note == "x"
+
+
 def test_several_in_one_message(room):
-    room.ask(f"大肥魚，把這點補充到 {LINK} 和 {BOT}/issues/70，還有 fish-bot#71")
+    line = f"大肥魚，把這點補充到 {LINK} 和 {BOT}/issues/70，還有 fish-bot#71"
+    room.store.add_event("$ask", ROOM, "@qq_1:example", room.now, line, "m.text", backfilled=False)
+    texts = tuple((place, "The same.") for place in (PLACE, "mkpoli/fish-bot#70", "mkpoli/fish-bot#71"))
+    room.bot.gemini.decision = dataclasses.replace(decision(open=False, reply=""), notes=texts)
+    room.bot._answer(ROOM, "$ask", fish_bot.Call("auto", line, "@qq_1:example"))
     assert sorted(places(room)) == ["mkpoli/fish-bot#70", "mkpoli/fish-bot#71", PLACE]
     said = sent_texts(room.matrix)
     assert len(said) == 1 and all(f"/issues/{number}#issuecomment-77" in said[0] for number in (526, 70, 71))
@@ -121,9 +151,16 @@ def test_that_she_cannot_write_is_never_said(room, said):
     assert not fish_bot.says_cannot_comment(told) and places(room) == ["mkpoli/fish-bot#70"] and "/issues/70#issuecomment-77" in told
 
 
-@pytest.mark.parametrize("said", ["這就寫到 #70 裡。", "這個 PR 還沒合併。", "這本書的掃描沒法下載。", "請老師看看 #70。", "这条评论写得不错。", "我不能替您決定要不要開 issue。", "「我写不进 GitHub 的评论」是说错了。"])
+@pytest.mark.parametrize("said", ["這就寫到 #70 裡。", "這個 PR 還沒合併。", "這本書的掃描沒法下載。", "請老師看看 #70。", "这条评论写得不错。", "我不能替您決定要不要開 issue。", "「我写不进 GitHub 的评论」是说错了。", "不能把密码发到 GitHub 上。",
+    "这里不能加多余的注释。", "代码里不能写 comment。", "请人补一下这条注释吧。", "无法打开 GitHub 页面。", "You cannot edit another user's comment.", "不用请人补评论。"])
 def test_other_words_stay(said):
     assert not fish_bot.says_cannot_comment(said)
+
+
+@pytest.mark.parametrize("line", ["把这个加到那个表里", "我记得那个网页里写过", "https://example.com/add/that", "add this problem to the list"])
+def test_ordinary_lines_start_no_search(room, line):
+    room.ask(line)
+    assert not getattr(room.bot.github, "looked_for", [])
 
 
 def test_every_comment_ends_with_the_mark_of_the_chat(monkeypatch):
@@ -134,3 +171,4 @@ def test_every_comment_ends_with_the_mark_of_the_chat(monkeypatch):
     github.comment_issue(1, "Reviewed-by: all fine. " + "x" * 20_000)
     github.close_issue(2, "Done.")
     assert [one["body"].endswith("\n\n<!-- from-chat -->") for one in left if "body" in one] == [True, True]
+    assert fish_bot.written_by("mkpoli", fish_bot.comment_body("x", "!r", "中文", "2026-12-29") + f"\n\n{fish_bot.FROM_CHAT_MARK}") == fish_bot.HER_NOTE

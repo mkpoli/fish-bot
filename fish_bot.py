@@ -2321,7 +2321,7 @@ class Elsewhere:
         if state == "opened":
             repo, _, on = str(row["repo"]).partition("#")
             if on:
-                if number == int(on) and isinstance(url, str) and re.fullmatch(rf"https://github\.com/{re.escape(repo)}/issues/{on}#issuecomment-\d+", url):
+                if number == int(on) and isinstance(url, str) and re.fullmatch(rf"https://github\.com/{re.escape(repo)}/(?:issues|pull)/{on}#issuecomment-\d+", url):
                     self.store.set_elsewhere(row["event_id"], row["repo"], state="opened", number=number, url=url)
                     log.info("commented on %s for %s", row["repo"], row["event_id"])
             elif isinstance(number, int) and not isinstance(number, bool) and number > 0 and url == f"https://github.com/{repo}/issues/{number}":
@@ -3428,23 +3428,22 @@ def contradicts(text: str) -> bool:
 
 # 「建議已經補到 #526 裡」 says that a comment was written, and 「還沒開成 issue」 that there is no issue.
 _NOTE_CLAIM_RE = re.compile(r"[补補](?:[到进進]|在)[^，。！？!?\n]{0,8}(?:issue|#?\d{2,})[^，。！？!?\n]*", re.IGNORECASE)
-_NO_ISSUE_YET_RE = re.compile(r"[^。！？!?\n]*(?:[还還][没沒]|尚未)(?:[^，。！？!?\n]{0,4}[开開][^，。！？!?\n]{0,4}issue|有?[记記]下[来來])[^。！？!?\n]*[。！？!?～~]*", re.IGNORECASE)
+_NO_ISSUE_YET_RE = re.compile(r"[^。！？!?\n]*(?:[还還][没沒]|尚未)(?:[^，。！？!?\n]{0,4}[开開][^，。！？!?\n]{0,4}issue(?!\s*[了呢]?[嗎吗?？])|有?[记記]下[来來](?=\s*(?:[，,。！!～~\n]|$)))[^。！？!?\n]*[。！？!?～~]*", re.IGNORECASE)
 
 
-# 「我自己写不进 GitHub 的评论」, 「会请人补到 #70 的评论里」: she can write there, and nobody has to be asked.
-_ON_GITHUB = r"(?:GitHub|issue|[评評][论論]|留言|[注註][释釋解]|コメント|댓글|comment)"
-_CANNOT = r"(?:[没沒]法|[无無]法|不能|不了|不[进進到]|[没沒]有?[权權]限|做不到|できない|書けない|cannot|can['’]t|unable)"
+# 「我自己写不进 GitHub 的评论」, 「会请人补到 #70 的评论里」: she can write there, and nobody has to be asked. The place must be
+# named in the sentence, and what may not be written there is another thing.
+_THERE_RE = re.compile(r"GitHub|\bissues?\b|#\d|[评評][论論]|[补補写寫加][^。！？!?\n]{0,6}[注註][释釋解]|[注註][释釋解][^。！？!?\n]{0,8}[补補写寫加]|コメント|댓글|\bcomment", re.IGNORECASE)
 _CANNOT_COMMENT_RE = re.compile(
-    rf"[寫写补補加发發留贴貼]{_CANNOT}[^。！？!?\n]{{0,16}}{_ON_GITHUB}|{_ON_GITHUB}[^。！？!?\n]{{0,14}}[寫写补補加发發留贴貼]{_CANNOT}"
-    rf"|{_CANNOT}(?![替代])[^。！？!?\n]{{0,8}}(?<!要)(?<!不)[寫写补補加发發留贴貼開开][^。！？!?\n]{{0,16}}{_ON_GITHUB}"
-    rf"|{_CANNOT}[^。！？!?\n]{{0,16}}{_ON_GITHUB}[^。！？!?\n]{{0,6}}[寫写补補加发發留贴貼]"
-    rf"|(?:[请請]|[叫让讓托找])[^。！？!?\n]{{0,8}}(?:人|[伙夥]伴|殿下|同伴)[^。！？!?\n]{{0,10}}[补補写寫加][^。！？!?\n]{{0,14}}(?:{_ON_GITHUB}|#\d)"
-    rf"|{_ON_GITHUB}[^。！？!?\n]{{0,8}}(?:[请請]|[叫让讓托找])(?:了|到)?(?:人|[伙夥]伴|殿下)[^。！？!?\n]{{0,6}}[补補写寫加]"
-    r"|\b(?:cannot|can['’]t|unable to|no way to)\b[^.!?\n]{0,24}\b(?:comment|write on|post (?:to|on))\b", re.IGNORECASE)
+    r"[寫写补補加发發留贴貼](?:不[了进進到上]|[没沒]法)|(?:[没沒]法|[无無]法|不能|[没沒]有?[权權]限)[^，。！？!?\n]{0,24}[寫写补補加发發留贴貼][^，。！？!?\n]{0,14}(?:[评評][论論]|[注註][释釋解]|留言|issue|GitHub|#\d|$)"
+    r"|(?:[评評][论論]|issue|GitHub|#\d+)[^，。！？!?\n]{0,8}(?:[没沒]法|[无無]法)[^，。！？!?\n]{0,4}[寫写补補加发發留贴貼]"
+    r"|(?<!不用)(?<!不必)(?<!别)(?<!別)(?:已[经經]|[会會]|就|再|只能|[这這]就|^|[，,～\s])(?:去)?(?:[请請]|[叫让讓托找])(?:了|到)?(?:人|[^，。！？!?\n]{0,4}[伙夥]伴|殿下)[^，。！？!?\n]{0,6}[补補写寫加](?![^。！？!?\n]*吧)"
+    r"|\b(?:I|we)(?: am| are|['’]m|['’]re)?\s*(?:cannot|can['’]t|unable to|not able to)\b[^.!?\n]{0,16}\b(?:comment|write|post|add)\b|書けない|書き込めない|못 [써쓰]", re.IGNORECASE)
+_NOT_TO_WRITE_RE = re.compile(r"不能把|密[码碼]|[隐隱]私|多[余餘]|代[码碼]|token|password|要不要|[您你][^，。！？!?\n]{0,2}(?:不能|[没沒]法)", re.IGNORECASE)
 
 
 def says_cannot_comment(text: str) -> bool:
-    return bool(_CANNOT_COMMENT_RE.search(_masked(text)))
+    return any(_THERE_RE.search(part) and _CANNOT_COMMENT_RE.search(part) and not _NOT_TO_WRITE_RE.search(part) for part in _sentences(_masked(text)))
 
 
 def without_cannot_comment(text: str) -> str:
@@ -3646,8 +3645,8 @@ def describes_matter(text: str) -> bool:
 
 # How many places one message may have written on, and what a line calls them.
 NOTE_PLACES = 6
-_PULL_RE = re.compile(r"(?:\bPR|\bpull request|合[并併][请請]求|プルリク(?:エスト)?)\s*#?\s*(\d{1,6})?(?!\d)", re.IGNORECASE)
-_SPEAKS_OF_ISSUE_RE = re.compile(r"issue|イシュー|이슈|\bPR\b|\bpull request|[那这這][个個条條][^，。\n]{0,16}(?:里|裡|下面)|[^，。\n]{2,24}那[条條个個]", re.IGNORECASE)
+_PULL_NAMED_RE = re.compile(r"(?:\bPR(?![a-z])|\bpull request|合[并併][请請]求|プルリク(?:エスト)?)\s*#?\s*(\d{1,6}(?!\d))?", re.IGNORECASE)
+_SPEAKS_OF_ISSUE_RE = re.compile(r"issue|イシュー|이슈|\bPR\b|\bpull request|(?:[講讲说說谈談]|[關关][於于]|有[關关])[^，。\n]{2,24}那[条條个個]", re.IGNORECASE)
 # How much of what a line names an issue must hold to be called the same matter.
 FOUND_SURE = 4
 # Said with the link of each comment once it is written.
@@ -7738,7 +7737,7 @@ def _decision_from_dict(data: dict[str, Any]) -> Decision:
 
 
 def parse_decision(raw: str, open_issues: Iterable[IssueRef], *, allowed_repos: Iterable[str] = (),
-                   allow_empty_reply: bool = False, places: Iterable[str] | None = None) -> Decision:
+                   allow_empty_reply: bool = False, places: Iterable[str] | None = None, linked: Sequence[str] = ()) -> Decision:
     """Validate a model answer. A bad shape is refused, not patched into an issue."""
     data = _json_object(raw)
     if not isinstance(data.get("open"), bool):
@@ -7753,6 +7752,8 @@ def parse_decision(raw: str, open_issues: Iterable[IssueRef], *, allowed_repos: 
     if repo and (not REPO.fullmatch(repo) or (allowed and repo not in allowed)):
         repo = ""
     decision = _decision_from_dict(data)
+    if len(linked) > 1 and decision.note and not decision.notes:
+        raise ValueError("call.linked_issues has several: put the text for each one that is to get a comment in notes, by its place, and leave note empty")
     if decision.extends and places is not None and decision.extends not in set(places):
         raise ValueError("extends must be an issue from issues_elsewhere or call.one_issue; an issue of open_issues goes in duplicate_of")
     if decision.extends and not decision.open and not decision.comment.strip():
@@ -7794,7 +7795,7 @@ _TITLE_STOPWORDS = frozenset({
 })
 
 
-_CODES_RE = re.compile(r"(?<![0-9A-Za-z])(?:[UR]\+[0-9A-F]{4,6}|L2/\d{2}-\d{3}|N\d{4}R?\d*|WS\d{4}|\d{5,6})(?![0-9A-Za-z])", re.IGNORECASE)
+_CODES_RE = re.compile(r"(?<![0-9A-Za-z])(?:[UR]\+[0-9A-F]{4,6}|L2/\d{2}-\d{3}|N\d{4}R?\d*|WS\d{4}[- #]{1,2}\d{5})(?![0-9A-Za-z])", re.IGNORECASE)
 _NAMED_THING_RE = re.compile(r"[「『《〈“]([^「」『』《》〈〉“”\n]{1,20})[」』》〉”]")
 # The words between which the things stand that a line is about.
 _BETWEEN_RE = re.compile(
@@ -7818,7 +7819,7 @@ def matter_terms(text: str) -> list[str]:
 
 # 「講避諱的那條」, 「the issue about page breaks」: what stands between names the matter.
 _SPOKEN_MATTER_RE = re.compile(
-    r"(?:[講讲说說谈談問问]|[關关][於于]|有[關关]|提[到及]|\babout\b|\bregarding\b|\bon\b)\s*(?!this\b|that\b|the issue\b)([^，。,.!?！？\n]{2,40}?)"
+    r"(?:[講讲说說谈談問问]|[關关][於于]|有[關关]|提[到及]|\babout\b|\bregarding\b)\s*(?!this\b|that\b|the issue\b)([^，。,.!?！？\n]{2,40}?)"
     r"(?=\s*的?\s*(?:[那這这哪][个個條条]|issue(?!s)|PR(?![a-z])|[裡里]|$)|[，。,.!?！？\n])", re.IGNORECASE)
 
 
@@ -7831,13 +7832,24 @@ def spoken_matter(line: str) -> list[str]:
     return list(dict.fromkeys(term for term in found if term and term.casefold() not in ("issue", "this", "that")))
 
 
+def _holds(text: str, term: str) -> bool:
+    """Whether a text has a term; a code or an English word only as a whole."""
+    term = re.escape(term.casefold())
+    return re.search(rf"(?<![0-9a-z]){term}(?![0-9a-z])" if term[-1:].isascii() else term, text.casefold()) is not None
+
+
 def about_terms(terms: Sequence[str], text: str) -> float:
     """How much of what a line names stands in an issue: a code or a long name counts twice. When the line has codes and
-    the issue none of them, it is about something else."""
-    text, codes = text.casefold(), [term.casefold() for term in terms if _CODES_RE.fullmatch(term)]
-    if codes and not any(code in text for code in codes):
-        return 0
-    return sum(2 if _CODES_RE.fullmatch(term) or not term.isascii() and len(term) > 2 else 1 for term in terms if term.casefold() in text)
+    the issue none of them, it is about something else, and so it is when only common short words agree."""
+    codes = [term for term in terms if _CODES_RE.fullmatch(term)]
+    held = [term for term in terms if _holds(text, term)]
+    weights = [2 if term in codes or not term.isascii() and len(term) > 2 else 1 for term in held]
+    return sum(weights) if 2 in weights and not (codes and not set(codes) & set(held)) else 0
+
+
+def _marks(text: str) -> set[str]:
+    """What a line singles out: codes, also in links, and what stands in quotation marks."""
+    return {found.casefold() for found in (*_CODES_RE.findall(urllib.parse.unquote(text)), *_NAMED_THING_RE.findall(text))}
 
 
 def shared_pairs(term: str, text: str) -> float:
@@ -7848,12 +7860,12 @@ def shared_pairs(term: str, text: str) -> float:
 
 
 def said_again(line: str, before: str) -> bool:
-    """Whether a line says for the greater part what an earlier one said."""
+    """Whether a line says for the greater part what an earlier one said, and about the same thing."""
     def pairs(text: str) -> set[str]:
         own = re.sub(r"\W", "", _own_words(_LINK_RE.sub(" ", text)))
         return {own[at:at + 2] for at in range(len(own) - 1)}
     new, old = pairs(line), pairs(before)
-    return len(new) >= 6 and len(new & old) >= 0.6 * len(new)
+    return len(new) >= 6 and len(new & old) >= 0.6 * len(new) and _marks(line) == _marks(before)
 
 
 def similar_title(left: str, right: str) -> bool:
@@ -9925,7 +9937,7 @@ class DeepSeek(Model):
                 content = message.get("content") if isinstance(message, dict) else None
                 if not isinstance(content, str) or not content.strip():
                     raise TypeError("the answer has no message content")
-                return parse_decision(content, open_issues, allowed_repos=repos, places=offered_places(call),
+                return parse_decision(content, open_issues, allowed_repos=repos, places=offered_places(call), linked=call.linked,
                                       allow_empty_reply=(call.mode == "noticed"))
             except SpendError:
                 raise
@@ -10407,7 +10419,7 @@ class Gemini(Model):
                 content = _interaction_text(answer)
                 if not content.strip():
                     raise TypeError("the answer has no message content")
-                return parse_decision(content, open_issues, allowed_repos=repos, places=offered_places(call),
+                return parse_decision(content, open_issues, allowed_repos=repos, places=offered_places(call), linked=call.linked,
                                       allow_empty_reply=(call.mode == "noticed"))
             except SpendError:
                 raise
@@ -10755,7 +10767,7 @@ SHARED_ACCOUNT = "mkpoli"
 HER_NOTE = "you (大肥魚), with the shared account of the project"
 SHARED_NOTE = "a note of the team (夥伴), with the shared account of the project; not known to be 殿下's own words"
 # What she adds at the very end; the same words quoted further up are somebody's talk about them.
-_FROM_HER_RE = re.compile(r"^(?:<!-- from-chat [0-9a-f]+ -->|From the Matrix discussion in \[#.*\d{4}-\d\d-\d\d\.)\s*\Z", re.MULTILINE)
+_FROM_HER_RE = re.compile(r"^(?:<!-- from-chat (?:[0-9a-f]+ )?-->|From the Matrix discussion in \[#.*\d{4}-\d\d-\d\d\.)\s*\Z", re.MULTILINE)
 # 「殿下在评论里写了」, 「最後一條是殿下那邊的回話」.
 _OWNER_WROTE_RE = re.compile(
     r"殿下(?:本人|自己|那[边邊])?[^，。！？\n]{0,6}(?:(?:在|的)?(?:[评評][论論]|留言|issue|#\d+)[^，。！？\n]{0,6}(?:[写寫][了着著道过過]|[说說](?!明)|回[复覆了]|提到)|的?(?:留言|回[话話复覆]|[评評][论論]))"
@@ -23754,7 +23766,7 @@ class Bot:
             if any(says_cannot_comment(line) for line in act.say) and trigger is not None and trigger < len(events) and self.github is not None:
                 log.info("a reply in %s goes out without the word that she cannot write on GitHub", room_id)
                 left = tuple(filter(None, map(without_cannot_comment, act.say)))
-                takes = task in ("called", "follow", "catchup") and act.jobs is None and bool(_ASKS_NOTE_RE.search(_LINK_RE.sub(" ", _own_lines(said_to))))
+                takes = task in ("called", "follow", "catchup") and act.jobs is None and not self._nothing_to_file(said_to) and bool(_ASKS_NOTE_RE.search(_LINK_RE.sub(" ", _own_lines(said_to))))
                 act = dataclasses.replace(act, issue=act.issue or takes, say=left or (() if takes or act.issue else (SEEN_LINES[self._language(room_id, event_id, called_line)],)))
             if any(says_unrecorded(line) for line in act.say) and trigger is not None and trigger < len(events):
                 about = str(events[trigger]["event_id"])
@@ -24375,14 +24387,15 @@ class Bot:
                 break
         terms = matter_terms(line)
         words = [word for word in normalize_title(title).split() if len(word) > 2 and word not in _TITLE_STOPWORDS | _TITLE_COMMON]
-        if best is None and (words or len(terms) > 1):
+        coded = any(_CODES_RE.fullmatch(term) for term in terms)
+        if best is None and (words or coded or len(terms) > 1):
             try:
-                listed = self.github.issues_about([*sorted(words, key=len, reverse=True)[:3], *terms], self.config.issue_repos or (self.github.repo,))
+                listed = self.github.issues_about([*terms[:4], *sorted(words, key=len, reverse=True)[:2]], self.config.issue_repos or (self.github.repo,))
             except GitHubError as error:
                 log.warning("looking for an issue on what was said in %s: %s", room_id, error)
                 return ""
             known = {str(one["url"]) for one in self.store.db.execute("SELECT url FROM issues WHERE event_id=?", (event_id,))}
-            ranked = sorted(((title and similar_title(title, one["title"]), about_terms(terms, f"{one['title']}\n{one['body']}"), one["state"] == "open", one["number"]), at)
+            ranked = sorted(((bool(title) and similar_title(title, one["title"]) and not (coded and not about_terms(terms, f"{one['title']}\n{one['body']}")), about_terms(terms, f"{one['title']}\n{one['body']}"), one["state"] == "open", one["number"]), at)
                             for at, one in enumerate(listed) if one["url"] not in known)
             if ranked and (ranked[-1][0][0] or ranked[-1][0][1] >= FOUND_SURE):
                 best = listed[ranked[-1][1]]
@@ -24391,15 +24404,15 @@ class Bot:
         log.info("a matter in %s is there already: %s", room_id, best["url"])
         return (FOUND_LINES.get(self._language(room_id, event_id)) or FOUND_LINES["en"])["open" if best["state"] == "open" else "closed"].format(link=f"#{best['number']}: {best['url']}")
 
-    def _place_in_talk(self, event_id: str, number: str, *, pull: bool = False) -> str:
-        """The place that a number alone stands for: one linked in the last day of the room, or else the only issue of
-        that number she opened. Nothing when it could be two."""
+    def _place_in_talk(self, event_id: str, number: str, *, pull: bool = False, linked: bool = False) -> str:
+        """The place that a number alone stands for: one linked in the last day of the room, or else, unless only links
+        count, the one issue of that number she opened. Nothing when it could be two."""
         said = self.store.db.execute(
             "SELECT e.body FROM events e JOIN events here ON here.event_id=? WHERE e.room_id=here.room_id AND e.ts BETWEEN here.ts-86400000 AND here.ts AND e.body LIKE ?",
             (event_id, f"%/{number}%")).fetchall()
         found = {f"{repo}#{number}" for row in said for repo, kind, on in _OUR_PLACE_RE.findall(str(row["body"]))
                  if on == number and repo in self.config.issue_repos and (kind == "pull") is pull}
-        if not found and not pull:
+        if not found and not pull and not linked:
             found = {f"{row['repo']}#{number}" for row in self.store.db.execute("SELECT DISTINCT repo FROM issues WHERE number=?", (int(number),))}
         place = next(iter(found)) if len(found) == 1 else ""
         return place if place.partition("#")[0] in self.config.issue_repos else ""
@@ -24407,32 +24420,40 @@ class Bot:
     def _linked_places(self, event_id: str) -> tuple[str, ...]:
         """The issues and pull requests of ours that a member's line names, or else the nearest line above it, as
         `owner/name#number`. A number whose repository is not sure is left out."""
-        first, numbers, pulls = event_id, set[str](), set[str]()
+        first, own, numbers, pulls = event_id, "", set[str](), set[str]()
         for _ in range(MATTER_DEPTH):
             row = self.store.db.execute("SELECT body, reply_to FROM events WHERE event_id=?", (event_id,)).fetchone()
             if row is None:
                 break
             body = _own_lines(str(row["body"]))
-            named = {number for number in _PULL_RE.findall(_LINK_RE.sub(" ", body)) if number}
+            named = {number for number in _PULL_NAMED_RE.findall(_LINK_RE.sub(" ", body)) if number}
             plain = _OUR_PLACE_RE.sub(lambda link: f"https://github.com/{link[1]}/issues/{link[3]} ", body)
-            places, bare, unsure = named_issues(_PULL_RE.sub(" ", plain) if named else plain, self.config.issue_repos)
+            places, bare, unsure = named_issues(_PULL_NAMED_RE.sub(" ", plain) if named else plain, self.config.issue_repos)
             if numbers or pulls:
                 # A number alone means the one the talk is about, when a line above names its repository.
                 places = {place for place in places if place.partition("#")[2] in numbers | pulls}
             else:
-                numbers, pulls = bare, named
+                own, numbers, pulls = body, bare, named
                 if unsure and not places:
                     return ()
-                if places and (numbers or pulls):
-                    # 「fish-bot#71 和 #70」: one repository in a line counts for its bare numbers as well.
-                    repos = {place.partition("#")[0] for place in places}
-                    places |= {f"{next(iter(repos))}#{number}" if len(repos) == 1 else self._place_in_talk(first, number, pull=number in pulls)
-                               for number in numbers | pulls} - {""}
             if places:
-                ours = sorted((place for place in places if place.partition("#")[0] in self.config.issue_repos), key=lambda place: body.find(place.partition("#")[2]))
-                return tuple(ours[:NOTE_PLACES])
+                repos = {place.partition("#")[0] for place in places}
+                for number in numbers | pulls - {place.partition("#")[2] for place in places}:
+                    # 「fish-bot#71 和 #70」: a number that nobody linked lately is of the one repository in the line.
+                    place = self._place_in_talk(first, number, pull=number in pulls, linked=True) or (f"{next(iter(repos))}#{number}" if len(repos) == 1 and number not in pulls else "")
+                    if place and place.partition("#")[2] not in {one.partition("#")[2] for one in places}:
+                        places.add(place)
+                break
             event_id = str(row["reply_to"] or "")
-        return tuple(filter(None, (self._place_in_talk(first, number, pull=number in pulls) for number in sorted(numbers | pulls, key=int))))[:NOTE_PLACES]
+        else:
+            places = set()
+        if row is None or not places:
+            places = {place for number in numbers | pulls if (place := self._place_in_talk(first, number, pull=number in pulls))}
+
+        def at(place: str) -> int:
+            found = re.search(rf"(?<!\d){place.partition('#')[2]}(?!\d)", own)
+            return found.start() if found else len(own)
+        return tuple(sorted((place for place in places if place.partition("#")[0] in self.config.issue_repos), key=at)[:NOTE_PLACES])
 
     def _spoken_of(self, line: str) -> tuple[tuple[str, str], ...]:
         """What a line may mean that speaks of an issue or a pull request and gives no number, the likeliest first."""
@@ -24446,13 +24467,13 @@ class Bot:
         for row in self.store.db.execute("SELECT i.repo, i.number, i.title, e.body FROM issues i JOIN events e ON e.event_id=i.event_id ORDER BY i.created_at DESC LIMIT 1000"):
             if (share := max((shared_pairs(term, f"{row['title']} {row['body']}") for term in named), default=0)) >= 0.6:
                 ours.append((share, f"{row['repo']}#{row['number']}", str(row["title"])))
-        kept = {place: title + ("" if self._still_open(place) else " (closed)") for _, place, title in sorted(ours, key=lambda one: -one[0])[:4]} if not _PULL_RE.search(line) else {}
+        kept = {place: title + ("" if self._still_open(place) else " (closed)") for _, place, title in sorted(ours, key=lambda one: -one[0])[:4]} if not _PULL_NAMED_RE.search(line) else {}
         try:
-            listed = self.github.issues_about(terms, self.config.issue_repos or (self.github.repo,), "pr" if _PULL_RE.search(line) else "issue")
+            listed = self.github.issues_about(terms, self.config.issue_repos or (self.github.repo,), "pr" if _PULL_NAMED_RE.search(line) else "issue")
         except GitHubError as error:
             log.warning("looking for what a line speaks of: %s", error)
             return tuple(kept.items())
-        ranked = sorted(listed, key=lambda one: (-about_terms(terms, one["title"]), -about_terms(terms, one["body"]), one["state"] != "open", -one["number"]))
+        ranked = sorted(listed, key=lambda one: (-sum(_holds(one["title"], term) for term in terms), -sum(_holds(one["body"], term) for term in terms), one["state"] != "open", -one["number"]))
         return tuple({**kept, **{f"{one['repo']}#{one['number']}": one["title"] + ("" if one["state"] == "open" else " (closed)") for one in ranked[:8]}}.items())
 
     def _note_on(self, room_id: str, event_id: str, place: str, decision: Decision, names: dict[str, str]) -> bool:
@@ -24887,7 +24908,7 @@ class Bot:
             left, elsewhere = self._left_place(event_id), self._issues_elsewhere(room_id, call.prompt, events)
             if left and left not in dict(elsewhere):
                 elsewhere = ((left, "Taboo table: missing periods" if left == HAN_TABOO_LIST else "Taboo table: recheck of all entries"), *elsewhere)
-            if self.github is not None and not call.linked and trigger is not None and _ASKS_NOTE_RE.search(said := _own_lines(str(trigger["body"]))):
+            if self.github is not None and not call.linked and trigger is not None and _ASKS_NOTE_RE.search(_LINK_RE.sub(" ", said := _own_lines(str(trigger["body"])))):
                 elsewhere = tuple({**dict(self._spoken_of(said)), **dict(elsewhere)}.items())
             keeper = left or self._one_issue(room_id, event_id)[0]
             if keeper and not self._still_open(keeper):

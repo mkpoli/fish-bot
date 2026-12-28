@@ -106,6 +106,7 @@ def test_words_about_writing_wait_for_the_link(claim, goes):
 def test_an_issue_that_is_only_mentioned_gets_no_comment(room):
     room.answers = [{}]
     line = f"把這點補充到 {LINK}，情況和 #999 一樣"
+    assert fish_bot.named_issues(line, [])[1] == {"999"}
     room.store.add_event("$ask", ROOM, "@qq_1:example", room.now, line, "m.text", backfilled=False)
     room.bot.gemini.decision = dataclasses.replace(decision(open=False, reply=""), notes=((PLACE, "The same case."), ("other/repo#1", "x")))
     room.bot._answer(ROOM, "$ask", fish_bot.Call("auto", line, "@qq_1:example"))
