@@ -1828,11 +1828,11 @@ GUANGYUN_VOLUMES = (
 _RHYME_PLACES = {rhyme: (volume, place) for volume, (_, rhymes) in enumerate(GUANGYUN_VOLUMES, 1) for place, rhyme in enumerate(rhymes, 1)}
 _RHYME_LIKE = str.maketrans("眞襉號葢冩琹", "真襇号蓋寫琴")
 # 真韻 and 去聲代第十九; 小韻, 合韻, 用韻 and 有韻 are words of their own as often.
-_RHYME_NAMED_RE = re.compile(r"(?P<rhyme>[㐀-鿿])韻|(?:(?<=聲)|(?<![㐀-鿿]))(?P<counted>[㐀-鿿])第[一二三四五六七八九十廿卅0-9]")
+_RHYME_NAMED_RE = re.compile(r"(?<![隋唐宋元明清漢晉朝當古近現歷時年後前五])(?P<rhyme>[㐀-鿿])韻(?![書部尾腳圖母文律學])|(?<=聲)(?P<counted>[㐀-鿿])第[一二三四五六七八九十廿卅0-9]")
 _RHYME_WORDS = set("小合用有等之今")
 # 徒耐切, and none of 完整切字, 對齊已切換, which are talk about cutting.
 _FANQIE_RE = re.compile(r"(?P<two>[㐀-鿿]{2})切(?![字換换分割片出成下框圖图])")
-_VOLUME_RE = re.compile(r"卷(?P<number>[一二三四五1-5])(?![十0-9])|(?P<tone>[上下]平|[上去入](?=聲))聲?")
+_VOLUME_RE = re.compile(r"卷(?P<number>[一二三四五1-5])(?![十0-9])|(?P<tone>[上下]平|[平上去入](?=聲))聲?")
 
 
 @functools.lru_cache(maxsize=1)
@@ -1890,6 +1890,12 @@ def false_rhyme_places(text: str) -> list[str]:
             continue
         body = sentence.replace("廣韻", "　　")
         rhymes = list(dict.fromkeys(rhyme for match in _RHYME_NAMED_RE.finditer(body) if (rhyme := match["rhyme"] or match["counted"]) in _RHYME_PLACES and rhyme not in _RHYME_WORDS))
+        tones = {"平": {1, 2}, "上平": {1}, "下平": {2}, "上": {3}, "去": {4}, "入": {5}}
+        volumes = {1, 2, 3, 4, 5}
+        for match in _VOLUME_RE.finditer(body):
+            volumes &= tones[match["tone"]] if match["tone"] else {int(match["number"]) if match["number"].isdigit() else "一二三四五".index(match["number"]) + 1}
+        if not volumes:
+            continue  # Several readings in one sentence.
         spelled = [match["two"] for match in _FANQIE_RE.finditer(body)]
         for shown in spelled:
             fanqie = "".join(chars.get(char, char) for char in shown)
@@ -1899,13 +1905,9 @@ def false_rhyme_places(text: str) -> list[str]:
                 faults.append(f"{shown}切 is no 反切 of the 《廣韻》")
             elif len(spelled) == 1 and len(rhymes) == 1 and rhymes[0] not in known[fanqie]:
                 faults.append(f"{shown}切 stands under {'、'.join(sorted(known[fanqie]))}韻, not {rhymes[0]}韻")
-        volumes = set()
-        for match in _VOLUME_RE.finditer(body):
-            tones = {"上平": 1, "下平": 2, "上": 3, "去": 4, "入": 5}
-            volumes.add(tones[match["tone"]] if match["tone"] else int(match["number"]) if match["number"].isdigit() else "一二三四五".index(match["number"]) + 1)
         for rhyme in rhymes if len(rhymes) == 1 else []:
             volume, _ = _RHYME_PLACES[rhyme]
-            if volumes and volume not in volumes:
+            if volume not in volumes:
                 faults.append(f"{rhyme}韻 stands in 卷{'一二三四五'[volume - 1]}, {GUANGYUN_VOLUMES[volume - 1][0]}")
     return list(dict.fromkeys(faults))
 
