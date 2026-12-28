@@ -47,12 +47,18 @@ class FakeMatrix:
         self.sent = sent if sent is not None else []
         self.events = []
         self.uploads = []
+        self.gone = {}
         self.typed = []
         self.stopped = []
         self.transactions = []
 
     def whoami(self):
         return USER
+
+    def download(self, mxc):
+        if mxc in self.gone:
+            raise fish_bot.MatrixError(self.gone[mxc][0], code=self.gone[mxc][1])
+        return b""
 
     def sync(self, since, timeout_ms=0):
         return {"next_batch": "s1"}
@@ -1202,6 +1208,18 @@ def test_uploads_each_sticker_once_and_only_when_its_hash_matches(tmp_path, monk
     assert set(store.stickers()) == {first.name}
     bot.ensure_stickers(fetch=lambda url: good)
     assert len(matrix.uploads) == 1
+
+
+@pytest.mark.parametrize("status, uploads", [((404, "M_NOT_FOUND"), 2), ((404, "M_UNRECOGNIZED"), 1), ((502, None), 1), ((None, None), 1)])
+def test_a_sticker_the_homeserver_has_lost_is_uploaded_again(tmp_path, monkeypatch, status, uploads):
+    good = b"png"
+    one = fish_bot.dataclasses.replace(fish_bot.STICKERS[0], sha256=fish_bot.hashlib.sha256(good).hexdigest())
+    monkeypatch.setattr(fish_bot, "STICKERS", (one,))
+    bot, matrix, store = make_bot(tmp_path)
+    bot.ensure_stickers(fetch=lambda url: good)
+    matrix.gone = {store.stickers()[one.name][0]: status}
+    bot.ensure_stickers(fetch=lambda url: good)
+    assert len(matrix.uploads) == uploads
 
 
 def test_sends_the_sticker_the_model_picks_after_its_line(tmp_path):

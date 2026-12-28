@@ -5594,6 +5594,9 @@ class Matrix:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 data = response.read(limit + 1)
         except urllib.error.HTTPError as error:
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                code = json.loads(error.read(2000)).get("errcode")
+                raise MatrixError(error.code, f"download refused: {error.reason}", code=code) from None
             raise MatrixError(error.code, f"download refused: {error.reason}") from None
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as error:
             raise MatrixError(None, f"download failed: {getattr(error, 'reason', error)}") from None
@@ -24468,12 +24471,20 @@ class Bot:
         resting = self._recent_stickers.get(room_id, [])
         return {name: image for name, image in self.store.stickers().items() if name not in resting}
 
+    def _media_lost(self, mxc: str) -> bool:
+        """Whether the homeserver says that it has no such file. Any other failure says nothing about the file."""
+        try:
+            self.matrix.download(mxc)
+        except MatrixError as error:
+            return error.status == 404 and error.code == "M_NOT_FOUND"
+        return False
+
     def ensure_stickers(self, fetch: Any = None, stickers_dir: Path = STICKERS_DIR) -> None:
-        """Upload the stickers the homeserver does not hold yet, each checked against its hash."""
+        """Upload the stickers the homeserver does not hold, or no longer holds, each checked against its hash."""
         fetch = fetch or _download
         have = self.store.stickers()
         for sticker in STICKERS:
-            if sticker.name in have:
+            if sticker.name in have and not self._media_lost(have[sticker.name][0]):
                 continue
             path = sticker.path(stickers_dir)
             try:
