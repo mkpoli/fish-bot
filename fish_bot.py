@@ -13157,6 +13157,8 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
     if not overrides:
         return entries
     out = [dict(e) for e in entries]
+    # Other titles written before the work has an entry, as for one known only from a member's submission.
+    ahead: dict[str, Any] = {}
     for ov in overrides:
         if not isinstance(ov, dict):
             continue
@@ -13194,6 +13196,8 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                             e["title"] = dest
                             _set_other_titles(e, titles)
             elif op == "patch":
+                if "aliases" in patch and not any(e.get("title") == work_title for e in out):
+                    ahead[work_title] = patch["aliases"]
                 for e in out:
                     if e.get("title") != work_title:
                         continue
@@ -13212,7 +13216,7 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                 existing = [e for e in out if e.get("title") == work_title]
                 stage = str(existing[0].get("stage") or "") if existing else ""
                 default_credit = str(existing[0].get("credit") or "") if existing else ""
-                other_titles = list(existing[0].get("other_titles") or []) if existing else []
+                other_titles = existing[0].get("other_titles") if existing else ahead.get(work_title)
                 ed_label = str(patch.get("edition") or "")
                 href = str(patch.get("href") or "")
                 out = [
@@ -13235,8 +13239,8 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                         "credit": str(patch.get("credit") or default_credit),
                         "status": str(patch.get("status") or "planned"),
                         "source": href,
-                        **({"other_titles": other_titles} if other_titles else {}),
                     })
+                    _set_other_titles(out[-1], other_titles)
                 continue
             ed_match = str(ov.get("edition_match") or "").strip()
             if not ed_match:

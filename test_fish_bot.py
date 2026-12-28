@@ -11623,6 +11623,10 @@ def test_roadmap_works_are_found_by_their_other_titles(tmp_path, monkeypatch):
     assert submitted("甲書別題 抄本") == [("甲書", ["甲書舊題", "甲書別題"])]
     assert submitted("丁書提要 刻本") == [("丁書", ["丁書提要"])]
     assert submitted("戊書別名") == [("戊書", ["戊書別名"])]
+    # An edition written after the titles keeps them, for itself and for the submission.
+    overrides += [{**work, "work_title": "戊書", "patch": {"aliases": ["戊書別名"]}},
+                  {"target_type": "edition", "op": "add_edition", "work_title": "戊書", "patch": {"edition": "抄本"}}]
+    assert found("戊書別名") == [("戊書", "抄本")] and submitted("戊書別名") == [("戊書", ["戊書別名"])]
 
     posted = []
     lookup.allow_roadmap_submit = True
