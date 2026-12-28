@@ -2405,7 +2405,7 @@ def nameless(text: str, names: Iterable[str], others: Iterable[str] = (), *, ins
     be called like a common word, so their names count with an @ or a title."""
     def clean(values: Iterable[str]) -> set[str]:
         # She is no member, and a comment of hers opens with her name. 殿下 is no member either.
-        return {name for value in values if (name := value.strip().lstrip("@").strip()) and not re.fullmatch(r"\W*(?:大肥[魚鱼]|殿下)\W*", name)}
+        return {name for value in values if (name := value.strip().lstrip("@").strip()) and not re.fullmatch(r"\W*(?:大肥[魚鱼]|big ?fat ?fish|殿下)\W*(?:bot\W*)?", name, re.IGNORECASE)}
 
     def found(name: str, sure: bool) -> str:
         word = re.escape(name)
