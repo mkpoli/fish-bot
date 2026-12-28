@@ -31,8 +31,8 @@ NAMED = {"hng-basic-data": "HNG", "cbeta": "CBETA"}
 TWO_WORDS = set("只著着且否乾幹干里后後發髮复復台臺云雲几幾余餘征徵制製系係繫卜蔔丑醜斗鬥谷穀面麵沈瀋御禦松鬆表錶范範須鬚致緻向嚮郁鬱沖衝并並")
 # Forms that are a rude or a modern word somewhere, whatever a dictionary has them for.
 NEVER = set("囸吥𠇂冇乜嘅仔咁囧槑")
-# Forms with a word of their own: 瞾 is the name of 武則天, 斆 is to teach, 偁 to raise, 譍 to answer, 垷 to plaster, 覀 a part of characters.
-OWN_WORD = set("瞾曌斆偁譍垷覀")
+# Forms with a word of their own: 瞾 is the name of 武則天, 斆 is to teach, 偁 to raise, 譍 to answer, 垷 to plaster, 覀 a part of characters, 姏 an old woman.
+OWN_WORD = set("瞾曌斆偁譍垷覀姏")
 
 
 # Strokes that nearly every character has tell a reader nothing.
