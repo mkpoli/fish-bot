@@ -61,6 +61,7 @@ def test_a_poem_knows_its_rhymes():
 @pytest.mark.parametrize("form, text, reading, good", [
     ("對句", "蟲痕字裡尋秋水\n墨色燈前見古人", "", True), ("對句", "三千墨色尋秋水\n寂寞燈前見古人", "", False),
     ("俳句", "古池や蛙飛び込む水の音", "ふるいけや かわずとびこむ みずのおと", True), ("俳句", "古池や蛙飛び込む水の音", "ふるいけ かわずとびこむ みずのおと", False),
+    ("俳句", "一ヶ月待ちたる春の桜かな", "いっかげつ まちたるはるの さくらかな", True),
     ("시조", "동짓달 기나긴 밤을 한 허리를 버혀 내어\n춘풍 이불 아래 서리서리 넣었다가\n어론님 오신 날 밤이어든 굽이굽이 펴리라", "", True),
     ("lục bát", "Trăm năm trong cõi người ta\nChữ tài chữ mệnh khéo là ghét nhau\nTrải qua một cuộc bể dâu\nNhững điều trông thấy mà đau đớn lòng", "", True),
     ("lục bát", "Trăm năm trong cõi người ta\nChữ tài chữ mệnh khéo là ghét em", "", True),
@@ -143,6 +144,6 @@ def test_verse_in_the_line_goes_back_to_its_field():
     assert "check_verse first" in fish_bot.reply_correction(act("今宵共辨蟲痕字，一筆初明已夜分。"), Lookup(), request="魚，寫首詩吧")
 
 
-@pytest.mark.parametrize("line, good", [("魚，寫首自由詩", True), ("不要寫自由詩，寫首絕句", False), ("> 自由詩\n魚，寫首詩", False), ("write me free verse", True)])
+@pytest.mark.parametrize("line, good", [("魚，寫首自由詩", True), ("不要寫自由詩，寫首絕句", False), ("> 自由詩\n魚，寫首詩", False), ("write me free verse", True), ("写一首不押韵的自由诗", True), ("không viết thơ tự do", False), ("not a sonnet; write free verse", True), ("don't write 자유시", False)])
 def test_free_verse_only_when_asked_for(line, good):
     assert fish_bot.poem_verdict(act("好", poem="風來\n書自己翻頁", poem_form="free"), line).good is good

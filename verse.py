@@ -269,7 +269,7 @@ def old(text: str, *, strict: bool = True) -> Verdict:
 
 NUMBERS = set("二三四五六七八九十百千萬兩")
 # Words of number that stand against a figure as well: 一 and 孤, 雙 and 兩, 幾 and 三.
-OF_NUMBER = NUMBERS | set("一雙半幾數孤獨全諸群羣眾衆多少無重層疊滿萬")
+OF_NUMBER = NUMBERS | set("一雙半幾數孤獨全諸群羣眾衆多少無重層疊滿億兆")
 
 
 def couplet(text: str, *, strict: bool = True) -> Verdict:
@@ -300,7 +300,7 @@ def haiku(text: str, reading: str) -> Verdict:
         return Verdict("俳句", (Fault("reading", "give the reading of the three parts in kana, with spaces between them"),))
     # The kana that stand in the text have to stand in the reading, in this order.
     heard = iter(_hiragana("".join(parts)))
-    if not all(kana in heard for kana in _hiragana(re.sub(r"[^ぁ-ゖァ-ヺー]", "", text))):
+    if not all(kana in heard for kana in _hiragana(re.sub(r"[^ぁ-ゔァ-ヴー]", "", text))):
         return Verdict("俳句", (Fault("reading", "the reading does not fit the text"),))
     return Verdict("俳句", () if counts == [5, 7, 5] else (Fault("五七五", "・".join(map(str, counts))),))
 
