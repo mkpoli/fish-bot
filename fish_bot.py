@@ -20548,12 +20548,16 @@ def issue_body(decision: Decision, room_id: str, room_name: str, events: list[sq
     return body[:MAX_BODY]
 
 
+# The account belongs to the project, so its name does not tell a reader who wrote a comment.
+COMMENT_OPENING = "**From 大肥魚, the bot of the chat, for a member there:**"
+
+
 def comment_body(comment: str, room_id: str, room_name: str, day: str) -> str:
-    """A follow-up comment with room and date provenance."""
+    """A follow-up comment that opens with who wrote it, with room and date provenance."""
     label = (room_name or "Matrix room").replace("[", "\\[").replace("]", "\\]")
     room = f"[#{label}]({_room_link(room_id)})"
     footer = f"\n\n---\nFrom the Matrix discussion in {room} on {day}."
-    body = comment.strip()
+    body = f"{COMMENT_OPENING}\n\n{comment.strip().removeprefix(COMMENT_OPENING).lstrip()}"
     if footer.strip() not in body:
         body = body[:max(0, MAX_BODY - len(footer))].rstrip() + footer
     return body[:MAX_BODY]
