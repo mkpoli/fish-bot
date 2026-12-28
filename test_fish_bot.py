@@ -5526,6 +5526,7 @@ def test_search_chat_finds_earlier_images_and_compendium_inlines_mxc(tmp_path):
     assert [m["media"] for m in recent_imgs["messages"]] == [mxc]
 
     # rare_add_record resolves mxc:// in pictures to a base64 data URL before calling Compendium.
+    lookup.request_events = ["$txt1"]
     res = lookup.run("rare_add_record", {
         "ids": ["⿰立咸"],
         "sightings": [{"place": "東臨江俞氏宗系表", "pictures": [{"url": mxc}]}],

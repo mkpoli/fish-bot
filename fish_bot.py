@@ -2205,17 +2205,36 @@ def _nest_record_quotes(value: Any) -> Any:
     return value
 
 
-# Set to "off" on the server while the choice of a picture for a record is being repaired.
-RECORD_PICTURES = os.environ.get("FISH_RECORD_PICTURES", "") != "off"
-NO_RECORD_PICTURES = ("Written without a picture: pictures cannot be put on records at the moment. Tell the member so in one short line, "
-                      "and do not say that a picture was added.")
+# What belongs to a request for a record: how many messages it is followed through, how close pictures were sent with
+# one of them, and how long the talk before it counts.
+REQUEST_MESSAGES = 40
+SENT_TOGETHER_MS = 180_000
+TALK_MS = 900_000
+EARLIER_TALK = re.compile(r"昨[天日晚]|前[天日幾几]|上次|上回|之前|以前|先前|きのう|この前|先日|yesterday|last time|earlier|the other day", re.I)
 
 
-def without_pictures(value: Any) -> Any:
-    """What a record tool is asked to write, without the pictures. An empty list stays, as it takes pictures off."""
-    if isinstance(value, dict):
-        return {key: without_pictures(one) for key, one in value.items() if key not in ("pictures", "picture") or not one}
-    return [without_pictures(one) for one in value] if isinstance(value, list) else value
+def keep_pictures(value: Any, keep: Callable[[str], bool]) -> Any:
+    """What a record tool is asked to write, with only the chat pictures that `keep` allows. A list that loses
+    all of its pictures goes too, so that an edit leaves the pictures of the record as they are."""
+    if isinstance(value, list):
+        return [keep_pictures(one, keep) for one in value]
+    if not isinstance(value, dict):
+        return value
+    out: dict[str, Any] = {}
+    for key, one in value.items():
+        if key == "pictures" and isinstance(one, list):
+            kept = [picture for picture in one if not (url := _chat_picture(picture)) or keep(url)]
+            if kept or not one:
+                out[key] = kept
+        else:
+            out[key] = keep_pictures(one, keep)
+    return out
+
+
+def _chat_picture(picture: Any) -> str:
+    """The mxc:// address of an entry of a pictures list, or nothing for a picture from elsewhere."""
+    url = picture.get("url") if isinstance(picture, dict) else picture
+    return url if isinstance(url, str) and url.startswith("mxc://") else ""
 
 
 def _has_compendium_pictures(args: dict[str, Any]) -> bool:
@@ -5672,6 +5691,71 @@ class Store:
             (room_id, mxc, msgtype),
         ).fetchone()
         return row is not None
+
+    def request_pictures(self, room_id: str, event_ids: Iterable[str], bot_user_id: str = "") -> list[str]:
+        """The pictures that belong to a request: those of its messages, of the messages they answer or link, and
+        those the same person sent together with one of them. The asker's own lines of the last minutes are part of
+        the request, and one that answers nothing can also mean the last picture somebody posted before it; neither
+        holds for a request about an earlier day."""
+        def lines(where: str, *values: Any) -> list[sqlite3.Row]:
+            return self.db.execute("SELECT event_id, sender, ts, body, media, reply_to FROM events WHERE room_id=? AND " + where,
+                                   (room_id, *values)).fetchall()
+
+        found: dict[str, None] = {}
+
+        def is_bot(sender: str) -> bool:
+            return sender == bot_user_id or _looks_like_bot(sender, self.any_display_name(sender) or "")
+
+        def together(sender: str, start: int, end: int) -> None:
+            found.update((str(row["media"]), None) for row in
+                         lines("sender=? AND ts BETWEEN ? AND ? AND msgtype='m.image' AND media<>'' ORDER BY ts", sender, start, end))
+
+        asked = [row for one in dict.fromkeys(event_ids) if one for row in lines("event_id=?", one)]
+        todo, seen = list(asked), set[str]()
+        earlier = any(EARLIER_TALK.search(str(row["body"])) for row in asked)
+        if not earlier:
+            for row in asked:
+                todo += lines("sender=? AND ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 12", row["sender"], int(row["ts"]) - TALK_MS, row["ts"])
+        while todo and len(seen) < REQUEST_MESSAGES:
+            row = todo.pop(0)
+            if str(row["event_id"]) in seen:
+                continue
+            seen.add(str(row["event_id"]))
+            if is_bot(str(row["sender"])):
+                found.update({str(row["media"]): None} if row["media"] else {})
+            else:
+                together(str(row["sender"]), int(row["ts"]) - SENT_TOGETHER_MS, int(row["ts"]) + SENT_TOGETHER_MS)
+            linked = re.findall(r"matrix\.to/#/[^\s/]+/(\$[A-Za-z0-9_-]+)", urllib.parse.unquote(str(row["body"])))
+            todo += [one for event_id in (str(row["reply_to"] or ""), *linked) if event_id for one in lines("event_id=?", event_id)]
+        for row in asked if not earlier else ():
+            if row["reply_to"]:
+                continue
+            at = int(row["ts"])
+            for last in lines("ts BETWEEN ? AND ? AND msgtype='m.image' AND media<>'' ORDER BY ts DESC LIMIT 40", at - TALK_MS, at):
+                sender = str(last["sender"])
+                if not is_bot(sender):
+                    together(sender, int(last["ts"]) - SENT_TOGETHER_MS, at)
+                    break
+        return list(found)
+
+    def quoted_lines(self, room_id: str, quote: str) -> list[sqlite3.Row]:
+        """The messages of a room that hold a quoted passage, oldest first. Too short a passage finds nothing."""
+        parts = [part for part in re.split(r"\s+|…+|\.{3,}", quote) if part]
+        longest = max(parts, key=len, default="")[:60]
+        if len(longest) < (10 if re.search(r"[\u3040-\u9fff]", longest) else 16):
+            return []
+        rows = self.db.execute("SELECT event_id, sender, ts, body FROM events WHERE room_id=? AND instr(body, ?)>0 ORDER BY ts LIMIT 50",
+                               (room_id, longest)).fetchall()
+        return [row for row in rows if all(part in str(row["body"]) for part in parts)]
+
+    def senders_called(self, name: str) -> set[str]:
+        """The accounts a name stands for in the chat, by its display names and the registered identities."""
+        wanted = name.strip().lstrip("@").casefold()
+        entry = self.find_identity(wanted)
+        names = {wanted, *(one.casefold() for one in (entry["canonical"], *entry["aliases"]))} if entry else {wanted}
+        return {*(entry["mxids"] if entry else ()),
+                *(str(row["user_id"]) for row in self.db.execute("SELECT DISTINCT user_id, display_name FROM people")
+                  if str(row["display_name"]).strip().casefold() in names)}
 
     def picture_event(self, room_id: str, mxc: str) -> sqlite3.Row | None:
         """The message a picture was first posted with in a room."""
@@ -13682,6 +13766,9 @@ class Lookup:
         self.pictures_refused = False
         self.model_label = ""
         self.reply_image_mxc: str = ""
+        # The messages that make the request of this turn, and whether a picture of another talk was refused in it.
+        self.request_events: list[str] = []
+        self.foreign_pictures_told = False
         # The picture replied to, whoever posted it.
         self.reply_picture = ""
         # Whether open issues and pull requests were searched in this turn.
@@ -14406,11 +14493,12 @@ class Lookup:
                         f"not written: nothing in this turn showed the component {_named(unseen)}. Call characters on it, "
                         "compare what it returns with the glyph the submitter means, then write again with the right one")}
             args = _nest_record_quotes(args)
-            bare = args if RECORD_PICTURES else without_pictures(args)
-            left_out, args = bare != args, bare
-            if not RECORD_PICTURES and '"from_sighting"' in json.dumps(args):
-                return {"error": "not written: from_sighting copies the pictures too, and pictures cannot be put on records at the moment. "
-                                 "Write the citation out in its own fields"}
+            args, foreign, theirs = self._own_pictures(args)
+            if foreign and theirs and not _has_compendium_pictures(args) and not self.foreign_pictures_told:
+                self.foreign_pictures_told = True
+                return {"error": f"not written: {', '.join(foreign)} was posted in another talk and does not belong to this request. "
+                                 f"The pictures of the request are {', '.join(theirs)}. Use the one that shows this source, or none"}
+            args, writers = self._true_writers(args)
             dedupe_args = {key: value for key, value in args.items() if key != "agent"}
             key = hashlib.sha256(f"{name} {json.dumps(dedupe_args, ensure_ascii=False, sort_keys=True)}".encode()).hexdigest()
             if self.compendium.agent and self.compendium.takes_agent(name):
@@ -14430,7 +14518,7 @@ class Lookup:
             if ((self.compendium_writes[0] > 0 and self.store.compendium_writes(hour_ago) >= self.compendium_writes[0])
                     or (self.compendium_writes[1] > 0 and self.store.compendium_writes(hour_ago, self.caller) >= self.compendium_writes[1])):
                 return {"error": "enough has been added to or changed in 珍字集覽 this hour; say so and offer to do it later"}
-            if RECORD_PICTURES and name in ("add_record", "add_sighting") and self.reply_image_mxc and not _has_compendium_pictures(args):
+            if not foreign and name in ("add_record", "add_sighting") and self.reply_image_mxc and not _has_compendium_pictures(args):
                 return {
                     "error": (
                         f"the replied-to message is an image ({self.reply_image_mxc}), but you passed no sighting "
@@ -14456,8 +14544,12 @@ class Lookup:
                     char for ids in args.get("ids") or () for char in str(ids) if _is_rare_component(char)))
                 if any(_SHAPED_RE.search(str(ids)) for ids in args.get("ids") or ()):
                     answer = {**answer, **self._show_card(answer)}
-                if left_out:
-                    answer = {"pictures": NO_RECORD_PICTURES, **answer}
+                if foreign:
+                    answer = {"left_out": f"{', '.join(foreign)} was posted in another talk, so it was not put on the record. Tell the "
+                                          "member in one short line that no picture was added there, and that a reply to the right "
+                                          "picture with this request adds it. Do not say that this picture was added", **answer}
+                if writers:
+                    answer = {"writers_corrected": writers, **answer}
                 if parts:
                     answer = {**answer, "components_written": self._run("characters", {"text": parts[:20]})["characters"]}
         else:
@@ -14663,6 +14755,51 @@ class Lookup:
             self._library_told = True
             answer = {"instructions": self.library.instructions, **answer}
         return answer
+
+    def _own_pictures(self, args: dict[str, Any]) -> tuple[dict[str, Any], list[str], list[str]]:
+        """The arguments of a record write without chat pictures of another talk, those left out, and the request's own."""
+        given: list[str] = []
+        keep_pictures(args, lambda url: given.append(url) or True)
+        if not given:
+            return args, [], []
+        theirs = self.store.request_pictures(self.here, self.request_events, self.bot_user_id)
+        foreign = [url for url in dict.fromkeys(given) if url not in theirs and self.store.room_has_media(self.here, url)]
+        return keep_pictures(args, lambda url: url not in foreign), foreign, theirs
+
+    def _true_writers(self, args: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+        """The arguments of a record write with each via naming who wrote the message it quotes, and what was corrected."""
+        told: list[str] = []
+
+        def named(value: Any) -> Any:
+            if isinstance(value, list):
+                return [named(one) for one in value]
+            if not isinstance(value, dict):
+                return value
+            out = {key: named(one) for key, one in value.items()}
+            if isinstance(value.get("vias"), list):
+                out["vias"] = [self._true_writer(via, told) for via in out["vias"]]
+            return out
+
+        return named(args), told
+
+    def _true_writer(self, via: Any, told: list[str]) -> Any:
+        author, quote = (via.get("author"), via.get("quote")) if isinstance(via, dict) else (None, None)
+        if not isinstance(author, str) or not isinstance(quote, str):
+            return via
+        known = self.store.senders_called(author)
+        if not known:
+            return via  # Somebody outside the chat, such as the writer of a post that a member passed on.
+        lines = self.store.quoted_lines(self.here, quote)
+        if not lines or any(str(line["sender"]) in known for line in lines):
+            return via
+        first = str(lines[0]["sender"])
+        if first != self.bot_user_id and author.casefold() in str(lines[0]["body"]).casefold():
+            return via  # A passed-on talk names its own writers.
+        name = self.store.canonical_name(self.store.display_name(self.here, first) or "", first)
+        if not name or name == first:
+            return via
+        told.append(f"the quoted message was written by {name}, so the via names {name} and not {author}")
+        return {**via, "author": name}
 
     def _mxc_image(self, mxc: str) -> tuple[str, tuple[int, int] | None]:
         """Download a Matrix mxc:// image logged in the current room and return (data_url, (w, h))."""
@@ -15569,6 +15706,8 @@ class Lookup:
         # The same question asked again with lines that came in meanwhile.
         self.unasked_with: Callable[[Sequence[str]], str] | None = None
         self.reply_image_mxc = ""
+        self.request_events = []
+        self.foreign_pictures_told = False
         self.reply_picture = ""
         # Whether open issues and pull requests were searched in this turn.
         self.plans_searched = False
@@ -21631,6 +21770,12 @@ class Bot:
                     roadmap_req_text,
                     str(_column(request, "reply_body") or "") if request and _column(request, "reply_sender") != self.user_id else "",
                 )
+                if direct:
+                    # The caller's lines right around the call are part of what they ask.
+                    at = int(events[trigger]["ts"])
+                    self.lookup.request_events = list(dict.fromkeys([event_id, str(events[trigger]["event_id"]), *(
+                        str(row["event_id"]) for row in events
+                        if (str(row["sender"]), str(row["body"])) in {*asked, *after} and (several or abs(int(row["ts"]) - at) <= 600_000))]))
                 # A job was asked for in the turn that listed it.
                 if direct and job is None:
                     answered = [*called_lines, *(line for _, line in after)]
