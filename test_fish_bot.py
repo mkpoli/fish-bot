@@ -453,7 +453,7 @@ def test_issue_body_adds_a_room_and_participant_footer():
                                {"@a:example": "Alice", "@b:example": "Bob"}, "2026-11-17",
                                bot_user_id=USER)
     assert "From the Matrix discussion in [#Dev](https://matrix.to/#/!room:example)" in body
-    assert "Participants: Alice (@a:example), Bob (@b:example)" in body
+    assert "Participants: Alice, Bob." in body
     assert "Big Fat Fish" not in body
     assert len(body) <= fish_bot.MAX_BODY
 
@@ -463,7 +463,7 @@ def test_issue_body_leaves_the_bot_out_of_the_participants():
     body = fish_bot.issue_body(decision(), ROOM, "Dev", rows,
                                {"@a:example": "Alice", USER: "Big Fat Fish"}, "2026-11-17",
                                bot_user_id=USER)
-    assert "Participants: Alice (@a:example)." in body
+    assert "Participants: Alice." in body
 
 
 def test_store_keeps_events_in_order_and_decisions_once(tmp_path):
@@ -6317,7 +6317,7 @@ def test_compendium_shorthand_ru_zhen_opens_compendium_tools():
     assert fish_bot.COMPENDIUM_EXPLICIT.search("如果還沒入珍就入一下罷了")
 
 
-def test_issue_body_omits_bridged_user_ids_while_keeping_matrix_ids(tmp_path):
+def test_issue_body_omits_bridged_user_ids_and_matrix_ids(tmp_path):
     store = fish_bot.Store(tmp_path / "p.sqlite3")
     t = fish_bot.now_ms()
     store.add_event("$1", ROOM, "@qq_a54228c10652614f1756:glyphatlas.org", t, "hi", "m.text", backfilled=False)
@@ -6330,8 +6330,8 @@ def test_issue_body_omits_bridged_user_ids_while_keeping_matrix_ids(tmp_path):
         "@alice:glyphatlas.org": "Alice",
     }
     body = fish_bot.issue_body(decision(body="Body"), ROOM, "中文", events, names, "2026-12-05")
-    assert "玄晖allen" in body and "Ammonia" in body and "Alice (@alice:glyphatlas.org)" in body
-    assert "@qq_" not in body and "@discord_" not in body
+    assert "玄晖allen" in body and "Ammonia" in body and "Alice" in body
+    assert "@qq_" not in body and "@discord_" not in body and "@alice" not in body
 
 
 def test_welcome_skips_bot_accounts_like_parenbot(tmp_path, monkeypatch):
