@@ -1679,7 +1679,7 @@ def _sentence_count(text: str) -> int:
 _DOES_NOT_KNOW_PARTNERS_RE = re.compile(
     r"(?:[没沒](?:有)?|未曾?)[问問][过過]?(?:[他她它]们|[他她它]們|伙伴|夥伴)|不敢[乱亂][说說猜]|(?:聞|き)いたことがない|물어본 적|chưa hỏi (?:họ|các bạn)|\bnever asked them\b|\bhaven['’]t asked them\b", re.IGNORECASE)
 _ABOUT_PARTNERS_RE = re.compile(
-    r"[✴🐋✨🌀⚡🔮🟣🌙🐱📨]|[记記][号號]|符[号號]|[标標][志誌]|[图圖][标標]|表情|投票|伙伴|夥伴|後綴|后缀|[结結]尾|記号|マーク|絵文字|기호|표시|이모지|ký hiệu|biểu tượng|\b(?:sign|symbol|mark|emoji|icon|vote)s?\b", re.IGNORECASE)
+    r"[✴🐋✨🌀⚡🔮🟣🌙🐱🎨💠🫧🌱🔴🧪📨]|[记記][号號]|符[号號]|[标標][志誌]|[图圖][标標]|表情|投票|伙伴|夥伴|後綴|后缀|[结結]尾|記号|マーク|絵文字|기호|표시|이모지|ký hiệu|biểu tượng|\b(?:sign|symbol|mark|emoji|icon|vote)s?\b", re.IGNORECASE)
 
 
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
@@ -7692,7 +7692,8 @@ Return only JSON with this shape:
 # How the partners post under her account: what a member may ask about it. The rules come from the reference of fish-say, and
 # test_partner_rules.py fails when the two say different things.
 PARTNER_MARKS = {
-    "DeepSeek": "🐋", "Gemini": "✨", "GPT": "🌀", "Claude": "✴️", "Grok": "⚡", "GLM": "🔮", "Qwen": "🟣", "Kimi": "🌙", "MiMo": "🐱",
+    "DeepSeek": "🐋", "Gemini": "✨", "GPT/Codex": "🌀", "Claude": "✴️", "Grok": "⚡", "GLM": "🔮", "Qwen": "🟣", "Kimi": "🌙", "MiMo": "🐱",
+    "Muse": "🎨", "Hunyuan": "💠", "Ling": "🫧", "Seed": "🌱", "dots": "🔴", "Abliteration": "🧪",
 }
 PARTNER_RULES = (
     "The partners (夥伴) are AI agents who work for 殿下 on the projects. They post under your account and your name, 大肥魚.",
