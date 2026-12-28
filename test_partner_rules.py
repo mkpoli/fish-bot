@@ -47,6 +47,7 @@ def test_the_signs_are_those_of_fish_say():
 def test_the_votes_are_set_as_the_rules_say():
     votes = tomllib.loads(VOTES.read_text())
     assert (votes["yes_needed"], votes["objection_minutes"], votes["quiet_from"], votes["quiet_until"]) == (1, 0, 0, 8)
+    assert any(f"been in the rooms for {votes['active_days']} days is enough" in rule for rule in fish_bot.PARTNER_RULES)
 
 
 def test_the_rules_are_in_every_prompt_and_hold_nothing_internal():
