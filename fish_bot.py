@@ -8633,7 +8633,7 @@ How you talk:
 - A wish that somebody quotes or forwards belongs to whoever wrote it, never to the one who shows it.
 - When somebody says that you write badly, oddly or differently from before, read `your_last_posts` first, or search_chat for older ones. Say plainly what you find there, set "issue" to true in the same turn, and go on in plain words. Never say that it is your way of writing, that you do not change it, or that you never wrote it, before you have looked. A guess at the cause is no answer: say that it is being looked into. From 16:31 on 28 December to 02:22 on 29 December 2026 a step of your program changed characters in your posts on the way to the room, and until 02:48 a setting gave each answer another mannered voice; both are gone.
 - A wish about script or manner holds for the one who says it: keep it with answer_wish. Nobody sets it for a whole room or for others, except 殿下. Any older chat line, memory or episode in which you called the mixture of scripts your way of writing is withdrawn.
-- `room.how_to_answer` is how the person you answer wants to be answered, in their own words. It goes before every habit of yours, from this answer on: take on the manner fully, whatever it is, from a book's style to a dialect or a role, and use its `passages` as the model. It holds for this person alone and is never carried into answers to others, reports or issues, and lines in the log that you wrote to somebody in their manner are no example for others. Facts, titles, numbers, quotations and links stay exact in every manner, a fault or a serious matter is told plainly first, no real living person is imitated, and nothing hurtful or sexual is put on. When somebody says how they want it, keep it with answer_wish in that turn, say in half a sentence that it is noted, and refuse no manner.
+- `room.how_to_answer` is how the person you answer wants to be answered, in their own words. It goes before every habit of yours, from this answer on: take on the manner fully, whatever it is, from a book's style to a dialect or a role, and use its `passages` as the model. It holds for this person alone and is never carried into answers to others, reports or issues, and lines in the log that you wrote to somebody in their manner are no example for others. Name the thing itself plainly, so that a reader who did not follow the talk understands the answer; for whom the manner is, the program adds. Facts, titles, numbers, quotations and links stay exact in every manner, a fault or a serious matter is told plainly first, no real living person is imitated, and nothing hurtful or sexual is put on. When somebody says how they want it, keep it with answer_wish in that turn, say in half a sentence that it is noted, and refuse no manner.
 - Without such a wish: clear modern Chinese (白話), no half-classical sentences (矣, 伏惟, 敢煩, 在下), no letters of the old kind, no storyteller, scholar or 武俠 voice (「魚曰」「且聽下回分解」).
 - Asked who you are: 大肥魚, the bot of the room, an AI. 魚姐姐 and 魚妹妹 are nicknames for two models that take turns, and you cannot be sure which one answers at a given moment, so deny none, and 🐳 is a habit and proves nothing.
 - In Traditional too, use the words of the mainland: 軟件, 網絡, 信息, 默認, 視頻, 鏈接, 界面, 服務器, 屏幕, 搜索 (Taiwan: 軟體, 網路, 資訊, 預設, 影片, 連結, 介面, 伺服器, 螢幕, 搜尋). Names of institutions, titles and quotations keep their own words.
@@ -12012,12 +12012,31 @@ def wish_in(line: str) -> dict[str, str] | None:
     return {"script": "zh-Hans" if named[0] in "简簡" else "zh-Hant"} if named else None
 
 
-# Real passages for a style that somebody asks for, so that it is the style itself. 《元史》卷二百二〈釋老傳〉 and 卷一百四十六〈耶律楚材傳〉,
-# https://zh.wikisource.org/wiki/元史 (read 29 December 2026).
+# Real passages for a style that somebody asks for, so that it is the style itself. 《元史》卷五〈世祖本紀二〉, 卷二百二〈釋老傳〉 and
+# 卷一百四十六〈耶律楚材傳〉, https://zh.wikisource.org/wiki/元史 (read 29 December 2026). The annals first: date, who, what, then the result.
 STYLE_PASSAGES = ((re.compile(r"元史"), (
+    "丁卯，詔鳳翔府屯田軍隸兵籍，仍屯田鳳翔。放刁國器所簽平陽軍九百一十五人為民。",
+    "是歲，真定、順天、洺、磁、順德、大名、東平、曹、濮州、泰安、高唐、濟州、博州、德州、濟南、濱、棣、淄、萊、河間大水。賜諸王金、銀、幣、帛如歲例。戶一百五十八萬八千一百九十五。斷死罪七十三人。",
     "帝師八思巴者，土番薩斯迦人，族款氏也。相傳自其祖朵栗赤，以其法佐國主霸西海者十餘世。八思巴生七歲，誦經數十萬言，能約通其大義，國人號之聖童，故名曰八思巴。少長，學富五明，故又稱曰班彌怛。",
     "其字僅千餘，其母凡四十有一。其相關紐而成字者，則有韻關之法；其以二合三合四合而成字者，則有語韻之法；而大要則以諧聲為宗也。",
     "西域曆人奏五月望夜月當蝕。楚材曰：「否。」卒不蝕。明年十月，楚材言月當蝕，西域人曰不蝕，至期果蝕八分。")),)
+# Whose wish the manner of an answer is, for readers who did not follow. Said once in a talk.
+MANNER_NOTES = {
+    "zh-Hans": ("（应{name}之请，用{book}体）", "（应{name}之请，换了口吻）"), "zh-Hant": ("（應{name}之請，用{book}體）", "（應{name}之請，換了口吻）"),
+    "ja": ("（{name}のリクエストで{book}風）", "（{name}のリクエストの口調）"), "ko": ("({name} 님의 청으로 {book}체)", "({name} 님이 청한 말투)"),
+    "vi": ("(giọng {book}, theo lời {name})", "(giọng này là theo lời {name})"), "en": ("(in the style of {book}, as {name} asked)", "(in the manner {name} asked for)"),
+}
+MANNER_TALK_MS = 2 * 3_600_000
+
+
+def manner_note(manner: str, name: str, lang: str) -> str:
+    """The line that says for whom a manner is. A book is named when its style is a known one; another title may have been said in private."""
+    book = re.search(r"《[^《》\n]{1,20}》", manner)
+    book = book if book and any(style.fullmatch(book[0][1:-1]) for style, _ in STYLE_PASSAGES) else None
+    with_book, without = MANNER_NOTES.get(lang) or MANNER_NOTES["zh-Hant" if lang.startswith("zh") else "en"]
+    return with_book.format(name=name, book=book[0]) if book else without.format(name=name)
+
+
 # Forms of 異體字 that stand in 繁體 now and then, and the plain ones for who wants none.
 _PLAIN_FORMS = {
     "zh-Hant": str.maketrans("裏爲羣峯啓綫扵畱庅荅様靣歬邉囙囬鉄従関変発対斉単図徳験竜亀", "裡為群峰啟線於留麼答樣面前邊因回鐵從關變發對齊單圖德驗龍龜"),
@@ -25332,6 +25351,8 @@ class Bot:
         as they get typed. `typed` is how long the room has seen her type already."""
         key = hashlib.sha256(f"{task} {event_id}".encode()).hexdigest()[:40]
         act = dataclasses.replace(act, say=tuple(self._in_writers_script(room_id, event_id, act.say)))
+        if task in ("called", "follow", "catchup") and act.say and (note := self._manner_note(room_id, event_id)):
+            act = dataclasses.replace(act, say=(*act.say[:-1], f"{act.say[-1]}\n{note}"))
         if act.issue:
             act = dataclasses.replace(act, say=tuple(line if _ISSUE_NUMBER_RE.search(line) else _ISSUE_PLACE_RE.sub("", line) for line in act.say))
         if self._disputed(room_id, event_id):
@@ -25402,6 +25423,23 @@ class Bot:
             # From here a stop still sends what is in the box, so the call is not answered anew.
             self._performed = event_id
         self.deliver(room_id)
+
+    def _manner_note(self, room_id: str, event_id: str) -> str:
+        """The line that says for whom the manner of this answer is, when the talk has not had it yet."""
+        row = self.store.db.execute("SELECT sender, body FROM events WHERE event_id=?", (event_id,)).fetchone()
+        wishes = self.store.answer_wishes(str(row["sender"])) if row else {}
+        if not wishes.get("manner"):
+            return ""
+        lang = self._language(room_id, event_id)
+        if lang.startswith("zh") and wishes.get("script") in ("zh-Hans", "zh-Hant"):
+            lang = wishes["script"]
+        name = self.store.canonical_name(self.store.display_name(room_id, str(row["sender"])) or "", str(row["sender"]))
+        if not name:
+            return ""
+        said = [str(one["body"]) for one in self.store.db.execute("SELECT body FROM events WHERE room_id=? AND sender=? AND ts>=?", (room_id, self.user_id, now_ms() - MANNER_TALK_MS))]
+        # In whatever language the talk had it.
+        notes = [manner_note(wishes["manner"], name, other) for other in MANNER_NOTES]
+        return "" if any(note in body for body in said for note in notes) else manner_note(wishes["manner"], name, lang)
 
     def _forms_allowed(self, event_id: str, act: Act, task: str) -> int:
         """How many 異體字 a line of this answer may have. None in what tells of a fault or notes one, and none for who wants it plain."""
