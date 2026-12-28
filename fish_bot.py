@@ -71,6 +71,9 @@ from typing import Any, NoReturn
 import verse
 
 USER_AGENT = "glyph-atlas-fish-bot/1 (+https://glyphatlas.org)"
+# The project's own domains, and the header whose key their firewall rules let pass.
+OWN_DOMAINS = ("glyphatlas.org", "mkpo.li")
+OWN_KEY_HEADER = "X-Atlas-Own"
 HOMESERVER = "http://127.0.0.1:6167"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 GEMINI_API_REVISION = "2026-05-20"
@@ -4881,6 +4884,19 @@ def _secret(path: Path) -> str:
     return value
 
 
+class OwnKey(urllib.request.BaseHandler):
+    """Shows the key to the project's own sites, over https only. A redirect elsewhere does not carry it on."""
+
+    def __init__(self, key: str) -> None:
+        self._key = key
+
+    def https_request(self, request: urllib.request.Request) -> urllib.request.Request:
+        host = (urllib.parse.urlsplit(request.full_url).hostname or "").rstrip(".").lower()
+        if any(host == domain or host.endswith("." + domain) for domain in OWN_DOMAINS):
+            request.add_unredirected_header(OWN_KEY_HEADER, self._key)
+        return request
+
+
 def _parse_env_file(text: str) -> dict[str, str]:
     """Parse KEY=VALUE lines (allowing comments, optional export, and matching quotes)."""
     values: dict[str, str] = {}
@@ -5272,6 +5288,7 @@ class Config:
     file_receiver_token_file: Path | None = None
     text_pages: bool = False
     read_own_pages: bool = False
+    own_key_file: Path | None = None
     deepseek_model: str = DEEPSEEK_MODEL
     github_token_file: Path | None = Path("/etc/fish-bot/github-token")
     github_repo: str = "mkpoli/glyph-atlas"
@@ -5522,6 +5539,7 @@ class Config:
             glyph_cutter_device=glyph_cutter_device,
             text_pages=text_pages,
             read_own_pages=read_own_pages,
+            own_key_file=path_field(raw, "own_key_file", cls.own_key_file),
             codex_vision_url=codex_vision_url,
             codex_vision_token_file=path_field(codex_vision, "token_file", cls.codex_vision_token_file),
             codex_vision_bin=codex_vision_bin,
@@ -27435,6 +27453,8 @@ def main(argv: list[str] | None = None) -> None:
                         format="%(asctime)s %(levelname)s %(message)s")
     try:
         config = Config.load(args.config)
+        if config.own_key_file is not None:
+            urllib.request.install_opener(urllib.request.build_opener(OwnKey(_secret(config.own_key_file))))
         matrix = Matrix(config.homeserver, _secret(config.token_file))
         gemini = Gemini(_secret(config.gemini_key_file), config.gemini_model, config.gemini_url,
                         config.github_repo)

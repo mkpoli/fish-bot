@@ -1,6 +1,9 @@
 # Big Fat Fish on the chat server. Secrets stay in separate files owned by root and readable by the
 # fish-bot group; this file names them.
 
+# The key the firewall rules of the project's own sites let pass; sent to those sites only.
+# own_key_file = "/etc/fish-bot/own-key"
+
 [matrix]
 homeserver = "http://127.0.0.1:6167"
 token_file = "/etc/fish-bot/matrix-token"
