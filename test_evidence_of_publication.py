@@ -13,7 +13,7 @@ CHAT = "https://matrix.to/#/!r:x/$1"
     {"ids": ["⿰氵太"]}, {"sightings": [{}]}, {"sightings": [{"place": "https://zi.tools/zi/⿰氵太"}]}, {"sightings": [{"place": "字统网"}]},
     {"sightings": [{"place": "群友提供"}]}, {"sightings": [{"place": "QQ群聊天記錄"}]}, {"sightings": [{"place": "字統網 IDS 頁"}]}, {"sightings": [{"place": f"見 {CHAT}"}]},
     {"sightings": [{"place": "zi.tools/zi/⿰氵太"}]}, {"sightings": [{"url": "ids.mkpo.li/⿰氵太"}]}, {"sightings": [{"place": "微信群"}]}, {"sightings": [{"place": "未知", "page": "1"}]},
-    {"sightings": [{"author": "本人", "place": "自造"}]}, {"sightings": [{"place": CHAT, "note": "群友提供"}]}, {"sightings": [{"place": "QQ群"}]}, {"sightings": [{"place": "珍字集覽"}]}, {"sightings": [{"place": "本人日記"}]}, {"sightings": [{"url": "https://ids.mkpo.li/⿰氵太"}]},
+    {"sightings": [{"author": "本人", "place": "自造"}]}, {"sightings": [{"place": CHAT, "note": "群友提供"}]}, {"sightings": [{"place": "QQ群"}]}, {"sightings": [{"place": "珍字集覽"}]}, {"sightings": [{"place": "本人日記"}]}, {"sightings": [{"place": "珍字集覽 R+2092"}]}, {"sightings": [{"place": "我的草稿"}]}, {"sightings": [{"url": "https://ids.mkpo.li/⿰氵太"}]},
 ])
 def test_what_shows_no_use_is_no_evidence(args):
     assert lacks_publication(args)
@@ -21,7 +21,7 @@ def test_what_shows_no_use_is_no_evidence(args):
 
 @pytest.mark.parametrize("sighting", [
     {"place": "《西南夷族考察記》", "page": "4"}, {"from_sighting": 10375}, {"pictures": ["mxc://x/1"]}, {"place": "https://example.org/paper.pdf"},
-    {"container": "Tạp chí Hán Nôm 2007"}, {"place": "大阪難波的招牌"},
+    {"container": "Tạp chí Hán Nôm 2007"}, {"place": "大阪難波的招牌"}, {"place": "《越縵堂日記》"},
 ])
 def test_a_place_or_a_picture_is_evidence(sighting):
     assert not lacks_publication({"sightings": [sighting]})
@@ -61,6 +61,8 @@ def test_an_own_invention_needs_a_place_and_a_reaction(lookup):
     lookup.asked = "把我自造的字 ⿰氵太 入珍"
     published = {"ids": ["⿰氵太"], "sightings": [{"place": "https://example.org/submission/5"}]}
     assert lookup.run("rare_add_record", {"ids": ["⿰氵太"], "sightings": [{"pictures": ["https://example.org/a.png"]}]})["error"] == fish_bot.OWN_INVENTION_NOTE
-    assert lookup.run("rare_add_record", published)["error"] == fish_bot.REACTION_NOTE
+    assert [lookup.run("rare_add_record", published)["error"] for _ in range(2)] == [fish_bot.REACTION_NOTE] * 2
     published["sightings"][0]["note"] = "刊出後有讀者撰文回應。"
     assert "error" not in lookup.run("rare_add_record", published)
+    other = {"ids": ["⿰氵二"], "sightings": [{"place": "https://example.org/submission/6", "note": "投稿"}]}
+    assert lookup.run("rare_add_record", other)["error"] == fish_bot.REACTION_NOTE

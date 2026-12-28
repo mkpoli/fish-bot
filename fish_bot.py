@@ -3117,7 +3117,7 @@ _OWN_INVENTION_RE = re.compile(
 # Where a form is put together from parts or talked about, or a word that names no place: none of it shows a use.
 _NO_PUBLICATION_RE = re.compile(
     r"(?:https?://)?(?<![\w.-])(?:[\w-]+\.)*(?:matrix\.to|zi\.tools|ids\.mkpo\.li|rare\.glyphatlas\.org)(?:/\S*)?|字[統统][網网]|QQ|[Tt]elegram|TG|Matrix|Discord|微信|LINE"
-    r"|珍字集[覽览]|本站|日[記记]本?|草稿[紙纸]?|聊天|[記记][錄录]|群友|群[裡里組组]?|chat|提供|自造|自[創创]|本人|自己|未知|不明|不知道?|不[確确]定|[無无]|某[處处]|\bself\b|unknown|\bn/?a\b|none|\bIDS\b|[頁页]面?|[見见]", re.IGNORECASE)
+    r"|珍字集[覽览]|本站|R\+[0-9A-F]{4,}|(?:我|自己|本人)?的?(?:日[記记]本?(?!》)|草稿[紙纸]?)|聊天|[記记][錄录]|群友|群[裡里組组]?|chat|提供|自造|自[創创]|本人|自己|未知|不明|不知道?|不[確确]定|[無无]|某[處处]|\bself\b|unknown|\bn/?a\b|none|\bIDS\b|[頁页]面?|[見见]", re.IGNORECASE)
 _PLACE_FIELDS = ("place", "url", "book", "title", "container", "publication", "publisher", "source")
 NO_EVIDENCE_NOTE = ("not written: a new record needs evidence that the character has been published. Ask the member in one kind line where it was published "
                     "(a book with its page, an inscription or a sign, a page on the web) or for a picture of that place, and add it once they say so. "
@@ -15118,7 +15118,7 @@ class Lookup:
         # The messages that make the request of this turn, and whether a picture of another talk was refused in it.
         self.request_events: list[str] = []
         self.foreign_pictures_told = False
-        self.reaction_told = False
+        self.reaction_told: set[str] = set()
         # The picture replied to, whoever posted it.
         self.reply_picture = ""
         # Whether open issues and pull requests were searched in this turn.
@@ -15891,8 +15891,9 @@ class Lookup:
                 own = bool(_OWN_INVENTION_RE.search(_QUOTED_RE.sub("", _own_lines(self.asked))))
                 if lacks_publication(args, own=own):
                     return {"error": OWN_INVENTION_NOTE if own else NO_EVIDENCE_NOTE}
-                if own and not self.reaction_told:
-                    self.reaction_told = True
+                told = json.dumps(args.get("ids"), ensure_ascii=False)
+                if own and not (told in self.reaction_told and any(isinstance(one, dict) and str(one.get("note") or "").strip() for one in args.get("sightings") or ())):
+                    self.reaction_told.add(told)
                     return {"error": REACTION_NOTE}
             args, writers = self._true_writers(args)
             dedupe_args = {key: value for key, value in args.items() if key != "agent"}
@@ -17128,7 +17129,7 @@ class Lookup:
         self.reply_image_mxc = ""
         self.request_events = []
         self.foreign_pictures_told = False
-        self.reaction_told = False
+        self.reaction_told: set[str] = set()
         self.reply_picture = ""
         # Whether open issues and pull requests were searched in this turn.
         self.plans_searched = False
