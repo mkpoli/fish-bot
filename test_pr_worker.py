@@ -720,14 +720,20 @@ def test_foreign_repo_reason_declines_fallback_issues_without_agent():
     assert w.foreign_repo_reason("mkpoli/glyph-atlas", {"number": 1, "body": "Normal issue"}) is None
 
 
-def test_unsuitable_issue_reason_skips_bookget_and_upload_intake():
-    bookget_issue = {
+@pytest.mark.parametrize("state", ["", "-working", "-done", "-failed"])
+def test_a_book_request_is_left_alone_in_every_state(state):
+    book = {"number": 1, "title": "廣韻（元刻本）", "body": "", "labels": [{"name": f"book scan{state}"}]}
+    assert "book requests" in (w.unsuitable_issue_reason("mkpoli/glyph-atlas", book) or "")
+
+
+def test_unsuitable_issue_reason_skips_books_and_upload_intake():
+    book_issue = {
         "number": 3000,
-        "title": "bookget: [楝亭五種]",
+        "title": "[楝亭五種]",
         "body": "Download from NLC.",
-        "labels": [{"name": "bookget-done"}],
+        "labels": [{"name": "book scan-done"}],
     }
-    assert "bookget-worker" in (w.unsuitable_issue_reason("mkpoli/glyph-atlas", bookget_issue) or "")
+    assert "book requests" in (w.unsuitable_issue_reason("mkpoli/glyph-atlas", book_issue) or "")
 
     upload_issue = {
         "number": 3117,

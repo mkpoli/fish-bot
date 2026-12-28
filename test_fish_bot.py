@@ -10502,14 +10502,16 @@ def test_queue_bookget_tool_creates_labelled_issue_and_blocks_invalid_hosts(tmp_
 
     res = lookup.run("queue_bookget", {
         "url": "https://dl.ndl.go.jp/book?id=1012130&token=SECRET123",
-        "title": "字學大全",
+        "title": "字學大全（明嘉靖刻本）",
+        "holder": "国立国会図書館",
         "credit_name": "玄晖allen",
         "note": "嘉靖陝西刊本",
     })
     assert res["ok"] is True
     assert res["issue"] == 42
-    assert captured[-1][2]["title"] == "bookget: 字學大全"
-    assert captured[-1][2]["labels"] == ["bookget"]
+    assert captured[-1][2]["title"] == "字學大全（明嘉靖刻本）（国立国会図書館）"
+    assert captured[-1][2]["labels"] == ["book scan"]
+    assert "bookget" not in json.dumps([captured[-1][2], res], ensure_ascii=False).lower()
     assert "SECRET123" not in captured[-1][2]["body"]
     assert "id=1012130" in captured[-1][2]["body"]
 

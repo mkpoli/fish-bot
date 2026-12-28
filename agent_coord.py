@@ -37,7 +37,9 @@ OPEN_ENDED_TITLE_RE = re.compile(r"^(?:consider|evaluate|discuss|question)\b", r
 # What the programs that file an issue for someone in the chat write below it. An issue without either was
 # opened by whoever is going to work on it.
 FROM_CHAT_RE = re.compile(r"^From the Matrix discussion in \[|^<!-- from-chat [0-9a-f]{32} -->\s*$", re.MULTILINE)
-SKIP_TRIAGE_LABELS = frozenset({"needs-spec", "wontfix", "live-ops", "wrong-repo"})
+# Books are fetched by a program of their own, whatever the issue is called.
+SKIP_TRIAGE_LABELS = frozenset({"needs-spec", "wontfix", "live-ops", "wrong-repo",
+                                "book scan", "book scan-working", "book scan-done", "book scan-failed"})
 
 
 def triage_issue(repo_name: str, issue: dict[str, Any], default_label: str) -> tuple[str, str]:

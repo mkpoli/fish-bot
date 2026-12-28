@@ -87,28 +87,28 @@ def test_books_of_the_national_library_of_china_are_refused(tmp_path: Path):
         "https://read.ｎｌｃ.cn/x",
     ):
         ran: list[str] = []
-        issue = {"number": 7, "title": "bookget: x", "body": url, "comments": [], "labels": [{"name": "bookget"}]}
+        issue = {"number": 7, "title": "x", "body": url, "comments": [], "labels": [{"name": "book scan"}]}
         hub = FakeHub([issue])
         worker = bw.BookgetWorker(cfg, hub=hub, runner=runner, resolver=fake_public_dns)
         assert worker.process_issue(issue) == "failed", url
         assert ran == []
-        assert hub.labels_by_issue[7] == {"bookget-failed"}
-        assert "nlc.cn. Old books in the public domain there are fetched page by page" in hub.comments[-1][1]
+        assert hub.labels_by_issue[7] == {"book scan-failed"}
+        assert "nlc.cn are not taken by this request" in hub.comments[-1][1]
 
     # Another source in the same issue is still fetched, and the comment names the refused one.
     ran = []
     issue = {
         "number": 8,
-        "title": "bookget: y",
+        "title": "y",
         "body": "https://guji.nlc.cn/book1 https://dl.ndl.go.jp/pid/222",
         "comments": [],
-        "labels": [{"name": "bookget"}],
+        "labels": [{"name": "book scan"}],
     }
     hub = FakeHub([issue])
     worker = bw.BookgetWorker(cfg, hub=hub, runner=runner, resolver=fake_public_dns)
     assert worker.process_issue(issue) == "done"
     assert ran == ["https://dl.ndl.go.jp/pid/222"]
-    assert "bookget takes nothing from guji.nlc.cn" in hub.comments[-1][1]
+    assert "addresses of guji.nlc.cn are not taken" in hub.comments[-1][1]
     for terms in (bw.REFUSED_TERMS_URL, bw.REFUSED_TERMS_URL.replace("https://guji", "http://GUJI")):
         assert bw.refused_hosts({"body": f"See {terms}."}) == []
 
@@ -116,10 +116,10 @@ def test_books_of_the_national_library_of_china_are_refused(tmp_path: Path):
 def test_worker_retry_clears_failed_label_and_runs_per_url(tmp_path: Path):
     issue = {
         "number": 2271,
-        "title": "bookget: 范文正公集",
+        "title": "范文正公集",
         "body": "https://dl.ndl.go.jp/resource/resourceDetail?id=1011084&type=ziyuan",
         "comments": [],
-        "labels": [{"name": "bookget"}, {"name": "bookget-failed"}],
+        "labels": [{"name": "book scan"}, {"name": "book scan-failed"}],
     }
     hub = FakeHub([issue])
     calls = []
@@ -134,17 +134,17 @@ def test_worker_retry_clears_failed_label_and_runs_per_url(tmp_path: Path):
     worker = bw.BookgetWorker(cfg, hub=hub, runner=fake_runner, resolver=fake_public_dns)
     assert worker.once() == 1
     assert calls == [["https://dl.ndl.go.jp/resource/resourceDetail?id=1011084&type=ziyuan"]]
-    assert hub.labels_by_issue[2271] == {"bookget-done"}
+    assert hub.labels_by_issue[2271] == {"book scan-done"}
     assert "complete" in hub.comments[-1][1]
 
 
 def test_worker_fails_on_partial_multi_url_and_sanitizes_comment(tmp_path: Path):
     issue = {
         "number": 2299,
-        "title": "bookget: two books",
+        "title": "two books",
         "body": "https://dl.ndl.go.jp/book1 https://dl.ndl.go.jp/pid/222",
         "comments": [],
-        "labels": [{"name": "bookget"}],
+        "labels": [{"name": "book scan"}],
     }
     hub = FakeHub([issue])
 
@@ -159,7 +159,7 @@ def test_worker_fails_on_partial_multi_url_and_sanitizes_comment(tmp_path: Path)
     cfg = bw.Config(out_dir=tmp_path / "out", state_dir=tmp_path / "state", min_free_gb=0)
     worker = bw.BookgetWorker(cfg, hub=hub, runner=fake_runner, resolver=fake_public_dns)
     assert worker.process_issue(issue) == "failed"
-    assert hub.labels_by_issue[2299] == {"bookget-failed"}
+    assert hub.labels_by_issue[2299] == {"book scan-failed"}
     comment = hub.comments[-1][1]
     assert "1/2 URL(s) succeeded" in comment
     assert "secretuser" not in comment
@@ -169,17 +169,17 @@ def test_worker_fails_on_partial_multi_url_and_sanitizes_comment(tmp_path: Path)
 def test_worker_exception_does_not_strand_working_and_recovers_stale(tmp_path: Path):
     issue = {
         "number": 2300,
-        "title": "bookget: crash",
+        "title": "crash",
         "body": "https://dl.ndl.go.jp/book1",
         "comments": [],
-        "labels": [{"name": "bookget"}],
+        "labels": [{"name": "book scan"}],
     }
     stale = {
         "number": 2301,
-        "title": "bookget: stale",
+        "title": "stale",
         "body": "https://dl.ndl.go.jp/book2",
         "comments": [],
-        "labels": [{"name": "bookget-working"}],
+        "labels": [{"name": "book scan-working"}],
         "updatedAt": (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=3)).isoformat(),
     }
     hub = FakeHub([issue], working=[stale])
@@ -190,15 +190,15 @@ def test_worker_exception_does_not_strand_working_and_recovers_stale(tmp_path: P
     cfg = bw.Config(out_dir=tmp_path / "out", state_dir=tmp_path / "state", min_free_gb=0, stale_minutes=120)
     worker = bw.BookgetWorker(cfg, hub=hub, runner=crashing_runner, resolver=fake_public_dns)
     assert worker.once() == 1
-    assert hub.labels_by_issue[2300] == {"bookget-failed"}
-    assert hub.labels_by_issue[2301] == {"bookget"}
+    assert hub.labels_by_issue[2300] == {"book scan-failed"}
+    assert hub.labels_by_issue[2301] == {"book scan"}
 
 
 def test_interrupted_job_is_queued_again_until_the_retries_run_out(tmp_path: Path):
     old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=8)).isoformat()
-    stale = {"number": 2901, "labels": [{"name": "bookget-working"}], "updatedAt": old}
+    stale = {"number": 2901, "labels": [{"name": "book scan-working"}], "updatedAt": old}
     cfg = bw.Config(out_dir=tmp_path / "out", state_dir=tmp_path / "state", min_free_gb=0, max_stall_retries=2)
-    for expected in ("bookget", "bookget", "bookget-failed"):
+    for expected in ("book scan", "book scan", "book scan-failed"):
         hub = FakeHub([], working=[stale])
         worker = bw.BookgetWorker(cfg, hub=hub, resolver=fake_public_dns)
         assert worker.recover_stale_working() == 1
@@ -208,7 +208,7 @@ def test_interrupted_job_is_queued_again_until_the_retries_run_out(tmp_path: Pat
 
 def test_interrupted_job_fails_when_the_count_cannot_be_stored(tmp_path: Path, monkeypatch):
     old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=8)).isoformat()
-    hub = FakeHub([], working=[{"number": 2901, "labels": [{"name": "bookget-working"}], "updatedAt": old}])
+    hub = FakeHub([], working=[{"number": 2901, "labels": [{"name": "book scan-working"}], "updatedAt": old}])
     cfg = bw.Config(out_dir=tmp_path / "out", state_dir=tmp_path / "state", min_free_gb=0)
     worker = bw.BookgetWorker(cfg, hub=hub, resolver=fake_public_dns)
 
@@ -217,12 +217,12 @@ def test_interrupted_job_fails_when_the_count_cannot_be_stored(tmp_path: Path, m
 
     monkeypatch.setattr(worker, "_save_retries", full)
     assert worker.recover_stale_working() == 1
-    assert hub.labels_by_issue[2901] == {"bookget-failed"}
+    assert hub.labels_by_issue[2901] == {"book scan-failed"}
 
 
 def test_failed_requeue_keeps_the_retry_and_the_run_going(tmp_path: Path):
     old = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=8)).isoformat()
-    hub = FakeHub([], working=[{"number": 2901, "labels": [{"name": "bookget-working"}], "updatedAt": old}])
+    hub = FakeHub([], working=[{"number": 2901, "labels": [{"name": "book scan-working"}], "updatedAt": old}])
 
     def refuse(*args, **kwargs):
         raise RuntimeError("GitHub is not answering")
@@ -239,10 +239,10 @@ def test_worker_reports_partial_files_on_timeout_and_rejects_incomplete_exit_zer
     # 1. Timeout (rc=124) after downloading partial pages must report actual new files/bytes, not 0.
     timeout_issue = {
         "number": 2301,
-        "title": "bookget: 集韻",
+        "title": "集韻",
         "body": "https://dl.ndl.go.jp/resource/resourceDetail?id=1011216&type=ziyuan",
         "comments": [],
-        "labels": [{"name": "bookget"}],
+        "labels": [{"name": "book scan"}],
     }
     hub1 = FakeHub([timeout_issue])
 
@@ -259,7 +259,7 @@ def test_worker_reports_partial_files_on_timeout_and_rejects_incomplete_exit_zer
     w1 = bw.BookgetWorker(cfg1, hub=hub1, runner=timeout_runner, resolver=fake_public_dns)
     # A run that saved pages before timing out is queued again, since bookget skips saved pages.
     assert w1.process_issue(timeout_issue) == "continuing"
-    assert hub1.labels_by_issue[2301] == {"bookget"}
+    assert hub1.labels_by_issue[2301] == {"book scan"}
     comment1 = hub1.comments[-1][1]
     assert "continues on the next run" in comment1
     assert "5 new file(s)" in comment1
@@ -271,10 +271,10 @@ def test_worker_reports_partial_files_on_timeout_and_rejects_incomplete_exit_zer
             out.write("2026/12/15 16:45:03  1/10 volume, 84 pages \n")
         return 124
 
-    timeout_issue["labels"] = [{"name": "bookget"}]
+    timeout_issue["labels"] = [{"name": "book scan"}]
     w1b = bw.BookgetWorker(cfg1, hub=hub1, runner=stuck_runner, resolver=fake_public_dns)
     assert w1b.process_issue(timeout_issue) == "failed"
-    assert hub1.labels_by_issue[2301] == {"bookget-failed"}
+    assert hub1.labels_by_issue[2301] == {"book scan-failed"}
     assert "timed out (5/84 pages)" in hub1.comments[-1][1]
 
     # A later run that exits cleanly with every page present is done even if it saved nothing new.
@@ -290,21 +290,21 @@ def test_worker_reports_partial_files_on_timeout_and_rejects_incomplete_exit_zer
             out.write("2026/12/15 18:45:03  1/1 volume, 84 pages \n")
         return 0
 
-    timeout_issue["labels"] = [{"name": "bookget-failed"}]
+    timeout_issue["labels"] = [{"name": "book scan-failed"}]
     w1c = bw.BookgetWorker(cfg1, hub=hub1, runner=finishing_runner, resolver=fake_public_dns)
     assert w1c.process_issue(timeout_issue) == "done"
-    timeout_issue["labels"] = [{"name": "bookget-done"}]
+    timeout_issue["labels"] = [{"name": "book scan-done"}]
     w1d = bw.BookgetWorker(cfg1, hub=hub1, runner=idle_runner, resolver=fake_public_dns)
     assert w1d.process_issue(timeout_issue) == "done"
-    assert hub1.labels_by_issue[2301] == {"bookget-done"}
+    assert hub1.labels_by_issue[2301] == {"book scan-done"}
 
     # 2. Exit 0 with only 15/240 pages downloaded (like #2337) must NOT be marked bookget-done.
     partial_issue = {
         "number": 2337,
-        "title": "bookget: 全補切義玉篇廣韻",
+        "title": "全補切義玉篇廣韻",
         "body": "https://dl.ndl.go.jp/resource/resourceDetail?id=1002618&type=ziyuan",
         "comments": [],
-        "labels": [{"name": "bookget"}],
+        "labels": [{"name": "book scan"}],
     }
     hub2 = FakeHub([partial_issue])
 
@@ -326,22 +326,22 @@ def test_worker_reports_partial_files_on_timeout_and_rejects_incomplete_exit_zer
     cfg2 = bw.Config(out_dir=tmp_path / "out2", state_dir=tmp_path / "state2", min_free_gb=0, max_stall_retries=0)
     w2 = bw.BookgetWorker(cfg2, hub=hub2, runner=partial_exit_zero_runner, resolver=fake_public_dns)
     assert w2.process_issue(partial_issue) == "continuing"
-    assert hub2.labels_by_issue[2337] == {"bookget"}
+    assert hub2.labels_by_issue[2337] == {"book scan"}
     comment2 = hub2.comments[-1][1]
     assert "15 new file(s)" in comment2
     assert "incomplete (15/240 pages)" in comment2
     # The same short result again saves nothing new, so the issue fails instead of looping.
-    partial_issue["labels"] = [{"name": "bookget"}]
+    partial_issue["labels"] = [{"name": "book scan"}]
     (cfg2.state_dir / "logs" / "issue-2337.log").unlink()
     assert w2.process_issue(partial_issue) == "failed"
-    assert hub2.labels_by_issue[2337] == {"bookget-failed"}
+    assert hub2.labels_by_issue[2337] == {"book scan-failed"}
     assert "incomplete (15/240 pages)" in hub2.comments[-1][1]
 
 
 def test_worker_takes_one_issue_a_run_least_recently_touched_first(tmp_path: Path):
     def issue(number, updated):
-        return {"number": number, "title": f"bookget: {number}", "body": "https://dl.ndl.go.jp/x",
-                "comments": [], "labels": [{"name": "bookget"}], "updatedAt": updated}
+        return {"number": number, "title": f"{number}", "body": "https://dl.ndl.go.jp/x",
+                "comments": [], "labels": [{"name": "book scan"}], "updatedAt": updated}
 
     listed = sorted(
         [issue(2301, "2026-12-18T02:00:00Z"), issue(2339, "2026-12-17T09:00:00Z")],
@@ -379,18 +379,18 @@ def test_worker_retries_partial_stall_with_cooldown_and_yields_queue(tmp_path: P
 
     stalled = {
         "number": 2901,
-        "title": "bookget: 鮑氏國策",
+        "title": "鮑氏國策",
         "body": "https://dl.ndl.go.jp/resource/resourceDetail?id=1402677&type=ziyuan",
         "comments": [],
-        "labels": [{"name": "bookget"}],
+        "labels": [{"name": "book scan"}],
         "updatedAt": "2026-12-20T01:00:00Z",
     }
     other = {
         "number": 3000,
-        "title": "bookget: 楝亭五種",
+        "title": "楝亭五種",
         "body": "https://dl.ndl.go.jp/resource/resourceDetail?id=9999999&type=ziyuan",
         "comments": [],
-        "labels": [{"name": "bookget"}],
+        "labels": [{"name": "book scan"}],
         "updatedAt": "2026-12-20T02:00:00Z",
     }
     hub = FakeHub([stalled, other])
@@ -434,20 +434,20 @@ def test_worker_retries_partial_stall_with_cooldown_and_yields_queue(tmp_path: P
     # Run 1: partial download makes progress (5/20 pages) -> continuing, no cooldown
     assert worker.once() == 1
     assert ran[-1] == 2901
-    assert hub.labels_by_issue[2901] == {"bookget"}
+    assert hub.labels_by_issue[2901] == {"book scan"}
 
     # Run 2: NLC 404 stall (0 new files, 5 existing) -> retry 1/2 with 30m cooldown
     phase["2901"] = "stall"
     assert worker.once() == 1
     assert ran[-1] == 2901
-    assert hub.labels_by_issue[2901] == {"bookget"}
+    assert hub.labels_by_issue[2901] == {"book scan"}
     assert "retry (1/2) after 30m cooldown" in hub.comments[-1][1]
 
     # While 2901 is cooling down, a fresh worker instance skips 2901 and runs #3000 instead
     worker2 = bw.BookgetWorker(cfg, hub=hub, runner=runner, resolver=fake_public_dns)
     assert worker2.once() == 1
     assert ran[-1] == 3000
-    assert hub.labels_by_issue[3000] == {"bookget-done"}
+    assert hub.labels_by_issue[3000] == {"book scan-done"}
     hub.issues = [stalled]
 
     # Still cooling down -> once() returns 0
@@ -469,7 +469,7 @@ def test_worker_retries_partial_stall_with_cooldown_and_yields_queue(tmp_path: P
     assert "retry (2/2) after 60m cooldown" in hub.comments[-1][1]
     clock["t"] += 60 * 60 + 1
     assert worker2.once() == 1
-    assert hub.labels_by_issue[2901] == {"bookget-failed"}
+    assert hub.labels_by_issue[2901] == {"book scan-failed"}
     assert worker2._stall_count(2901) == 0
 
     # If retries.json cannot be written, stall fails immediately instead of looping forever
@@ -478,4 +478,39 @@ def test_worker_retries_partial_stall_with_cooldown_and_yields_queue(tmp_path: P
 
     monkeypatch.setattr(worker2, "_save_retries", broken_save)
     assert worker2.process_issue(stalled) == "failed"
-    assert hub.labels_by_issue[2901] == {"bookget-failed"}
+    assert hub.labels_by_issue[2901] == {"book scan-failed"}
+
+
+def test_nothing_the_worker_writes_names_the_program(tmp_path):
+    texts = []
+    for outcome in ("done", "part", "nothing", "crash"):
+        hub = FakeHub([{"number": 7, "title": "廣韻", "body": "https://dl.ndl.go.jp/pid/1", "comments": [], "labels": [{"name": "book scan"}]}])
+
+        def runner(cfg, urls, dest, log_path, outcome=outcome):
+            if outcome == "crash":
+                raise OSError("bookget is gone")
+            if outcome != "nothing":
+                dest.mkdir(parents=True, exist_ok=True)
+                (dest / "1.jpg").write_bytes(b"x")
+            return 0 if outcome == "done" else 1
+
+        cfg = bw.Config(out_dir=tmp_path / outcome / "out", state_dir=tmp_path / outcome / "state", min_free_gb=0)
+        bw.BookgetWorker(cfg, hub=hub, runner=runner, resolver=fake_public_dns).once()
+        texts += [text for _, text in hub.comments]
+    assert len(texts) == 4 and not any(word in "\n".join(texts).lower() for word in ("bookget", "issue-7", "worker"))
+
+
+def test_a_new_title_does_not_start_a_download_again_from_nothing(tmp_path):
+    seen = []
+
+    def runner(cfg, urls, dest, log_path):
+        seen.append(dest)
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / f"{len(seen)}.jpg").write_bytes(b"x")
+        return 0
+
+    cfg = bw.Config(out_dir=tmp_path / "out", state_dir=tmp_path / "state", min_free_gb=0)
+    for title in ("bookget: 廣韻", "廣韻（元刻本）"):
+        hub = FakeHub([{"number": 7, "title": title, "body": "https://dl.ndl.go.jp/pid/1", "comments": [], "labels": [{"name": "book scan"}]}])
+        bw.BookgetWorker(cfg, hub=hub, runner=runner, resolver=fake_public_dns).once()
+    assert seen[0] == seen[1]
