@@ -11612,12 +11612,12 @@ _TOLD_BOOK_RE = re.compile(r"《(?P<book>說文解字|集韻|廣韻|王仁昫切
 _KEPT_WORDS_RE = re.compile(
     rf"[{HAN}]{{1,3}}年[間间]|珍字集覽|珍字集览|文献学書庫|[圖图][譜谱]|[誤误][寫写]|字嗨|組字器|组字器|大?[肥笨][魚鱼]|本[鯨鲸]鯨?|殿下|夥伴|伙伴|老[師师]|異體字?|异体字?"
     rf"|[說说]文(?:解字)?|(?:[廣广集切唐平禮礼]|洪武正|五音集|中原音|古今)[韻韵]|玉篇|[類类]篇|康熙|元史|字典|辭典|词典|[{HAN}]{{1,3}}(?:[語语]|[國国]|省|市|縣|县|大[學学]|出版社|博物[館馆]|[圖图][書书][館馆]|王|帝|朝|代)"
-    rf"|[{HAN}]字|[{HAN}](?=[旁部頭头底韻韵聲声母])|(?<=[字從从部]){_LONE}(?!{_LONE})|[一二三四五六七八九十百千0-9]+[{HAN}]?"
+    rf"|[{HAN}]字|[{HAN}](?=[旁部頭头底韻韵聲声母])|(?<=[字從从部]){_LONE}(?!{_LONE})|[一二三四五六七八九十百千萬万億亿兆零〇兩两0-9]+[{HAN}]?"
     # Countries, and who wrote or edited a book.
     r"|越南|朝[鮮鲜]|[韓韩]半[島岛]|日本|中[國国]|[臺台][灣湾]|香港|[廣广][東东西州]|[雲云]南|四川|福建|蒙古|西藏|新疆|北京|上海"
     rf"|[{HAN}]{{2,3}}(?=《|先生|教授|博士|那本|[這这]本|所著|[編编]著|校注)"
     # A list, which mostly names things or people; what stands in brackets; what stands beside Latin letters, signs of sound and arrows; 胡氏華.
-    rf"|[{HAN}]{{1,5}}(?:[、／/→←＝=][{HAN}]{{1,5}})+|[（(【\[][^）)】\]]*[）)】\]]|[{HAN}]{{1,2}}[ ]?(?=[A-Za-z\u00c0-\u02af\u1e00-\u1eff/\[→])|(?<=[A-Za-z\u00c0-\u02af\u1e00-\u1eff→/])[ ]?[{HAN}]{{1,2}}|[{HAN}]{{1,2}}氏[{HAN}]{{0,2}}")
+    rf"|[{HAN}]{{1,5}}(?:[、／/→←＝=][{HAN}]{{1,5}})+|[（(【\[][^）)】\]\n]{{0,80}}[）)】\]]|[{HAN}]{{1,2}}[ ]?(?=[A-Za-z\u00c0-\u02af\u1e00-\u1eff/\[→])|(?<=[A-Za-z\u00c0-\u02af\u1e00-\u1eff→/])[ ]?[{HAN}]{{1,2}}|[{HAN}]{{1,2}}氏[{HAN}]{{0,2}}")
 
 
 def lively(text: str, *, seed: str, used: Mapping[str, int] | None = None, about: str = "", names: Iterable[str] = (), at_most: int = FORMS_AT_MOST) -> tuple[str, list[LivelyForm]]:
@@ -11631,6 +11631,9 @@ def lively(text: str, *, seed: str, used: Mapping[str, int] | None = None, about
     talked = {char for part in (text, about) for match in _AS_WRITTEN_RE.finditer(part) if len(inner := re.findall(_LONE, match[0])) <= 4 for char in inner}
     talked |= {char for word in _words_talked_about(about) for char in word}
     kept = _joined([*_as_written(text, _words_talked_about(about), names), *(match.span() for match in _KEPT_WORDS_RE.finditer(text))])
+    # A word that the member said too is what the two talk of: 口訣字, 諧聲域.
+    said = {about[at:at + 2] for at in range(len(about) - 1)}
+    kept = _joined([*kept, *((at, at + 2) for at in range(len(text) - 1) if text[at:at + 2] in said and re.fullmatch(f"[{HAN}]{{2}}", text[at:at + 2]))])
     chance = random.Random(f"{seed}\n{text}")
     places = []
     for at, char in enumerate(text):
@@ -11638,12 +11641,12 @@ def lively(text: str, *, seed: str, used: Mapping[str, int] | None = None, about
             continue
         for form, count, entries in known[char]:
             told = any(map(_TOLD_BOOK_RE.search, entries))
-            weight = (3.0 if told else 1.0) * (1.5 if any("高麗" in one or "HNG" in one or "珍字" in one for one in entries) else 1.0) * min(count, 4)
+            weight = (3.0 if told else 1.0) * (1.5 if any("高麗" in one or "HNG" in one or "珍字" in one for one in entries) else 1.0) * max(1, min(count, 4))
             if ord(form) < 0x10000:
                 # Every phone shows it, and many readers know it.
                 weight *= 1.8
             # A character that is on everybody's lips would be changed in every post.
-            weight /= (1 + 6 * used.get(char, 0)) * (1 + 12 * used.get(char + form, 0)) * han.count(char) * len(known[char]) ** 0.5
+            weight /= (1 + 6 * used.get(char, 0)) * (1 + 12 * used.get(char + form, 0)) * max(1, han.count(char)) * len(known[char]) ** 0.5
             places.append((chance.random() ** (1 / weight), at, char, form, entries))
     wanted = min(at_most, max(1, round(len(han) / HAN_PER_FORM * chance.uniform(0.5, 1.3))))
     chosen: dict[int, LivelyForm] = {}
@@ -24978,28 +24981,36 @@ class Bot:
             return FORMS_IN_SIMPLIFIED
         return FORMS_AT_MOST + 3 if mixed else FORMS_AT_MOST
 
-    def _with_forms(self, room_id: str, item: Mapping[str, Any]) -> tuple[dict[str, Any], list[LivelyForm]]:
-        """The content of a line as it is sent: its text with 異體字 picked for it now, and which they are."""
+    def _with_forms(self, room_id: str, item: dict[str, Any]) -> tuple[dict[str, Any], str, list[LivelyForm]]:
+        """The content of a line as it is sent, with 異體字 picked for it now; the same line in plain text; and the forms."""
         content = dict(item["content"])
+        plain = str(content.get("body") or "")
         if not item.get("forms") or content.get("msgtype") != "m.text":
-            return content, []
+            return content, plain, []
+        if (kept := item.get("picked")) and kept[0] == plain:
+            # A line that is sent a second time goes out as it did the first time.
+            return {**content, "body": kept[1]}, kept[2], kept[3]
         try:
             latest = self.store.lively_posts(room_id)
             used = collections.Counter(key for _, forms in latest for one in forms for key in (one.base, one.base + one.form))
-            row = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (str(item.get("answering") or ""),)).fetchone()
+            row = self.store.db.execute("SELECT sender, body FROM events WHERE event_id=?", (str(item.get("answering") or ""),)).fetchone()
+            if row is not None and self.store.answer_wishes(str(row["sender"])).get("variants") == "none":
+                # Said while the line waited.
+                return content, plain, []
             names = [str(person["display_name"]) for person in self.store.db.execute("SELECT display_name FROM people WHERE room_id=?", (room_id,)) if person["display_name"]]
-            text, chosen = lively(str(content["body"]), seed=str(item["key"]), used=used, about=str(row["body"]) if row else "", names=names, at_most=int(item["forms"]))
+            text, chosen = lively(plain, seed=str(item["key"]), used=used, about=str(row["body"]) if row else "", names=names, at_most=int(item["forms"]))
             if chosen and int(item["forms"]) > FORMS_IN_SIMPLIFIED and int(hashlib.sha256(str(item["key"]).encode()).hexdigest(), 16) % TELL_OF_FORM == 0:
                 told = [one for one in chosen if _TOLD_BOOK_RE.search(one.entry)]
                 shapes = IDSData().decompositions({one.form for one in told}) if told else {}
                 if note := tells_of_form(told, lambda form: IDS_TAGS.sub("", (shapes.get(form) or [""])[0])):
-                    text = f"{text}\n{note}"
-            content["body"] = text
-            return content, chosen
+                    text, item["story"] = f"{text}\n{note}", note
+            whole = f"{plain}\n{item['story']}" if item.get("story") else plain
+            item["picked"] = (plain, text, whole, chosen)
+            return {**content, "body": text}, whole, chosen
         except Exception:
             # The plain line is as good.
             log.exception("picking 異體字")
-            return dict(item["content"]), []
+            return content, plain, []
 
     def deliver(self, room_id: str, *, everything: bool = False) -> None:
         """Send a room's bubbles whose time has come, and show typing until the next one."""
@@ -25008,7 +25019,7 @@ class Bot:
         box = self._outbox.get(room_id, [])
         while box and (everything or box[0]["due"] <= time.monotonic()):
             item = box[0]
-            content, chosen = self._with_forms(room_id, item)
+            content, plain, chosen = self._with_forms(room_id, item)
             try:
                 sent = self.matrix.send(room_id, content, item["key"], item["type"])
             except MatrixError as error:
@@ -25022,7 +25033,7 @@ class Bot:
             # Taken out only once sent: a stop in between sends it again, and its key keeps it single.
             box.pop(0)
             if chosen and sent:
-                self.store.add_lively_post(room_id, sent, str(item["content"]["body"]), chosen)
+                self.store.add_lively_post(room_id, sent, plain, chosen)
             if item.get("say_summary"):
                 last_map = getattr(self, "_last_bot_say", None)
                 if last_map is None:

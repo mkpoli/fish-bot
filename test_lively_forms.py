@@ -52,6 +52,11 @@ def test_what_the_member_talks_about_and_names_stay():
         assert "前春老師" in lively("前春老師說得對，那張圖就在那個地方，您慢慢看。", seed=str(number), names=["前春"])[0]
 
 
+def test_a_word_that_both_said_stays():
+    for number in range(30):
+        assert "地方" in lively(LINE, seed=str(number), about="那個地方在哪裡")[0]
+
+
 def test_only_chinese_and_not_too_many():
     assert lively("これは前の図です、ゆっくり見てください。", seed="1")[1] == [] and lively("好的。", seed="1")[1] == []
     for number in range(40):
@@ -111,3 +116,30 @@ def test_a_line_in_simplified_has_one_at_the_most(tmp_path):
     bot, matrix, store = lively_room(tmp_path)
     talk_to(bot, "大肥鱼，那张图在哪里，我找了很久", "$1", sender=A)
     assert all(len(chosen) <= 1 for _, chosen in store.lively_posts(ROOM)) and "张" in sent_texts(matrix)[-1]
+
+
+def test_a_line_sent_again_is_the_same_and_a_wish_said_meanwhile_counts(tmp_path):
+    bot, _, store = lively_room(tmp_path)
+    arrive(bot, event("那張圖在哪裡", sender=A, event_id="$1"))
+    item = {"content": {"msgtype": "m.text", "body": LINE}, "key": "k", "forms": 4, "answering": "$1"}
+    first = bot._with_forms(ROOM, item)
+    store.add_lively_post(ROOM, "$x", LINE, first[2])
+    assert first[2] and bot._with_forms(ROOM, item) == first
+    store.wish_answers(A, {"variants": "none"}, said_by=A)
+    assert bot._with_forms(ROOM, {**item, "picked": None})[0]["body"] == LINE
+
+
+def test_a_story_stays_in_what_she_remembers(tmp_path, monkeypatch):
+    bot, _, _ = lively_room(tmp_path)
+    monkeypatch.setattr(fish_bot, "TELL_OF_FORM", 1)
+    monkeypatch.setattr(fish_bot, "lively_forms", lambda: {"前": [("歬", 6, ("《集韻》古作",))]})
+    arrive(bot, event("那張圖在哪裡", sender=A, event_id="$1"))
+    content, plain, _ = bot._with_forms(ROOM, {"content": {"msgtype": "m.text", "body": LINE}, "key": "k", "forms": 4, "answering": "$1"})
+    assert content["body"].splitlines()[1].startswith("「歬」就是「前」，《集韻》裡的「古作」") and plain == f"{LINE}\n{content['body'].splitlines()[1]}"
+
+
+def test_a_long_line_of_brackets_is_quick():
+    import time
+    start = time.monotonic()
+    lively("（" * 5000 + LINE * 50, seed="1")
+    assert time.monotonic() - start < 5
