@@ -238,7 +238,7 @@ def test_it_is_off_until_it_is_switched_on(room):
     assert fish_bot.Config(user_id=USER, display_name="x").tell_dianxia is False
 
 
-@pytest.mark.parametrize("line, bad", [("請告訴殿下我想刪除帳號", True), ("魚，你告訴殿下了嗎", False), ("Please tell 殿下 that", True), ("Did you tell 殿下?", False), ("你告訴殿下沒", False), ("說到殿下，最近好嗎", False), ("殿下に報告して", True), ("Please notify 殿下", True)])
+@pytest.mark.parametrize("line, bad", [("請告訴殿下我想刪除帳號", True), ("魚，你告訴殿下了嗎", False), ("Please tell 殿下 that", True), ("Did you tell 殿下?", False), ("Did you send it to 殿下?", False), ("殿下に送ってる？", False), ("你告訴殿下沒", False), ("說到殿下，最近好嗎", False), ("殿下に報告して", True), ("Please notify 殿下", True)])
 def test_a_new_wish_is_not_covered_by_an_old_message(room, line, bad):
     room.lookup.told_dianxia, room.lookup.told_before = "", True
     faults = fish_bot.reply_faults(act("已經告訴殿下了"), room.lookup, request=line)

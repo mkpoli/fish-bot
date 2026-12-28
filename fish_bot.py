@@ -2471,7 +2471,7 @@ _SAYS_TOLD_RE = re.compile(
 # Somebody asks her now to tell 殿下, so what was told before does not count. 「你告訴殿下了嗎」 asks about before.
 _ASKS_TELL_RE = re.compile(
     rf"{_TELLS}(?![到起])(?:一下|一[聲声])?[^。！？!?，,\n]{{0,4}}殿下(?!了|[過过沒没啦的嗎吗])|[跟和向]殿下[^。！？!?，,\n]{{0,4}}{_TELLS}(?!了|[過过沒没啦的])"
-    r"|(?<!did you )(?<!have you )\b(?:tell|ask|message|inform|notify)\s+殿下|\blet 殿下 know|\bsend [^.\n]{0,24}\bto 殿下|殿下に[^。\n]{0,12}(?:(?:伝え|送っ|知らせ|報告し|連絡し)て(?!る|た|い)|送って)"
+    r"|(?<!did you )(?<!have you )\b(?:tell|ask|message|inform|notify)\s+殿下|\blet 殿下 know|(?<!did you )(?<!have you )\bsend [^.\n]{0,24}\bto 殿下|殿下に[^。\n]{0,12}(?:(?:伝え|送っ|知らせ|報告し|連絡し)て(?!る|た|い))"
     r"|殿下\)?께[^.\n]{0,12}(?:전해|알려|보내)", re.IGNORECASE)
 _CANNOT_TELL_RE = re.compile(
     r"(?:[沒没無无]法|不能|[沒没][辦办]法|不[會会]|[沒没]有?[^。\n]{0,4}(?:渠道|管道|途[徑径]))[^。！？!?\n]{0,10}(?:私信|私聊|[聯联][繫系絡络]|直接(?:告[訴诉]|找|跟))[^。！？!?\n]{0,6}殿下|私信不了殿下"
