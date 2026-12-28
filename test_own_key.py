@@ -48,6 +48,21 @@ def test_the_plain_protocol_gets_no_key():
     assert not hasattr(fish_bot.OwnKey, "http_request")
 
 
+@pytest.fixture
+def shown():
+    fish_bot.show_own_key("k")
+    yield
+    fish_bot.OWN_KEY.clear()
+    urllib.request.install_opener(None)
+
+
+def test_every_opener_shows_the_key(shown):
+    for opener in (urllib.request._opener, fish_bot._opener(fish_bot._PublicRedirectHandler), fish_bot._opener(fish_bot._NoRedirect)):
+        assert any(isinstance(handler, fish_bot.OwnKey) for handler in opener.handlers)
+    source = fish_bot.Path(fish_bot.__file__).read_text(encoding="utf-8")
+    assert source.count("build_opener(") == 1
+
+
 def test_the_config_names_the_file(tmp_path):
     path, rest = tmp_path / "config.toml", """
 [matrix]
