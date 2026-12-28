@@ -371,7 +371,7 @@ def test_reads_the_jobs_of_an_answer(value, jobs):
     ("等您再叫本鲸一声，本鲸就立刻补上", True), ("麻烦再叫本鲸一次就帮你挂上", True), ("please ping me once more", True),
     ("他说「再叫我一次」是什么意思？", False), ("這個字叫一聲調", False),
     ("链接本鲸发主页，要看哪一本的细节再叫本鲸 🐳", False), ("有別的想查再叫我一聲", False),
-    ("Ping me again if you want more. If you want details, call me again", True), ("If you want details, call me again", False),
+    ("Ping me again if you want more. If you want details, call me again", False), ("If you want details, call me again", False),
     ("时间用完了。要看剩下的两本，再叫本鲸一声", True), ("还没查完，想看结果再叫我一次", True),
     ("甲已挂上，其他两本再叫本鲸一声，本鲸就帮你挂上", True), ("想看乙的细节再叫本鲸一声，乙还没查完", True),
     ("If you want details, see the link. To save the second book, call me again.", True), ("四本都查完了，要看细节再叫本鲸", False),
