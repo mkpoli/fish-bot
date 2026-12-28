@@ -219,3 +219,12 @@ def test_what_an_answer_is_about_has_its_sticker(say, name):
 def test_a_picture_is_not_claimed_where_none_was_drawn():
     assert fish_bot.bears_out("painter", "畫好了，您看看") and not any(
         fish_bot.bears_out(name, say) for name, say in [("painter", "明天再看看"), ("painter", "沒畫好。"), ("painter", "只畫了一半。"), ("painter", "못 그렸어요"), ("cut", "沒有這個字圖。"), ("cut", "沒剪出來。")])
+
+
+def test_every_sheet_is_listed_and_she_knows_the_place():
+    from pathlib import Path
+    folder = Path(fish_bot.__file__).parent / "docs" / "stickers"
+    page = (folder / "README.md").read_text(encoding="utf-8")
+    assert all(f"({one.name})" in page for one in folder.glob("*.webp"))
+    assert sum(int(line.split("|")[2]) for line in page.splitlines() if ".webp](" in line and line.startswith("|")) == len(fish_bot.STICKERS)
+    assert "docs/stickers" in Path(fish_bot.__file__).read_text(encoding="utf-8")
