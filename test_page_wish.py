@@ -29,6 +29,13 @@ def test_wishes_for_a_page(line):
     assert fish_bot.wants_page(line)
 
 
-@pytest.mark.parametrize("line", ["这个字怎么写", "这页打不开", "这张图里是什么字", "按笔画排序", "左下角的小窗里，不就是按原书字序排的吗", "有没有按原书字序的排序方式？", "这首诗是谁写的", "> 按原文排版排出来\n这句什么意思", "排在前面的是哪个"])
+@pytest.mark.parametrize("line", ["这个字怎么写", "这页打不开", "这张图里是什么字", "按笔画排序", "左下角的小窗里，不就是按原书字序排的吗", "有没有按原书字序的排序方式？", "这首诗是谁写的", "> 按原文排版排出来\n这句什么意思", "排在前面的是哪个", "Please set the text color to blue.",
+                                  "不要把這首詩排成一張圖，告訴我作者就好。", "把這首詩排成一張圖，不要開issue。"])
 def test_other_lines_are_no_wish_for_a_page(line):
     assert not fish_bot.wants_page(line)
+
+
+def test_what_is_no_refusal_stays():
+    line = "不能把圖片中的姓名公開，請先遮住姓名。"
+    assert fish_bot.without_page_refusal((line,)) == (line,)
+    assert fish_bot.without_page_refusal((REFUSAL,)) == ()

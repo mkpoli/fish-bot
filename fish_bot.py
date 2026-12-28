@@ -1247,15 +1247,20 @@ def without_own_rights(say: Sequence[str], line: str, lang: str) -> tuple[str, .
 _PAGE_RE = re.compile(
     r"(?:按|照|依)[^。！？!?\n序]{0,8}(?:原|排版|版面|版式)[^。！？!?\n序]{0,8}(?:排(?!序)|[图圖])|排版?(?:成|出[来來]|[为為])|排[^。！？!?\n]{0,4}(?:一|整)?[页頁张張][^。！？!?\n]{0,2}[图圖]?"
     r"|(?:整[首篇段页頁]|全[文诗詩篇]|[这這]首[诗詩]|一[首篇段])[^。！？!?\n]{0,12}(?:[做画畫出成][^。！？!?\n]{0,4}[图圖]|排|[组組]出)"
-    r"|\b(?:typeset|set|lay out|render)\b[^.!?\n]{0,30}\b(?:text|poem|page|passage)\b", re.IGNORECASE)
+    r"|\b(?:typeset|lay out)\b[^.!?\n]{0,30}\b(?:text|poem|page|passage)\b|\b(?:set|render)\b[^.!?\n]{0,30}\b(?:text|poem|passage)\b[^.!?\n]{0,12}\b(?:as|on|in)\b[^.!?\n]{0,8}\b(?:image|picture|page)\b", re.IGNORECASE)
 _NO_PAGE_RE = re.compile(
-    r"一次只能[画畫]|(?:[没沒][办辦]?法|不能|[无無]法|不[会會])[^。！？!?\n]{0,18}(?:排|[图圖]|[画畫]|[页頁])|(?:[画畫排拼]|做)不[了到出]"
+    r"一次只能[画畫]|(?:[没沒][办辦]?法|不能|[无無]法|不[会會])(?!把?[^，。！？!?\n]{0,6}(?:公[开開]|[发發]|[辨认認]))[^。！？!?\n]{0,18}(?:排|[图圖]|[画畫]|[页頁])|(?:[画畫排拼]|做)不[了到出]"
     r"|\bcan(?:['’]t|not| not)\b[^.!?\n]{0,50}\b(?:page|layout|lay|text|image|picture|draw|typeset)\b", re.IGNORECASE)
+
+
+# 「不要排成一张图」, 「别开 issue」.
+_NOT_WANTED_RE = re.compile(r"(?:不要|不用|不必|不需要|[别別]|[请請]勿)[^。！？!?\n，,]{0,12}(?:排|[图圖]|issue|[记記])|\b(?:don['’]?t|do not|no need)\b[^.!?\n]{0,30}\b(?:typeset|set|render|lay|issue|note)\b", re.IGNORECASE)
 
 
 def wants_page(line: str) -> bool:
     """Whether a member asks for a whole text to be set as a picture."""
-    return bool(_PAGE_RE.search(_QUOTED_RE.sub("", _own_lines(line))))
+    own = _QUOTED_RE.sub("", _own_lines(line))
+    return bool(_PAGE_RE.search(own)) and not _NOT_WANTED_RE.search(own)
 
 
 def refuses_page(text: str) -> bool:
@@ -1263,7 +1268,15 @@ def refuses_page(text: str) -> bool:
 
 
 def without_page_refusal(say: Sequence[str]) -> tuple[str, ...]:
-    return tuple(filter(None, ("".join(part for part in _sentences(line) if not refuses_page(part)).strip() for line in say)))
+    """What a reply says before it refuses a page. What follows only gives the reasons."""
+    kept: list[str] = []
+    for line in say:
+        parts = _sentences(line)
+        at = next((index for index, part in enumerate(parts) if refuses_page(part)), None)
+        kept.append("".join(parts[:at]).strip())
+        if at is not None:
+            break
+    return tuple(filter(None, kept))
 
 
 def _admits_mistake(text: str) -> bool:
