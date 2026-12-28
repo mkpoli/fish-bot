@@ -20145,11 +20145,11 @@ _ACCOUNT_ID = (rf"(?:(?<![a-z0-9_.@/=#])@[a-z0-9_.=+-]+{_SERVER}"
                rf"|(?<![a-z0-9_/=#@])(?:@?(?:(?:discord|telegram)_\d{{5,}}|(?:qq|wecom)_[0-9a-f]{{12,}})|@(?:qq|discord|telegram|wecom|irc)_[a-z0-9_.=+-]+)"
                rf"(?:{_SERVER})?(?![a-z0-9_]))")
 _ACCOUNT_URL = r"https?://matrix\.to/#/(?:@|%40)[^\s()<>]*"
-_GAP = r"(?:(?<![ \t])[ \t]+)?"
+_SPACE_BEFORE = r"(?:(?<![ \t])[ \t]+)?"
 _ACCOUNT_LINK_RE = re.compile(rf"!?\[([^\[\]\n]*)\]\({_ACCOUNT_URL}\)", re.IGNORECASE)
-_ACCOUNT_IN_BRACKETS_RE = re.compile(rf"{_GAP}(?:\(\s?(?:`?{_ACCOUNT_ID}`?|<?{_ACCOUNT_URL}>?)\s?\)|（\s?(?:`?{_ACCOUNT_ID}`?|<?{_ACCOUNT_URL}>?)\s?）)",
+_ACCOUNT_IN_BRACKETS_RE = re.compile(rf"{_SPACE_BEFORE}(?:\(\s?(?:`?{_ACCOUNT_ID}`?|<?{_ACCOUNT_URL}>?)\s?\)|（\s?(?:`?{_ACCOUNT_ID}`?|<?{_ACCOUNT_URL}>?)\s?）)",
                                      re.IGNORECASE)
-_ACCOUNT_RE = re.compile(rf"{_GAP}(?:<{_ACCOUNT_URL}>|(?<![/=]){_ACCOUNT_URL}|`{_ACCOUNT_ID}`|{_ACCOUNT_ID})", re.IGNORECASE)
+_ACCOUNT_RE = re.compile(rf"{_SPACE_BEFORE}(?:<{_ACCOUNT_URL}>|(?<![/=]){_ACCOUNT_URL}|`{_ACCOUNT_ID}`|{_ACCOUNT_ID})", re.IGNORECASE)
 
 
 def without_account_ids(text: str) -> str:
