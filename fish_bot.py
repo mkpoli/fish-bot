@@ -2025,16 +2025,16 @@ _CALL_AGAIN_RE = re.compile(
 # Most answers that say so are finished: 「有事再喊我一聲」, 「要看哪一本的細節再叫本鯨」. Work is left when the sentence
 # names it, or asks for the call, or promises to go on after it, and does not leave the call to the person's wish.
 _WORK_LEFT_RE = re.compile(
-    r"剩|[来來]得及|[还還][没沒](?!有)|[没沒未](?:有)?(?:[寫写存記记掛挂建加補补提赶趕跑改做弄动動带帶开開]|[^，,]{0,3}完)"
+    r"剩|[没沒未不只才][^，,。]{0,3}[来來]得及|[还還][没沒](?!有)|[没沒未](?:有)?(?:[寫写存記记掛挂建加補补提赶趕跑改做弄动動带帶开開]|[^，,]{0,3}完)"
     r"|[加改做寫写存記记建掛挂補补](?:得)?不(?:[了上动動]|[进進])|(?:[时時][间間]|次[数數])[^，,。]{0,6}(?:用完|用光|到)|超[时時]"
     r"|[繼继][續续]|\b(?:rest|left|finish|continue|unfinished|ran out)\b", re.IGNORECASE)
 _LEFT_TO_THEM_RE = re.compile(
     r"[要想][^。！!？?；;\n]{0,12}?(?:看|查|[問问]|知道|了解)|[要想][^。！!？?；;\n]{0,16}?(?:就|的[话話]|[时時]候)[，, ]?(?:您|你|[随隨][时時])*$"
-    r"|如果|若|要是|有事|需要|[随隨][时時]|看到|有空"
+    r"|如果|若|要是|有事|需要(?=的|[时時]|我|本|[就再，,]|$)|[随隨][时時]|看到|有空"
     r"|\b(?:if|when(?:ever)?) you\b|\bany ?time\b", re.IGNORECASE)
 _GOES_ON_RE = re.compile(r"^[^。]{0,24}?(?:本[鯨鲸]|我|大?肥[魚鱼])[^，,。]{0,6}?(?:就|[马馬]上|立[刻即]|接[着著]|一定)(?![好行是])")
 _ASKS_FOR_IT_RE = re.compile(r"(?:[請请]|麻[煩烦]|\bplease\b)[^，,。]{0,8}$", re.IGNORECASE)
-_SENTENCE_END_RE = re.compile(r"[。！!？?；;～~\n]|\.(?=\s|$)")
+_SENTENCE_END_RE = re.compile(r"[。！!？?；;\n]|\.(?=\s|$)")
 
 
 def _asks_to_be_called(say: Iterable[str]) -> bool:
