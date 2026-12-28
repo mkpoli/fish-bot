@@ -10780,7 +10780,7 @@ def test_idp_landing_403_falls_back_to_iiif_manifest_and_follow_keeps_recent_ima
 
 
 def test_old_books_of_the_national_library_of_china_can_be_used():
-    said = " ".join((fish_bot.PERSONA_CORE, fish_bot.NLC_BY_HAND))
+    said = fish_bot.PERSONA_PROMPT
     assert "never tell a member that they cannot be used" in said and "public domain" in fish_bot.NLC_BY_HAND
     assert "forbid" not in fish_bot.NLC_BY_HAND
 
