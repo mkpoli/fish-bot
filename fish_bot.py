@@ -12556,7 +12556,10 @@ def _screenshot_allowed_host(host: str) -> bool:
 
 def _of_nlc(url: str) -> bool:
     """Whether a link goes to the National Library of China, with its dots and letters written in any width."""
-    host = unicodedata.normalize("NFKC", urllib.parse.urlsplit(url.strip()).hostname or "").replace("。", ".").rstrip(".").lower()
+    try:
+        host = unicodedata.normalize("NFKC", urllib.parse.urlsplit(url.strip()).hostname or "").replace("。", ".").rstrip(".").lower()
+    except ValueError:
+        return False
     return host == "nlc.cn" or host.endswith(".nlc.cn")
 
 
