@@ -2871,6 +2871,8 @@ def test_github_item_shows_the_newest_comments(monkeypatch):
             return {"title": "t", "comments": 102}
         if "/comments" in path:
             return pages[int(path.rsplit("page=", 1)[1])]
+        if path == "/graphql":
+            return {"data": {"repository": {"issueOrPullRequest": {"comments": {"nodes": []}}}}}
         raise AssertionError(path)
 
     monkeypatch.setattr(github, "_call", call)

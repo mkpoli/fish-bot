@@ -1411,6 +1411,9 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append(claim)
     ran = getattr(lookup, "ran", [])
     evidence = f"{shown}\n" + "\n".join(getattr(lookup, "evidence", []))
+    if "github_item" in ran and _OWNER_WROTE_RE.search(_QUOTED_RE.sub("", own)):
+        faults.append("You say that 殿下 wrote something on GitHub. You, the agents and programs write there with the same account, so its name does "
+                      "not show that. Say that you wrote it when \"author\" says so, and otherwise only that it stands on the issue.")
     may_write = getattr(lookup, "allow_roadmap_submit", False)
     if may_write and not getattr(lookup, "roadmap_writes_succeeded", None) and _claims(_ROADMAP_DONE_RE, own):
         faults.append("You say the Roadmap was changed, but no Roadmap tool succeeded in this turn. Make the change now "
@@ -9518,6 +9521,24 @@ class Gemini(Model):
 
 
 
+# The owner, the agents, the programs and she herself all write on GitHub with one account, so its name tells nobody who wrote.
+SHARED_ACCOUNT = "mkpoli"
+HER_NOTE = "you (大肥魚), with the shared account of the project"
+SHARED_NOTE = "the shared account of the project: an agent, a program or 殿下, not known which"
+_FROM_HER_RE = re.compile(r"<!-- from-chat |^From the Matrix discussion in \[#", re.MULTILINE)
+# 「殿下在评论里写了」, 「最後一條是殿下那邊的回話」.
+_OWNER_WROTE_RE = re.compile(
+    r"殿下(?:本人|自己|那[边邊])?[^，。！？\n]{0,6}(?:(?:在|的)?(?:[评評][论論]|留言|issue|#\d+)[^，。！？\n]{0,6}(?:[写寫][了着著道过過]|[说說](?!明)|回[复覆了]|提到)|的?(?:留言|回[话話复覆]|[评評][论論]))"
+    r"|\b(?:殿下|the (?:owner|maintainer))\b[^.!?\n]{0,20}\b(?:wrote|commented|replied)\b|殿下(?:が|は)[^。\n]{0,12}コメント", re.IGNORECASE)
+
+
+def written_by(login: str, body: str) -> str:
+    """Who wrote something on GitHub, as far as can be told."""
+    if login.casefold() != SHARED_ACCOUNT:
+        return login
+    return HER_NOTE if _FROM_HER_RE.search(body) else SHARED_NOTE
+
+
 class GitHub:
     """The two issue calls the bot needs: what is open, and one new issue."""
 
@@ -9797,7 +9818,7 @@ class GitHub:
         result: dict[str, Any] = {
             "repo": repo, "number": number, "title": str(issue.get("title") or ""),
             "state": str(issue.get("state") or ""), "url": str(issue.get("html_url") or ""),
-            "author": str((issue.get("user") or {}).get("login") or ""), "created": str(issue.get("created_at") or "")[:10],
+            "author": written_by(str((issue.get("user") or {}).get("login") or ""), str(issue.get("body") or "")), "created": str(issue.get("created_at") or "")[:10],
             "body": str(issue.get("body") or "")[:3000], "pull_request": issue.get("pull_request") is not None,
             "labels": [str(label.get("name")) for label in issue.get("labels") or [] if isinstance(label, dict)],
         }
@@ -9813,10 +9834,25 @@ class GitHub:
             if page >= 1:
                 answer = self._get(f"/repos/{repo}/issues/{number}/comments?per_page=5&page={page}")
                 comments += answer if isinstance(answer, list) else []
-        result["comments"] = [{"author": str((comment.get("user") or {}).get("login") or ""),
+        hidden = self._hidden_comments(repo, number) if comments else set()
+        result["comments"] = [{"author": written_by(str((comment.get("user") or {}).get("login") or ""), str(comment.get("body") or "")),
                                "body": str(comment.get("body") or "")[:600]}
-                              for comment in comments[-5:] if isinstance(comment, dict)]
+                              for comment in comments[-5:] if isinstance(comment, dict) and comment.get("id") not in hidden]
         return result
+
+    def _hidden_comments(self, repo: str, number: int) -> set[int]:
+        """The latest comments that were marked as outdated or otherwise hidden. What they say no longer holds."""
+        owner, _, name = repo.partition("/")
+        part = "comments(last: 10) { nodes { databaseId isMinimized } }"
+        query = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issueOrPullRequest(number: $number) "
+                 f"{{ ... on Issue {{ {part} }} ... on PullRequest {{ {part} }} }} }} }}")
+        try:
+            answer = self._call("POST", "/graphql", {"query": query, "variables": {"owner": owner, "name": name, "number": number}})
+            nodes = answer["data"]["repository"]["issueOrPullRequest"]["comments"]["nodes"]
+            return {int(node["databaseId"]) for node in nodes if node["isMinimized"]}
+        except (GitHubError, KeyError, TypeError, ValueError) as error:
+            log.warning("which comments of %s#%s are hidden: %s", repo, number, error)
+            return set()
 
     def check(self) -> None:
         self._call("GET", f"/repos/{self.repo}")
