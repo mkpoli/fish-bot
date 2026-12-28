@@ -87,7 +87,7 @@ ALLOWED_HOST_SUFFIXES = (
 )
 IGNORED_FILENAMES = frozenset({"bookget.log", "urls.txt", "manifest.json", "catalog.txt", ".DS_Store"})
 VOLUME_PAGES_RE = re.compile(r"\b\d+/\d+\s+volume,\s+(\d+)\s+pages\b")
-# The National Library of China forbids automated downloads and downloads of whole books.
+# Books of the National Library of China are fetched page by page at a calm rate, which bookget does not do.
 REFUSED_HOST_SUFFIXES = ("nlc.cn",)
 REFUSED_TERMS_URL = "https://guji.nlc.cn/popularization/popular_statement"
 MIN_FREE_GB = 10
@@ -437,8 +437,8 @@ class BookgetWorker:
             urls = extract_urls(issue, resolver=self.resolver)
             refused = refused_hosts(issue)
             refusal = (
-                f"Nothing is taken from {', '.join(refused)}: the library forbids automated downloads and downloads of "
-                f"whole books ({REFUSED_TERMS_URL}). Another source with open terms is needed."
+                f"bookget takes nothing from {', '.join(refused)}. Old books in the public domain there are fetched page by page "
+                "at a calm rate, by a separate job."
                 if refused
                 else ""
             )

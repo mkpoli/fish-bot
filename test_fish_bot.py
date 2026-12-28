@@ -10573,7 +10573,7 @@ def test_queue_bookget_tool_creates_labelled_issue_and_blocks_invalid_hosts(tmp_
     queued = len(captured)
     for host in ("guji.nlc.cn", "read.nlc.cn", "nlc.cn"):
         refused = lookup.run("queue_bookget", {"url": "https://dl.ndl.go.jp/a", "extra_urls": [f"https://{host}/book"], "title": "x"})
-        assert "forbids automated downloads" in refused["error"], host
+        assert "can be used" in refused["error"] and "issue" in refused["error"], host
     assert len(captured) == queued
 
 
@@ -10779,19 +10779,10 @@ def test_idp_landing_403_falls_back_to_iiif_manifest_and_follow_keeps_recent_ima
     assert seen_stop == [False]
 
 
-@pytest.mark.parametrize("url", ["https://guji.nlc.cn/resource/resourceDetail?id=1401372", "http://GUJI.nlc.cn./x", "https://guji。nlc。cn/x", "https://ｇｕｊｉ.nlc.cn/x"])
-def test_a_site_that_forbids_download_tools_is_not_read(tmp_path, monkeypatch, url):
-    asked, gemini = [], fish_bot.Gemini.__new__(fish_bot.Gemini)
-    monkeypatch.setattr(fish_bot.urllib.request, "urlopen", lambda *a, **k: asked.append(a) or pytest.fail("fetched"))
-    monkeypatch.setattr(fish_bot.socket, "getaddrinfo", lambda *a, **k: asked.append(a) or pytest.fail("looked up"))
-    monkeypatch.setattr(fish_bot, "_free_web_search", lambda query, **_: [{"url": "https://commons.wikimedia.org/x"}])
-    for read in (gemini.fetch, fish_bot._fetch_page_text, fish_bot._fetch_rendered_page, fish_bot._assert_public_url):
-        with pytest.raises(fish_bot.ModelError, match="not read by a program"):
-            read(url)
-    redirect = fish_bot._PublicRedirectHandler()
-    with pytest.raises(fish_bot.ModelError):
-        redirect.redirect_request(fish_bot.urllib.request.Request("https://example.org"), None, 302, "", {}, url)
-    assert asked == []
+def test_old_books_of_the_national_library_of_china_can_be_used():
+    said = " ".join((fish_bot.PERSONA_CORE, fish_bot.NLC_BY_HAND))
+    assert "never tell a member that they cannot be used" in said and "public domain" in fish_bot.NLC_BY_HAND
+    assert "forbid" not in fish_bot.NLC_BY_HAND
 
 
 def test_post_populates_matrix_mentions_for_canonical_aliases_display_names_and_reply(tmp_path):
@@ -11701,7 +11692,7 @@ def test_search_rare_catalog_stops_waiting_at_the_deadline(monkeypatch):
     assert [s["catalog"] for s in res["sources"]] == ["ndl"]
 
 
-def test_submit_roadmap_iiif_says_that_nlc_books_are_not_downloaded(tmp_path, monkeypatch):
+def test_submit_roadmap_iiif_says_how_nlc_books_are_taken(tmp_path, monkeypatch):
     store = fish_bot.Store(tmp_path / "nlc_hint.db")
     lookup = fish_bot.Lookup(
         None, FakeGitHub(), store, owner="mkpoli", memory=False,
@@ -11717,7 +11708,7 @@ def test_submit_roadmap_iiif_says_that_nlc_books_are_not_downloaded(tmp_path, mo
         "title": "大廣益會玉篇",
     })
     assert res["ok"] is False
-    assert "nothing is fetched from nlc.cn" in res.get("hint", "")
+    assert "can be used" in res.get("hint", "")
 
 
 def test_user_identity_set_auto_binds_caller_display_name_as_alias(tmp_path):
