@@ -377,3 +377,9 @@ def test_every_way_to_open_an_issue_asks_the_map():
     for name in ("_file", "_decide_quietly"):
         source = inspect.getsource(getattr(fish_bot.Bot, name))
         assert 0 < source.index("self._at_home(") < source.index("self._open_issue(")
+
+
+def test_a_waiting_issue_names_no_cause_it_does_not_know():
+    """28 December, 09:53: the day's number of issues was used up, and the room heard that GitHub could not be reached."""
+    for lang, lines in fish_bot.ELSEWHERE_LINES.items():
+        assert "GitHub" not in lines["failed"] and "{repo}" in lines["failed"], lang
