@@ -1819,6 +1819,95 @@ _ASKS_ABOUT_SIGN_RE = re.compile(
     r"|(?:[记記][号號]|[图圖][标標]|表情|マーク|記号|絵文字|기호|표시|이모지|ký hiệu|biểu tượng|\b(?:sign|symbol|emoji|icon)s?\b).{0,20}(?:末尾|[结結]尾|文末|at the end)", re.IGNORECASE)
 
 
+# The 206 rhymes of the 《廣韻》 in their order, by volume: 上平聲, 下平聲, 上聲, 去聲, 入聲.
+GUANGYUN_VOLUMES = (
+    ("上平聲", "東冬鍾江支脂之微魚虞模齊佳皆灰咍真諄臻文欣元魂痕寒桓刪山"), ("下平聲", "先仙蕭宵肴豪歌戈麻陽唐庚耕清青蒸登尤侯幽侵覃談鹽添咸銜嚴凡"),
+    ("上聲", "董腫講紙旨止尾語麌姥薺蟹駭賄海軫準吻隱阮混很旱緩潸產銑獮篠小巧晧哿果馬養蕩梗耿靜迥拯等有厚黝寑感敢琰忝儼豏檻范"),
+    ("去聲", "送宋用絳寘至志未御遇暮霽祭泰卦怪夬隊代廢震稕問焮願慁恨翰換諫襇霰線嘯笑效号箇過禡漾宕映諍勁徑證嶝宥候幼沁勘闞豔㮇釅陷鑑梵"),
+    ("入聲", "屋沃燭覺質術櫛物迄月沒曷末黠鎋屑薛藥鐸陌麥昔錫職德緝合盍葉怗洽狎業乏"))
+_RHYME_PLACES = {rhyme: (volume, place) for volume, (_, rhymes) in enumerate(GUANGYUN_VOLUMES, 1) for place, rhyme in enumerate(rhymes, 1)}
+_RHYME_LIKE = str.maketrans("眞襉號葢冩琹", "真襇号蓋寫琴")
+_RHYME_NAMED_RE = re.compile(r"(?:第?[一二三四五六七八九十廿卅0-9]+)?(?P<rhyme>[㐀-鿿])(?:第[一二三四五六七八九十廿卅0-9]+|韻)")
+# 徒耐切, and none of 完整切字, 對齊已切換, which are talk about cutting.
+_FANQIE_RE = re.compile(r"(?P<two>[㐀-鿿]{2})切(?![字換换分割片出成下框圖图])")
+_VOLUME_RE = re.compile(r"卷(?P<number>[一二三四五1-5])(?![十0-9])|(?P<tone>[上下]平|[上去入](?=聲))聲?")
+
+
+@functools.lru_cache(maxsize=1)
+def guangyun() -> dict[str, list[tuple[str, str, str, str, str]]]:
+    """The entries of the 《廣韻》 by character: rhyme, 反切, place in the sound system, number of the 小韻, gloss."""
+    try:
+        with gzip.open(GUANGYUN_FILE, "rt", encoding="utf-8") as handle:
+            return {char: [tuple(entry) for entry in entries] for char, entries in json.load(handle).items()}
+    except OSError as error:
+        log.warning("the 《廣韻》 cannot be read: %s", error)
+        return {}
+
+
+@functools.lru_cache(maxsize=1)
+def _guangyun_fanqie() -> dict[str, set[str]]:
+    """The rhymes of each 反切, written in 简体 so that both scripts find it."""
+    found: dict[str, set[str]] = {}
+    chars = chinese_scripts().chars["zh-Hans"]
+    for entries in guangyun().values():
+        for rhyme, fanqie, *_ in entries:
+            if fanqie:
+                found.setdefault("".join(chars.get(char, char) for char in fanqie), set()).add(rhyme)
+    return found
+
+
+@functools.lru_cache(maxsize=1)
+def _spellers() -> tuple[set[str], set[str]]:
+    """The first and the second characters of the 反切, in 简体."""
+    return {fanqie[0] for fanqie in _guangyun_fanqie()}, {fanqie[-1] for fanqie in _guangyun_fanqie()}
+
+
+def rhyme_book_entries(char: str) -> list[dict[str, str]]:
+    """What the 《廣韻》 has for a character, with the volume."""
+    scripts, book = chinese_scripts(), guangyun()
+    known = char if char in book else next((form for form in (char.translate(_RHYME_LIKE), scripts.write(char, "zh-Hant")) if form in book), "")
+    out = []
+    for rhyme, fanqie, place, number, gloss in book.get(known, []):
+        volume, at = _RHYME_PLACES[rhyme]
+        out.append({"headword": known, "volume": f"卷{'一二三四五'[volume - 1]}（{GUANGYUN_VOLUMES[volume - 1][0]}）", "rhyme": f"{rhyme}韻（第{at}）", "反切": f"{fanqie}切" if fanqie else "",
+                    "sound": place, "小韻": number, "gloss": gloss})
+    return out
+
+
+def false_rhyme_places(text: str) -> list[str]:
+    """Where a text gives a volume, a rhyme and a 反切 of the 《廣韻》 that do not belong together, or a 反切 it does not have."""
+    known, faults, chars = _guangyun_fanqie(), [], chinese_scripts().chars["zh-Hans"]
+    if not known:
+        return []
+    if chinese_scripts().script(text) == "zh-Hans":
+        text = chinese_scripts().write(text, "zh-Hant")
+    text = text.translate(_RHYME_LIKE)
+    for sentence in re.split(r"[。！？!?\n；;]+", text):
+        # Other rhyme books have other volumes and spellings, and a sentence that denies one may name it.
+        if "廣韻" not in sentence or re.search(r"集韻|切韻|唐韻|禮部韻|平水|五音|正韻|玉篇|王[三一二]|[沒無不非誤錯]", sentence):
+            continue
+        body = sentence.replace("廣韻", "　　")
+        rhymes = list(dict.fromkeys(match["rhyme"] for match in _RHYME_NAMED_RE.finditer(body) if match["rhyme"] in _RHYME_PLACES))
+        spelled = [match["two"] for match in _FANQIE_RE.finditer(body)]
+        for shown in spelled:
+            fanqie = "".join(chars.get(char, char) for char in shown)
+            if fanqie not in known and (fanqie[1] in "漏补重已再全整多" or fanqie[0] not in _spellers()[0] or fanqie[1] not in _spellers()[1]):
+                continue  # Two characters that spell no sound there: 全本重切, 有漏切.
+            if fanqie not in known:
+                faults.append(f"{shown}切 is no 反切 of the 《廣韻》")
+            elif len(spelled) == 1 and len(rhymes) == 1 and rhymes[0] not in known[fanqie]:
+                faults.append(f"{shown}切 stands under {'、'.join(sorted(known[fanqie]))}韻, not {rhymes[0]}韻")
+        volumes = set()
+        for match in _VOLUME_RE.finditer(body):
+            tones = {"上平": 1, "下平": 2, "上": 3, "去": 4, "入": 5}
+            volumes.add(tones[match["tone"]] if match["tone"] else int(match["number"]) if match["number"].isdigit() else "一二三四五".index(match["number"]) + 1)
+        for rhyme in rhymes if len(rhymes) == 1 else []:
+            volume, _ = _RHYME_PLACES[rhyme]
+            if volumes and volumes != {volume}:
+                faults.append(f"{rhyme}韻 stands in 卷{'一二三四五'[volume - 1]}, {GUANGYUN_VOLUMES[volume - 1][0]}")
+    return list(dict.fromkeys(faults))
+
+
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
     """What a reply says that its turn does not bear out, each fault with what to do about it."""
     if not act.say:
@@ -1830,6 +1919,9 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if miscoded:
         faults.append(f"A character and its code point do not match: {'; '.join(miscoded)}. Find out which one is right "
                       "with the characters tool, and check any IDS that uses it.")
+    if misplaced := false_rhyme_places(text):
+        faults.append(f"What you say about the 《廣韻》 does not fit the book: {'; '.join(misplaced)}. Look the character up with rhyme_book and copy volume, rhyme and "
+                      "反切 from its entry, also in an example or in a borrowed style, or leave them out.")
     asked = _QUOTED_RE.sub("", request)
     kana = re.compile(r"[\u3040-\u30ff]")
     if (asked.strip() and kana.search(request) and not kana.search(asked)
@@ -4171,6 +4263,7 @@ VARIANTS_FILE = Path(__file__).resolve().parent / "component-variants.json"
 # 異體字 with the entries that attest them, built by make_lively_forms.py from han-variants
 # (https://github.com/mkpoli/han-variants, sources and licences there).
 LIVELY_FILE = Path(__file__).resolve().parent / "lively-forms.json.gz"
+GUANGYUN_FILE = Path(__file__).resolve().parent / "guangyun.json.gz"
 IDS_TAGS = re.compile(r"\([^)]*\)|\[[^\]]*\]|\s+")
 IDC_CHARS = frozenset(chr(cp) for cp in (*range(0x2FF0, 0x3000), 0x31EF))
 IDS_OPERATORS: dict[str, int] = {
@@ -10169,7 +10262,7 @@ class Model:
 
 
 DEEPSEEK_FREE_TOOLS = frozenset({
-    "characters", "unicode", "ids_lookup", "component_variants", "item_place", "search_chat", "chat_overview", "recall", "site_state", "screenshot_page", "show_glyph_images", "show_rare_evidence",
+    "characters", "unicode", "rhyme_book", "ids_lookup", "component_variants", "item_place", "search_chat", "chat_overview", "recall", "site_state", "screenshot_page", "show_glyph_images", "show_rare_evidence",
     "rooms", "room_info", "members", "web_search", "read_page", "github_search", "github_read", "github_item", "change_issue",
     "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "file_taboo_picture", "queue_bookget", "submit_writing_fail", "user_identity", "answer_wish", "learn_memory", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram", "text_picture",
     "search_rare_catalog", "search_wikimedia",
@@ -15735,6 +15828,9 @@ class Lookup:
                    "account_id": {"type": "string", "description": "Glyph Atlas account UUID for set"},
                    "aliases": {"type": "array", "items": {"type": "string"}, "description": "alternate names/handles for set"}},
                   ["action"]),
+            _tool("rhyme_book", "The entries of the 《廣韻》 for up to 12 characters: volume, rhyme, 反切, 聲母/等/聲調 and gloss, from nk2028's tables. Call it before you name "
+                  "a 卷, a 韻 or a 反切 of that book, also in an example. An empty list means that the character is not in it.",
+                  {"chars": {"type": "string"}}, ["chars"]),
             _tool("answer_wish", "Keep how a person wants to be answered by you, change it, show it or take it back. Call it in the same turn whenever "
                   "somebody says how you are to speak to them (「以後對我…」, 「別這樣說話」, 「用武俠口吻回我」), and speak so from this very answer on. Any manner "
                   "is fine and holds for that person alone, on every network. action='show' when they ask what you keep about how they like their answers.",
@@ -16811,6 +16907,9 @@ class Lookup:
             return result
         if name == "answer_wish":
             return self._answer_wish(args)
+        if name == "rhyme_book":
+            return {"book": "《廣韻》", "source": "https://github.com/nk2028/tshet-uinh-data", "entries": {
+                char: rhyme_book_entries(char) for char in list(dict.fromkeys(re.findall(f"[{HAN}]", text("chars", limit=200))))[:12]}}
         if name == "user_identity":
             action = text("action", limit=16).lower()
             if action == "list":

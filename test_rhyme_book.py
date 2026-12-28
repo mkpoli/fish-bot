@@ -1,0 +1,42 @@
+"""A volume, a rhyme and a 反切 of the 《廣韻》 come from its entry, also in an example. 29 December: a sample line had 真韻 in 卷四."""
+
+import pytest
+
+import fish_bot
+from test_fish_bot import act
+
+
+def test_every_rhyme_has_its_volume():
+    rhymes = [rhyme for _, rhymes in fish_bot.GUANGYUN_VOLUMES for rhyme in rhymes]
+    assert [len(rhymes) for _, rhymes in fish_bot.GUANGYUN_VOLUMES] == [28, 29, 55, 60, 34] and len(set(rhymes)) == 206
+    assert {entry[0] for entries in fish_bot.guangyun().values() for entry in entries} == set(rhymes)
+
+
+def test_what_the_book_has():
+    (entry,) = fish_bot.rhyme_book_entries("代")
+    assert (entry["volume"], entry["rhyme"], entry["反切"], entry["sound"]) == ("卷四（去聲）", "代韻（第19）", "徒耐切", "定開一咍去")
+    assert [one["反切"] for one in fish_bot.rhyme_book_entries("重")] == ["直容切", "直隴切", "柱用切"]
+    assert fish_bot.rhyme_book_entries("真") == fish_bot.rhyme_book_entries("眞") != [] and fish_bot.rhyme_book_entries("东") and not fish_bot.rhyme_book_entries("鿔")
+
+
+@pytest.mark.parametrize("line", [
+    "《廣韻》卷四真韻：「真，職鄰切。」", "「代」字《廣韻》在去聲真韻。", "《廣韻》代韻，職鄰切。", "《廣韻》「真」，徒真切。", "「車」，《廣韻》有九魚切和昌遮切兩讀。", "《广韵》卷一代韵，徒耐切。"])
+def test_what_does_not_fit_is_a_fault(line):
+    assert fish_bot.false_rhyme_places(line)
+    assert any("rhyme_book" in fault for fault in fish_bot.reply_faults(act(line), None))
+
+
+@pytest.mark.parametrize("line", [
+    "《廣韻》卷一真韻：「真，職鄰切。」", "《广韵》卷四代韵，徒耐切，定母。", "《廣韻》「重」有直容切、直隴切、柱用切三讀，分屬鍾韻、腫韻、用韻。", "《集韻》卷四真韻，之人切。",
+    "《廣韻》沒有「徒真切」這個音。", "這部《廣韻》的卷四掃描還在排隊。", "《廣韻》去聲代韻。", "《廣韻》開發頁上完整切字增至5,993字。", "《廣韻》先暫緩全本重切。", "《廣韻》好幾個版本都有漏切。", "《廣韻》各本全量補切。", "這本書裡真韻的字很多。", "《廣韻》一共兩百零六韻，平聲分上下兩卷。"])
+def test_what_fits_or_is_no_claim_passes(line):
+    assert fish_bot.false_rhyme_places(line) == []
+
+
+def test_every_entry_of_the_book_passes():
+    for char, entries in list(fish_bot.guangyun().items())[::40]:
+        for rhyme, fanqie, *_ in entries:
+            if fanqie:
+                volume = "一二三四五"[fish_bot._RHYME_PLACES[rhyme][0] - 1]
+                line = f"《廣韻》卷{volume}{rhyme}韻「{char}」，{fanqie}切。"
+                assert fish_bot.false_rhyme_places(line) == [], line
