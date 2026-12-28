@@ -1906,7 +1906,8 @@ def false_rhyme_places(text: str) -> list[str]:
         # Other rhyme books have other volumes and spellings, and a sentence that denies one may name it.
         if "廣韻" not in sentence or re.search(r"集韻|切韻|唐韻|禮部韻|平水|五音|正韻|玉篇|王[三一二]|[沒無不非誤錯]", sentence):
             continue
-        body = sentence.replace("廣韻", "　　")
+        # What today's speech has says nothing of the book.
+        body = re.split(r"[，,、](?=[^，,、]{0,6}(?:今[^韻]|現代|普通話|國語|官話|方言|粵|閩|吳語|客家))", sentence)[0].replace("廣韻", "　　")
         rhymes = list(dict.fromkeys(rhyme for match in _RHYME_NAMED_RE.finditer(body) if (rhyme := match["rhyme"] or match["counted"]) in _RHYME_PLACES and rhyme not in _RHYME_WORDS))
         tones = {"平": {1, 2}, "上平": {1}, "下平": {2}, "上": {3}, "去": {4}, "入": {5}}
         volumes = {1, 2, 3, 4, 5}
@@ -5918,7 +5919,7 @@ WAIT_STICKERS = ("salute", "inspect", "read", "books", "thinking", "glasses", "c
 STICKER_OPENING = 48
 # "I looked through three places, and it is in none" says its outcome late: that wins over the looking.
 _FOUND_NOTHING_RE = re.compile(
-    r"[沒没](?:有|能)?(?:[查找搜翻見见]到|[查找搜翻見见]|收[錄录]|[結结]果)|[查找搜翻見见]不(?:到|著|着)(?![的編编])|(?:都|全)是?空的?|[裡里][面頭头]?(?:都|也|[還还])?[沒没]有(?=[這这那此該该它]|[字條条記记]|[，。！!～~\s]|$)|未(?:見|见|收)(?![異异錯错問问])|見つから|찾지 못|not? (?:found|results?)|nothing (?:was )?found|n[’']t f(?:i|ou)nd", re.IGNORECASE)
+    r"[沒没](?:有|能)?(?:[查找搜翻見见]到|[查找搜翻見见]|收[錄录]|[結结]果)|[查找搜翻見见]不(?:到|著|着)(?![的編编])|(?:都|全)是?空的?|[裡里][面頭头]?(?:都|也|[還还])?[沒没]有(?![^，,。！？!?\n]{0,8}(?:[问問][题題]|[错錯][误誤]?|[异異]常|毛病|故障|[遗遺]漏|破[绽綻]))(?=[這这那此該该它]|[字條条記记]|[，。！!～~\s]|$)|未(?:見|见|收)(?![^，,。！？!?\n]{0,8}(?:[问問][题題]|[错錯][误誤]?|[异異]常|毛病|故障|[遗遺]漏|破[绽綻]))|見つから|찾지 못|not? (?:found|results?)|nothing (?:was )?found|n[’']t f(?:i|ou)nd", re.IGNORECASE)
 _ASKS_SOMETHING_RE = re.compile(r"[?？吗嗎]|什[麼么]|怎[麼么樣样]|哪[個个裡里些]|[誰谁]|多少|[幾几][個个]")
 _FOUND_SOME_RE = re.compile(r"(?<![沒没不未有能])[查找搜翻][到見见](?![的編编])")
 _QUOTED_LINE_RE = re.compile(r"^>.*$", re.MULTILINE)
