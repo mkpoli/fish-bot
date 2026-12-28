@@ -2076,6 +2076,17 @@ UNRECORDED_LINES: dict[str, str] = {
 }
 
 
+# Said in place of the question when a search finds the matter: open, or closed again.
+FOUND_LINES: dict[str, dict[str, str]] = {
+    "zh-Hans": {"open": "这件事像是已经记在这里了：\n{link}\n要是说的是另一件，告诉本鲸改哪里就好。", "closed": "这件事像是先前记过，那条已经关了：\n{link}\n要是还不对，告诉本鲸哪里不对。"},
+    "zh-Hant": {"open": "這件事像是已經記在這裡了：\n{link}\n要是說的是另一件，告訴本鯨改哪裡就好。", "closed": "這件事像是先前記過，那條已經關了：\n{link}\n要是還不對，告訴本鯨哪裡不對。"},
+    "ja": {"open": "この件、もうここにメモしてあるみたい：\n{link}\n別の話だったら、どこを直すか教えてね。", "closed": "この件、前にメモして、もう閉じてあるみたい：\n{link}\nまだおかしかったら、どこか教えてね。"},
+    "ko": {"open": "이 건은 이미 여기 적혀 있는 것 같아요:\n{link}\n다른 이야기라면 어디를 고칠지 알려 주세요.", "closed": "이 건은 전에 적었고 지금은 닫혀 있는 것 같아요:\n{link}\n아직 이상하면 어디인지 알려 주세요."},
+    "vi": {"open": "Việc này hình như đã được ghi ở đây:\n{link}\nNếu là việc khác, bạn cho mình biết cần sửa chỗ nào nhé.", "closed": "Việc này hình như đã ghi trước đây và đã đóng:\n{link}\nNếu vẫn chưa đúng, bạn cho mình biết chỗ nào nhé."},
+    "en": {"open": "This looks noted already, here:\n{link}\nIf you mean something else, tell me what should change.", "closed": "This looks like one from before that is closed now:\n{link}\nIf it is still wrong, tell me where."},
+}
+
+
 # When nothing is left of a reply to a line that reports nothing.
 SEEN_LINES: dict[str, str] = {
     "zh-Hans": "看到啦～ 🐳", "zh-Hant": "看到啦～ 🐳", "ja": "見たよ～ 🐳", "ko": "봤어요~ 🐳", "vi": "Mình thấy rồi nha~ 🐳", "en": "Seen it~ 🐳",
@@ -3420,7 +3431,20 @@ def contradicts(text: str) -> bool:
 
 # 「建議已經補到 #526 裡」 says that a comment was written, and 「還沒開成 issue」 that there is no issue.
 _NOTE_CLAIM_RE = re.compile(r"[补補](?:[到进進]|在)[^，。！？!?\n]{0,8}(?:issue|#?\d{2,})[^，。！？!?\n]*", re.IGNORECASE)
-_NO_ISSUE_YET_RE = re.compile(r"[^。！？!?\n]*(?:[还還][没沒]|尚未)(?:[^，。！？!?\n]{0,4}[开開][^，。！？!?\n]{0,4}issue|有?[记記]下[来來])[^。！？!?\n]*[。！？!?～~]*", re.IGNORECASE)
+_NO_ISSUE_YET_RE = re.compile(r"[^。！？!?\n]*(?:[还還][没沒]|尚未)(?:[^，。！？!?\n]{0,4}[开開][^，。！？!?\n]{0,4}issue(?!\s*[了呢]?[嗎吗?？])|有?[记記]下[来來](?=\s*(?:[，,。！!～~\n]|$)))[^。！？!?\n]*[。！？!?～~]*", re.IGNORECASE)
+
+
+def says_unrecorded(text: str) -> bool:
+    """Whether a text says in its own words, and not in a quotation, that a matter has no issue yet."""
+    return bool(_NO_ISSUE_YET_RE.search(_masked(text)))
+
+
+def without_unrecorded(text: str) -> str:
+    """A text without the sentences that say so."""
+    bare = _masked(text)
+    for match in reversed(list(_NO_ISSUE_YET_RE.finditer(bare))):
+        text = text[:match.start()] + text[match.end():]
+    return text.strip()
 
 
 _WRITTEN_RE = re.compile(
@@ -3602,6 +3626,8 @@ def describes_matter(text: str) -> bool:
     return not asks_about_her(text) and bool(asks_for_issue(own) or _CHANGES_RE.search(own) or _FAULT_RE.search(own))
 
 
+# How much of what a line names an issue must hold to be called the same matter.
+FOUND_SURE = 4
 # How long the issues she opened belong to the same talk.
 ISSUE_TALK_MS = 3 * 3_600_000
 # 「不要新開」 「就在一個項目裡做」 「和598合併」 "keep it in one issue": the member wants no further issue.
@@ -7728,6 +7754,57 @@ _TITLE_STOPWORDS = frozenset({
 })
 
 
+_CODES_RE = re.compile(r"(?<![0-9A-Za-z])(?:[UR]\+[0-9A-F]{4,6}|L2/\d{2}-\d{3}|N\d{4}R?\d*|WS\d{4}[- #]{1,2}\d{5})(?![0-9A-Za-z])", re.IGNORECASE)
+_NAMED_THING_RE = re.compile(r"[「『《〈“]([^「」『』《》〈〉“”\n]{1,20})[」』》〉”]")
+# The words between which the things stand that a line is about.
+_BETWEEN_RE = re.compile(
+    r"[我你您他她它们們这這那哪个個些的地得了着著过過吗嗎呢吧啊呀嘛麼么是在有没沒不也都就还還又再才能会會要想该該应應可以和跟与與或及把被给給让讓从從到向对對为為于於用由比将將请請问問说說看做加改放]"
+    r"|怎[样樣]|什[么麼]|[为為]什|如何|[里裡中上下]面|[错錯]误?|[现現]在|[刚剛]才|[继繼][续續]|[问問][题題]|添加|[显顯]示|[页頁]面|老[师師]|[条條]目|[资資]料|大?[肥笨][鱼魚鲸鯨]|[\W_]", re.IGNORECASE)
+
+
+def matter_terms(text: str) -> list[str]:
+    """What a line or a title names, the surest first: codes, what stands in quotation marks, names in Chinese, and
+    English names."""
+    # Numbers and letters of a link say where a page is.
+    own = _LINK_RE.sub(" ", _own_lines(text))
+    found = [*_CODES_RE.findall(own), *_NAMED_THING_RE.findall(own)]
+    rest = _CODES_RE.sub(" ", own)
+    found += sorted((part for part in _BETWEEN_RE.split(rest) if 2 <= len(part) <= 8 and not part.isascii()), key=len, reverse=True)
+    # Of English words only names count, which stand with a capital in the middle of a sentence.
+    found += [word for word in re.findall(r"(?<=[^.!?\s] )[A-Z][A-Za-z-]{3,}", rest) if word.casefold() not in _TITLE_STOPWORDS | _TITLE_COMMON]
+    found = [term for term in found if not re.search(r"issue|pdf|xlsx", term, re.IGNORECASE)]
+    return list({term.casefold(): term.strip() for term in reversed(found) if term.strip()}.values())[::-1]
+
+
+def _holds(text: str, term: str) -> bool:
+    """Whether a text has a term; a code or an English word only as a whole."""
+    term = re.escape(term.casefold())
+    return re.search(rf"(?<![0-9a-z]){term}(?![0-9a-z])" if term[-1:].isascii() else term, text.casefold()) is not None
+
+
+def about_terms(terms: Sequence[str], text: str) -> float:
+    """How much of what a line names stands in an issue: a code or a long name counts twice. When the line has codes and
+    the issue none of them, it is about something else, and so it is when only common short words agree."""
+    codes = [term for term in terms if _CODES_RE.fullmatch(term)]
+    held = [term for term in terms if _holds(text, term)]
+    weights = [2 if term in codes or not term.isascii() and len(term) > 2 else 1 for term in held]
+    return sum(weights) if 2 in weights and not (codes and not set(codes) & set(held)) else 0
+
+
+def _marks(text: str) -> set[str]:
+    """What a line singles out: codes, also in links, and what stands in quotation marks."""
+    return {found.casefold() for found in (*_CODES_RE.findall(urllib.parse.unquote(text)), *_NAMED_THING_RE.findall(text))}
+
+
+def said_again(line: str, before: str) -> bool:
+    """Whether a line says for the greater part what an earlier one said, and about the same thing."""
+    def pairs(text: str) -> set[str]:
+        own = re.sub(r"\W", "", _own_words(_LINK_RE.sub(" ", text)))
+        return {own[at:at + 2] for at in range(len(own) - 1)}
+    new, old = pairs(line), pairs(before)
+    return len(new) >= 6 and len(new & old) >= 0.6 * len(new) and _marks(line) == _marks(before)
+
+
 def similar_title(left: str, right: str) -> bool:
     """Whether two issue titles describe the same request closely enough to refuse a duplicate."""
     a, b = normalize_title(left), normalize_title(right)
@@ -10860,6 +10937,16 @@ class GitHub:
                      "url": str(item.get("html_url") or "")}
                     for item in _items(answer)]
         raise ValueError("kind must be code, issues, pulls or commits")
+
+    def issues_about(self, terms: Sequence[str], repos: Iterable[str]) -> list[dict[str, Any]]:
+        """The issues of some repositories, open and closed, that hold one of these terms."""
+        # GitHub takes six terms joined by OR.
+        query = " OR ".join('"' + term.replace('"', " ") + '"' for term in terms[:6])
+        scope = " ".join(f"repo:{repo}" for repo in repos)
+        answer = self._get("/search/issues?" + urllib.parse.urlencode({"q": f"{query} {scope} is:issue", "per_page": 50}))
+        return [{"repo": "/".join(str(item.get("repository_url") or "").split("/")[-2:]), "number": item["number"], "title": str(item.get("title") or ""),
+                 "body": str(item.get("body") or ""), "state": str(item.get("state") or ""), "url": str(item.get("html_url") or "")}
+                for item in _items(answer) if isinstance(item.get("number"), int)]
 
     def _open_with(self, query: str, scope: str) -> list[dict[str, Any]]:
         """The open issues and pull requests of a scope whose title or text has a sign of a query that GitHub's
@@ -22897,6 +22984,9 @@ class Bot:
             elif self._awaiting.get(room_id) != event_id and getattr(self, "_after_chat_event", "") != event_id and not self._in_hand(room_id, event_id):
                 self._tell(room_id, event_id, SEEN_LINES[self._language(room_id, event_id)])
             return
+        if found := self._found_issue(room_id, source or event_id, decision.title if decision.open else ""):
+            self._tell(room_id, event_id, found)
+            return
         # Members are asked in plain words and without the English title. A question on the matter itself stays.
         if proposes_issue(reply) or kind != "detail" and decision.title and decision.title in reply:
             reply = ""
@@ -23590,6 +23680,13 @@ class Bot:
                 log.info("a reply in %s goes out without its promise about rights or files", room_id)
                 act = dataclasses.replace(act, say=without_rights_promises(act.say, self._language(room_id, event_id, called_line)))
             act = self._without_repeats(room_id, act, trigger, str(events[trigger]["sender"]) if trigger is not None and trigger < len(events) else "")
+            if any(says_unrecorded(line) for line in act.say) and trigger is not None and trigger < len(events):
+                about = str(events[trigger]["event_id"])
+                linked = self._linked_issue(about)
+                if place := linked or self._found_issue(room_id, about):
+                    log.info("a reply in %s goes out without the word that there is no issue", room_id)
+                    left = tuple(filter(None, map(without_unrecorded, act.say)))
+                    act = dataclasses.replace(act, say=(left or (place,)) if linked else (*left, place))
             if act.remember:
                 self._remember_now.add(room_id)
             sender = "" if trigger is None or task == "visit" else str(events[trigger]["sender"])
@@ -24187,6 +24284,38 @@ class Bot:
             event_id = str(row["reply_to"] or "")
         return number
 
+    def _found_issue(self, room_id: str, event_id: str, title: str = "") -> str:
+        """The line that names the issue a matter has already, or nothing. All our repositories are searched, open issues
+        and closed ones, and what members said when she opened one. A member may have opened it."""
+        row = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
+        if self.github is None or row is None:
+            return ""
+        line, best = str(row["body"]), None
+        for issue in self.store.db.execute(
+                "SELECT i.repo, i.number, i.title, i.url, e.body FROM issues i JOIN events e ON e.event_id=i.event_id "
+                "WHERE i.event_id<>? AND e.room_id=? ORDER BY i.created_at DESC LIMIT 400", (event_id, room_id)):
+            if said_again(line, str(issue["body"])):
+                best = {**dict(issue), "state": "open" if self._still_open(f"{issue['repo']}#{issue['number']}") else "closed"}
+                break
+        terms = matter_terms(line)
+        words = [word for word in normalize_title(title).split() if len(word) > 2 and word not in _TITLE_STOPWORDS | _TITLE_COMMON]
+        coded = any(_CODES_RE.fullmatch(term) for term in terms)
+        if best is None and (words or coded or len(terms) > 1):
+            try:
+                listed = self.github.issues_about([*terms[:4], *sorted(words, key=len, reverse=True)[:2]], self.config.issue_repos or (self.github.repo,))
+            except GitHubError as error:
+                log.warning("looking for an issue on what was said in %s: %s", room_id, error)
+                return ""
+            known = {str(one["url"]) for one in self.store.db.execute("SELECT url FROM issues WHERE event_id=?", (event_id,))}
+            ranked = sorted(((bool(title) and similar_title(title, one["title"]) and not (coded and not about_terms(terms, f"{one['title']}\n{one['body']}")), about_terms(terms, f"{one['title']}\n{one['body']}"), one["state"] == "open", one["number"]), at)
+                            for at, one in enumerate(listed) if one["url"] not in known)
+            if ranked and (ranked[-1][0][0] or ranked[-1][0][1] >= FOUND_SURE):
+                best = listed[ranked[-1][1]]
+        if best is None:
+            return ""
+        log.info("a matter in %s is there already: %s", room_id, best["url"])
+        return (FOUND_LINES.get(self._language(room_id, event_id)) or FOUND_LINES["en"])["open" if best["state"] == "open" else "closed"].format(link=f"#{best['number']}: {best['url']}")
+
     def _linked_place(self, event_id: str) -> str:
         """The one issue of ours that a member's line names, or else the nearest line above it, as `owner/name#number`.
         Nothing when a line names several or the repository is not sure."""
@@ -24446,6 +24575,8 @@ class Bot:
             return known
         if not self._may_offer(room_id, event_id, "detail"):
             return "" if self._in_hand(room_id, event_id) else SEEN_LINES[lang]
+        if found := self._found_issue(room_id, event_id):
+            return found
         return (UNRECORDED_LINES if self._asked_lately(room_id) else ISSUE_QUESTIONS["detail"])[lang]
 
     def _waits_for_link(self, act: Act) -> bool:
@@ -24472,7 +24603,7 @@ class Bot:
             for item in held:
                 item["content"]["body"] = without_claims(item["content"]["body"])
                 if self._linked_issue(event_id):
-                    item["content"]["body"] = _NO_ISSUE_YET_RE.sub("", item["content"]["body"]).strip()
+                    item["content"]["body"] = without_unrecorded(item["content"]["body"])
                 if only_plays(item["content"]["body"]):
                     item["content"]["body"] = ""
             if not all(item["content"]["body"] for item in held) and all(_ADDRESS_RE.fullmatch(item["content"]["body"]) for item in held if item["content"]["body"]):

@@ -199,6 +199,10 @@ class FakeGitHub:
     def list_age_ms(self, repo):
         return 300_000
 
+    def issues_about(self, terms, repos):
+        self.looked_for = [*getattr(self, "looked_for", []), (tuple(terms), tuple(repos))]
+        return [one for one in getattr(self, "found", ()) if any(term.casefold() in f"{one['title']} {one['body']}".casefold() for term in terms)]
+
     def open_in(self, repo):
         """The open issues of another repository; one that is not set up cannot be read."""
         if repo not in getattr(self, "others", {}):
