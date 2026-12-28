@@ -11,6 +11,7 @@ TITLE = "Record copyright claim for L2/26-216 and IRG N3010R"
 @pytest.mark.parametrize("line", [
     CLAIM, "这篇文档是我写的，请注明版权", "請把我的名字從頁面上刪掉", "不要公开我的真名", "the copyright of that document is mine",
     "please remove my name from the page", "この画像の著作権は私のものです",
+    "请注明我的名字", "Please show my name as the author", "私の名前を削除してください", "제 이름을 삭제해 주세요", "Xin xóa tên của tôi",
 ])
 def test_wishes_about_ones_own_work_or_name(line):
     assert fish_bot.private_wish(line)
@@ -19,7 +20,7 @@ def test_wishes_about_ones_own_work_or_name(line):
 @pytest.mark.parametrize("line", [
     "鱼，把表里的 Eisoch 改成 Eiso Chan", "来源写错了，应该是《康熙字典》同文书局本", "這本書的版權頁寫著1936年", "我的意思是这本书没有版权了，可以用",
     "这个字的出处不对，我查的是另一版", "我发的图是公版，没有版权", "把我的名單加進路線圖", "《我的版权》这本书加进路线图", "署名少了一个人，应补上原书编者",
-    "the credit of this form is wrong, it is from another book",
+    "the credit of this form is wrong, it is from another book", "In my opinion the copyright credit should name Alice, not Bob",
 ])
 def test_corrections_of_sources_and_credits_stay_requests(line):
     assert not fish_bot.private_wish(line)
@@ -68,3 +69,62 @@ def test_the_line_goes_out_word_for_word(line):
     """fish-say knows the wish by these words, so nothing may rewrite them on the way."""
     assert fish_bot._apply_whale_puns(fish_bot._replace_idc_table_headers(line)) == line
     assert len(fish_bot.split_message(line)) == 1
+
+
+def test_a_wish_in_answer_to_the_link_of_an_issue_is_no_comment(tmp_path):
+    bot, matrix, store, github = issue_room(tmp_path, desk=decision(open=False, title="", reply="收到，本鲸记下了。"), act_value=act("收到，本鲸记下了。", issue=True))
+    talk_to(bot, "鱼，请不要公开我的真名", "$name")
+    assert not github.created and not github.commented and not bot.gemini.calls
+    assert sent_texts(matrix)[-1] == fish_bot.PRIVATE_LINES["zh-Hans"]
+
+
+def test_a_yes_to_an_offer_made_in_chat_files_nothing(tmp_path):
+    bot, matrix, store, github = issue_room(tmp_path, desk=decision(title="Remove personal information"), act_value=act("", proposal="file"))
+    store.add_event("$name", ROOM, "@alice:example", fish_bot.now_ms() - 60_000, "请不要公开我的真名", "m.text", backfilled=False)
+    store.keep_question(ROOM, fish_bot.IssueQuestion(decision(open=False, title="", reply="要开个 issue 吗？"), "$name", fish_bot.now_ms(), "@alice:example"))
+    talk_to(bot, "大肥魚，好", "$yes")
+    assert not github.created and sent_texts(matrix)[-1] == fish_bot.PRIVATE_LINES["zh-Hans"]
+
+
+def test_a_correction_soon_after_the_wish_is_filed(tmp_path):
+    bot, _, store, github = issue_room(tmp_path, desk=decision(title="Correct the credit of a form"), act_value=act("好～", issue=True))
+    store.add_event("$claim", ROOM, "@alice:example", fish_bot.now_ms() - 60_000, CLAIM, "m.text", backfilled=False)
+    talk_to(bot, "大肥魚，把表里的 Eisoch 改成 Eiso Chan，开个 issue", "$ask")
+    assert len(github.created) == 1
+
+
+def test_a_quiet_reading_does_not_file_the_wish_of_somebody_else(tmp_path):
+    bot, matrix, store, github = issue_room(tmp_path, desk=decision(title=TITLE), act_value=act(""))
+    now = fish_bot.now_ms()
+    store.add_event("$first", ROOM, "@bob:example", now - 60_000, "这个页面打开很慢，图都出不来", "m.text", backfilled=False)
+    store.add_event("$claim", ROOM, "@alice:example", now - 30_000, CLAIM, "m.text", backfilled=False)
+    for _ in range(2):
+        bot._answer(ROOM, "$first", fish_bot.Call(mode="noticed", prompt=""), quiet=True)
+    assert not github.created and sent_texts(matrix) == [fish_bot.PRIVATE_LINES["zh-Hans"]]
+
+
+def test_a_reply_that_fails_is_sent_later_once(tmp_path, monkeypatch):
+    bot, matrix, store, github = issue_room(tmp_path, desk=decision(title=TITLE), act_value=act("", issue=True))
+    store.add_event("$claim", ROOM, "@alice:example", fish_bot.now_ms(), CLAIM, "m.text", backfilled=False)
+    send = matrix.send
+
+    def down(*_, **__):
+        raise fish_bot.MatrixError("503")
+    monkeypatch.setattr(matrix, "send", down)
+    bot._answer(ROOM, "$claim", fish_bot.Call(mode="auto", prompt=CLAIM))
+    assert not matrix.sent and bot._private_lines()
+    monkeypatch.setattr(matrix, "send", send)
+    later = fish_bot.now_ms() + 61_000
+    monkeypatch.setattr(fish_bot, "now_ms", lambda: later)
+    bot.pay_owed()
+    bot.pay_owed()
+    assert sent_texts(matrix) == [fish_bot.PRIVATE_LINES["zh-Hans"]] and not bot._private_lines()
+
+
+def test_no_chat_tool_opens_an_issue_for_the_wish(tmp_path):
+    _, _, store, _ = issue_room(tmp_path, desk=None, act_value=None)
+    store.add_event("$claim", ROOM, "@alice:example", fish_bot.now_ms(), "这张图是我拍的，版权归我，请放到页面上", "m.text", backfilled=False)
+    lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", memory=False)
+    lookup.elsewhere, lookup.here = object(), ROOM
+    with pytest.raises(ValueError, match="privately"):
+        lookup._open_elsewhere("$claim", "mkpoli/han-input", "Taboo picture", "x")
