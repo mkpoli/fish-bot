@@ -1236,13 +1236,14 @@ _HELD_ADDITION_RE = re.compile(
     r"|\b(?:waits? for|waiting for|until|needs?)\b[^.!?\n]{0,12}殿下|\bchờ 殿下", re.IGNORECASE)
 _WAITS_RIGHTLY_RE = re.compile(
     r"[删刪]|撤下|移除|[费費][用]|花[费費]|付[费費]|[钱錢]|密[码碼钥鑰]|[隐隱]私|[个個]人[资資信]|登[录錄入]|[权權]限|公[开開][^，。]{0,4}[仓倉]|私人|\b(?:delet|remov|cost|sign[- ]?in|privacy|personal|private|password|keys?\b)|削除|費用|個人情報|삭제|비용"
-    r"|支付|[账賬帳][单單户戶]|[編编][輯辑]|授[权權]|人[机機]|令牌|\b(?:edit\w*|rights?|licen[cs]e|permissions?|pay\w*|tokens?|secrets?|log[- ]?in|captcha)\b|有料|支払|編集権|ライセンス|편집|권한|결제"
-    r"|[不沒没無无]|已[经經]?由?[^，。]{0,3}(?:殿下|放行|同意|批准|[点點][头頭]|[确確][认認]|上[线線])|\b(?:not|no|never|n't)\b|n['’]t\b|ない|ません|済み|없|않|\bkhông\b|[?？]\s*$", re.IGNORECASE)
+    r"|支付|[账賬帳][单單户戶]|[編编][輯辑]|授[权權]|人[机機]|令牌|\b(?:edit\w*|rights?|licen[cs]e|permissions?|pay\w*|tokens?|secrets?|log[- ]?in|captcha)\b|有料|支払|編集権|ライセンス|편집|권한|결제|개인|라이선스|[许許]可[证證]|[协協][议議]|真名|xóa|xoá|chi phí|quyền|riêng tư|giấy phép"
+    r"|[不沒没無无]|已[经經]?由?[^，。]{0,3}(?:殿下|放行|同意|批准|[点點][头頭]|[确確][认認]|上[线線])|\b(?:not|no|never|n't)\b|n['’]t\b|ない|なく|ません|済み|없|않|\bkhông\b|[?？]\s*$", re.IGNORECASE)
 
 
 def holds_liked_addition(text: str) -> bool:
     """Whether a text lets something new wait for the leave of 殿下."""
-    return any(_HELD_ADDITION_RE.search(bare) and not _WAITS_RIGHTLY_RE.search(bare) for bare in (as_dianxia(_masked(sentence)) for sentence in _sentences(text)))
+    # What 殿下 has looked at and what went live after it waits no more.
+    return any(_HELD_ADDITION_RE.search(bare) and not re.search(r"[后後就][^，。]{0,6}(?:上[线線]|[发發][布佈]|[合][并併])了", bare) and not _WAITS_RIGHTLY_RE.search(bare) for bare in (as_dianxia(_masked(sentence)) for sentence in _sentences(text)))
 
 
 RIGHTS_LINES: dict[str, str] = {
