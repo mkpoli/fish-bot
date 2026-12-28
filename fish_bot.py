@@ -687,11 +687,11 @@ def _rcc_unverified_fallback(
         }.get(lang, default_msg)
         return msg, True
     if has_write_claim and not asked:
-        default_msg = "老師，這一題本鯨查了兩遍，寫出來的跟查到的還是對不上，沒把握的就不報了 🐳"
+        default_msg = "老師，這一題本鯨寫出來的跟查到的對不上，沒把握的就不報了 🐳"
         msg = {
-            "zh-Hans": "老师，这一题本鲸查了两遍，写出来的跟查到的还是对不上，没把握的就不报了 🐳",
+            "zh-Hans": "老师，这一题本鲸写出来的跟查到的对不上，没把握的就不报了 🐳",
             "zh-Hant": default_msg,
-            "en": "I looked this up twice, and what I wrote still didn't match what I found, so I leave out what I can't be sure of 🐳",
+            "en": "What I wrote didn't match what I found, so I leave out what I can't be sure of 🐳",
         }.get(lang, default_msg)
         return msg, True
     if has_write_claim:
@@ -702,11 +702,11 @@ def _rcc_unverified_fallback(
             "en": "I had not actually written it to the Rare Character Compendium in this turn, so no record exists yet. I'm writing it now and will tell you when it's done 🐳",
         }.get(lang, default_msg)
         return msg, True
-    default_msg = "老師，本鯨查了兩遍，還是核實不到要報的珍字集覽編號，就不報了。給個字形或編號，本鯨照著查 🐳"
+    default_msg = "老師，本鯨核實不到要報的珍字集覽編號，就不報了。給個字形或編號，本鯨照著查 🐳"
     msg = {
-        "zh-Hans": "老师，本鲸查了两遍，还是核实不到要报的珍字集览编号，就不报了。给个字形或编号，本鲸照着查 🐳",
+        "zh-Hans": "老师，本鲸核实不到要报的珍字集览编号，就不报了。给个字形或编号，本鲸照着查 🐳",
         "zh-Hant": default_msg,
-        "en": "I looked twice and could not confirm the Rare Character Compendium codes I was about to name, so I leave them out. Give me a glyph or a code and I'll look it up 🐳",
+        "en": "I could not confirm the Rare Character Compendium codes I was about to name, so I leave them out. Give me a glyph or a code and I'll look it up 🐳",
     }.get(lang, default_msg)
     return msg, False
 
@@ -1789,8 +1789,11 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             and not re.search(r"日[语語文本]|翻[译譯]|[译譯]", request)):
         faults.append("The caller wrote Chinese and only quoted Japanese. Answer in the caller's language.")
     if getattr(lookup, "may_write", False) and (_asks_to_be_called(act.say) or _lacks_tools(act.say)):
-        faults.append("You ask a member to call you again, or say that a tool is missing. You have all your tools in this turn: read the list again, make the call and finish the "
-                      "work now. What cannot be finished now goes into `jobs`, and goes on by itself. Never ask anybody to call you again.")
+        faults.append("You ask a member to call you again, or say that a tool is missing. " + (
+            "Leave that sentence out and answer what was said." if getattr(lookup, "nothing_asked", "") or getattr(lookup, "held_back", "")
+            else "The site could not be reached just now: put the work into `jobs`, and it goes on by itself." if getattr(lookup, "tools_missing", False)
+            else "You have all your tools in this turn: read the list again, make the call and finish the work now. What cannot be finished now goes into `jobs`, "
+                 "and goes on by itself.") + " Never ask anybody to call you again.")
     if proposes_issue(own) and not re.search(r"issue|[遗遺][书書]|イシュー|이슈", asked, re.IGNORECASE):
         faults.append("You ask a member whether to open an issue. A clear wish or fault is noted at once: set \"issue\" to true and say in plain words that you "
                       "note it, without the word issue and without a title. Only for a doubtful remark ask, in one short plain question, whether to note it down.")
@@ -12149,7 +12152,7 @@ class PhilologyLibrary:
 
     def check(self) -> int:
         """Contact the MCP endpoint and return the number of read-only tools."""
-        self._tools_at = -float(LIBRARY_TOOLS_SECONDS)
+        self._read_tools()
         return len(self.tools())
 
     def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -23857,7 +23860,7 @@ class Bot:
                         "hallucinated RCC write claim" if is_write_claim else "unverified RCC code reference",
                         room_id, event_id, fabricated, sorted(written), sorted(seen),
                     )
-                    if task == "called" and job is None and self._nothing_done(event_id) and not getattr(self.lookup, "write_asked", False):
+                    if task == "called" and job is None and not is_write_claim and self._nothing_done(event_id):
                         # Nothing was done yet, so the same question is taken up again from the start, by itself.
                         raise ModelError("the answer named records that nothing showed")
                     act = dataclasses.replace(act, say=(honest,))
@@ -24038,7 +24041,7 @@ class Bot:
             self._change_jobs(str(kept["event_id"]), jobs, event_id)
             if desk and _DESK_ORDER.index(desk) >= _DESK_ORDER.index(str(kept["desk"])):
                 self.store.set_job_desk(str(kept["event_id"]), desk, event_id)
-            say = act.say if not _asks_to_be_called(act.say) else ()
+            say = act.say if not put_off else ()
             return dataclasses.replace(act, say=say or (self._job_names(str(kept["event_id"]), "waiting") or text["off"],), jobs=jobs)
         new = [job for job in jobs if isinstance(job, Job)]
         if not new:
