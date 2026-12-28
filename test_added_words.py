@@ -113,7 +113,7 @@ def test_the_lines_of_an_answer_stay_apart(night):
     assert "做一下在線辭典\n- 字形\n- 讀音" in night.asked[0]["body"]
 
 
-@pytest.mark.parametrize("bubble, left", [("是王力先生。", ["是王力先生。", "字表還在找。"]), ("Misura老師。", ["字表還在找。"])])
+@pytest.mark.parametrize("bubble, left", [("是王力先生。", ["是王力先生。\n字表還在找。"]), ("Misura老師。", ["字表還在找。"])])
 def test_an_answer_that_ends_in_a_title_stays(night, bubble, left):
     night.line("這是誰", "$more", "$link607")
     night.bot._awaiting[ROOM] = "$more"

@@ -13614,7 +13614,7 @@ def test_an_unsure_desk_asks_and_a_bare_yes_opens_the_issue(tmp_path):
     bot.deepseek = types.SimpleNamespace(gate=lambda *a, **k: pytest.fail("an answer to her question was gated"),
                                          breaker_open=lambda: False)
     talk_to(bot, "大肥魚，这个加不加，袁世凯避讳字", "$ask")
-    assert not github.created and sent_texts(matrix)[-1] == "这条要记给殿下加袁世凯的避讳字吗？"
+    assert not github.created and sent_texts(matrix)[-1] == "↳ 补充：这条要记给殿下加袁世凯的避讳字吗？"
     bot.gemini.act_value = act("", proposal="file")
     talk_to(bot, "好", "$yes")
     question = bot.gemini.room_facts["open_issue_question"]
@@ -13716,7 +13716,7 @@ def test_what_github_will_never_take_is_given_up_and_said(tmp_path):
     talk_to(bot, "大肥魚，幫我記這條", "$a")
     for _ in range(5):
         pay(bot)
-    assert not bot._owed() and sent_texts(matrix)[-1] == fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"]
+    assert not bot._owed() and sent_texts(matrix)[-1] == "↳ 補充：" + fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"]
 
 
 def test_a_failed_desk_keeps_what_was_asked_for(tmp_path):
@@ -13757,7 +13757,7 @@ def test_a_retry_opens_the_issue_as_it_was(tmp_path):
     pay(bot)
     assert [issue[0] for issue in github.created] == ["Larger glyphs"] and len(bot.gemini.calls) == 1
     link, sent = sent_texts(matrix)[-1], matrix.sent[-1][1]
-    assert fish_bot._ISSUE_LINK_RE.search(link) and sent["m.relates_to"]["m.in_reply_to"]["event_id"] == "$f"
+    assert fish_bot._ISSUE_LINK_RE.search(link) and sent["m.relates_to"]["m.in_reply_to"]["event_id"] == "$sent"
     assert not bot._owed()
 
 
@@ -13771,7 +13771,7 @@ def test_an_issue_the_desk_never_settles_is_told_and_logged_once(tmp_path, caplo
     talk_to(bot, "大肥魚，字圖太小，開個 issue", "$f")
     for _ in range(5):
         pay(bot)
-    assert sent_texts(matrix)[1:] == [fish_bot.OWED_LINES["zh-Hant"], fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"]]
+    assert sent_texts(matrix)[1:] == ["↳ 補充：" + fish_bot.OWED_LINES["zh-Hant"], "↳ 補充：" + fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"]]
     assert caplog.text.count("issue given up after 3 tries: $f") == 1
     assert store.question(ROOM, "@alice:example").event_id == "$f"
 
