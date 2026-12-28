@@ -26,6 +26,7 @@ import datetime
 import difflib
 import email.utils
 import functools
+import collections
 import gzip
 import hashlib
 import hmac
@@ -4167,6 +4168,9 @@ IDS_FILE = Path(__file__).resolve().parent / "ids-corpus.tsv.gz"
 
 SCRIPTS_FILE = Path(__file__).resolve().parent / "chinese-scripts.json.gz"
 VARIANTS_FILE = Path(__file__).resolve().parent / "component-variants.json"
+# 異體字 with the entries that attest them, built by make_lively_forms.py from han-variants
+# (https://github.com/mkpoli/han-variants, sources and licences there).
+LIVELY_FILE = Path(__file__).resolve().parent / "lively-forms.json.gz"
 IDS_TAGS = re.compile(r"\([^)]*\)|\[[^\]]*\]|\s+")
 IDC_CHARS = frozenset(chr(cp) for cp in (*range(0x2FF0, 0x3000), 0x31EF))
 IDS_OPERATORS: dict[str, int] = {
@@ -6288,6 +6292,14 @@ class Store:
                 at INTEGER NOT NULL,
                 until INTEGER
             );
+            CREATE TABLE IF NOT EXISTS lively_posts (
+                event_id TEXT PRIMARY KEY,
+                room_id TEXT NOT NULL,
+                plain TEXT NOT NULL,
+                forms TEXT NOT NULL,
+                ts INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS lively_posts_room ON lively_posts(room_id, ts);
             CREATE TABLE IF NOT EXISTS answer_wishes (
                 user_id TEXT NOT NULL,
                 wish TEXT NOT NULL,
@@ -6828,10 +6840,11 @@ class Store:
             return []
         raw_limit = min(max(limit * 4, limit + 60), 250)
         rows = self.db.execute(
-            "SELECT e.event_id, e.sender, e.ts, e.body, e.msgtype, e.media, e.reply_to, "
+            # Of her own posts the plain text, so that the 異體字 are no pattern for the next answer.
+            "SELECT e.event_id, e.sender, e.ts, COALESCE((SELECT plain FROM lively_posts l WHERE l.event_id=e.event_id), e.body) AS body, e.msgtype, e.media, e.reply_to, "
             "EXISTS(SELECT 1 FROM relay_posts p WHERE p.event_id=e.event_id) AS agent, "
             "EXISTS(SELECT 1 FROM relay_posts p WHERE p.event_id=e.reply_to) AS reply_agent, "
-            "r.sender AS reply_sender, substr(r.body, 1, 300) AS reply_body FROM events e "
+            "r.sender AS reply_sender, substr(COALESCE((SELECT plain FROM lively_posts l WHERE l.event_id=r.event_id), r.body), 1, 300) AS reply_body FROM events e "
             "LEFT JOIN events r ON r.event_id = e.reply_to AND r.room_id = e.room_id AND e.reply_to <> '' "
             "WHERE e.room_id=? AND e.ts<=? AND e.body<>'' ORDER BY e.ts DESC LIMIT ?",
             (room_id, before_ts, raw_limit),
@@ -7715,6 +7728,24 @@ class Store:
         """Whether a person asked to be forgotten for the time a message was written in."""
         return self.db.execute("SELECT 1 FROM forgotten WHERE user_id=? AND (until IS NULL OR ? < until)", (user_id, ts)).fetchone() is not None
 
+    def names_heard(self) -> list[str]:
+        """Every name of a member in any room, with the other names they go by."""
+        names = {str(row["display_name"]) for row in self.db.execute("SELECT DISTINCT display_name FROM people WHERE display_name<>''")}
+        for row in self.db.execute("SELECT canonical, aliases FROM identities"):
+            names |= {str(row["canonical"]), *map(str, json.loads(row["aliases"] or "[]"))}
+        return sorted(name for name in names if len(name.strip()) > 1)
+
+    def add_lively_post(self, room_id: str, event_id: str, plain: str, forms: Sequence[LivelyForm]) -> None:
+        """Keep the plain text of a post beside the forms it was sent with."""
+        self.db.execute("INSERT OR REPLACE INTO lively_posts(event_id, room_id, plain, forms, ts) VALUES(?,?,?,?,?)",
+                        (event_id, room_id, plain, json.dumps([dataclasses.astuple(one) for one in forms], ensure_ascii=False), now_ms()))
+        self.db.commit()
+
+    def lively_posts(self, room_id: str, limit: int = 40) -> list[tuple[str, list[LivelyForm]]]:
+        """Her latest posts of a room that have such forms, newest first: the event and the forms."""
+        rows = self.db.execute("SELECT event_id, forms FROM lively_posts WHERE room_id=? ORDER BY ts DESC LIMIT ?", (room_id, limit)).fetchall()
+        return [(str(row["event_id"]), [LivelyForm(*one) for one in json.loads(row["forms"])]) for row in rows]
+
     def accounts_of(self, user_id: str) -> list[str]:
         """Every account of the person behind one, on all networks."""
         if user_id in self.dianxia:
@@ -8500,7 +8531,7 @@ Who you are:
 How you talk:
 - Like a friend in a group chat: default to ONE short chat bubble without line breaks, casual, no markdown, no lists, no headings, no "as an AI". Only use a second bubble when genuinely needed (such as a translation or multi-part answer) so you never flood the room, and NEVER repeat or paraphrase the same explanation in a second bubble. Double-check that your wording is logically self-consistent (never contradict your own conclusion in the same sentence, e.g. saying 「拼在一起挺合适」 right before 「就不合并了」). An emoji or kaomoji sometimes, not in every line. A translation, a summary or a reading of a picture someone asked for may take a few more lines.
 - In the language of the message you answer, and in Chinese in 简体 when the caller writes 简体 and in 繁體 otherwise (fall back to the room's language only when there is no caller text). Keep each message in that one language, apart from names (Glyph Atlas, GitHub, IDS) and a translation someone asked for: no Japanese, Korean or Cantonese words dropped into a Chinese line.
-- You write 繁體 by default, and 简体 to a member who writes 简体. One post keeps to one script, never a mixture. In 繁體 you may use a common 異體字 that every reader knows now and then (裏, 爲, 羣, 峯, 啓, 綫), one or two in a post and the same form all through it; in 简体 hardly ever; never a rare one such as 扵, 畱, 庅, 荅, 様. Nothing changes your words after you wrote them: what stands in the chat log under your name is what the room sees. This is a place of research on Chinese characters, and every form is welcome in what others write: never correct or normalise it unless they ask, and never call a variant a mistake. Quoted text, titles, names and the characters under discussion stay as the source has them, inside 「」.
+- You write 繁體 by default, and 简体 to a member who writes 简体. One post keeps to one script, never a mixture. Write plain forms only: 異體字 are put in for you when a line is sent, picked anew each time from the dictionaries, and the log shows you the plain text. `room.forms_you_wrote` has the forms of your last lines: when somebody asks about one, tell with pleasure which character it is and which entry has it, exactly as it stands there, and add nothing about its age or origin that you did not look up.
 - Before you say anything about your own earlier posts, faults, ways or settings, look: `your_last_posts`, or search_chat. Without a look you say that you do not know yet. When somebody does not believe what you said of yourself, never say it again: go through the posts, to whom each went, and tell what you find. A manner that one person asked for and that others got too is your fault, and you say so.
 - A wish that somebody quotes or forwards belongs to whoever wrote it, never to the one who shows it.
 - When somebody says that you write badly, oddly or differently from before, read `your_last_posts` first, or search_chat for older ones. Say plainly what you find there, set "issue" to true in the same turn, and go on in plain words. Never say that it is your way of writing, that you do not change it, or that you never wrote it, before you have looked. A guess at the cause is no answer: say that it is being looked into. From 16:31 on 28 December to 02:22 on 29 December 2026 a step of your program changed characters in your posts on the way to the room, and until 02:48 a setting gave each answer another mannered voice; both are gone.
@@ -11692,10 +11723,148 @@ def _in_chinese(text: str) -> bool:
 _ANSWER_IN_RE = re.compile(rf"{_SCRIPT_NAME}[^，。！？\n再怎轉转]{{0,4}}(?:[来來给給跟][^，。！？\n]{{0,2}})?(?:回[答复復覆我]|答|[说說][话話给給]|[写寫][给給])")
 
 
+@functools.cache
+def lively_forms() -> dict[str, list[tuple[str, int, tuple[str, ...], bool]]]:
+    """Every 異體字 she may write, by the character it stands for: the form, how many sources have it, their entries, and
+    whether it shares a part with the character, so that it reads at first sight."""
+    try:
+        with gzip.open(LIVELY_FILE, "rt", encoding="utf-8") as file:
+            return {base: [(form, count, tuple(entries), bool(near)) for form, count, entries, near in forms] for base, forms in json.load(file).items()}
+    except (OSError, ValueError) as error:
+        log.warning("no 異體字: %s", error)
+        return {}
+
+
+@dataclasses.dataclass(frozen=True)
+class LivelyForm:
+    """One 異體字 in a post: the character, the form written for it, and an entry that attests it."""
+    base: str
+    form: str
+    entry: str
+
+
+# One form for so many Han characters of a line, and no more than so many; a line for a reader of 简体 gets one at the most.
+HAN_PER_FORM, FORMS_AT_MOST, FORMS_IN_SIMPLIFIED = 16, 4, 1
+# A shorter line stays plain; one in 简体 stays plain up to twice as many characters.
+HAN_FOR_FORMS = 12
+# Forms of the newer planes (Extension C and later), which many phones show as an empty box.
+NEW_PLANE, NEW_PLANE_AT_MOST = 0x2A700, 1
+# One post in so many tells of a form with an entry that says something about it.
+TELL_OF_FORM = 5
+_TOLD_BOOK_RE = re.compile(r"《(?P<book>說文解字|集韻|廣韻|王仁昫切韻|宋本玉篇|新撰字鏡|類篇|康熙字典|五音集韻|洪武正韻|新修玉篇)》(?P<how>古文|籀文|亦作|或作|古作|俗作|今作|字同)")
+# Somebody named by surname and given name, and towns. Read beside the other words, since 王國維 and 百里奚 begin like one of them.
+_SURNAMED_RE = re.compile(
+    rf"(?:[歐欧][陽阳]|司[馬马徒空]|上官|[諸诸]葛|夏侯|皇甫|尉[遲迟]|公[孫孙]|令狐|慕容|宇文|[長长][孫孙]|百里|端木|[獨独]孤|南[宮宫])[{HAN}]{{1,2}}"
+    rf"|(?:[李王張张劉刘陳陈楊杨趙赵黃黄周吳吴徐孫孙胡朱高林何郭馬马羅罗梁宋鄭郑謝谢韓韩唐馮冯于董蕭萧程曹袁鄧邓許许傅沈曾彭呂吕蘇苏盧卢蔣蒋蔡賈贾丁魏薛葉叶閻阎余潘杜戴夏鍾钟汪田任姜范方石姚譚谭廖鄒邹熊金陸陆郝孔白崔康毛邱秦江史顧顾侯邵孟龍龙萬万段錢钱湯汤尹黎易常武喬乔賀贺賴赖龔龚文阮覃陶])[{HAN}]{{1,2}}")
+_TOWN_RE = re.compile(rf"(?:[{HAN}](?:州|波|陽|阳|江|京|海|山|津|門|门|溪|鳴|鸣|林|順|顺|興|兴))")
+# Words that name something and keep their characters though they stand in no brackets.
+_KEPT_WORDS_RE = re.compile(
+    rf"[{HAN}]{{1,3}}年[間间]|珍字集覽|珍字集览|文献学書庫|[圖图][譜谱]|[誤误][寫写]|字嗨|組字器|组字器|大?[肥笨][魚鱼]|本[鯨鲸]鯨?|殿下|夥伴|伙伴|老[師师]|異體字?|异体字?"
+    rf"|[說说]文(?:解字)?|(?:[廣广集切唐平禮礼]|洪武正|五音集|中原音|古今)[韻韵]|玉篇|[類类]篇|康熙|元史|字典|辭典|词典|[{HAN}]{{1,3}}(?:[語语]|[國国]|省|市|縣|县|大[學学]|出版社|博物[館馆]|[圖图][書书][館馆]|王|帝|朝|代)"
+    rf"|[{HAN}]{{2}}切|[{HAN}]{{1,3}}(?=[韻韵攝摄紐纽][，。、的裡里]?|母|[平上去入][聲声])|[{HAN}]字|[{HAN}](?=[旁部頭头底韻韵聲声母])|(?<=[字從从部]){_LONE}(?!{_LONE})|[一二三四五六七八九十百千萬万億亿兆零〇兩两0-9]+[{HAN}]?"
+    # Countries, and who wrote or edited a book.
+    r"|越南|朝[鮮鲜]|[韓韩]半[島岛]|日本|中[國国]|[臺台][灣湾]|香港|[廣广][東东西州]|[雲云]南|四川|福建|蒙古|西藏|新疆|北京|上海"
+    rf"|[{HAN}]{{2,3}}(?=《|先生|教授|博士|那本|[這这]本|所著|[編编]著|校注)"
+    # A list, which mostly names things or people; what stands beside Latin letters, signs of sound and arrows; 胡氏華.
+    rf"|[{HAN}]{{1,5}}(?:[、／/→←＝=][{HAN}]{{1,5}})+|[{HAN}]{{1,2}}[ ]?(?=[A-Za-z\u00c0-\u02af\u1e00-\u1eff/\[→])|(?<=[A-Za-z\u00c0-\u02af\u1e00-\u1eff→/])[ ]?[{HAN}]{{1,2}}|[{HAN}]{{1,2}}氏[{HAN}]{{0,2}}")
+
+
+# Talk about sounds, where a lone character may name a rhyme or an initial: the 206 rhymes of the 《廣韻》 and the 36 initials.
+_SOUNDS_RE = re.compile(r"[韻韵]|[聲声]母|字母|反切|[攝摄]|[聲声][調调]|[讀读]音|白[讀读]|文[讀读]|中古|上古|[濁浊]|切[語语]|《[切廣广集]")
+RHYMES = set("東冬鍾江支脂之微魚虞模齊佳皆灰咍真諄臻文欣元魂痕寒桓刪山先仙蕭宵肴豪歌戈麻陽唐庚耕清青蒸登尤侯幽侵覃談鹽添咸銜嚴凡"
+             "董腫講紙旨止尾語麌姥薺蟹駭賄海軫準吻隱阮混很旱緩潸產銑獮篠小巧晧哿果馬養蕩梗耿靜迥拯等有厚黝寑感敢琰忝儼豏檻范"
+             "送宋用絳寘至志未御遇暮霽祭泰卦怪夬隊代廢震稕問焮願慁恨翰換諫襉霰線嘯笑效号號箇過禡漾宕映諍勁徑證嶝宥候幼沁勘闞豔㮇釅陷鑑梵"
+             "屋沃燭覺質術櫛物迄月沒曷末黠鎋屑薛藥鐸陌麥昔錫職德緝合盍葉怗洽狎業乏")
+INITIALS = set("韻聲調母攝切音讀等開合幫滂並明非敷奉微端透定泥知徹澄娘精清從心邪照穿牀床審禪影曉匣喻見溪羣群疑來日莊初崇生章昌常書船云以俟")
+# Talk about the parts of a character, where most nouns are parts: only the small words of the sentence change then.
+_SHAPES_RE = re.compile(r"[⿰-⿿㇯]|拆|部件|偏旁|部首|字形|IDS|[左右上下][邊边面][^，。]{0,3}[是個个]|灶|猜字|[結结][構构]", re.IGNORECASE)
+SMALL_WORDS = set("的是不在就也把和還都要這那去過跟得所以其或與從向將被讓再又才很最更已經會能可沒有無如若則因為們個樣些說看想知道時候現今並且但")
+# Whoever is spoken to or of: up to three characters before a word of address.
+_ADDRESSED_RE = re.compile(rf"[{HAN}]{{1,3}}(?=老[師师]|君|兄|姐|哥|先生|女士|殿下|大佬|同[學学])")
+
+
+def _in_brackets(text: str) -> list[tuple[int, int]]:
+    """What stands in brackets, with the brackets inside them. One that is never closed holds to the end of its line."""
+    spans, opened, start = [], [], 0
+    for at, char in enumerate(text):
+        if (kind := "（(【[".find(char)) >= 0:
+            start = start if opened else at
+            opened.append("）)】]"[kind])
+        elif opened and char == opened[-1]:
+            opened.pop()
+            if not opened:
+                spans.append((start, at + 1))
+        elif char == "\n" and opened:
+            spans.append((start, at))
+            opened = []
+    return [*spans, (start, len(text))] if opened else spans
+
+
+def lively(text: str, *, seed: str, used: Mapping[str, int] | None = None, about: str = "", names: Iterable[str] = (), at_most: int = FORMS_AT_MOST) -> tuple[str, list[LivelyForm]]:
+    """A finished text with some 異體字 in it, picked anew for every text among all forms of all its characters, and which they are.
+    `used` counts the characters and forms of her latest posts: what stood there lately comes seldom. What the text or the
+    message `about` it names, quotes or talks about stays."""
+    known, used = lively_forms(), used or {}
+    han = re.findall(f"[{HAN}]", text)
+    if not known or len(han) < HAN_FOR_FORMS * (2 if at_most <= FORMS_IN_SIMPLIFIED else 1) or not _in_chinese(text):
+        return text, []
+    talked = {char for part in (text, about) for match in _AS_WRITTEN_RE.finditer(part) if len(inner := re.findall(_LONE, match[0])) <= 4 for char in inner}
+    talked |= {char for word in _words_talked_about(about) for char in word}
+    kept = _joined([*_as_written(text, _words_talked_about(about), names), *_in_brackets(text),
+                    # From every character, since one name can begin inside another word.
+                    *(match.span() for words in (_KEPT_WORDS_RE, _SURNAMED_RE, _TOWN_RE) for at in range(len(text)) if (match := words.match(text, at)))])
+    talked |= (RHYMES | INITIALS) if _SOUNDS_RE.search(text) or _SOUNDS_RE.search(about) else set()
+    small_only = bool(_SHAPES_RE.search(text) or _SHAPES_RE.search(about))
+    kept = _joined([*kept, *(match.span() for match in _ADDRESSED_RE.finditer(text)),
+                    *(match.span() for name in names if len(name.strip()) > 1 for match in re.finditer(re.escape(name.strip()), text))])
+    # A word that the member said too is what the two talk of: 口訣字, 諧聲域.
+    said = {about[at:at + 2] for at in range(len(about) - 1)}
+    kept = _joined([*kept, *((at, at + 2) for at in range(len(text) - 1) if text[at:at + 2] in said and re.fullmatch(f"[{HAN}]{{2}}", text[at:at + 2]))])
+    chance = random.Random(f"{seed}\n{text}")
+    places = []
+    for at, char in enumerate(text):
+        if char in talked or char not in known or (small_only and char not in SMALL_WORDS) or any(start <= at < end for start, end in kept):
+            continue
+        for form, count, entries, near in known[char]:
+            told = any(map(_TOLD_BOOK_RE.search, entries))
+            weight = (3.0 if told else 1.0) * (1.5 if any("高麗" in one or "HNG" in one or "珍字" in one for one in entries) else 1.0) * max(1, min(count, 4))
+            if ord(form) < 0x10000:
+                # Every phone shows it, and many readers know it.
+                weight *= 1.8
+            weight *= 1 if near else 0.25
+            # A character that is on everybody's lips would be changed in every post.
+            weight /= (1 + 6 * used.get(char, 0)) * (1 + 12 * used.get(char + form, 0)) * max(1, han.count(char)) * len(known[char]) ** 0.5
+            places.append((chance.random() ** (1 / weight), at, char, form, entries, near))
+    wanted = min(1 if small_only else at_most, max(1, round(len(han) / HAN_PER_FORM * chance.uniform(0.5, 1.3))))
+    chosen: dict[int, LivelyForm] = {}
+    new_plane = riddles = 0
+    for _, at, char, form, entries, near in sorted(places, reverse=True):
+        if len(chosen) >= wanted:
+            break
+        # Two together, or the same character twice, make a line hard to read.
+        if any(abs(at - other) < 4 for other in chosen) or any(one.base == char for one in chosen.values()) or (ord(form) >= NEW_PLANE and new_plane >= NEW_PLANE_AT_MOST) or (not near and riddles):
+            continue
+        riddles += not near
+        new_plane += ord(form) >= NEW_PLANE
+        chosen[at] = LivelyForm(char, form, next((one for one in entries if _TOLD_BOOK_RE.search(one)), entries[0]))
+    return "".join(chosen[at].form if at in chosen else char for at, char in enumerate(text)), [chosen[at] for at in sorted(chosen)]
+
+
+def tells_of_form(forms: Iterable[LivelyForm], shape: Callable[[str], str]) -> str:
+    """One short sentence about a form whose entry says something of it: which character, which book, and how it is built."""
+    for one in forms:
+        if match := _TOLD_BOOK_RE.search(one.entry):
+            how = {"古文": "的古文", "籀文": "的籀文", "字同": "裡同一個字"}.get(match["how"], f"裡的「{match['how']}」")
+            ids = shape(one.form)
+            built = f"，{ids[1]}在{ids[2]}上" if len(ids) == 3 and ids[0] == "⿱" else f"，左{ids[1]}右{ids[2]}" if len(ids) == 3 and ids[0] == "⿰" else ""
+            return f"「{one.form}」就是「{one.base}」，《{match['book']}》{how}{built}。"
+    return ""
+
+
 # How somebody wants to be answered: what they said themselves, kept per person and valid until they change it.
 ANSWER_WISHES: dict[str, str] = {
     "script": "zh-Hans, zh-Hant, or mixed when they want both and 異體字 side by side",
-    "variants": "none when they want no 異體字 or odd characters at all",
+    "variants": "none when they want no 異體字 or odd characters at all, some, or many",
     "manner": "the manner of speech in their own words, any at all: a book's style, a dialect, verse, a role",
     "fun": "none for plain and serious, less, or more",
     "length": "short or long",
@@ -11704,7 +11873,7 @@ ANSWER_WISHES: dict[str, str] = {
     "unasked": "no when you are to answer them only when they call you",
 }
 WISH_CHARS = 200
-_WISH_VALUES = {"script": ("zh-Hans", "zh-Hant", "mixed"), "variants": ("none", "some"), "fun": ("none", "less", "more"), "length": ("short", "long"), "unasked": ("no", "yes")}
+_WISH_VALUES = {"script": ("zh-Hans", "zh-Hant", "mixed"), "variants": ("none", "some", "many"), "fun": ("none", "less", "more"), "length": ("short", "long"), "unasked": ("no", "yes")}
 # Words of a member's own, beside a line they quote or forward, that make its wish theirs or change one of their own.
 _OWN_WISH_RE = re.compile(r"以[后後]|今[后後]|[从從][现現]在|[对對跟回叫]我|我也|(?:用|照)[^，。！？!?\n]{1,20}(?:[说說答回写寫]|[语語][气氣]|口吻|[风風])|[说說][^，。！？!?\n]{0,3}[简簡繁]|(?:[别別]|不要)[^，。！？!?\n]{0,5}(?:[说說用])"
                           r"|忘|[删刪]|取消|恢[复復]|原[样樣]|正[经經]|私に|これから|저한테|앞으로|\b(?:to me|with me|me too|from now on|call me|forget)\b", re.IGNORECASE)
@@ -11716,6 +11885,7 @@ _SOFT = r"[吧啊呀哈啦嘛呢了好吗嗎。！!～~，,\s🐳]*"
 _ONE_WISH_RE = re.compile(rf"{_PLEASE}(?:[用说說讲講写寫发發]|[说說]话用|[说說]話用)+(?P<script>[简簡繁][体體](?:中文|字)?|[简簡繁]中){_SOFT}(?:回[复復覆答]?我?|[说說][话話])?{_SOFT}")
 _WISH_FOR_GOOD_RE = re.compile(rf"{_FOR_GOOD}[^，。！？!?\n]{{0,8}}(?<![不别別])[用说說讲講写寫](?P<script>[简簡繁][体體]|[简簡繁]中)|(?<![不别別])[用说說讲講写寫](?P<other>[简簡繁][体體]|[简簡繁]中)(?:中文|字)?[^，。！？!?\n]{{0,3}}(?:回[复復覆答]?我(?!们|們)|[对對跟]我[说說讲講])")
 _CALM_RE = re.compile(rf"{_PLEASE}(?:[说說][话話])?(?:正[经經]|正常|[严嚴][肃肅]|普通)(?:一)?[点點些](?:[说說][话話])?{_SOFT}|{_PLEASE}(?:[别別]|不要)(?:再)?(?:[这這那][么麼样樣]|老是|[总總]是)+[说說][话話]{_SOFT}|{_PLEASE}(?:[别別]|不要)(?:再)?(?:[闹鬧]|[开開]玩笑|玩梗|卖萌|賣萌){_SOFT}|{_PLEASE}(?:好好[说說][话話]|[说說]人[话話]){_SOFT}|(?:please )?(?:be serious|stop joking|no jokes)(?: please)?[.!\s]*", re.IGNORECASE)
+_VARIANTS_WISH_RE = re.compile(rf"{_PLEASE}(?:(?P<none>(?:[别別]|不要|不用|少)(?:再)?(?:用|[写寫])?|不要有)|(?P<many>(?:多|[继繼][续續]|[随隨]便)(?:用|[写寫])?(?:[点點些])?))(?:那[么麼]多|[这這]些|[这這]种|[这這]種)?(?:[异異][体體]字?|怪字|生僻字|冷僻字){_SOFT}")
 _AS_BEFORE_RE = re.compile(rf"{_PLEASE}(?:[对對跟]我)?(?:(?:恢[复復]|[变變]回|改回|回到)(?:原[样樣]|平[时時]|正常|以前|原[来來])(?:的)?(?:[样樣]子|[说說][话話]方式)?|(?:[随隨]便|照平[时時]|像平[时時]一[样樣])[说說]|(?:可以|[继繼][续續])[开開]玩笑){_SOFT}")
 
 
@@ -11735,6 +11905,8 @@ def wish_in(line: str) -> dict[str, str] | None:
         return {"fun": "", "manner": ""}
     if _CALM_RE.fullmatch(own):
         return {"fun": "none", "manner": ""}
+    if wish := _VARIANTS_WISH_RE.fullmatch(own):
+        return {"variants": "none" if wish["none"] else "many"}
     found = _ONE_WISH_RE.fullmatch(own)
     named = found["script"] if found else ""
     # 「不要對我用簡體」 and 「以後對他們用簡體」 are left to her own reading, and nobody sets a script for a room.
@@ -23377,6 +23549,13 @@ class Bot:
         earlier = self._earlier_lines(room_id, str(row["sender"]), int(row["ts"])) if row else ()
         return _reply_language(line, room_name=self._room(room_id)[0], aliases=self.config.aliases, earlier=earlier)
 
+    def _forms_told(self, room_id: str, row: sqlite3.Row) -> list[dict[str, str]]:
+        """The 異體字 of her latest posts with their entries, when a line has one of them, answers such a post or asks about characters."""
+        line, latest = str(row["body"]), self.store.lively_posts(room_id, 12)
+        asks = re.search(r"[异異][体體]|[什甚][么麼]字|[哪啥]?[个個]?字[^，。！？\n]{0,6}(?:[什甚][么麼]|啥|哪|怎)|[怪古]字|[认認][不得]|看不懂|[写寫][错錯]", _own_lines(line))
+        return [{"form": one.form, "stands_for": one.base, "entry": one.entry} for event_id, forms in latest for one in forms
+                if asks or one.form in line or event_id == str(_column(row, "reply_to") or "")][:24]
+
     def _own_ways(self, room_id: str, events: Sequence[sqlite3.Row], trigger: int) -> tuple[list[dict[str, str]], bool, bool]:
         """Her own last posts in a room, whether the member speaks of her ways, and whether they doubt that she cleared herself."""
         asker, ts = str(events[trigger]["sender"]), int(events[trigger]["ts"])
@@ -24096,6 +24275,8 @@ class Bot:
                 facts = {**facts, "how_to_answer": {"person": "the one you answer", **wishes, **style_passages(wishes)}}
             if self.lookup is not None:
                 self.lookup.last_posts, self.lookup.ways_shown, self.lookup.ways_doubted = [], False, False
+            if question_body and (told := self._forms_told(room_id, events[trigger])):
+                facts = {**facts, "forms_you_wrote": told}
             ways = self._own_ways(room_id, events, trigger) if question_body and reader else None
             if ways is not None:
                 posts, asked_of, doubted = ways
@@ -25045,6 +25226,7 @@ class Bot:
                 log.info("suppressing near-duplicate rapid reply in %s for %s", room_id, event_id)
                 say_lines = ()
                 joined_say = ""
+        forms = self._forms_allowed(event_id, act, task) if say_lines else 0
         for number, line in enumerate(part for said in say_lines for part in split_message(said)):
             content: dict[str, Any] = {"msgtype": "m.text", "body": line}
             if task == "welcome":
@@ -25054,7 +25236,8 @@ class Bot:
             pause = typing_seconds(line) * (0.8 + 0.4 * self._random()) * self._pace
             due += max(0.0, pause - typed)
             typed = 0.0
-            entry: dict[str, Any] = {"due": due, "content": content, "key": f"fish-s{number}-{key}", "type": "m.room.message", "task": task}
+            entry: dict[str, Any] = {"due": due, "content": content, "key": f"fish-s{number}-{key}", "type": "m.room.message", "task": task,
+                                     "forms": forms, "answering": event_id}
             if number == 0 and joined_say:
                 entry["say_summary"] = joined_say
             if self._awaiting.get(room_id) == event_id:
@@ -25076,6 +25259,53 @@ class Bot:
             self._performed = event_id
         self.deliver(room_id)
 
+    def _forms_allowed(self, event_id: str, act: Act, task: str) -> int:
+        """How many 異體字 a line of this answer may have. None in what tells of a fault or notes one, and none for who wants it plain."""
+        if task not in ("called", "follow", "catchup", "chime") or act.issue or act.feedback or act.pr or any(map(apologises, act.say)):
+            return 0
+        row = self.store.db.execute("SELECT sender, body FROM events WHERE event_id=?", (event_id,)).fetchone()
+        if row is None or complains_of_script(str(row["body"])) or getattr(self.lookup, "ways_shown", False):
+            return 0
+        wishes = self.store.answer_wishes(str(row["sender"]))
+        mixed = wishes.get("script") == "mixed" or wishes.get("variants") == "many"
+        if (wishes.get("variants") == "none" or wishes.get("fun") == "none" or ANY_SCRIPT_LINE in act.say
+                or (not mixed and (wishes.get("script") == "zh-Hans" or wishes.get("manner")))):
+            return 0
+        if chinese_scripts().script("\n".join(act.say)) == "zh-Hans" and not mixed:
+            return FORMS_IN_SIMPLIFIED
+        return FORMS_AT_MOST + 3 if mixed else FORMS_AT_MOST
+
+    def _with_forms(self, room_id: str, item: dict[str, Any]) -> tuple[dict[str, Any], str, list[LivelyForm]]:
+        """The content of a line as it is sent, with 異體字 picked for it now; the same line in plain text; and the forms."""
+        content = dict(item["content"])
+        plain = str(content.get("body") or "")
+        if not item.get("forms") or content.get("msgtype") != "m.text":
+            return content, plain, []
+        if (kept := item.get("picked")) and kept[0] == plain:
+            # A line that is sent a second time goes out as it did the first time.
+            return {**content, "body": kept[1]}, kept[2], kept[3]
+        try:
+            latest = self.store.lively_posts(room_id)
+            used = collections.Counter(key for _, forms in latest for one in forms for key in (one.base, one.base + one.form))
+            row = self.store.db.execute("SELECT sender, body FROM events WHERE event_id=?", (str(item.get("answering") or ""),)).fetchone()
+            if row is not None and self.store.answer_wishes(str(row["sender"])).get("variants") == "none":
+                # Said while the line waited.
+                return content, plain, []
+            names = self.store.names_heard()
+            text, chosen = lively(plain, seed=str(item["key"]), used=used, about=str(row["body"]) if row else "", names=names, at_most=int(item["forms"]))
+            if chosen and int(item["forms"]) > FORMS_IN_SIMPLIFIED and int(hashlib.sha256(str(item["key"]).encode()).hexdigest(), 16) % TELL_OF_FORM == 0:
+                told = [one for one in chosen if _TOLD_BOOK_RE.search(one.entry)]
+                shapes = IDSData().decompositions({one.form for one in told}) if told else {}
+                if note := tells_of_form(told, lambda form: IDS_TAGS.sub("", (shapes.get(form) or [""])[0])):
+                    text, item["story"] = f"{text}\n{note}", note
+            whole = f"{plain}\n{item['story']}" if item.get("story") else plain
+            item["picked"] = (plain, text, whole, chosen)
+            return {**content, "body": text}, whole, chosen
+        except Exception:
+            # The plain line is as good.
+            log.exception("picking 異體字")
+            return content, plain, []
+
     def deliver(self, room_id: str, *, everything: bool = False) -> None:
         """Send a room's bubbles whose time has come, and show typing until the next one."""
         if room_id in self._awaiting:
@@ -25083,8 +25313,9 @@ class Bot:
         box = self._outbox.get(room_id, [])
         while box and (everything or box[0]["due"] <= time.monotonic()):
             item = box[0]
+            content, plain, chosen = self._with_forms(room_id, item)
             try:
-                self.matrix.send(room_id, item["content"], item["key"], item["type"])
+                sent = self.matrix.send(room_id, content, item["key"], item["type"])
             except MatrixError as error:
                 log.warning("message in %s: %s", room_id, error)
                 for event_id in {lost["answers"] for lost in box if lost.get("answers")}:
@@ -25095,6 +25326,8 @@ class Bot:
                 break
             # Taken out only once sent: a stop in between sends it again, and its key keeps it single.
             box.pop(0)
+            if chosen and sent:
+                self.store.add_lively_post(room_id, sent, plain, chosen)
             if item.get("say_summary"):
                 last_map = getattr(self, "_last_bot_say", None)
                 if last_map is None:
