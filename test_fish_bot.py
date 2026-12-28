@@ -13499,10 +13499,10 @@ def test_a_rare_component_is_looked_up_before_it_is_written_to_the_compendium(tm
     refused = lookup.run("rare_add_record", {"ids": ["⿸𠝦丶"]})
     assert "not written" in refused["error"] and "U+20766" in refused["error"]
     assert "not written" in lookup.run("rare_add_record", {"ids": ["⿸𠝦丶"]})["error"]
-    written = lookup.run("rare_add_record", {"ids": ["⿸𠂝丶"]})
+    written = lookup.run("rare_add_record", {"ids": ["⿸𠂝丶"], "sightings": [{"place": "p"}]})
     assert written["components_written"][0]["code_point"] == "U+2009D"
     lookup.run("characters", {"text": "𠝦"})
-    assert "error" not in lookup.run("rare_add_record", {"ids": ["⿸𠝦丶"]})
+    assert "error" not in lookup.run("rare_add_record", {"ids": ["⿸𠝦丶"], "sightings": [{"place": "p"}]})
 
 
 def test_the_cutter_link_may_be_given_without_a_lookup(tmp_path):
