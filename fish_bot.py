@@ -2267,7 +2267,7 @@ class Elsewhere:
         """Send the request for an issue that is kept."""
         row = self.store.elsewhere(event_id, repo)
         content = {"event_id": event_id, "repo": repo, "title": row["title"], "body": row["body"], "lang": row["lang"]}
-        key = hashlib.sha256(f"{event_id} {repo} {row['tries']}".encode()).hexdigest()[:40]
+        key = hashlib.sha256(f"{event_id} {repo} {row['tries']} {row['heard']}".encode()).hexdigest()[:40]
         # Counted first, so that an answer lost on the way is asked for under a new key.
         self.store.set_elsewhere(event_id, repo, tries=int(row["tries"]) + 1, sent_at=now_ms(), state="", why="")
         try:
@@ -2313,8 +2313,9 @@ class Elsewhere:
                 log.info("opened %s#%s for %s", row["repo"], number, row["event_id"])
         elif state in ("refused", "failed") and told_by not in str(row["heard"]).split():
             if state == "refused" and str(content.get("why") or "").startswith("too many"):
-                # The number of the others says nothing against this one. It is sent again a little later.
+                # The number of the others says nothing against this one. It is sent again a little later, and that was no try.
                 state = "unsent"
+                self.store.set_elsewhere(row["event_id"], row["repo"], tries=max(0, int(row["tries"]) - 1))
             # The answer to an earlier try is still in the room and says nothing about this one.
             until = content.get("until") if content.get("waits") is True else 0
             until = until if isinstance(until, int) and not isinstance(until, bool) and 0 < until < now_ms() + 2 * 86_400_000 else 0
@@ -2331,7 +2332,9 @@ class Elsewhere:
             lines = AGAIN_LINES.get(lang) or AGAIN_LINES["en"]
             return lines["until"].format(place=row["repo"], when=in_a_while(int(row["until"]), lang)) if row["first"] else lines["too"]
         lines = elsewhere_lines(str(row["repo"]), lang)
-        return lines[row["state"] if row["state"] in ("refused", "failed") else "later"].format(repo=row["repo"], why=row["why"])
+        # One that was too many stands in a line; one that could not be sent, or that nobody answers, waits for the computer.
+        state = "failed" if row["state"] == "unsent" and row["why"] else row["state"]
+        return lines[state if state in ("refused", "failed") else "later"].format(repo=row["repo"], why=row["why"])
 
 
 # A whole text is drawn by a fixed program on a maintainer's computer. An event of the first type carries the text, and events
@@ -25058,17 +25061,14 @@ class Bot:
             return issue
         lang = self._language(room_id, event_id)
         body = re.sub(r"(\nFrom the Matrix discussion in [^\n]*?) Participants: [^\n]*$", r"\1", body)
-        # A second line on a matter whose issue is still on its way is no second issue.
-        row = next((one for one in self.store.elsewheres(room_id) if one["repo"] == repo and one["event_id"] != event_id
-                    and one["state"] != "refused" and similar_title(decision.title, str(one["title"]))), None)
-        if row is not None:
-            kept_for = str(row["event_id"])
-        else:
-            row, kept_for = self.elsewhere.open(room_id, event_id, repo, decision.title, body, lang, names=names.values()), event_id
+        # A second line on a matter whose issue is still on its way is no second issue. The first line keeps its own number.
+        kept = next((one for one in self.store.elsewheres(room_id) if one["repo"] == repo and one["event_id"] != event_id
+                     and one["state"] != "refused" and similar_title(decision.title, str(one["title"]))), None)
+        row = kept or self.elsewhere.open(room_id, event_id, repo, decision.title, body, lang, names=names.values())
+        if kept is None:
+            self.store.set_elsewhere(event_id, repo, told={"opened": "number", "refused": "given up"}.get(row["state"], "later"))
         if row["state"] == "opened":
-            self.store.set_elsewhere(kept_for, repo, told="number")
             return Elsewhere.issue(row)
-        self.store.set_elsewhere(kept_for, repo, told="given up" if row["state"] == "refused" else "later")
         if row["state"] == "refused":
             log.error("no issue in %s for %s: %s", repo, event_id, row["why"])
         lead = "" if after_chat else without_promises(decision.reply.strip())[:MAX_REPLY - 400]
@@ -25083,6 +25083,8 @@ class Bot:
             lines = elsewhere_lines(repo, str(row["lang"]) or self._language(room_id, event_id))
             if not row["told"] and not row["state"] or row["state"] == "unsent":
                 if now - int(row["sent_at"]) >= ISSUE_AGAIN_SECONDS * 1000:
+                    # Until something is heard of it, it is asked for again.
+                    self.store.set_elsewhere(event_id, repo, told="")
                     self.elsewhere.send(event_id, repo)
                 continue
             if row["state"] == "refused" and int(row["tries"]) < 2:

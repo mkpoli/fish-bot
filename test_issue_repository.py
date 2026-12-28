@@ -157,6 +157,33 @@ def test_too_many_is_never_the_last_word(room):
     assert len(sent_texts(room.matrix)) == 2 and "#501" in sent_texts(room.matrix)[1]
 
 
+def test_what_was_too_many_is_still_sent_plainer_when_it_is_refused(room):
+    room.answers = [{"state": "refused", "why": "too many issues"}, {"state": "refused", "why": "a name"}, {"state": "refused", "why": "a name"}, {}]
+    room.file(body="> 千千結: 不對\n\nA wrong stroke.")
+    assert sent_texts(room.matrix) == [fish_bot.ELSEWHERE_LINES["zh-Hant"]["failed"].format(repo="mkpoli/han-input")]
+    for _ in range(6):
+        room.wait(700)
+        while room.chunk and room.chunk[0]["event_id"] != getattr(room, "last", ""):
+            room.last = room.chunk[0]["event_id"]
+            room.bot.elsewhere.hear(ROOM, room.chunk[0])
+    assert any(">" not in asked["body"] for asked in room.asked)
+
+
+def test_one_sent_again_without_an_answer_is_sent_until_there_is_one(room):
+    room.answers = [{"state": "refused", "why": "too many issues"}]
+    room.file()
+    before = len(room.asked)
+    room.wait(3600)
+    room.wait(3600)
+    assert len(room.asked) >= before + 2
+
+
+def test_the_number_stays_with_the_first_line_that_asked(room):
+    room.file(title="Add the phases of the Qing table", event_id="$one")
+    room.file(title="Add the phases of the Qing table", event_id="$two")
+    assert room.store.elsewhere("$one", "mkpoli/han-input")["told"] in ("later", "number") and room.store.elsewhere("$two", "mkpoli/han-input") is None
+
+
 def test_a_refused_one_that_opens_later_is_told(room):
     room.answers = [{"state": "refused", "why": "x"}] * 2
     room.file()
