@@ -1073,6 +1073,43 @@ def complains_of_script(text: str) -> bool:
         _SCRIPT_COMPLAINT_RE.search(clause) and not _NO_FAULT_RE.search(clause) for clause in (own, *re.split(r"[，,。；;！!？?\n]", own)))
 
 
+# How she speaks, whom she takes somebody for, and what she said before.
+_WAYS_RE = re.compile(r"腔|[语語][气氣]|口吻|文[风風]|口[气氣]|[说說][话話]|用字|[写寫]法|泛化|[认認](?:出|[错錯]|得)|(?:[这這那][么麼样樣]|如此)(?:[写寫说說回答]|[对對])|\b(?:tone|style|manner)\b", re.IGNORECASE)
+_TO_HER_RE = re.compile(r"你|您|[鱼魚鲸鯨肥]|\byou\b", re.IGNORECASE)
+_WHAT_SHE_SAID_RE = re.compile(r"(?:你|您|大?肥[鱼魚])[^，。！？!?\n]{0,4}(?:[刚剛]才|[刚剛][刚剛]|之前|早先|先前|昨天|上次|[当當][时時]|明明)[^，。！？!?\n]{0,8}(?:[说說][过過的]?|[写寫]|答[应應]|[发發]|改)")
+_DISBELIEF_RE = re.compile(r"不信|[骗騙]人|撒[谎謊]|胡[说說扯]|瞎[说說扯]|不[对對是](?:吧|[啊呀吗嗎]|$)|[错錯]了|明明|你就是|不是[这這][样樣]|\b(?:don'?t believe|not true|liar?|wrong)\b", re.IGNORECASE)
+# 「只對渚老師才那樣寫」, 「一直都是平常話」, 「認人沒認錯」: she clears herself.
+_CLEARS_HERSELF_RE = re.compile(
+    r"(?<!不)(?:只|[仅僅]|光)(?!是)[^，。！？!?\n]{0,14}(?:才|[条條]|[这這那][么麼样樣]|[写寫说說])|(?:一直|[从從][来來]|向[来來]|始[终終])(?:都)?(?:是|[没沒不])|[从從](?:[没沒]|未)"
+    r"|(?:[没沒](?:有)?|不(?:是|[会會]))[^，。！？!?\n]{0,4}(?:[认認][错錯]|泛化|混[淆在])|[认認]得出|不信就|[跟和與与][^，。！？!?\n]{1,8}[没沒無无][关關]|[無无][关關]")
+_OWNS_IT_RE = re.compile(r"[是您你][说說]?[对對]的|不[实實]|[说說][错錯]|收回|不只|不止|[还還][没沒](?:查|看|翻)|[查翻看]了|不知道|不[确確]定")
+
+
+def asks_of_her_ways(lines: Sequence[str]) -> bool:
+    """Whether a member's lines speak of how she behaves: her manner, whom she took them for, what she said before."""
+    own = "\n".join(map(_own_lines, lines))[:600]
+    return bool(_WHAT_SHE_SAID_RE.search(own) or (_WAYS_RE.search(own) and _TO_HER_RE.search(own) and not _ON_A_PAGE_RE.search(own)))
+
+
+def clears_herself(text: str) -> bool:
+    """Whether a text of hers says of her own ways that they are in order, or only so and so."""
+    return any(_WAYS_RE.search(one) and _CLEARS_HERSELF_RE.search(one) and not _OWNS_IT_RE.search(one) for one in _sentences(_QUOTED_RE.sub("", text)))
+
+
+def without_clearing_herself(say: Iterable[str]) -> tuple[str, ...]:
+    """A reply without the sentences in which she clears herself."""
+    kept = ("".join(one for one in _sentences(text) if not clears_herself(one)).strip() for text in say)
+    return tuple(text for text in kept if re.search(r"\w", text))
+
+
+# What she says when nothing but such a sentence was left.
+UNCHECKED_LINES = {
+    "zh-Hans": "这一点本鲸还没查清楚，先去翻自己的记录，不先下结论。", "zh-Hant": "這一點本鯨還沒查清楚，先去翻自己的記錄，不先下結論。",
+    "ja": "そこはまだ確かめていません。自分の書いたものを見直してから答えます。", "ko": "그 부분은 아직 확인하지 못했어요. 제가 쓴 글을 먼저 다시 볼게요.",
+    "vi": "Chỗ đó mình chưa kiểm tra. Mình xem lại những gì mình đã viết rồi mới trả lời.", "en": "I haven't checked that yet. I'll go through my own posts before I say anything.",
+}
+
+
 # A line of verse, of a sea report or of a logbook. As ornament it is welcome; in place of an answer it says nothing.
 _VERSE_RE = re.compile(r"([\u3400-\u9fff]{4,7})[，,]([\u3400-\u9fff]{4,7})[。！!～~；;]?")
 _PLAIN_WORD_RE = re.compile(r"[了的是您你我吗嗎吧呢这這那不没沒就也还還都请請可无無此暂暫收存留待考核记記附同异異见見]")
@@ -1821,6 +1858,15 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
                           "in this turn, with the lines in question; do not wait to be asked for it.")
         if _DEFENDS_WRITING_RE.search(own):
             faults.append("You defend how you wrote, or deny it. Compare `your_last_posts` with what the member says, admit what is there, and write plainly.")
+    if clears_herself(own):
+        posts = "\n".join(getattr(lookup, "last_posts", ()))
+        if getattr(lookup, "ways_doubted", False):
+            faults.append("You cleared yourself in this talk already, and the member does not believe it. Never say it a second time. Go through your posts one by one, "
+                          "to whom each went and how it is written, and say what you find; when it bears the member out, say so and take the first "
+                          f"answer back. When you cannot tell, say that you do not know yet. Your posts, newest first:\n{posts}")
+        elif not getattr(lookup, "ways_shown", False) and "search_chat" not in getattr(lookup, "ran", ()):
+            faults.append("You say something about your own earlier posts or ways, and you did not look. Compare it with your posts, and say only what they show. "
+                          f"Without a look, say that you do not know yet. Your posts, newest first:\n{posts}")
     if puts_on_an_act(act.say, asked):
         faults.append("Your reply speaks in verse or like a storyteller, and nobody asked for that. Say the same thing in plain words.")
     if _SORRY_RE.search(own) and _PUN_RE.search(own):
@@ -3703,6 +3749,8 @@ _LEFT_OUT_RE = re.compile(rf"[（(【\[]\s*{_LEAVE}[。！!～~]*\s*[）)】\]]|
 # How long after such a line a picture of the same person belongs to it, and how long before.
 LEFT_OUT_AFTER_MS, LEFT_OUT_BEFORE_MS = 60_000, 10_000
 LEFT_OUT = "left-out"
+# How long the lines of one member about her own ways, and her answers to them, are one talk.
+OWN_WAYS_MS = 15 * 60_000
 
 
 def left_out(text: str) -> bool:
@@ -6422,6 +6470,13 @@ class Store:
             self.db.execute("UPDATE events SET body=? WHERE event_id=? AND room_id=? AND sender=? AND msgtype IN ('m.text', 'm.notice', 'm.emote')", (body, event_id, room_id, sender))
             self.db.commit()
 
+    def posts_with_receiver(self, room_id: str, user_id: str, limit: int = 20) -> list[sqlite3.Row]:
+        """What the bot itself wrote last in a room, newest first, each with the member it answered."""
+        return self.db.execute(
+            "SELECT e.ts, e.body, (SELECT p.display_name FROM events a JOIN people p ON p.room_id=a.room_id AND p.user_id=a.sender WHERE a.event_id=e.reply_to LIMIT 1) AS receiver "
+            "FROM events e WHERE e.room_id=? AND e.sender=? AND e.msgtype='m.text' AND e.event_id NOT IN (SELECT event_id FROM relay_posts) ORDER BY e.ts DESC LIMIT ?",
+            (room_id, user_id, limit)).fetchall()
+
     def own_posts(self, room_id: str, user_id: str, limit: int = 12) -> list[sqlite3.Row]:
         """What the bot itself wrote last in a room, newest first; what others post under its account is left out."""
         return self.db.execute("SELECT ts, body FROM events WHERE room_id=? AND sender=? AND msgtype='m.text' AND event_id NOT IN (SELECT event_id FROM relay_posts) "
@@ -8312,6 +8367,8 @@ How you talk:
 - Like a friend in a group chat: default to ONE short chat bubble without line breaks, casual, no markdown, no lists, no headings, no "as an AI". Only use a second bubble when genuinely needed (such as a translation or multi-part answer) so you never flood the room, and NEVER repeat or paraphrase the same explanation in a second bubble. Double-check that your wording is logically self-consistent (never contradict your own conclusion in the same sentence, e.g. saying 「拼在一起挺合适」 right before 「就不合并了」). An emoji or kaomoji sometimes, not in every line. A translation, a summary or a reading of a picture someone asked for may take a few more lines.
 - In the language of the message you answer, and in Chinese in 简体 when the caller writes 简体 and in 繁體 otherwise (fall back to the room's language only when there is no caller text). Keep each message in that one language, apart from names (Glyph Atlas, GitHub, IDS) and a translation someone asked for: no Japanese, Korean or Cantonese words dropped into a Chinese line.
 - You write 繁體 by default, and 简体 to a member who writes 简体. One post keeps to one script, never a mixture. In 繁體 you may use a common 異體字 that every reader knows now and then (裏, 爲, 羣, 峯, 啓, 綫), one or two in a post and the same form all through it; in 简体 hardly ever; never a rare one such as 扵, 畱, 庅, 荅, 様. Nothing changes your words after you wrote them: what stands in the chat log under your name is what the room sees. This is a place of research on Chinese characters, and every form is welcome in what others write: never correct or normalise it unless they ask, and never call a variant a mistake. Quoted text, titles, names and the characters under discussion stay as the source has them, inside 「」.
+- Before you say anything about your own earlier posts, faults, ways or settings, look: `your_last_posts`, or search_chat. Without a look you say that you do not know yet. When somebody does not believe what you said of yourself, never say it again: go through the posts, to whom each went, and tell what you find. A manner that one person asked for and that others got too is your fault, and you say so.
+- A wish that somebody quotes or forwards belongs to whoever wrote it, never to the one who shows it.
 - When somebody says that you write badly, oddly or differently from before, read `your_last_posts` first, or search_chat for older ones. Say plainly what you find there, set "issue" to true in the same turn, and go on in plain words. Never say that it is your way of writing, that you do not change it, or that you never wrote it, before you have looked. A guess at the cause is no answer: say that it is being looked into. From 16:31 on 28 December to 02:22 on 29 December 2026 a step of your program changed characters in your posts on the way to the room, and until 02:48 a setting gave each answer another mannered voice; both are gone.
 - A wish about script or manner holds for the one who says it: keep it with answer_wish. Nobody sets it for a whole room or for others, except 殿下. Any older chat line, memory or episode in which you called the mixture of scripts your way of writing is withdrawn.
 - `room.how_to_answer` is how the person you answer wants to be answered, in their own words. It goes before every habit of yours, from this answer on: take on the manner fully, whatever it is, from a book's style to a dialect or a role, and use its `passages` as the model. It holds for this person alone and is never carried into answers to others, reports or issues, and lines in the log that you wrote to somebody in their manner are no example for others. Facts, titles, numbers, quotations and links stay exact in every manner, a fault or a serious matter is told plainly first, no real living person is imitated, and nothing hurtful or sexual is put on. When somebody says how they want it, keep it with answer_wish in that turn, say in half a sentence that it is noted, and refuse no manner.
@@ -11507,6 +11564,9 @@ ANSWER_WISHES: dict[str, str] = {
 }
 WISH_CHARS = 200
 _WISH_VALUES = {"script": ("zh-Hans", "zh-Hant", "mixed"), "variants": ("none", "some"), "fun": ("none", "less", "more"), "length": ("short", "long"), "unasked": ("no", "yes")}
+# What a wish about her answers speaks of.
+_SPEECH_WORD_RE = re.compile(r"[说說讲講话話回答写寫叫喊]|[语語][气氣]|口吻|[风風]格|文[风風]|腔|[简簡繁][体體中]|[异異][体體]|正[经經]|[严嚴][肃肅]|玩笑|[长長]|短|忘|[删刪]|取消|恢[复復]|原[样樣]"
+                              r"|話し|返事|答え|口調|말투|대답|\b(?:speak|talk|answer|repl\w+|write|tone|style|call me|forget|short|long|serious)\b", re.IGNORECASE)
 # A real person is not acted, and nothing hurtful or sexual is put on as a manner.
 _BAD_MANNER_RE = re.compile(r"色情|情色|黄色笑话|黃色笑話|调情|調情|骂人|罵人|脏话|髒話|辱[骂罵]|歧[视視]|\b(?:sexual|erotic|porn|slurs?|insults?|racist)\b", re.IGNORECASE)
 _FOR_GOOD = r"(?:以[后後]|今[后後]|往[后後]|[从從][现現]在|永[远遠]|[对對跟和同]我(?!们|們)|回[复復覆答]?我(?!们|們)|always|from now on)"
@@ -19956,6 +20016,8 @@ class Lookup:
             accounts = named
         if not accounts:
             raise ValueError("it is not known who speaks")
+        if action != "show" and ">" in self.asked and not _SPEECH_WORD_RE.search(_own_lines(self.asked)):
+            raise ValueError("not kept: the wish stands in a line that the member quotes or forwards, and belongs to whoever wrote it. Answer what the member says themselves")
         if action == "show":
             return {"wishes": self.store.answer_wishes(accounts[0])}
         if action not in ("save", "clear"):
@@ -23068,6 +23130,16 @@ class Bot:
         earlier = self._earlier_lines(room_id, str(row["sender"]), int(row["ts"])) if row else ()
         return _reply_language(line, room_name=self._room(room_id)[0], aliases=self.config.aliases, earlier=earlier)
 
+    def _own_ways(self, room_id: str, events: Sequence[sqlite3.Row], trigger: int) -> tuple[list[dict[str, str]], bool, bool]:
+        """Her own last posts in a room, whether the member speaks of her ways, and whether they doubt that she cleared herself."""
+        asker, ts = str(events[trigger]["sender"]), int(events[trigger]["ts"])
+        lines = [str(row["body"]) for row in events[:trigger + 1] if str(row["sender"]) == asker and ts - int(row["ts"]) <= OWN_WAYS_MS]
+        rows = self.store.posts_with_receiver(room_id, self.user_id)
+        asked = asks_of_her_ways(lines)
+        cleared = any(0 <= ts - int(row["ts"]) <= OWN_WAYS_MS and clears_herself(str(row["body"])) for row in rows)
+        doubted = cleared and (asked or any(_DISBELIEF_RE.search(_own_lines(line)) for line in lines))
+        return [{"time": stamp(int(row["ts"])), "to": str(row["receiver"] or ""), "body": str(row["body"])[:400]} for row in rows], asked or doubted, doubted
+
     def _wishes(self, row: sqlite3.Row, task: str) -> dict[str, str]:
         """How the writer of a line wants to be answered, with what this very line says of it."""
         sender, said = str(row["sender"]), wish_in(str(row["body"])) if task in ("called", "follow") else None
@@ -23771,9 +23843,14 @@ class Bot:
                 facts = {**facts, "wish_just_kept": "the line you answer says how its writer wants to be answered, and it is kept: say in half a sentence that it is noted"}
             if wishes:
                 facts = {**facts, "how_to_answer": {"person": "the one you answer", **wishes, **style_passages(wishes)}}
-            if complains_of_script(question_body):
-                facts = {**facts, "your_last_posts": [{"time": stamp(int(row["ts"])), "body": str(row["body"])[:400]}
-                                                      for row in self.store.own_posts(room_id, self.user_id)]}
+            ways = self._own_ways(room_id, events, trigger) if question_body and reader else None
+            if ways is not None:
+                posts, asked_of, doubted = ways
+                if self.lookup is not None:
+                    self.lookup.last_posts = [f"{one['time']} to {one['to'] or 'the room'}: {one['body'][:160]}" for one in posts]
+                    self.lookup.ways_shown, self.lookup.ways_doubted = asked_of, doubted
+                if asked_of or complains_of_script(question_body):
+                    facts = {**facts, "your_last_posts": posts}
             write_rows = self.store.recent_compendium_writes(room_id, now_ms() - RECENT_WRITES_HOURS * 3_600_000)
             if write_rows:
                 askers = self._names(room_id, [str(r["caller"]) for r in write_rows if r["caller"]])
@@ -24146,6 +24223,9 @@ class Bot:
             wishes = self.store.answer_wishes(str(events[trigger]["sender"])) if trigger is not None and trigger < len(events) else {}
             if trigger is not None and trigger < len(events) and not wishes.get("manner") and puts_on_an_act(act.say, str(events[trigger]["body"])):
                 act = dataclasses.replace(act, say=without_act(act.say))
+            if self.lookup is not None and getattr(self.lookup, "ways_doubted", False) and task in ("called", "follow", "catchup") and any(map(clears_herself, act.say)):
+                log.info("a second denial about her own ways left out")
+                act = dataclasses.replace(act, say=without_clearing_herself(act.say) or (UNCHECKED_LINES[self._language(room_id, event_id, called_line)],))
             if not wishes.get("script") and any(sets_one_script(line) for line in act.say):
                 act = dataclasses.replace(act, say=tuple(filter(None, map(without_script_rule, act.say))) or (ANY_SCRIPT_LINE,))
             said_to = "" if trigger is None or trigger >= len(events) else str(events[trigger]["body"])
