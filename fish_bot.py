@@ -11354,7 +11354,7 @@ def _in_chinese(text: str) -> bool:
 
 
 # 「用繁体回答我」, beside 「把这句转成繁体」
-_ANSWER_IN_RE = re.compile(rf"{_SCRIPT_NAME}[^，。！？\n](?:[来來给給跟][^，。！？\n]{{0,2}})?(?:回[答复復覆我]|答|[说說][话話给給]|[写寫][给給])")
+_ANSWER_IN_RE = re.compile(rf"{_SCRIPT_NAME}[^，。！？\n再怎轉转]{{0,4}}(?:[来來给給跟][^，。！？\n]{{0,2}})?(?:回[答复復覆我]|答|[说說][话話给給]|[写寫][给給])")
 
 
 def in_writers_script(texts: Sequence[str], request: str = "", *, earlier: Iterable[str] = (), names: Iterable[str] = ()) -> list[str]:
