@@ -200,7 +200,7 @@ def test_a_sticker_that_waits_to_go_out_counts(tmp_path):
 
 @pytest.mark.parametrize("name, say, shown", [
     ("live", "某某老師，那個改動還在排隊", []), ("live", "某某老師，新的頁面已經上線了", ["live"]),
-    ("repair", "某某老師，這個還沒修好", []), ("live", "某某老師，這個功能還沒正式上線", []), ("live", "I'll ping you once it is live.", []),
+    ("repair", "某某老師，這個還沒修好", []), ("repair", "某某老師，明天修好後通知您", []), ("launch", "I'll launch it tomorrow.", []), ("live", "某某老師，這個功能還沒正式上線", []), ("live", "I'll ping you once it is live.", []),
     ("found", "I haven't found it.", []), ("found", "某某老師，三處都沒找到這個字", []), ("found", "某某老師，本鯨查到了：三門灣鄉音裡有這個字", ["found"]),
 ])
 def test_a_sticker_of_a_fact_needs_the_fact(tmp_path, name, say, shown):

@@ -5911,7 +5911,7 @@ STICKER_EVENTS: tuple[tuple[str, str, re.Pattern[str], tuple[str, ...]], ...] = 
 # Stickers that state a fact, and what her line has to say for them.
 STICKERS_OF_FACT = {"found": "source found", "live": "live"}
 STICKERS_OF_DEEDS = ("live", "launch", "baton", "repair")
-_NOT_YET_RE = re.compile(r"[還还][沒没未]|尚未|未(?:能|[開开]|上)|[沒没]有?(?:[開开上修交轉转])|[等待].{0,12}(?:後|后|再|[時时])|まだ|아직|chưa|n[’']t\b|\bnot\b|\bonce\b|\bwhen it\b", re.IGNORECASE)
+_NOT_YET_RE = re.compile(r"[還还][沒没未]|尚未|未(?:能|[開开]|上)|[沒没]有?(?:[開开上修交轉转])|[等待].{0,12}(?:後|后|再|[時时])|明[天日早]|[稍之今等][後后會会]|[將将]|まだ|明日|아직|내일|chưa|sẽ|[’']ll\b|\bwill\b|\btomorrow\b|n[’']t\b|\bnot\b|\bonce\b|\bwhen it\b", re.IGNORECASE)
 # What goes out while she looks something up, in place of the waiting line.
 WAIT_STICKERS = ("salute", "inspect", "read", "books", "thinking", "glasses", "coffee", "camera")
 # How much of her answer says what it is about. A word deep in a long one belongs to a detail.
