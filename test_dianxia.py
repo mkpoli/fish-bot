@@ -12,7 +12,8 @@ from test_fish_bot import ROOM, act, issue_room, sent_texts
     ("サイトのオーナーが決めるよ。", "殿下が決めるよ。"), ("サイト管理人さんに伝えました", "殿下に伝えました"), ("サイトを運営している人に伝えました", "殿下に伝えました"),
     ("사이트 주인이 정해요.", "전하(殿下)가 정해요."), ("사이트를 운영하는 사람에게 전했어요", "전하(殿下)에게 전했어요"), ("운영자님은 바빠요", "전하(殿下)는 바빠요"),
     ("là do chủ trang quyết định", "là do 殿下 (Điện hạ) quyết định"), ("It is for the site's owner to decide.", "It is for 殿下 to decide."),
-    ("I need the site owner's go-ahead", "I need 殿下's go-ahead"), ("the owner decides", "殿下 decides"), ("你家胡妹老师说的", "殿下说的"), ("thanks to mkpoli!", "thanks to 殿下!"), ("榜首还是♪ まくぽり ☆彡 8407", "榜首还是殿下 8407"), ("群主殿下 想问下", "殿下 想问下"), ("我们网站的站长定", "殿下定")])
+    ("I need the site owner's go-ahead", "I need 殿下's go-ahead"), ("the owner decides", "殿下 decides"), ("站主要求改", "殿下要求改"), ("本站長會回覆您。", "殿下會回覆您。"), ("站長期望明天上線。", "殿下期望明天上線。"),
+    ("ウェブマスターに伝えました。", "殿下に伝えました。"), ("管理人さんに伝えました", "殿下に伝えました"), ("관리자가 정해요", "전하(殿下)가 정해요"), ("Your site-owner will decide.", "殿下 will decide."), ("你家胡妹老师说的", "殿下说的"), ("thanks to mkpoli!", "thanks to 殿下!"), ("榜首还是♪ まくぽり ☆彡 8407", "榜首还是殿下 8407"), ("群主殿下 想问下", "殿下 想问下"), ("我们网站的站长定", "殿下定")])
 def test_every_other_name_becomes_dianxia(before, after):
     assert fish_bot.as_dianxia(before) == after
     assert fish_bot.as_dianxia(after) == after
@@ -21,7 +22,8 @@ def test_every_other_name_becomes_dianxia(before, after):
 @pytest.mark.parametrize("text", [
     "兩版因避諱字改動而稱改版主要有安永本與文久本", "他写的是「等站主决定」", "> 站主什么时候来\n快了", "字統网的站长回信了", "其他网站的站长也这么写", "上海火车站站长的手稿",
     "https://github.com/mkpoli/fish-bot/issues/116", "mkpoli/fish-bot#116", "file.mkpo.li", "漢字人群主要用這個形", "Discord 的管理员把他請進來了", "the owner of the book pressed a seal here",
-    "The owner's seal is on the first leaf.", "a site owner in Japan", "GlyphWiki's site owner answered", "GlyphWiki的站长", "之前青雀古籍的站長說大學有這種", "探測改成204不再洗版主控台404", "chủ trang trại", "この本のオーナーシップ", "殿下慢走"])
+    "The owner's seal is on the first leaf.", "a site owner in Japan", "GlyphWiki's site owner answered", "GlyphWiki的站长", "之前青雀古籍的站長說大學有這種", "探測改成204不再洗版主控台404", "chủ trang trại", "この本のオーナーシップ", "殿下慢走", "車站長椅", "網站主頁改好了", "본인이 관리하는 자료", "本站長期開放",
+    "這個站長達三公里", "出版主編", "網站主動推送通知。", "管理人才培訓已完成。", "サイトの主要機能を更新しました。", "サイトの主な機能", "這一站主要收喃字", "网站管理者手册", "网站主题改了"])
 def test_other_people_and_quotations_stay(text):
     assert fish_bot.as_dianxia(text) == text
 

@@ -8401,14 +8401,17 @@ _WHALE_PUN_RE = re.compile(
 # The one who runs the sites is 殿下 in every language. Other names for them are replaced in everything the bot says, keeps or
 # files; quotations and links stay as they are, and so does the word for whoever runs another site.
 _DIANXIA_RE = re.compile(
-    r"(?P<zh>(?:(?:本|我[们們]|[这這]個?个?|[贵貴])?(?:[网網]站|站)的?)?(?:站主|(?<![车車])站[长長]|[网網]主)(?!要|[页頁題题])|(?<![人族社種种])群主(?![要題题張张流導导體体])"
-    r"|(?<![洗改出原再翻新旧舊影正排刻初前後后該该本此各二兩两三四五])版主(?=[们們]?(?:$|[，。！？、：:\s」』）)]|[决決同批点點说說看来來是的]|[定审審]))"
-    r"|(?:[网網]站|本站|站[点點])的?管理(?:[员員]|人|者)|管理(?:本|[这這]個?个?)?[网網]站的人|管理[员員](?=[^，。！？\n]{0,3}(?:[决決]定|同意|[点點][头頭]|批准|拍板)))(?P<many>[们們])?"
-    r"|(?P<ja>(?:(?:この|当)?(?:サイト|ウェブサイト|ホームページ)の?(?:主|オーナー|管理人|管理者|持ち主|運営者)|サイトを(?:運営|管理)(?:している|する)(?:人|方)|(?<![ァ-ヶー])オーナー(?=(?:さん|様|さま)?(?:が|に|の(?:判断|確認|許可|返事))))(?:さん|様|さま)?)"
-    r"|(?P<ko>(?:우리 ?)?(?:웹 ?)?사이트(?:의|를)? ?(?:주인장?|소유자|운영자|관리자|(?:운영|관리)하는 (?:사람|분))|(?<![가-힣])운영자)(?:님)?(?P<josa>(?:이|은|을|과|으로)(?![가-힣]))?"
-    r"|(?P<vi>\bchủ (?:sở hữu )?(?:trang(?: web)?(?! trại)|website|site|nhóm)\b|\bngười (?:điều hành|quản lý|quản trị) (?:các )?(?:trang(?: web)?|website)\b|\bquản trị viên\b)"
-    r"|(?P<en>\b(?:(?:the|our|this) )?(?:(?:web)?site|page|group)(?:['’]s|s['’]?)? (?:owner|admin(?:istrator)?|operator|maintainer)\b|\b(?:the |our )?owner of (?:the|our|this|these) (?:web)?sites?\b|\b(?:the |our )?webmaster\b"
-    r"|\bthe person who runs the (?:web)?sites?\b|\bthe owner(?=['’]s (?:go-ahead|approval|permission|decision|ok\b)| (?:decides|to decide|has to|must|agrees|says)\b))"
+    r"(?P<zh>(?:(?:本|我[们們]的?|[这這]個?个?|[贵貴])?[网網]站的?)?(?:"
+    r"站主(?![页頁题題體体流机機办辦动動编編力营營張张]|要(?!求|確|确|先|決|决|點|点|看|同意|說|说|親|亲))|(?<![车車驛驿本])(?<![车車驛驿]站)站[长長](?![达達][\d一二三四五六七八九十百千數数兩两]|期(?![望待]))"
+    r"|本站[长長](?!期)|(?<![人族社種种])群主(?![要題题張张流導导體体])"
+    r"|(?<![洗改出原再翻新旧舊影正排刻初前後后該该本此各二兩两三四五])版主(?=[们們]?(?:$|[，。！？、：:\s」』）)]|[决決同批点點说說看来來是的]|[定审審])))"
+    r"|(?:本|我[们們]的?|[这這]個?个?|[贵貴])?[网網]站的?(?:主人|管理者|所有者|[擁拥]有者)(?!手[册冊])|管理(?:本|[这這]個?个?)?[网網]站的人|(?:(?:本|我[们們]的?|[这這]個?个?|[贵貴])?[网網]站的?|本站的?)?管理[员員](?!手[册冊]|[权權]))(?P<many>[们們])?"
+    r"|(?P<ja>(?:(?:この|当)?(?:サイト|ウェブサイト|ホームページ)の?(?:ぬし|オーナー|管理人|管理者|持ち主|運営者|主(?!要|な|力|題|体|たる|に(?![伝聞確言お相渡報頼任])))|サイトを(?:運営|管理)(?:している|する)(?:人|方)"
+    r"|(?<![ァ-ヶー])オーナー(?![ァ-ヶー])|ウェブマスター|(?<![一-鿿])管理人(?=さん|様|さま|が|に|の[判確許返]))(?:さん|様|さま)?)"
+    r"|(?P<ko>(?:우리 ?)?(?:웹 ?)?(?:사이트|홈페이지)(?:의|를)? ?(?:주인장?|소유자|운영자|관리자|(?:운영|관리)하는 (?:사람|분))|(?<![가-힣])(?:운영자|관리자|주인장|웹 ?마스터))(?:님)?(?P<josa>(?:이|은|을|과|으로)(?![가-힣]))?"
+    r"|(?P<vi>\b(?:chủ (?:sở hữu )?(?:trang(?: web)?(?! trại)|website|site|nhóm)|(?:người )?(?:điều hành|quản lý|quản trị) (?:các )?(?:trang(?: web)?|website)|quản trị viên)\b)"
+    r"|(?P<en>\b(?:(?:the|our|this|your) )?(?:(?:web)?site|page|group|repo(?:sitory)?)(?:['’]s|s['’]?)?[ -](?:owner|admin(?:istrator)?|operator|maintainer)\b|\b(?:the |our )?owner of (?:the|our|this|these) (?:(?:web)?sites?|repo(?:sitory)?)\b"
+    r"|\b(?:the |our |your )?(?:web|site[ -]?)master\b|\bthe person who runs the (?:web)?sites?\b|\bthe owner(?=['’]s (?:go-ahead|approval|permission|decision|ok\b)| (?:decides|to decide|has to|must|agrees|says|will)\b))"
     r"|(?P<name>(?:♪\s?)?@?(?:你家胡妹|(?<![\w/.:@-])@?mkpoli(?![\w/.:-])|まくぽり|まっくぽっ?ち)(?:\s?☆彡)?)(?:\s?(?:老[师師]|さん|님))?", re.IGNORECASE)
 # Before the word, in the same clause: it belongs to somebody else's site.
 _OTHERS_SITE_RE = re.compile(
