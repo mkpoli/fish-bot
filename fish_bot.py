@@ -1121,7 +1121,7 @@ def clears_herself(text: str) -> bool:
 
 def denies_forms(text: str) -> bool:
     """Whether a text of hers says that she writes no 異體字, or that her posts are in order."""
-    return any(_FORMS_DENIED_RE.search(one) and not _OWNS_IT_RE.search(one) and not re.search(r"不[会會]|[这這](?:次|[条條])|以[后後]|今[后後]|[给給][您你]", one) for one in _sentences(_QUOTED_RE.sub("", text)))
+    return any(_FORMS_DENIED_RE.search(one) and not _OWNS_IT_RE.search(one) and not re.search(r"不[会會]?(?:[认認][识識]|[写寫])|[这這](?:次|[条條])|以[后後]|今[后後]|[给給][您你]", one) for one in _sentences(_QUOTED_RE.sub("", text)))
 
 
 def without_clearing_herself(say: Iterable[str], clears: Callable[[str], bool] = clears_herself) -> tuple[str, ...]:
@@ -12488,7 +12488,7 @@ _TELLS_TRIES_RE = re.compile(
 
 
 # 「杜甫改了三稿」 is about somebody else's poem.
-_OF_A_POET_RE = re.compile(rf"[李杜王白蘇苏陸陆黃黄][{HAN}]{{1,2}}[写寫试試改作]了|[他她]|古人|[诗詩]人")
+_OF_A_POET_RE = re.compile(rf"[李杜王白蘇苏陸陆黃黄][{HAN}]{{1,2}}[写寫试試改作]了|(?<!其)[他她]|古人|[诗詩]人")
 
 
 def without_tries(say: Iterable[str]) -> tuple[str, ...]:
