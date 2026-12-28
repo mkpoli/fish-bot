@@ -3396,6 +3396,8 @@ MATTER_DEPTH = 12
 RELAY_LINE_SECONDS = 3600.0
 # Set on a message in memory when its reply target was found from the text it quotes. Agents get no such reply by itself.
 QUOTED_KEY = "io.github.mkpoli.fish_bot.quoted"
+# On a welcome: {"zh": its Chinese text}, for a bridge whose group reads one language.
+WELCOME_KEY = "io.github.mkpoli.fish_bot.welcome"
 RELAY_LINES: dict[str, str] = {
     "zh-Hant": "收到，已經轉告負責這件事的夥伴啦～ 🐳",
     "zh-Hans": "收到，已经转告负责这件事的伙伴啦～ 🐳",
@@ -4539,6 +4541,33 @@ def language_of(text: str) -> str:
     if han > 0:
         return "zh-Hans" if SIMPLIFIED.search(text) else "zh-Hant"
     return "en"
+
+
+def by_language(text: str, names: Iterable[str] = ()) -> list[tuple[str, str]]:
+    """A text of several languages as its parts in order, each with its language. A name tells no language."""
+    known = sorted((name for name in names if name), key=len, reverse=True)
+    parts: list[tuple[str, str]] = []
+    for piece in re.split(r"(?<=[。！？\n])|(?<=[!?])(?![A-Za-z0-9/=&%!?])|(?<=\.)(?=\s)", text):
+        plain = re.sub(r"「[^」]*」|大肥[魚鱼]", "", piece)
+        for name in known:
+            plain = plain.replace(name, "")
+        if not piece.strip():
+            continue
+        found = language_of(plain).split("-")[0] if _HAS_LETTER_RE.search(plain) else ""
+        if parts and found in ("", parts[-1][0]):
+            parts[-1] = (parts[-1][0], parts[-1][1] + piece)
+        else:
+            parts.append((found or "zh", piece))
+    return [(lang, part.strip()) for lang, part in parts]
+
+
+def one_welcome(say: Sequence[str], names: Sequence[str]) -> tuple[str, str]:
+    """A welcome as one post with a line for each language, and its Chinese text."""
+    parts = by_language("\n".join(line.strip() for line in say), names)
+    chinese = "\n".join(part for lang, part in parts if lang == "zh")
+    if not chinese:
+        chinese = f"歡迎{'、'.join(names)}老師！有什麼想問的，隨時叫大肥魚 🐳" if names else "歡迎新朋友！有什麼想問的，隨時叫大肥魚 🐳"
+    return "\n".join(part for _, part in parts), chinese
 
 
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -20790,6 +20819,8 @@ class Bot:
         self._pace = 1.0
         self._newcomers: dict[str, dict[str, Any]] = {}
         self._welcomes: list[float] = []
+        # Whom the welcome being written greets.
+        self._greeted: list[str] = []
         self._welcome_cue_at: dict[str, float] = {}
         self._rooms_met: set[str] = set()
         self._sync_until = 0.0
@@ -22019,6 +22050,7 @@ class Bot:
                                             "how": waiting["how"], "line": waiting["line"][:500]}
                                            for person, waiting in people.items()],
                                 "multilingual": self._intro_room(room_id)}, ensure_ascii=False)
+            self._greeted = [waiting["name"] for waiting in people.values() if waiting["name"]]
             try:
                 act = self.turn(room_id, spoken or f"welcome {next(iter(people))}", task="welcome",
                                 reply_to=spoken or None, rooms=about)
@@ -24366,6 +24398,10 @@ class Bot:
                 self.matrix.send(room_id, content, f"fish-r-{key}", "m.reaction")
             except MatrixError as error:
                 log.warning("reaction in %s: %s", room_id, error)
+        greeting = ""
+        if task == "welcome" and act.say:
+            whole, greeting = one_welcome(act.say, self._greeted)
+            act = dataclasses.replace(act, say=(whole,))
         due = time.monotonic()
         box = self._outbox.setdefault(room_id, [])
         waiting = len(box)
@@ -24387,6 +24423,8 @@ class Bot:
                 joined_say = ""
         for number, line in enumerate(part for said in say_lines for part in split_message(said)):
             content: dict[str, Any] = {"msgtype": "m.text", "body": line}
+            if task == "welcome":
+                content[WELCOME_KEY] = {"zh": greeting if number == 0 else ""}
             if number == 0 and reply_to:
                 content["m.relates_to"] = {"m.in_reply_to": {"event_id": reply_to}}
             pause = typing_seconds(line) * (0.8 + 0.4 * self._random()) * self._pace
