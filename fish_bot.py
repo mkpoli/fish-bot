@@ -2045,6 +2045,46 @@ _KEYED_URL_RE = re.compile(r"[?&](?:[\w-]*(?:token|signature|secret|key|password
 _HIDING_TOOLS = frozenset({"rare_set_hidden", "rare_set_comment_hidden", "rare_redact_revision"})
 
 
+_NO_EDITION_RE = re.compile(r"[(（\[]?\s*(?:版本|edition)?\s*(?:待定|未定|tbd)\s*[)）\]]?", re.IGNORECASE)
+
+
+def _public_link(*urls: Any) -> str:
+    """The first address people can open, written so that a chat app links all of it."""
+    url = next((str(url) for url in urls if str(url or "").startswith("https://") and not _KEYED_URL_RE.search(str(url))), "")
+    # 《》 and the like end a link early; characters alone do not, and stay readable.
+    return urllib.parse.quote(url, safe="%/:?#[]@!$&'()*+,;=~") if re.search(r"[^\w!-~]", url) else url
+
+
+def _roadmap_edition(tool: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, str]:
+    """What a write to the Roadmap did to an edition: its name, holder and link, the one it replaces or removes, and
+    `scan`, which is `no` when the Roadmap links no scan for it. The name is empty when no edition is left."""
+    if tool == "delete_roadmap_submission":
+        return {"edition": "", "holder": "", "link": "", "replaces": str(args.get("id") or ""), "scan": ""}
+    if tool != "edit_roadmap_entry":
+        item = next((result[key] for key in ("item", "duplicate") if isinstance(result.get(key), dict)), {})
+        link = _public_link(item.get("source_url"), args.get("url"), item.get("manifest_url"))
+        return {"edition": str(item.get("edition") or args.get("edition") or item.get("title") or args.get("title") or "").strip(),
+                "holder": str(item.get("holder") or args.get("holder") or "").strip(), "link": link,
+                "replaces": str(item.get("id") or ""), "scan": "yes" if link else ""}
+    override = result.get("override") if isinstance(result.get("override"), dict) else {}
+    patch = override.get("patch") if isinstance(override.get("patch"), dict) else args.get("patch")
+    patch = patch if isinstance(patch, dict) else {}
+    live = [entry for entry in result["live_now"] if isinstance(entry, dict)] if isinstance(result.get("live_now"), list) else None
+    if args.get("target_type") != "edition":
+        return {"edition": "", "holder": "", "link": "", "replaces": "", "scan": "" if live is None else "yes" if any(entry.get("href") for entry in live) else "no"}
+    match = str(args.get("edition_match") or "").strip()
+    if args.get("op") == "delete":
+        return {"edition": "", "holder": "", "link": "", "replaces": match, "scan": ""}
+    edition = str(patch.get("edition") or "").strip()
+    now = next((entry for entry in live or [] if edition and entry.get("edition") == edition
+                or not edition and match and match in (entry.get("edition"), entry.get("href"))), {})
+    edition = edition or str(now.get("edition") or match)
+    link = _public_link(patch.get("href"), patch.get("iiif"), now.get("href"))
+    return {"edition": "" if _NO_EDITION_RE.fullmatch(edition) or edition.startswith("https://") else edition,
+            "holder": str(patch.get("holder") or now.get("holder") or "").strip(), "link": link, "replaces": match,
+            "scan": "yes" if link else "no" if now or args.get("op") == "add_edition" else ""}
+
+
 def _saved_entry(tool: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, str]:
     """One write as it is reported: what was saved, and where people can open it."""
     text = json.dumps(result, ensure_ascii=False, default=str)
@@ -2058,7 +2098,11 @@ def _saved_entry(tool: str, args: dict[str, Any], result: dict[str, Any]) -> dic
     if tool.startswith("lib_") or tool in _HIDING_TOOLS:
         # The library is private, and what was hidden is not pointed to.
         link = ""
-    return {"tool": tool, "title": title, "link": link, "page": str(result.get("roadmap_url") or ""), "result": text[:400]}
+    if tool == "edit_roadmap_entry":
+        patch = args.get("patch") if isinstance(args.get("patch"), dict) else {}
+        title = " ".join(str(part).strip() for part in (args.get("work_title"), patch.get("edition")) if part)[:120]
+    entry = {"tool": tool, "title": title, "link": link, "page": str(result.get("roadmap_url") or ""), "result": text[:400]}
+    return {**entry, **_roadmap_edition(tool, args, result)} if tool in ROADMAP_WRITE_TOOLS else entry
 
 
 # A sentence that asks people to call the bot again so it can finish.
@@ -2106,35 +2150,35 @@ JOB_LINES: dict[str, dict[str, str]] = {
         "start": "收到，一共 {count} 件，本鯨一件一件做，全部做完再一起回報 🐳",
         "over": "一次最多收 {limit} 件，後面這些沒有收進來：{names}",
         "done": "{count} 件都做完了 🐳", "part": "做完了 {done} 件，有 {failed} 件沒做成 🐳",
-        "none": "這 {failed} 件都沒做成 🐳", "exists": "本來就有",
+        "none": "這 {failed} 件都沒做成 🐳", "exists": "本來就有", "no_scan": "沒有找到公開的掃描", "more": "另有 {count} 個版本，見路線圖",
         "failed": "沒做成：", "why": "試了 {tries} 次都斷在半路", "off": "好，剩下的不做了 🐳", "rest": "這條請求裡還沒存好的部分", "colon": "：", "comma": "，",
     },
     "zh-Hans": {
         "start": "收到，一共 {count} 件，本鲸一件一件做，全部做完再一起回报 🐳",
         "over": "一次最多收 {limit} 件，后面这些没有收进来：{names}",
         "done": "{count} 件都做完了 🐳", "part": "做完了 {done} 件，有 {failed} 件没做成 🐳",
-        "none": "这 {failed} 件都没做成 🐳", "exists": "本来就有",
+        "none": "这 {failed} 件都没做成 🐳", "exists": "本来就有", "no_scan": "没有找到公开的扫描", "more": "另有 {count} 个版本，见路线图",
         "failed": "没做成：", "why": "试了 {tries} 次都断在半路", "off": "好，剩下的不做了 🐳", "rest": "这条请求里还没存好的部分", "colon": "：", "comma": "，",
     },
     "ja": {
         "start": "全部で{count}件ですね。1件ずつ進めて、終わったらまとめて報告します 🐳",
         "over": "一度に受けられるのは{limit}件までなので、次の分は入っていません：{names}",
         "done": "{count}件すべて終わりました 🐳", "part": "{done}件終わりました。{failed}件はできませんでした 🐳",
-        "none": "{failed}件ともできませんでした 🐳", "exists": "登録済み",
+        "none": "{failed}件ともできませんでした 🐳", "exists": "登録済み", "no_scan": "公開画像は見つかりませんでした", "more": "ほか{count}件はロードマップにあります",
         "failed": "できなかったもの：", "why": "{tries}回試しましたが、途中で止まりました", "off": "わかりました、残りはやめておきます 🐳", "rest": "この依頼でまだ保存していない分", "colon": "：", "comma": "、",
     },
     "ko": {
         "start": "모두 {count}건이네요. 하나씩 처리하고 다 끝나면 한꺼번에 알려 드릴게요 🐳",
         "over": "한 번에 {limit}건까지 받을 수 있어서 다음은 빠졌어요: {names}",
         "done": "{count}건 모두 끝났어요 🐳", "part": "{done}건 끝났고 {failed}건은 못 했어요 🐳",
-        "none": "{failed}건 모두 못 했어요 🐳", "exists": "이미 있음",
+        "none": "{failed}건 모두 못 했어요 🐳", "exists": "이미 있음", "no_scan": "공개된 스캔을 찾지 못했어요", "more": "그 밖의 {count}개는 로드맵에 있어요",
         "failed": "못 한 것:", "why": "{tries}번 해 봤지만 도중에 멈췄어요", "off": "알겠어요, 나머지는 그만할게요 🐳", "rest": "이 요청에서 아직 저장하지 못한 부분", "colon": ": ", "comma": ", ",
     },
     "en": {
         "start": "Got it, {count} in all. I'll do them one at a time and report when they're all done 🐳",
         "over": "I take at most {limit} at once, so these are not on the list: {names}",
         "done": "All {count} done 🐳", "part": "{done} done, {failed} not 🐳",
-        "none": "None of the {failed} worked out 🐳", "exists": "already there",
+        "none": "None of the {failed} worked out 🐳", "exists": "already there", "no_scan": "no scan found", "more": "{count} more on the Roadmap",
         "failed": "Not done:", "why": "{tries} tries all broke off", "off": "Okay, I'll leave the rest 🐳", "rest": "what this request still needs saved", "colon": ": ", "comma": ", ",
     },
 }
@@ -2150,6 +2194,42 @@ LEFT_TO_LIST_LINES = {
 
 def _left_reason(reason: str) -> bool:
     return any(reason.startswith(line.partition("{link}")[0]) for line in LEFT_TO_LIST_LINES.values())
+
+
+_WANTS_SCAN_RE = re.compile(r"[圖图][像檔档]|影像|[書书]影|[掃扫]描|公[開开]本|画像|スキャン|스캔|이미지|\biiif\b|\bscans?\b|\bimages?\b|\bfacsimiles?\b", re.IGNORECASE)
+_ROADMAP_JOB_RE = re.compile(r"路[線线][圖图]|ロードマップ|로드맵|\broad ?map\b|\brm\b", re.IGNORECASE)
+EDITIONS_SHOWN = 6
+
+
+def _editions_left(entries: Sequence[dict[str, str]]) -> list[dict[str, str]]:
+    """The editions a job left on the Roadmap, each once and as it was written last."""
+    left: list[dict[str, str]] = []
+    for entry in entries:
+        if "edition" not in entry:
+            continue
+        # A later write names an edition by its submission, its label or part of it, or its address.
+        if gone := entry["replaces"]:
+            left = [one for one in left if one["replaces"] != gone and gone not in one["edition"] and _public_link(gone) != one["link"]]
+        if entry["edition"]:
+            left = [one for one in left if (one["edition"], one["holder"], one["link"]) != (entry["edition"], entry["holder"], entry["link"])]
+            left.append(entry)
+    return left
+
+
+def _edition_lines(job: sqlite3.Row, entries: Sequence[dict[str, str]], text: dict[str, str]) -> list[str]:
+    """The editions of one job with their holders and links, or that no scan was found when one was asked for."""
+    name = job["name"].strip("《》「」『』")
+    wanted = bool(_WANTS_SCAN_RE.search(f"{job['name']} {job['task']}"))
+    lines = []
+    for entry in _editions_left(entries):
+        label = text["comma"].join(part for part in ("" if name.endswith(entry["edition"]) else entry["edition"].removeprefix(name).strip(), entry["holder"]) if part)
+        lines.append(f"{label} {entry['link']}".strip() if entry["link"] else
+                     f"{label}{text['colon']}{text['no_scan']}" if wanted and entry["scan"] == "no" else label)
+    if not lines and wanted and any(entry.get("scan") == "no" for entry in entries) and not any(entry.get("scan") == "yes" for entry in entries[-1:]):
+        return [text["no_scan"]]
+    if lines[EDITIONS_SHOWN:]:
+        lines[EDITIONS_SHOWN:] = [text["more"].format(count=len(lines) - EDITIONS_SHOWN)]
+    return lines
 
 
 def job_report(jobs: Sequence[sqlite3.Row], lang: str) -> str:
@@ -2168,11 +2248,17 @@ def job_report(jobs: Sequence[sqlite3.Row], lang: str) -> str:
     for job in done:
         entries = json.loads(job["saved"])
         name = job["name"].strip("《》「」『』")
-        titles = [title for title in dict.fromkeys(entry["title"].removeprefix(name).strip() for entry in entries) if title]
-        notes = ([text["exists"]] if job["state"] == "exists" else []) + titles[:3]
-        links = list(dict.fromkeys(entry["link"] for entry in entries if entry["link"]))
+        editions = _edition_lines(job, entries, text)
+        # The writes to the Roadmap are told by their editions, and all others by title and link.
+        others = [entry for entry in entries if "edition" not in entry]
+        titles = [title for title in dict.fromkeys(entry["title"].removeprefix(name).strip() for entry in others) if title]
+        notes = ([text["exists"]] if job["state"] == "exists" else []) + titles[:3] + (editions if len(editions) == 1 else [])
+        links = list(dict.fromkeys(entry["link"] for entry in others if entry["link"]))
+        if len(editions) == 1 and editions[0].startswith("https://"):
+            links.insert(0, notes.pop())
         pages += [entry["page"] for entry in entries if entry["page"]]
         lines.append(" ".join([f"{job['number']}. {job['name']}" + (text["colon"] + text["comma"].join(notes) if notes else ""), *links[:3]]))
+        lines += [f"　・{line}" for line in editions] if len(editions) > 1 else []
     if failed:
         lines.append(text["failed"])
         lines += [" ".join([f"{job['number']}. {job['name']}{text['colon']}{job['reason'] or text['why'].format(tries=JOB_TRIES)}",
@@ -16086,6 +16172,27 @@ class Lookup:
             "roadmap_url": roadmap_url,
         }
 
+    def roadmap_editions(self, name: str) -> list[dict[str, str]]:
+        """The editions the Roadmap has of a work, in the form of saved entries, for a report that it was there already."""
+        base = (self.roadmap_endpoint or "https://glyphatlas.org").rstrip("/")
+        wanted = {_fold_cjk(part.strip("《》「」『』")) for part in (name, name.split()[0] if name.split() else "")} - {""}
+        try:
+            data = self._cached_site_json(f"{base}/api/roadmap/submissions?limit=100", timeout=10.0)
+            data = data if isinstance(data, dict) else {}
+            rows = _apply_roadmap_overrides(self._roadmap_entries(), [ov for ov in data.get("overrides") or [] if isinstance(ov, dict)])
+            rows = [*rows, *(item for item in data.get("items") or [] if isinstance(item, dict))]
+        except (ModelError, ValueError, OSError) as error:
+            log.info("reading the Roadmap for a report: %s", error)
+            return []
+        found = []
+        for row in rows:
+            edition = str(row.get("edition") or "").strip()
+            if _fold_cjk(str(row.get("title") or "")) in wanted:
+                link = _public_link(row.get("href"), row.get("source_url"), row.get("iiif"), row.get("manifest_url"))
+                found.append({"tool": "", "title": "", "page": f"{base}/roadmap", "result": "", "link": link, "holder": str(row.get("holder") or ""),
+                              "edition": "" if _NO_EDITION_RE.fullmatch(edition) else edition, "replaces": "", "scan": "yes" if link else "no"})
+        return found
+
     def _live_editions(self, base: str, title: str) -> list[dict[str, str]] | str:
         """The editions of a work as the Roadmap shows them after an edit, so a reply quotes that and not the chat."""
         try:
@@ -22382,8 +22489,8 @@ class Bot:
                 log.info("job %d of %s saved: %s", number, event_id, job["name"])
                 return
             if act.job_state == "exists" and self.lookup.ran:
-                self.store.set_job(event_id, number, state="exists", reason="",
-                                   saved=json.dumps(self.lookup.existing[:1], ensure_ascii=False))
+                there = _ROADMAP_JOB_RE.search(f"{job['name']} {job['task']}") and self.lookup.roadmap_editions(str(job["name"])) or self.lookup.existing[:1]
+                self.store.set_job(event_id, number, state="exists", reason="", saved=json.dumps(there, ensure_ascii=False))
                 log.info("job %d of %s was there already: %s", number, event_id, job["name"])
                 return
         if tries >= JOB_TRIES:
