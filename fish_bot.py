@@ -3683,21 +3683,26 @@ _FOLLOW_OPENING_RE = re.compile("|".join(re.escape(words.strip()) for pair in FO
 # A sentence of which less than this is new has been said.
 NEW_IN_SENTENCE = 0.6
 _TAKES_BACK_RE = re.compile(
-    r"(?:剛才|刚才|前面|上面|先前|之前|上一?[條条則则]|本[鯨鲸]|我)[^。！？\n]{0,12}(?:[說说認认弄看寫写記记][錯错]|不對|不对|有誤|有误|看漏)"
-    r"|間違え|間違って|訂正|잘못 (?:말|알|봤)|정정|(?:nói|nhầm|viết) (?:sai|nhầm)|\b(?:I was wrong|my mistake|I misread|correction)\b", re.IGNORECASE)
+    r"(?:(?:剛才|刚才|前面|上面|先前|之前|上一?[條条則则])[^。！？\n]{0,12}|(?:本[鯨鲸]|我)(?:剛才|刚才|前面|先前|之前|上一?[條条則则]|把|也|又|都|是){0,3})(?<![沒没不])(?:[說说認认弄看寫写記记][錯错]|不對|不对|有誤|有误|看漏)"
+    r"|さっき[^。！？\n]{0,12}間違|아까[^.!?\n]{0,12}(?:잘못|틀)|lúc nãy[^.!?\n]{0,16}(?:sai|nhầm)|\b(?:I was wrong|my mistake|I misread)\b", re.IGNORECASE)
 _PLEDGE_RE = re.compile(r"\s*(?:以[后後]|下次|今[后後]|次からは|これからは|앞으로|다음부터|lần sau|next time|from now on)", re.IGNORECASE)
-_FIGURE_RE = re.compile(r"(?:(?<![a-zA-Z0-9])[-+])?\d+(?:[.,]\d+)*")
+# What makes a sentence another one, however alike the rest is: numbers, codes, words in Latin letters, parts of an IDS, and
+# characters of other scripts or outside the first block.
+_FIGURE_RE = re.compile(r"(?:(?<![a-z0-9])[-+])?[a-z]*\+?\d[\da-z]*(?:[.,]\d+)*|[\u2e80-\u2fff\u3100-\u312f\u31a0-\u31ef]|[\U00010000-\U0001efff\U00020000-\U0003ffff]")
+_DENIES_RE = re.compile(r"[沒没不未無无][\u4e00-\u9fff]")
+_FILLER_RE = re.compile(r"\s*(?:收到|好的?|好嘞|嗯+|明白了?|了解)[啦了呀～~，,。.！!\s]*")
 
 
 def _said_parts(text: str) -> tuple[set[str], set[str]]:
     """The words of a text, with two neighbouring characters for one, and its numbers and links."""
-    links = {link.rstrip(".,;:!?)") for link in _LINK_RE.findall(text)}
+    links = {re.split("[：，。；）、～]", link)[0].rstrip(".,;:!?)") for link in _LINK_RE.findall(text)}
     plain = unicodedata.normalize("NFKC", chinese_scripts().write(_LINK_RE.sub(" ", text), "zh-Hans")).replace("\u2212", "-").casefold()
     words: set[str] = set()
     for run in re.findall("[\u3041-\u30ff\u3400-\u9fff\uac00-\ud7af\U00020000-\U0003ffff]+", plain):
         words |= {run} if len(run) == 1 else {run[at:at + 2] for at in range(len(run) - 1)}
     words.update(re.findall(r"[^\W\d_\u3041-\U0003ffff]+", plain))
-    return words, links | set(_FIGURE_RE.findall(plain))
+    latin = set(re.findall(r"(?<![a-z0-9])[a-z]+(?![a-z0-9])", plain)) if re.search("[\u3041-\u30ff\u3400-\u9fff]", plain) else set()
+    return words, links | latin | set(_FIGURE_RE.findall(plain)) | set(_DENIES_RE.findall(plain))
 
 
 def what_is_new(text: str, answers: Sequence[str]) -> str:
@@ -3709,7 +3714,10 @@ def what_is_new(text: str, answers: Sequence[str]) -> str:
         known_words, known_facts = known_words | words, known_facts | facts
     sorry = any(apologises(answer) for answer in answers)
     if sorry:
-        text = "\n".join(without_apology((text,)))
+        plainer = "\n".join(without_apology((text,)))
+        # 「抱歉，是 9」: what is right may stand in the apology.
+        if not _said_parts(text)[1] - _said_parts(plainer)[1] - known_facts:
+            text = plainer
     address = _ADDRESS_RE.match(text)
     text = text[address.end():] if address else re.sub(r"^\s*(?:老[師师]|先生)[，,]\s*", "", text)
     kept, lead = "", ""
@@ -3724,7 +3732,7 @@ def what_is_new(text: str, answers: Sequence[str]) -> str:
         if sorry and _PLEDGE_RE.match(sentence) and not facts - known_facts:
             # To do better the next time belongs to the apology.
             continue
-        if (facts - known_facts or len(words) > 1 and len(words - known_words) >= NEW_IN_SENTENCE * len(words)
+        if (facts - known_facts or words and len(words - known_words) >= NEW_IN_SENTENCE * len(words) and not _FILLER_RE.fullmatch(sentence)
                 or follows_new and re.search(r"[？?]\s*$", sentence)):
             # A short question behind something new asks about that.
             kept += lead + sentence
@@ -3733,6 +3741,8 @@ def what_is_new(text: str, answers: Sequence[str]) -> str:
             lead, follows_new = "", False
         elif kept:
             kept += sentence
+    if lead and _said_parts(lead)[0] - known_words:
+        kept += lead
     kept = re.sub(r"\n{3,}", "\n\n", kept).strip(" ，,、\n")
     return kept if re.search(r"\w", kept) else ""
 
@@ -3741,7 +3751,10 @@ def follow_opening(text: str, lang: str) -> tuple[str, str]:
     """A second post with the words it opens with, and whether it adds or corrects."""
     kind = "corrects" if _TAKES_BACK_RE.search(text) else "adds"
     # 「之前說的那條」 and 「之前说的那条」 say what the mark says.
-    text = re.sub(r"^(?:之前[說说]的那[條条]|前に言ってた件、|전에 말한 )", "", _FOLLOW_OPENING_RE.sub("", text, count=1).lstrip())
+    text = text.lstrip()
+    if opened := _FOLLOW_OPENING_RE.match(text):
+        text = text[opened.end():].lstrip()
+    text = re.sub(r"^(?:之前[說说]的那[條条][，,]?|前に言ってた件、|전에 말한 )", "", text)
     return (FOLLOW_OPENINGS.get(lang) or FOLLOW_OPENINGS["en"])[kind] + text, kind
 
 
@@ -20955,8 +20968,8 @@ class Bot:
         # When a job was first asked to wait by a site.
         self._paused_since: dict[tuple[str, int], int] = {}
         self._jobs_due = 0.0
-        # What she has answered a message with, by the message: her events and their texts.
-        self._said_on: dict[str, list[tuple[str, str]]] = {}
+        # What she has answered a message with, by the message: when, her events and their texts.
+        self._said_on: dict[str, list[tuple[int, str, str]]] = {}
         self._outbox: dict[str, list[dict[str, Any]]] = {}
         self._undelivered: set[str] = set()
         self._pace = 1.0
@@ -22964,6 +22977,7 @@ class Bot:
             content: dict[str, Any] = {**(extra_content or {}), "msgtype": "m.text", "body": part}
             if number:
                 content.pop(FOLLOWS_KEY, None)
+                content.pop("m.mentions", None)
             part_reply = reply_to if number == 0 else None
             if part_reply:
                 content["m.relates_to"] = {"m.in_reply_to": {"event_id": part_reply}}
@@ -24597,7 +24611,7 @@ class Bot:
                 item["follows"] = ""
             try:
                 sent = self.matrix.send(room_id, self._voiced(room_id, item), item["key"], item["type"])
-                if item["type"] == "m.room.message" and (to := item.get("voice") or item.get("answers")):
+                if item["type"] == "m.room.message" and item.get("task") != "visit" and (to := item.get("voice") or item.get("answers")):
                     self._note_said(to, sent, str(item["content"]["body"]))
             except MatrixError as error:
                 log.warning("message in %s: %s", room_id, error)
@@ -25050,7 +25064,7 @@ class Bot:
             else:
                 for number, part in enumerate(split_message(text[:MAX_REPLY])):
                     key = hashlib.sha256(f"held {event_id}".encode()).hexdigest()[:40]
-                    box.append({"due": time.monotonic(), "content": {"msgtype": "m.text", "body": part}, "follows": event_id if held and not number else "",
+                    box.append({"due": time.monotonic(), "content": {"msgtype": "m.text", "body": part}, "follows": "" if number else event_id,
                                 "key": f"fish-h{number}-{key}", "type": "m.room.message", "task": "held", "answers": event_id})
         if box:
             self._outbox[room_id] = box
@@ -25768,19 +25782,20 @@ class Bot:
     def _note_said(self, event_id: str, sent: str, text: str) -> None:
         """Remember what she has answered a message with."""
         if sent:
-            self._said_on.setdefault(event_id, []).append((sent, text))
+            self._said_on.setdefault(event_id, []).append((now_ms(), sent, text))
             while len(self._said_on) > SAID_KEPT:
                 self._said_on.pop(next(iter(self._said_on)))
 
     def _answers_to(self, room_id: str, event_id: str) -> list[tuple[str, str]]:
         """The answers a message has from this account, the first one first: the event and its text."""
-        said = list(self._said_on.get(event_id, ()))
-        waiting = {_bare(line) for lines in (WAIT_LINES, LEFT_LINES, WORKING_LINES, DRAWING_LINES) for line in lines.values()}
-        found = [(str(row["event_id"]), str(row["body"])) for row in self.store.db.execute(
-            "SELECT event_id, body FROM events WHERE room_id=? AND reply_to=? AND sender=? ORDER BY ts", (room_id, event_id, self.user_id))
-            if _bare(str(row["body"])) not in waiting]
-        known = {sent for sent, _ in said}
-        return [one for one in found if one[0] not in known] + said
+        said = {sent: (ts, sent, text) for ts, sent, text in self._said_on.get(event_id, ())}
+        waiting = {_bare(line) for lines in (OWN_LINES, *(table.values() for table in (LEFT_LINES, WORKING_LINES, DRAWING_LINES, *FAILED_LINES.values())),
+                                             *BROKE_LINES.values()) for line in lines}
+        for row in self.store.db.execute("SELECT event_id, ts, body FROM events WHERE room_id=? AND reply_to=? AND sender=? AND msgtype<>'m.image'",
+                                         (room_id, event_id, self.user_id)):
+            if _bare(str(row["body"])) not in waiting:
+                said[str(row["event_id"])] = (int(row["ts"]), str(row["event_id"]), str(row["body"]))
+        return [(sent, text) for _, sent, text in sorted(said.values())]
 
     def _following(self, room_id: str, event_id: str, text: str, *, whole: bool = False) -> tuple[str, str, dict[str, Any]]:
         """A text for a message, the event it is a reply to and what its content carries. After a first answer only what is
@@ -25814,6 +25829,9 @@ class Bot:
             # Said from a timer, and no answer yet.
             extra = {PLACEHOLDER_KEY: True}
         elif not tag.startswith("failed"):
+            if any(event_id in (item.get("voice"), item.get("answers")) for item in self._outbox.get(room_id, ())):
+                # What she is still typing for the message comes first.
+                self.deliver(room_id, everything=True)
             text, first, extra = self._following(room_id, event_id, text)
             if not text:
                 log.info("nothing new for %s in %s, so nothing is said", event_id, room_id)

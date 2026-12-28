@@ -29,6 +29,11 @@ def test_a_repetition_leaves_nothing(first, second):
     ("老师，标签加好了。", "老师，标签加好了。作者栏改成了空白，来源页还要再查。", "作者栏改成了空白，来源页还要再查。"),
     ("这组您看可以吗？", "第二组六对合并成一条。您看可以吗？", "第二组六对合并成一条。您看可以吗？"),
     ("It is not recorded.", "It is not recorded. Reply `!fish issue` with what to record.", "Reply `!fish issue` with what to record."),
+    ("这个字已经收录在珍字集览里了。", "这个字还没有收录在珍字集览里。", "这个字还没有收录在珍字集览里。"),
+    ("這個字是 𗀀。", "這個字是 𗁜。", "這個字是 𗁜。"), ("結構是 ⿰木林。", "結構是 ⿱木林。", "結構是 ⿱木林。"),
+    ("已經記在 R+1A4B 了。", "已經記在 R+1A4C 了。", "已經記在 R+1A4C 了。"), ("讀音是 a。", "讀音是 b。", "讀音是 b。"),
+    ("抱歉，看錯成 5。", "抱歉，是 9。", "抱歉，是 9。"), ("标签加好了。", "作者栏改成了：\n空白。", "作者栏改成了：\n空白。"),
+    ("标签加好了。", "收到。", ""),
     ("The scan is up.", "The scan is up. It is dated ca. 1850 by the library.", "It is dated ca. 1850 by the library."),
 ])
 def test_only_what_is_new_is_left(first, second, new):
@@ -43,6 +48,7 @@ def test_two_answers_together_can_hold_all_of_a_third():
     ("zh-Hant", "之前說的那條寫到 #7 了", "↳ 補充：寫到 #7 了", "adds"), ("zh-Hans", "刚才说错了，是第 9 页", "↳ 更正：刚才说错了，是第 9 页", "corrects"),
     ("ja", "書いておいたよ", "↳ 補足：書いておいたよ", "adds"), ("ko", "적어 뒀어요", "↳ 보충: 적어 뒀어요", "adds"),
     ("vi", "Mình ghi lên rồi", "↳ Bổ sung: Mình ghi lên rồi", "adds"), ("en", "↳ Addition: It is there", "↳ Addition: It is there", "adds"),
+    ("zh-Hant", "剛才本鯨沒說錯，確實是第9頁", "↳ 補充：剛才本鯨沒說錯，確實是第9頁", "adds"),
     ("zh-Hant", "原書抄本這裡寫錯了偏旁", "↳ 補充：原書抄本這裡寫錯了偏旁", "adds"),
 ])
 def test_the_mark_stands_first_and_once(lang, text, whole, kind):
@@ -84,3 +90,27 @@ def test_what_is_ready_together_is_one_post(tmp_path):
     bot, matrix, _, github = issue_room(tmp_path, desk=decision(title="Add a dark mode", reply=""), act_value=act("好主意，這就記下來～", issue=True))
     talk_to(bot, "大肥魚，希望加上深色模式", "$w")
     assert github.created and len(sent_texts(matrix)) == 1 and "↳" not in sent_texts(matrix)[0]
+
+
+@pytest.mark.parametrize("line", [fish_bot.RELAY_LINES["zh-Hans"], fish_bot.FAILED_LINES["retry"]["zh-Hans"], fish_bot.BROKE_LINES["zh-Hans"][0]])
+def test_a_line_about_herself_is_no_first_answer(tmp_path, line):
+    bot, matrix, _, _ = issue_room(tmp_path, desk=decision(reply=""), act_value=act(""))
+    bot.store.db.execute("INSERT INTO events(event_id, room_id, sender, ts, body, reply_to) VALUES('$old', ?, ?, 1, ?, '$1')", (ROOM, bot.user_id, line))
+    bot._tell(ROOM, "$1", "标签加好了。")
+    assert matrix.sent[-1][1]["body"] == "标签加好了。"
+
+
+def test_what_she_is_still_typing_goes_out_first(tmp_path):
+    bot, matrix, _, _ = issue_room(tmp_path, desk=decision(reply=""), act_value=act(""))
+    bot._outbox[ROOM] = [{"due": 9e12, "content": {"msgtype": "m.text", "body": "标签加好了。"}, "key": "k", "type": "m.room.message", "task": "called", "voice": "$1"}]
+    bot._tell(ROOM, "$1", "作者栏也清空了。")
+    assert sent_texts(matrix) == ["标签加好了。", "↳ 補充：作者栏也清空了。"]
+
+
+def test_only_the_first_part_calls_the_member(tmp_path):
+    bot, matrix, _, _ = issue_room(tmp_path, desk=decision(reply=""), act_value=act("标签加好了。"))
+    talk_to(bot, "大肥鱼，加个标签", "$1")
+    before = len(matrix.sent)
+    bot._post(ROOM, "长" * 4000, "k", extra_content={KEY: {}, "m.mentions": {"user_ids": ["@a:example"]}})
+    parts = [content for _, content, _ in matrix.sent[before:]]
+    assert len(parts) > 1 and "m.mentions" in parts[0] and not any("m.mentions" in part or KEY in part for part in parts[1:])
