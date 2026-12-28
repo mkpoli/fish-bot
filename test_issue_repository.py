@@ -3,6 +3,8 @@ computer that answers with the number."""
 
 import dataclasses
 
+import re
+
 import pytest
 
 import fish_bot
@@ -72,7 +74,7 @@ def test_the_three_of_today_go_where_they_belong(room, line, repo, title, body):
     assert asked["repo"] == repo and asked["title"] == title and room.bot.github.created == []
     assert not any(name in asked["title"] + asked["body"] for name in ("渚", "allen", "Participants"))
     assert "a member" in asked["body"] and "https://matrix.to/#/" in asked["body"]
-    assert said == [f"#501: https://github.com/{repo}/issues/501"]
+    assert len(said) == 1 and re.match("[记記]下了", said[0]) and said[0].endswith(f"\n#501: https://github.com/{repo}/issues/501")
     assert room.store.outcome("$ask")[0] == "opened" and room.store.issues_today("2026-12-25") == 1
     assert sum(room.pauses) <= 2
     room.wait(60)
@@ -111,7 +113,7 @@ def test_a_refused_text_is_sent_once_more_without_quotes_and_names(room):
     room.file(body="> 千千结: 不對\n\n千千结 found a wrong stroke.")
     assert len(room.asked) == 2 and "千千结" in room.asked[0]["body"]
     assert "千千结" not in room.asked[1]["body"] and "a member found a wrong stroke." in room.asked[1]["body"]
-    assert sent_texts(room.matrix) == ["#501: https://github.com/mkpoli/han-input/issues/501"]
+    assert [text.partition("\n")[2] for text in sent_texts(room.matrix)] == ["#501: https://github.com/mkpoli/han-input/issues/501"]
 
 
 def test_what_stays_refused_is_told_and_goes_nowhere_else(room):
@@ -154,7 +156,7 @@ def test_the_same_message_opens_one_issue(room):
     room.answers = [{}, {"number": 999}]
     room.file()
     room.file()
-    assert len(room.asked) == 1 and sent_texts(room.matrix) == ["#501: https://github.com/mkpoli/han-input/issues/501"] * 2
+    assert len(room.asked) == 1 and [text.partition("\n")[2] for text in sent_texts(room.matrix)] == ["#501: https://github.com/mkpoli/han-input/issues/501"] * 2
 
 
 def test_a_request_that_could_not_be_sent_goes_out_later(room, monkeypatch):
@@ -308,7 +310,7 @@ def test_the_wishes_of_the_afternoon_go_to_han_input(room, before, line, title):
     room.answers = [{}]
     room.file(line, "", title)
     assert [asked["repo"] for asked in room.asked] == ["mkpoli/han-input"] and room.bot.github.created == []
-    assert sent_texts(room.matrix) == ["#501: https://github.com/mkpoli/han-input/issues/501"]
+    assert [text.partition("\n")[2] for text in sent_texts(room.matrix)] == ["#501: https://github.com/mkpoli/han-input/issues/501"]
 
 
 def test_a_link_just_before_decides_when_the_title_says_nothing(room):

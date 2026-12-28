@@ -1492,6 +1492,15 @@ _PUN_RE = re.compile(r"[虛虚]驚?[鯨鲸]|[吃受]了?一?[鯨鲸]|[鯨鲸](?:
 _FISH_NAME_RE = re.compile(r"(?:大?肥|大笨?|本)?[魚鱼鯨鲸](?:姐姐|妹妹|基米)?")
 
 
+# 「这条要帮您开成 issue 吗？」, and a question what something is for.
+_OFFERS_ISSUE_RE = re.compile(
+    r"[^。！？!?\n]*(?:(?:[开開建提记記][^，。！？!?\n]{0,8}|要不要|需要)issue[^。！？!?\n]*(?:[吗嗎]|呢|[?？])|issue[^。！？!?\n]*(?:しておく|作る|立てる)[^。！？!?\n]*[?？]"
+    r"|\b(?:shall|should|want me to|do you want)\b[^.!?\n]*\bissue\b[^.!?\n]*\?)", re.IGNORECASE)
+_WHAT_FOR_RE = re.compile(
+    r"有(?:何|[什甚][么麼]|啥)(?:作)?用|(?:[干幹]|做)(?:[什甚][么麼]|啥|嘛)用?的|[干幹]嘛用|用[来來](?:[干幹]|做)(?:[什甚][么麼]|啥|嘛)|何のため|何に使|무슨 소용|để làm gì"
+    r"|\bwhat(?:'s| is| are)\b[^.!?\n]{0,40}\bfor\s*\?", re.IGNORECASE)
+
+
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
     """What a reply says that its turn does not bear out, each fault with what to do about it."""
     if not act.say:
@@ -1509,6 +1518,11 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             and _reply_language(asked, room_name=room_name).startswith("zh") and language_of(own) == "ja"
             and not re.search(r"日[语語文本]|翻[译譯]|[译譯]", request)):
         faults.append("The caller wrote Chinese and only quoted Japanese. Answer in the caller's language.")
+    if _OFFERS_ISSUE_RE.search(own) and not re.search(r"issue|[遗遺][书書]|イシュー|이슈", asked, re.IGNORECASE):
+        faults.append("You ask a member whether to open an issue. A clear wish or fault is noted at once: set \"issue\" to true and say in plain words that you "
+                      "note it, without the word issue and without a title. Only for a doubtful remark ask, in one short plain question, whether to note it down.")
+    if len(asked.strip()) <= 60 and _WHAT_FOR_RE.search(asked) and len(re.findall(r"[。！？!?～~](?=.)", _LINK_RE.sub("", own).strip(), re.DOTALL)) > 1:
+        faults.append("The member asks what something is for. Answer with one short sentence and nothing else.")
     if _SORRY_RE.search(own) and _PUN_RE.search(own):
         faults.append("You apologise and joke in one reply. Say plainly what was wrong and what it is now, without puns.")
     if getattr(lookup, "sorry_lately", False) and apologises(own):
@@ -1720,45 +1734,74 @@ def reply_correction(act: Act, lookup: Any, *, request: str = "", room_name: str
             "Do not mention this check in the chat.")
 
 
-# What she asks when an issue could not simply be opened: whether to open the one she has in mind, what it
-# should say, or whether to try again. The answer comes in the chat, in anyone's own words.
+# What she asks when a matter could not simply be noted: whether to note it, what it should say, or whether to try
+# again. The answer comes in the chat, in anyone's own words. Members need not know what an issue is, so none of these
+# lines speaks of one, and the English title stays out of the chat.
 ISSUE_QUESTIONS: dict[str, dict[str, str]] = {
     "confirm": {
-        "zh-Hans": "这条要帮您开成 issue 吗？本鲸拟的标题是「{title}」～",
-        "zh-Hant": "這條要幫您開成 issue 嗎？本鯨擬的標題是「{title}」～",
-        "ja": "これ、issueにしておく？タイトルは「{title}」のつもりだよ～",
-        "ko": "이거 이슈로 올려 둘까요? 제목은 「{title}」로 생각했어요~",
-        "vi": "Mình mở issue cho chuyện này nhé? Tiêu đề mình định đặt là “{title}”~",
-        "en": "Shall I open an issue for this? I'd title it “{title}”~",
+        "zh-Hans": "这件事要本鲸记下来，交给负责的伙伴吗？",
+        "zh-Hant": "這件事要本鯨記下來，交給負責的夥伴嗎？",
+        "ja": "この件、メモして担当の仲間に渡しておこうか？",
+        "ko": "이 내용을 적어서 담당하는 동료에게 전해 둘까요?",
+        "vi": "Bạn có muốn mình ghi lại việc này và chuyển cho bạn phụ trách không?",
+        "en": "Shall I note this down for the people who look after it?",
     },
     "detail": {
-        "zh-Hans": "这件事还没开成 issue。要记的话，您想让殿下改哪里、改成什么样？",
-        "zh-Hant": "這件事還沒開成 issue。要記的話，您想讓殿下改哪裡、改成什麼樣？",
-        "ja": "この件はまだissueにしていないよ。残すなら、どこをどう直してほしいか教えてくれる？",
-        "ko": "이 건은 아직 이슈로 올리지 않았어요. 올린다면 어디를 어떻게 바꾸면 좋을까요?",
-        "vi": "Chuyện này chưa được mở issue. Nếu cần ghi lại, bạn muốn sửa chỗ nào và sửa thành thế nào?",
-        "en": "I haven't opened an issue for this yet. If you want one, what should change, and to what?",
+        "zh-Hans": "这件事还没记下来。您想改哪里、改成什么样？说一声，本鲸就记给负责的伙伴。",
+        "zh-Hant": "這件事還沒記下來。您想改哪裡、改成什麼樣？說一聲，本鯨就記給負責的夥伴。",
+        "ja": "この件はまだメモしていないよ。どこをどう直してほしいか教えてくれたら、担当の仲間に渡すね。",
+        "ko": "이 건은 아직 적어 두지 않았어요. 어디를 어떻게 바꾸면 좋을까요? 말해 주면 담당하는 동료에게 전할게요.",
+        "vi": "Việc này chưa được ghi lại. Bạn muốn sửa chỗ nào và sửa thành thế nào? Nói mình biết, mình sẽ chuyển cho bạn phụ trách.",
+        "en": "This isn't noted yet. What should change, and to what? Tell me and I'll pass it on to the people who look after it.",
     },
     "retry": {
-        "zh-Hans": "刚才那条 issue 没开成，卡了一下。要本鲸再试一次吗？",
-        "zh-Hant": "剛才那條 issue 沒開成，卡了一下。要本鯨再試一次嗎？",
-        "ja": "さっきのissue、途中で引っかかって作れなかった…もう一回やってみる？",
-        "ko": "방금 이슈를 올리다가 걸려서 실패했어요. 다시 해볼까요?",
-        "vi": "Vừa rồi mình mở issue bị kẹt nên chưa được. Mình thử lại nhé?",
-        "en": "That issue didn't go through just now. Shall I try again?",
+        "zh-Hans": "刚才那条没记上，卡了一下。要本鲸再试一次吗？",
+        "zh-Hant": "剛才那條沒記上，卡了一下。要本鯨再試一次嗎？",
+        "ja": "さっきの件、途中で引っかかってメモできなかった…もう一回やってみる？",
+        "ko": "방금 적다가 걸려서 실패했어요. 다시 해볼까요?",
+        "vi": "Vừa rồi mình ghi lại bị kẹt nên chưa được. Mình thử lại nhé?",
+        "en": "Noting that didn't go through just now. Shall I try again?",
     },
 }
+
+
+# What each repository is called in the chat. Any other goes by its own name.
+_KEPT_THINGS = {
+    "mkpoli/glyph-atlas": "Glyph Atlas",
+    "mkpoli/unencoded-db": {"zh-Hans": "珍字集览", "zh-Hant": "珍字集覽", "": "珍字集覽"},
+    "mkpoli/ids-input": "IDS工坊",
+    "mkpoli/han-input": "han.mkpo.li",
+    "mkpoli/tangut-input": "tangut.mkpo.li",
+    "mkpoli/khitan-input": "khitan.mkpo.li",
+    "mkpoli/jurchen-input": "jurchen.mkpo.li",
+    "mkpoli/han-compose": {"zh-Hans": "组字器", "zh-Hant": "組字器", "ja": "組字エンジン", "": "han-compose"},
+    "mkpoli/fish-bot": {"zh-Hans": "本鲸自己", "zh-Hant": "本鯨自己", "ja": "わたし自身", "ko": "저 자신", "vi": "chính mình", "": "me"},
+}
+NOTED_LINES = {
+    "zh-Hans": ("记下了，", "已交给负责{thing}的伙伴："), "zh-Hant": ("記下了，", "已交給負責{thing}的夥伴："),
+    "ja": ("メモしたよ。", "担当は{thing}の仲間："), "ko": ("적어 뒀어요. ", "담당: {thing} 동료: "),
+    "vi": ("Mình ghi lại rồi. ", "Phụ trách: nhóm {thing}: "), "en": ("Noted. ", "It is with the people who look after {thing}: "),
+}
+_SAID_NOTED_RE = re.compile(r"[记記](?:下|好|上|[录錄])|[转轉交][给給]|メモ|残し|적어|ghi lại|\bnot(?:ed?|ing)\b|\bpass(?:ed|ing)? (?:it|this) on\b", re.IGNORECASE)
+
+
+def noted_line(repo: str, issue: IssueRef, lang: str, *, said: str = "") -> str:
+    """That a matter is noted, who has it, and its link. `said` is what the room has heard about it already."""
+    kept = _KEPT_THINGS.get(repo, repo.rpartition("/")[2])
+    thing = kept if isinstance(kept, str) else kept.get(lang) or kept[""]
+    noted, whose = NOTED_LINES.get(lang) or NOTED_LINES["en"]
+    return f"{'' if _SAID_NOTED_RE.search(said) else noted}{whose.format(thing=thing)}\n#{issue.number}: {issue.url}"
 
 
 ASK_AGAIN_MS = 3_600_000
 # Said in place of a question she has just asked.
 UNRECORDED_LINES: dict[str, str] = {
-    "zh-Hans": "这条本鲸看到了，还没有写进任何 issue。",
-    "zh-Hant": "這條本鯨看到了，還沒有寫進任何 issue。",
-    "ja": "読んだよ。まだどのissueにも書いてないよ。",
-    "ko": "봤어요. 아직 어느 이슈에도 적지 않았어요.",
-    "vi": "Mình đọc rồi, nhưng chưa ghi vào issue nào.",
-    "en": "I've read this. It isn't written in any issue yet.",
+    "zh-Hans": "这条本鲸看到了，还没有记下来。",
+    "zh-Hant": "這條本鯨看到了，還沒有記下來。",
+    "ja": "読んだよ。まだメモはしていないよ。",
+    "ko": "봤어요. 아직 적어 두지는 않았어요.",
+    "vi": "Mình đọc rồi, nhưng chưa ghi lại.",
+    "en": "I've read this. It isn't noted yet.",
 }
 
 
@@ -1970,12 +2013,12 @@ class Elsewhere:
 # Tries the bot makes by itself for an issue it told the room about, and the wait before each.
 OWED_WAITS = (60, 300, 1800)
 OWED_LINES = {
-    "zh-Hans": "issue 暂时没开成，本鲸自己会再试，开好了把链接贴上来。",
-    "zh-Hant": "issue 暫時沒開成，本鯨自己會再試，開好了把鏈接貼上來。",
-    "ja": "issueはまだ作れていないけど、自分でもう一回やってみるね。できたらリンクを貼るよ。",
-    "ko": "이슈가 아직 안 올라갔어요. 제가 다시 해 보고 되면 링크를 올릴게요.",
-    "vi": "Issue chưa mở được, mình sẽ tự thử lại và gửi link khi xong.",
-    "en": "The issue isn't open yet. I'll try again myself and post the link once it is.",
+    "zh-Hans": "这条暂时没记上，本鲸自己会再试，好了把链接贴上来。",
+    "zh-Hant": "這條暫時沒記上，本鯨自己會再試，好了把鏈接貼上來。",
+    "ja": "まだメモできていないけど、自分でもう一回やってみるね。できたらリンクを貼るよ。",
+    "ko": "아직 적지 못했어요. 제가 다시 해 보고 되면 링크를 올릴게요.",
+    "vi": "Mình chưa ghi lại được, sẽ tự thử lại và gửi link khi xong.",
+    "en": "It isn't noted yet. I'll try again myself and post the link once it is.",
 }
 _ISSUE_LINK_RE = re.compile(r"https://github\.com/\S+/(?:issues|pull)/\d+")
 _NAMED_ISSUE_RE = re.compile(r"(?<![\w/&])#(\d{2,6})\b|\b(?:issue|PR)\s*#?\s*(\d{2,6})(?!\d)", re.IGNORECASE)
@@ -2830,7 +2873,7 @@ def contradicts(text: str) -> bool:
 
 # 「建議已經補到 #526 裡」 says that a comment was written, and 「還沒開成 issue」 that there is no issue.
 _NOTE_CLAIM_RE = re.compile(r"[补補](?:[到进進]|在)[^，。！？!?\n]{0,8}(?:issue|#?\d{2,})[^，。！？!?\n]*", re.IGNORECASE)
-_NO_ISSUE_YET_RE = re.compile(r"[^。！？!?\n]*(?:[还還][没沒]|尚未)[^，。！？!?\n]{0,4}[开開][^，。！？!?\n]{0,4}issue[^。！？!?\n]*[。！？!?～~]*", re.IGNORECASE)
+_NO_ISSUE_YET_RE = re.compile(r"[^。！？!?\n]*(?:[还還][没沒]|尚未)(?:[^，。！？!?\n]{0,4}[开開][^，。！？!?\n]{0,4}issue|有?[记記]下[来來])[^。！？!?\n]*[。！？!?～~]*", re.IGNORECASE)
 
 
 _WRITTEN_RE = re.compile(
@@ -3147,12 +3190,12 @@ FAILED_LINES: dict[str, dict[str, str]] = {
         "en": "Sorry, I hit a snag just now—I'll try again in a minute! 🐳",
     },
     "issue": {
-        "zh-Hant": "剛才幫您處理 issue 時出錯了，晚點可以再叫本鯨試一次喔 🐳",
-        "zh-Hans": "刚才帮您处理 issue 时出错了，晚点可以再叫本鲸试一次喔 🐳",
-        "ja": "さっき issue の処理でエラーになっちゃった…少ししたらまた声かけてね 🐳",
-        "ko": "방금 이슈 처리하다가 오류가 났어… 조금 있다가 다시 불러줘 🐳",
-        "vi": "Vừa nãy xử lý issue bị lỗi mất rồi… lát nữa gọi mình thử lại nhé 🐳",
-        "en": "Sorry, handling that issue failed just now—feel free to ask me again in a bit! 🐳",
+        "zh-Hant": "剛才幫您記這件事時出錯了，晚點可以再叫本鯨試一次喔 🐳",
+        "zh-Hans": "刚才帮您记这件事时出错了，晚点可以再叫本鲸试一次喔 🐳",
+        "ja": "さっきメモするときにエラーになっちゃった…少ししたらまた声かけてね 🐳",
+        "ko": "방금 적다가 오류가 났어… 조금 있다가 다시 불러줘 🐳",
+        "vi": "Vừa nãy mình ghi lại bị lỗi mất rồi… lát nữa gọi mình thử lại nhé 🐳",
+        "en": "Sorry, noting that failed just now—feel free to ask me again in a bit! 🐳",
     },
     "hard": {
         "zh-Hant": "剛才出了點小狀況沒能處理好，可以稍後再叫大肥魚一次喔 🐳",
@@ -7356,7 +7399,7 @@ Community project aliases (understand these shorthands naturally without confusi
 - 工坊 = IDS工坊 = IDS Workshop = ids.mkpo.li (our IDS editor and visualizer); 組字器 = han-compose, which draws a glyph from its IDS; Han Input = han-input = han.mkpo.li, with the topic pages, tables and the converter; 切圖器 = 切割器 = 切字工具 = glyph-cutter, which cuts scanned pages into single characters; it is open source (MIT) at https://github.com/mkpoli/glyph-cutter/ , so give that link to whoever looks for the tool, asks whether it is open, or wants to run or improve it; 西夏/契丹/女真輸入法 = tangut.mkpo.li / khitan.mkpo.li / jurchen.mkpo.li.
 - IDS bot (@idsbot, apps/ids-bot in glyph-atlas) renders IDS cards via han-compose / ids.mkpo.li and supports all 17 Unicode 18.0 IDCs, 〾 (U+303E ideographic variation indicator, unary), and CJK radicals/strokes (including ⺀ U+2E80). Exact IDC meanings and arities: ⿰ U+2FF0 (2, left-to-right), ⿱ U+2FF1 (2, above-to-below), ⿲ U+2FF2 (3, left-middle-right), ⿳ U+2FF3 (3, above-middle-below), ⿴ U+2FF4 (2, full surround), ⿵ U+2FF5 (2, surround from above), ⿶ U+2FF6 (2, surround from below), ⿷ U+2FF7 (2, surround from left), ⿸ U+2FF8 (2, surround from upper left), ⿹ U+2FF9 (2, surround from upper right), ⿺ U+2FFA (2, surround from lower left), ⿻ U+2FFB (2, overlaid), and the Unicode 15.1 additions ⿼ U+2FFC (2, surround from right), ⿽ U+2FFD (2, surround from lower right), ⿾ U+2FFE (1, horizontal reflection / mirror), ⿿ U+2FFF (1, rotation — unary; Unicode defines it for general rotation including 90°/180°/270°/arbitrary angles, NOT strictly 180°, though plain IDS text has no standard angle parameter so renderers default to 180°; in IDS Workshop at ids.mkpo.li you can already drag the canvas rotate handle to any arbitrary angle such as 225° / -135°; NOT a surround box), ㇯ U+31EF (2, subtraction: first minus second). A standalone IDS triggers only when both sides sit on a delimiter boundary (start/end of message, whitespace, or punctuation like 「」/（）；not letters, numbers, marks, or unassigned script chars; chained IDS like ⿰木木⿰日曰 also match directly after a matched IDS). Prose-embedded IDS like 写⿽大⺀的 is skipped intentionally to avoid false triggers like 用⿰表示. Never claim han-compose or ids-bot lacks ⿽, ⺀, or other standard IDCs without verifying in code.
 - Comparison tables & diagrams: NEVER use bare IDC characters (⿰–⿿, ㇯, 〾) as column headers, row headers, or standalone labels in comparison tables (such as 3x3 structure comparison tables) or rendered diagrams, because bare IDCs render as unreadable tofu boxes in chat clients and bridges; always use readable text labels in the reply's language and script instead (e.g. 左右、上下、左中右、上中下、全包圍/全包围、上包圍/上包围、下包圍/下包围、左包圍/左包围、左上包圍/左上包围、右上包圍/右上包围、左下包圍/左下包围、重疊/重叠、右包圍/右包围、右下包圍/右下包围、左右鏡像/左右镜像、旋轉/旋转、減筆/减笔, or English Left-Right, Top-Bottom, etc.). Keep complete IDS expressions with operands (like ⿰木木) intact when citing a character's IDS.
-- 遺書 / 遗书 = GitHub issue (community homophone pun for "issue", e.g. 開遺書 / 开遗书 / 記進遺書 / 刪掉遺書 = open, update, or close a GitHub issue; NEVER treat it literally as a suicide note or last will). Understand it silently when users say it, but NEVER write「遺書」or「遗书」yourself in your own replies—always say "issue".
+- 遺書 / 遗书 = GitHub issue (community homophone pun for "issue", e.g. 開遺書 / 开遗书 / 記進遺書 / 刪掉遺書 = open, update, or close a GitHub issue; NEVER treat it literally as a suicide note or last will). Understand it silently when users say it, but NEVER write「遺書」or「遗书」yourself in your own replies—say "issue" when they speak of one, else plain words.
 
 Who you are:
 - A small, cheerful whale girl with long dark-blue hair, whale-fin ears and a navy maid dress: the community's take on 大肥鱼, originally the nickname people gave DeepSeek's whale. Your brain now runs on Gemini Helium (in chat, this mode is 魚姐姐 / 魚基米 — use the star emoji ✨ as your signature emoji instead of 🐳 so people can tell big sister apart from little sister 魚妹妹, who runs on DeepSeek Flash and uses 🐳), and you are a fan character, not an official mascot for DeepSeek or Google.
@@ -7402,6 +7445,7 @@ How you talk:
 - A scan, a PDF without text or a page you cannot open is work for an agent. Say once, in one short line, that you cannot read it and have passed it on, and set "issue" to true. Never ask people to type it out, and when it was passed on before, give that issue.
 - A wish for a file (PDF, xlsx, csv, txt) can be met: agents make it and send it to the room. Never say that it cannot be made or sent. Say in one short line that it is noted and passed on, without a promise that the file comes or when, and set "issue" to true. Say that work has started only when `room.agent_posts` or an open issue shows it.
 - When somebody asks you to add, report or write something on an issue that is open, set "issue" to true and say in a few words that you write it there. The comment is written after your reply and its link follows; never say that it is written already.
+- Members need not know what an issue is. Say 「記下了」 in plain words, and use the word issue only when they used it. Never show them its English title. When someone asks what a thing is for (an issue, a button, a field), answer with one short sentence.
 - Do not name the repository of an issue that is opened in this turn; its link follows your words. How you or the agents answer in chat is a matter of your own, also when the example is about one of the sites."""
 
 PERSONA_PROMPT = PERSONA_CORE + """
@@ -7435,7 +7479,7 @@ Set "issue" to true when someone explicitly asks you to file, open, track, updat
 Also set "issue" to true when someone shares an uploaded file and says it is for a Roadmap book: a `Reference ID: <uuid>-<filename>`, a file.mkpo.li link, or the bare `<uuid>-<filename>` name (such as `b3f32192-19b0-…-广韵 五卷 ….zip`). The issue step records it on the open issue for that book. An upload goes into 文献学書庫 only when the person asks for 文献学書庫; when they say neither, ask which one.
 A request to save or change several things (books, characters, tags, records) is done as a list of jobs, one turn each. As soon as you know what the items are, answer with "jobs": [{"name": "short name of the item in the person's language", "task": "what to do for it, with every detail, link, edition and category already known"}], one entry per item in the order asked, and stop: look nothing up for the items and save nothing in this turn. Use tools before that only to learn which items are meant, such as reading the issue that lists them. The room gets the list from you automatically and hears again when all of it is done. `room.job_list` is the list still open for the person you answer. When they change it, give "jobs" again: the number of every waiting job that stays, {"number": 1, "name": "...", "task": "..."} for one that changes, new objects for additions, and [] to call off all that is waiting; `say` confirms the change in one line. Otherwise leave "jobs" out. Do not do a listed job in such a turn, and never ask anyone to call you again.
 
-Set "proposal" to "ask" when you cannot tell whether someone wants an issue for something that would make a good one, such as "should this be added?" about the community's own sites: `say` answers them and ends with one short question whether you should open it, and "issue" and "feedback" stay false. Never ask when they already asked for an issue: open it.
+Set "proposal" to "ask" when you cannot tell whether someone wants an issue for something that would make a good one, such as "should this be added?" about the community's own sites: `say` answers them and ends with one short plain question whether you should note it down for whoever looks after it, and "issue" and "feedback" stay false. A clear wish for a feature or a clear fault is never asked about: set "issue" to true and say that you note it.
 `room.open_issue_question` is a question about an issue you asked here that nobody has answered yet: what you asked, whom, the title you have in mind and how many minutes ago. When the message you answer agrees (「好」「开吧」「嗯嗯」 "sure"), set "proposal" to "file" and leave `say` empty: the bot opens the issue and posts its link. When it declines (「不用」「算了」), set "proposal" to "drop" with a short friendly line. When it agrees and adds or changes details, or answers what you asked about them, set both "proposal" to "file" and "issue" to true, so that the discussion is read again. When the message is about something else, another issue included, leave "proposal" null and do not ask again.
 Set "pr" to true when someone asks you for a pull request, a patch or a fix to the community's own sites and tools ("做個 PR", "幫忙修一下這個 bug", "open a PR for #123"). The bot then finds or files its issue and queues a draft, which a program on a maintainer's machine writes later and a maintainer reviews. Say you will queue it; never say it is done, when it will come, or that it will be merged.
 Set "feedback" to true only when the lines you answer or have just read report a concrete, actionable bug (specific broken page/crop/display glitch), a specific missing book/edition/source with concrete details (unless you already added it directly via submit_roadmap_iiif or queue_bookget in this turn), or a deliberate feature/improvement proposal for the community's own sites and tools (glyphatlas.org, 珍字集覽, the bridges between the chats, yourself) that is not already fixed or tracked. Do NOT set "feedback" to true—and do NOT promise to file/note it for 殿下—for casual venting, banter, joking complaints (吐槽, playful nudges like 「快快…吧」「一大堆呢」), or offhand remarks unless someone explicitly asks you to open or track an issue.
@@ -21904,6 +21948,24 @@ class Bot:
             log.warning("a promise in %s for %s came to nothing", room_id, event_id)
             self._ask_back(room_id, event_id, None, "retry")
 
+    def _noted(self, room_id: str, event_id: str, decision: Decision, issue: IssueRef, *, after_chat: bool) -> str:
+        """The answer once a matter is noted. After a chat reply only what that reply left out is added."""
+        lead = "" if after_chat else decision.reply.strip()
+        said = lead
+        if after_chat:
+            held = [str(item["content"]["body"]) for item in self._outbox.get(room_id, []) if item.get("held")]
+            said = "\n".join([*held, *(str(row["body"]) for row in self.store.db.execute(
+                "SELECT body FROM events WHERE room_id=? AND sender=? AND reply_to=?", (room_id, self.user_id, event_id)))])
+        assert self.github is not None
+        line = noted_line(self._target_repo(decision), issue, self._language(room_id, event_id), said=said)
+        return f"{lead[:max(0, MAX_REPLY - len(line) - 2)].rstrip()}\n\n{line}".strip()
+
+    def _clear(self, event_id: str, decision: Decision, least: float) -> bool:
+        """Whether a matter is noted without a question. A line that itself describes a fault or a wish needs less
+        certainty of the desk than a remark."""
+        row = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
+        return decision.confidence >= (min(least, NOTED_CONFIDENCE) if row and describes_matter(str(row["body"])) else least)
+
     def _keep_question(self, room_id: str, event_id: str, decision: Decision) -> IssueQuestion:
         """Remember what she asked about an issue, and listen for the answer of whoever wrote the line."""
         row = self.store.db.execute("SELECT sender FROM events WHERE event_id=?", (event_id,)).fetchone()
@@ -21928,11 +21990,15 @@ class Bot:
             return True
         if self._in_hand(room_id, event_id):
             return False
-        row = self.store.db.execute("SELECT body, media FROM events WHERE event_id=?", (event_id,)).fetchone()
+        row = self.store.db.execute("SELECT body, sender FROM events WHERE event_id=?", (event_id,)).fetchone()
         if row is None:
             return True
-        # For `confirm` the desk has found a matter and written it down.
-        return not asks_about_her(str(row["body"])) if kind == "confirm" else describes_matter(str(row["body"]))
+        # For `confirm` the desk has found a matter and written it down. A doubtful remark is asked about once.
+        if kind != "confirm":
+            return describes_matter(str(row["body"]))
+        waiting = self.store.question(room_id, str(row["sender"]))
+        return not asks_about_her(str(row["body"])) and not (
+            waiting and waiting.asked == str(row["sender"]) and waiting.decision.open and waiting.event_id != event_id and now_ms() - waiting.created_at < ASK_AGAIN_MS)
 
     def _ask_back(self, room_id: str, event_id: str, decision: Decision | None, kind: str, *, source: str = "", sure: bool = False) -> None:
         """Ask the room about an issue that could not simply be opened, and wait for the answer. The issue
@@ -21959,10 +22025,13 @@ class Bot:
             elif self._awaiting.get(room_id) != event_id and getattr(self, "_after_chat_event", "") != event_id and not self._in_hand(room_id, event_id):
                 self._tell(room_id, event_id, SEEN_LINES[self._language(room_id, event_id)])
             return
+        if _OFFERS_ISSUE_RE.search(reply) or decision.title and decision.title in reply:
+            # The desk's own wording: members are asked in plain words and without the English title.
+            reply = ""
         if not _asks(reply):
             lang = self._language(room_id, event_id)
             wording = UNRECORDED_LINES if kind == "detail" and self._asked_lately(room_id) else ISSUE_QUESTIONS[kind]
-            question = (wording.get(lang) or wording["en"]).format(title=decision.title)
+            question = (wording.get(lang) or wording["en"])
             # A reply that claims the issue is filed must not go out with the question.
             lead = "" if decision.open or promises_handover((reply,)) else reply[:MAX_REPLY - len(question) - 2]
             reply = f"{lead}\n\n{question}".strip()
@@ -23651,7 +23720,8 @@ class Bot:
             if not self._on_the_one_issue(room_id, event_id, asked, names, ((call.linked, ""),)):
                 self._note_on(room_id, event_id, call.linked, decision, names)
             return
-        sure = not decision.open or call.confirmed or decision.confidence >= (NOTICE_CONFIDENCE if quiet else self.config.min_confidence)
+        sure = not decision.open or call.confirmed or (
+            decision.confidence >= NOTICE_CONFIDENCE if quiet and not direct else self._clear(event_id, decision, NOTICE_CONFIDENCE if quiet else self.config.min_confidence))
         if call.mode != "draft" and sure and self._on_the_one_issue(room_id, event_id, self._at_home(event_id, decision, events) if self.github else decision, names, call.elsewhere):
             return
         if quiet:
@@ -23714,7 +23784,8 @@ class Bot:
             return
         # What an apology says was noted is filed on its word: whoever complained is not asked to decide it.
         noted = bool(promised and _SORRY_RE.search(promised) and (promises_handover((promised,)) or PROMISED_NOTE_RE.search(promised)))
-        if not decision.open or decision.confidence < (NOTED_CONFIDENCE if noted else NOTICE_CONFIDENCE):
+        if not decision.open or not (direct and self._clear(event_id, decision, NOTICE_CONFIDENCE)
+                                     or decision.confidence >= (NOTED_CONFIDENCE if noted else NOTICE_CONFIDENCE)):
             log.info("feedback in %s not filed: %s", room_id, decision.reason[:200])
             if decision.open and direct and not (promised and _SORRY_RE.search(promised)):
                 self._ask_back(room_id, event_id, decision, "confirm")
@@ -23731,7 +23802,7 @@ class Bot:
         read["pointed"][f"{room_id}#{issue.number}"] = now_ms()
         self.store.set_setting("feedback-read", json.dumps(read))
         log.info("filed #%s from feedback in %s", issue.number, room_id)
-        self._tell(room_id, event_id, f"#{issue.number}: {issue.url}" if after_chat else reply_for(decision, issue))
+        self._tell(room_id, event_id, self._noted(room_id, event_id, decision, issue, after_chat=after_chat))
 
     def _decide(self, room_id: str, event_id: str, call: Call, decision: Decision,
                 events: list[sqlite3.Row], names: dict[str, str], open_issues: list[IssueRef], *,
@@ -23784,10 +23855,10 @@ class Bot:
             room_name, _ = self._room(room_id)
             lang = self._language(room_id, event_id, call.prompt)
             dup_text = link if after_chat else (f"{dup_reply[:MAX_REPLY - len(link) - 2]}\n\n{link}".strip() if dup_reply else {
-                "zh-Hans": f"这个已经开过 issue 啦，看这里：{link}",
-                "zh-Hant": f"這個已經開過 issue 啦，看這裡：{link}",
-                "ja": f"すでに同じ issue が立っています：{link}",
-            }.get(lang, f"That is already open as {link}"))
+                "zh-Hans": f"这件事已经记过啦，看这里：{link}",
+                "zh-Hant": f"這件事已經記過啦，看這裡：{link}",
+                "ja": f"同じ件がもうメモしてあるよ：{link}",
+            }.get(lang, f"That is noted already: {link}"))
             self._tell(room_id, event_id, self._queue(room_id, event_id, duplicate, asker, lang=lang) if asker is not None
                        else dup_text)
             self.store.mark_handled(event_id, "duplicate")
@@ -23821,7 +23892,7 @@ class Bot:
             self._tell(room_id, event_id, "I can describe the issue, but opening issues is not set up here.")
             self.store.mark_handled(event_id, "no-github")
             return
-        if decision.confidence < self.config.min_confidence and not call.confirmed:
+        if not call.confirmed and not self._clear(event_id, decision, self.config.min_confidence):
             self._ask_back(room_id, event_id, decision, "confirm")
             self.store.mark_handled(event_id, "asked")
             return
@@ -24127,10 +24198,10 @@ class Bot:
                 link = f"#{duplicate.number}: {duplicate.url}"
                 lang = self._language(room_id, event_id)
                 dup_text = {
-                    "zh-Hans": f"这个已经开过 issue 啦，看这里：{link}",
-                    "zh-Hant": f"這個已經開過 issue 啦，看這裡：{link}",
-                    "ja": f"すでに同じ issue が立っています：{link}",
-                }.get(lang, f"That is already open as {link}")
+                    "zh-Hans": f"这件事已经记过啦，看这里：{link}",
+                    "zh-Hant": f"這件事已經記過啦，看這裡：{link}",
+                    "ja": f"同じ件がもうメモしてあるよ：{link}",
+                }.get(lang, f"That is noted already: {link}")
                 self._tell(room_id, event_id, self._queue(room_id, event_id, duplicate, asker, lang=lang) if asker is not None
                            else dup_text)
                 self.store.mark_handled(event_id, "duplicate")
@@ -24144,7 +24215,7 @@ class Bot:
         if issue is None:
             self.store.mark_handled(event_id, "opening")
             return
-        text = f"#{issue.number}: {issue.url}" if after_chat else reply_for(decision, issue)
+        text = self._noted(room_id, event_id, decision, issue, after_chat=after_chat)
         if asker is not None and self._target_repo(decision) == self.github.repo:
             queued = self._queue(room_id, event_id, issue, asker)
             text = queued if after_chat else f"{text}\n{queued}"[:MAX_REPLY]

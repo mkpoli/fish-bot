@@ -594,7 +594,7 @@ def test_file_rechecks_duplicates_before_filing(tmp_path):
     bot._file_pending(ROOM, "$call", fish_bot.IssueQuestion(decision(), "$call", fish_bot.now_ms(), "@reader:example"))
     assert github.created == []
     assert store.outcome("$call")[0] == "duplicate"
-    assert "already open as #7" in matrix.sent[0][1]["body"]
+    assert "noted already: #7" in matrix.sent[0][1]["body"]
 
 
 def test_reply_keeps_the_issue_link_when_the_text_is_long():
@@ -9419,7 +9419,7 @@ def test_to_desk_after_chat_posts_compact_link_without_repeating_prose(tmp_path)
     bot2._to_desk(ROOM, "$o1", "开个 issue", "@alice:example")
     assert len(github2.created) == 1
     sent_bodies2 = [msg["body"] for _, msg, _ in matrix2.sent]
-    assert sent_bodies2 == ["#42: https://github.com/mkpoli/glyph-atlas/issues/42"]
+    assert sent_bodies2 == ["记下了，已交给负责Glyph Atlas的伙伴：\n#42: https://github.com/mkpoli/glyph-atlas/issues/42"]
 
 
 def test_media_upload_follow_grace_pause_and_call_cancels_pending_follow(tmp_path, monkeypatch):
@@ -9513,7 +9513,7 @@ def test_notice_after_chat_posts_compact_link_even_without_promised_regex_match(
     bot._last_say[ROOM] = "老赵老师，本鲸觉得这个思路很棒，先记给维护者评估～"
     bot._notice(ROOM, "$n1", "我推荐一个工作流", after_chat=True)
     assert len(github.created) == 1
-    assert [msg["body"] for _, msg, _ in matrix.sent] == ["#42: https://github.com/mkpoli/glyph-atlas/issues/42"]
+    assert [msg["body"] for _, msg, _ in matrix.sent] == ["记下了，已交给负责Glyph Atlas的伙伴：\n#42: https://github.com/mkpoli/glyph-atlas/issues/42"]
 
 
 def test_show_glyph_images_filters_diversifies_and_posts_to_matrix(tmp_path, monkeypatch):
@@ -9694,7 +9694,7 @@ def test_sister_emoji_strict_roadmap_discipline_and_localized_low_confidence(tmp
     bot._answer(ROOM, "$lc1", fish_bot.Call(mode="auto", prompt="肥鱼你应该调整一下roadmap的注明方式"))
     assert len(matrix.sent) == 1
     body = matrix.sent[0][1]["body"]
-    assert body == fish_bot.ISSUE_QUESTIONS["confirm"]["zh-Hans"].format(title=low_dec.title)
+    assert body == fish_bot.ISSUE_QUESTIONS["confirm"]["zh-Hans"]
 
 
 def test_recap_falls_back_to_deepseek_when_gemini_breaker_open(tmp_path):
@@ -13674,7 +13674,7 @@ def test_an_unsure_desk_asks_and_a_bare_yes_opens_the_issue(tmp_path):
     question = bot.gemini.room_facts["open_issue_question"]
     assert question["you_asked"] == "这条要记给殿下加袁世凯的避讳字吗？" and question["title"] == "Add a test"
     assert len(github.created) == 1 and len(bot.gemini.calls) == 1
-    assert sent_texts(matrix)[-1] == "#42: https://github.com/mkpoli/glyph-atlas/issues/42"
+    assert sent_texts(matrix)[-1] == "记下了，已交给负责Glyph Atlas的伙伴：\n#42: https://github.com/mkpoli/glyph-atlas/issues/42"
     assert store.question(ROOM, "@alice:example") is None
 
 
@@ -14053,7 +14053,7 @@ def test_a_complaint_is_not_answered_with_an_offer_to_open_an_issue(tmp_path, re
     talk_to(bot, "大肥魚，你tm给这个东西你不报位置的？！", "$ask")
     assert len(github.created) == filed
     assert (store.question(ROOM, "@alice:example") is not None) is asked
-    assert any("issue 吗" in text or "issue 嗎" in text for text in sent_texts(matrix)) is asked
+    assert any("要本鲸记下来" in text or "要本鯨記下來" in text for text in sent_texts(matrix)) is asked
 
 
 @pytest.mark.parametrize("line", [
