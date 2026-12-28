@@ -52,7 +52,7 @@ def test_an_entry_names_the_work_and_the_place(han, citation, taken):  # noqa: F
 
 @pytest.mark.parametrize("second", [failing("沒有這個朝代"), (["別的書"], failing("沒有這個朝代")[1]), (["別的書"], said())])
 def test_a_job_for_such_a_row_ends_with_the_link(tmp_path, monkeypatch, second):
-    room = Room(tmp_path, monkeypatch, ([], listed("秦朝避諱條目", "西漢避諱條目")), failing("沒有這個朝代"), second)
+    room = Room(tmp_path, monkeypatch, ([], listed("避諱條目甲", "避諱條目乙")), failing("沒有這個朝代"), second)
     turn = room.model.act
 
     def refused(*args, lookup=None, room_facts=None, **kwargs):
@@ -63,7 +63,7 @@ def test_a_job_for_such_a_row_ends_with_the_link(tmp_path, monkeypatch, second):
     monkeypatch.setattr(room.model, "act", refused)
     room.call("沒有就加🐟")
     room.go_on(3)
-    assert room.said[-1].count(LIST) == 2 and not room.model.prepared and room.states() == ["failed", "failed"]
+    assert room.said[-1].count(LIST) == 1 and not room.model.prepared and room.states() == ["failed", "failed"]
 
 
 @pytest.mark.parametrize("place", [fish_bot.HAN_TABOO_LIST, fish_bot.HAN_TABOO_RECHECK])
@@ -93,3 +93,28 @@ def test_the_desk_works_without_the_tools(night):  # noqa: F811
     night.bot.lookup, night.bot._turn_for = None, "$qin"
     night.desk("$qin", wish("Fix silent qin scores"))
     assert len(night.bot.github.created) + len(night.asked) == 1
+
+
+def test_jobs_for_missing_periods_end_without_a_try(tmp_path, monkeypatch):
+    """28 December, 09:00: the page offers no 秦 to choose, so no tool was called and the rule was never reached."""
+    names = ("秦朝避諱條目", "西漢避諱條目", "三國避諱條目", "兩晉避諱條目", "十六國避諱條目", "北朝避諱條目")
+    room = Room(tmp_path, monkeypatch, ([], listed(*names)))
+    room.call("沒有就加🐟")
+    room.go_on(7)
+    assert room.states() == ["failed"] * 6 
+    assert room.said[-1] == f"{'、'.join(names)}：夥伴正照書逐條補，進度看 {LIST}"
+
+
+@pytest.mark.parametrize("name, left", [
+    ("清朝避諱條目", False), ("漢字避諱條目", False), ("明代避諱條目", False), ("東漢避諱條目更正", False), ("元朝避諱條目", True),
+    ("胡朝避諱條目", True), ("兩周春秋戰國避諱條目", True), ("維基〈避諱〉條的具體例子", False), ("朝鮮避諱條目", False), ("晉避諱條目", True)])
+def test_which_jobs_are_left(name, left):
+    assert fish_bot.left_to_partner(name, "避諱字表補條目") is left and not fish_bot.left_to_partner("西漢帛書", "加進路線圖")
+
+
+def test_other_jobs_of_the_list_are_reported_as_before(tmp_path, monkeypatch):
+    room = Room(tmp_path, monkeypatch, ([], listed("秦朝避諱條目", "別的事")), *[failing("找不到這本書")] * 3)
+    room.call("沒有就加🐟")
+    room.go_on(6)
+    report = room.said[-1].splitlines()
+    assert any("別的事" in line and "找不到這本書" in line for line in report) and report[-1].startswith("秦朝避諱條目") and LIST in report[-1]
