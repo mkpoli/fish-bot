@@ -1411,6 +1411,11 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append(claim)
     ran = getattr(lookup, "ran", [])
     evidence = f"{shown}\n" + "\n".join(getattr(lookup, "evidence", []))
+    if "github_item" in ran and any(
+            _OWNER_WROTE_RE.search(clause) and not re.search(r"不是|並非|并非|不能|不[确確]定|不一定|未必|是不是|分不清|\b(?:not|n't)\b", clause)
+            for clause in _CLAUSE_RE.findall(_QUOTED_RE.sub("", own))):
+        faults.append("You say that 殿下 wrote something on GitHub. You, the agents and programs write there with the same account, so its name does "
+                      "not show that. Say that you wrote it when \"author\" says so, and otherwise only that it stands on the issue.")
     may_write = getattr(lookup, "allow_roadmap_submit", False)
     if may_write and not getattr(lookup, "roadmap_writes_succeeded", None) and _claims(_ROADMAP_DONE_RE, own):
         faults.append("You say the Roadmap was changed, but no Roadmap tool succeeded in this turn. Make the change now "
@@ -2360,7 +2365,7 @@ PROGRESS_DAYS = 7
 PROGRESS_POSTS_SHOWN = 4
 _WHEN = r"(?:什[么麼麽][时時]候|啥[时時]候|[几幾何][时時]|哪[天日])"
 _ASKS_PROGRESS_RE = re.compile(
-    rf"{_WHEN}|[进進]度|[进進]展|(?:好|完|完成|上[线線綫綾]|[动動]工|[开開]始|做|弄|修|更新)(?:了|好|完){{0,3}}(?:[吗嗎沒没]|[?？])|做到(?:哪|什)|[还還][没沒]"
+    rf"{_WHEN}|[进進]度|[进進]展|[情][况況](?:怎|如何)|(?:好|完|完成|上[线線綫綾]|[动動]工|[开開]始|做|弄|修|更新)(?:了|好|完){{0,3}}(?:[吗嗎沒没]|[?？])|做到(?:哪|什)|[还還][没沒]"
     r"|いつ|進捗|できた|언제|진행|bao giờ|khi nào|tiến độ|\b(?:when|progress|status|eta|(?:done|ready|live|finished) yet|is [^?\n]{1,40} (?:done|ready|live|up))\b", re.IGNORECASE)
 # The words of the question itself, and what is set before a picture's text.
 _PROGRESS_WORDS_RE = re.compile(
@@ -9518,6 +9523,25 @@ class Gemini(Model):
 
 
 
+# The owner, the agents, the programs and she herself all write on GitHub with one account, so its name tells nobody who wrote.
+SHARED_ACCOUNT = "mkpoli"
+HER_NOTE = "you (大肥魚), with the shared account of the project"
+SHARED_NOTE = "a note of the team (夥伴), with the shared account of the project; not known to be 殿下's own words"
+# What she adds at the very end; the same words quoted further up are somebody's talk about them.
+_FROM_HER_RE = re.compile(r"^(?:<!-- from-chat [0-9a-f]+ -->|From the Matrix discussion in \[#.*\d{4}-\d\d-\d\d\.)\s*\Z", re.MULTILINE)
+# 「殿下在评论里写了」, 「最後一條是殿下那邊的回話」.
+_OWNER_WROTE_RE = re.compile(
+    r"殿下(?:本人|自己|那[边邊])?[^，。！？\n]{0,6}(?:(?:在|的)?(?:[评評][论論]|留言|issue|#\d+)[^，。！？\n]{0,6}(?:[写寫][了着著道过過]|[说說](?!明)|回[复覆了]|提到)|的?(?:留言|回[话話复覆]|[评評][论論]))"
+    r"|\b(?:殿下|the (?:owner|maintainer))\b[^.!?\n]{0,20}\b(?:wrote|commented|replied)\b|殿下(?:が|は)[^。\n]{0,12}コメント", re.IGNORECASE)
+
+
+def written_by(login: str, body: str) -> str:
+    """Who wrote something on GitHub, as far as can be told."""
+    if login.casefold() != SHARED_ACCOUNT:
+        return login
+    return HER_NOTE if _FROM_HER_RE.search(body) else SHARED_NOTE
+
+
 class GitHub:
     """The two issue calls the bot needs: what is open, and one new issue."""
 
@@ -9797,7 +9821,7 @@ class GitHub:
         result: dict[str, Any] = {
             "repo": repo, "number": number, "title": str(issue.get("title") or ""),
             "state": str(issue.get("state") or ""), "url": str(issue.get("html_url") or ""),
-            "author": str((issue.get("user") or {}).get("login") or ""), "created": str(issue.get("created_at") or "")[:10],
+            "author": written_by(str((issue.get("user") or {}).get("login") or ""), str(issue.get("body") or "")), "created": str(issue.get("created_at") or "")[:10],
             "body": str(issue.get("body") or "")[:3000], "pull_request": issue.get("pull_request") is not None,
             "labels": [str(label.get("name")) for label in issue.get("labels") or [] if isinstance(label, dict)],
         }
@@ -9813,10 +9837,25 @@ class GitHub:
             if page >= 1:
                 answer = self._get(f"/repos/{repo}/issues/{number}/comments?per_page=5&page={page}")
                 comments += answer if isinstance(answer, list) else []
-        result["comments"] = [{"author": str((comment.get("user") or {}).get("login") or ""),
-                               "body": str(comment.get("body") or "")[:600]}
-                              for comment in comments[-5:] if isinstance(comment, dict)]
+        hidden = self._hidden_comments(repo, number) if comments else set()
+        result["comments"] = [{"author": written_by(str((comment.get("user") or {}).get("login") or ""), str(comment.get("body") or "")),
+                               "written": str(comment.get("created_at") or "")[:16], "body": str(comment.get("body") or "")[:600]}
+                              for comment in [one for one in comments if isinstance(one, dict) and one.get("id") not in hidden][-5:]]
         return result
+
+    def _hidden_comments(self, repo: str, number: int) -> set[int]:
+        """The latest comments that were marked as outdated or otherwise hidden. What they say no longer holds."""
+        owner, _, name = repo.partition("/")
+        part = "comments(last: 10) { nodes { databaseId isMinimized } }"
+        query = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issueOrPullRequest(number: $number) "
+                 f"{{ ... on Issue {{ {part} }} ... on PullRequest {{ {part} }} }} }} }}")
+        try:
+            answer = self._call("POST", "/graphql", {"query": query, "variables": {"owner": owner, "name": name, "number": number}})
+            nodes = answer["data"]["repository"]["issueOrPullRequest"]["comments"]["nodes"]
+            return {int(node["databaseId"]) for node in nodes if node["isMinimized"]}
+        except (GitHubError, KeyError, TypeError, ValueError) as error:
+            log.warning("which comments of %s#%s are hidden: %s", repo, number, error)
+            return set()
 
     def check(self) -> None:
         self._call("GET", f"/repos/{self.repo}")
@@ -14157,7 +14196,8 @@ class Lookup:
                       {"repo": repo, "path": {"type": "string", "description": "empty for the top directory"},
                        "ref": {"type": "string", "description": "a branch, tag or commit; empty for the default branch"}},
                       ["repo"]),
-                _tool("github_item", "Read an issue or pull request with its latest comments.",
+                _tool("github_item", "Read an issue or pull request with its latest comments, oldest first. How things stand is what the newest comment about it says: "
+                      "an older one, or the body, that says otherwise no longer holds. Read it again before you say that something is missing or not made.",
                       {"repo": repo, "number": {"type": "integer"}}, ["repo", "number"]),
             ]
         return tools
@@ -21493,7 +21533,12 @@ class Bot:
             if asks_progress(question_body):
                 week = [r for r in self.store.agent_posts(now_ms() - PROGRESS_DAYS * 86_400_000, limit=5_000)
                         if str(r["room_id"]) in {room_id, *self.active_rooms} and not str(r["body"]).startswith(OWN_LINES)]
-                if on_this := posts_on(question_body, week):
+                on_this = posts_on(question_body, week)
+                above = str(_column(events[trigger], "reply_body") or "") if trigger is not None else ""
+                if not on_this and above:
+                    # 「問你夥伴啊，進度」 is about what the line above is about.
+                    on_this = posts_on(above, week)
+                if on_this:
                     facts = {**facts, "agent_posts_on_this": [
                         {"time": stamp(int(r["ts"])), "room": self._room(str(r["room_id"]))[0] or str(r["room_id"]), "body": str(r["body"])[:600],
                          **({"links": links} if (links := sorted(dict.fromkeys(_LINK_RE.findall(str(r["body"]))), key=lambda one: "github.com" not in one)[:4]) else {})}
