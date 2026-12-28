@@ -83,6 +83,8 @@ def test_books_of_the_national_library_of_china_are_refused(tmp_path: Path):
         "http://read.nlc.cn/allSearch/searchDetail?fid=412000002824",
         "https://READ.NLC.CN./x",
         "https://nlc.cn/x",
+        "https://guji。nlc。cn/x",
+        "https://read.ｎｌｃ.cn/x",
     ):
         ran: list[str] = []
         issue = {"number": 7, "title": "bookget: x", "body": url, "comments": [], "labels": [{"name": "bookget"}]}
@@ -91,7 +93,7 @@ def test_books_of_the_national_library_of_china_are_refused(tmp_path: Path):
         assert worker.process_issue(issue) == "failed", url
         assert ran == []
         assert hub.labels_by_issue[7] == {"bookget-failed"}
-        assert "nlc.cn: the library forbids automated downloads" in hub.comments[-1][1]
+        assert "nlc.cn. Old books in the public domain there are fetched page by page" in hub.comments[-1][1]
 
     # Another source in the same issue is still fetched, and the comment names the refused one.
     ran = []
@@ -106,7 +108,7 @@ def test_books_of_the_national_library_of_china_are_refused(tmp_path: Path):
     worker = bw.BookgetWorker(cfg, hub=hub, runner=runner, resolver=fake_public_dns)
     assert worker.process_issue(issue) == "done"
     assert ran == ["https://dl.ndl.go.jp/pid/222"]
-    assert "Nothing is taken from guji.nlc.cn" in hub.comments[-1][1]
+    assert "bookget takes nothing from guji.nlc.cn" in hub.comments[-1][1]
     for terms in (bw.REFUSED_TERMS_URL, bw.REFUSED_TERMS_URL.replace("https://guji", "http://GUJI")):
         assert bw.refused_hosts({"body": f"See {terms}."}) == []
 
