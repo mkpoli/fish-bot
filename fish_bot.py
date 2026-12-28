@@ -1148,8 +1148,9 @@ def _acted(text: str) -> tuple[str, list[tuple[str, bool]]]:
 # Verse. She writes it often and only in forms that verse.py can check; without a pass it is not sent.
 POEM_TRIES, POEM_LINES, POEM_CHARS = 3, 12, 400
 # How long a room rests after a poem that nobody asked for, and the share of her answers after that which may end with one.
-POEM_REST_MS = {"less": 12 * 3_600_000, "": 3_600_000, "more": 1_200_000}
-POEM_SHARE = {"less": 25, "": 50, "more": 80}
+# On two weeks of real answers the middle values give a poem to one in four of those that tell of work, a find or a greeting.
+POEM_REST_MS = {"less": 12 * 3_600_000, "": 1_800_000, "more": 600_000}
+POEM_SHARE = {"less": 25, "": 60, "more": 90}
 _POEM_WORD = r"(?:[诗詩]|[绝絕]句|律[诗詩]|[对對][联聯句]|俳句|川柳|시조|삼행시|시(?=\s*(?:한|하나|를|좀|써))|lục bát|\bthơ\b|\bpoems?\b|\bverses?\b|\bhaiku\b|\blimerick\b)"
 _ASKS_POEM_RE = re.compile(
     rf"(?:[写寫作来來赋賦吟题題和对對]|再[来來]|[给給]我|想[看听聽要])[^，。！？!?\n]{{0,10}}{_POEM_WORD}|{_POEM_WORD}[^，。！？!?\n]{{0,6}}(?:[来來]一|一首|一句|詠|よんで|詠んで|作って|書いて|써|지어)"
