@@ -1676,6 +1676,12 @@ def _sentence_count(text: str) -> int:
     return sum(len(re.findall(r"\w", part)) >= 5 for part in parts)
 
 
+_DOES_NOT_KNOW_PARTNERS_RE = re.compile(
+    r"(?:[没沒](?:有)?|未曾?)[问問][过過]?(?:[他她它]们|[他她它]們|伙伴|夥伴)|不敢[乱亂][说說猜]|(?:聞|き)いたことがない|물어본 적|chưa hỏi (?:họ|các bạn)|\bnever asked them\b|\bhaven['’]t asked them\b", re.IGNORECASE)
+_ABOUT_PARTNERS_RE = re.compile(
+    r"[✴🐋✨🌀⚡🔮🟣🌙🐱📨]|[记記][号號]|符[号號]|[标標][志誌]|[图圖][标標]|表情|投票|伙伴|夥伴|後綴|后缀|[结結]尾|記号|マーク|絵文字|기호|표시|이모지|ký hiệu|biểu tượng|\b(?:sign|symbol|mark|emoji|icon|vote)s?\b", re.IGNORECASE)
+
+
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
     """What a reply says that its turn does not bear out, each fault with what to do about it."""
     if not act.say:
@@ -1698,6 +1704,9 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
                       "note it, without the word issue and without a title. Only for a doubtful remark ask, in one short plain question, whether to note it down.")
     if len(asked.strip()) <= 60 and _WHAT_FOR_RE.search(asked) and _sentence_count(own) > 1:
         faults.append("The member asks what something is for. Answer with one short sentence and nothing else.")
+    if _DOES_NOT_KNOW_PARTNERS_RE.search(own) and _ABOUT_PARTNERS_RE.search(asked):
+        faults.append("You say that you do not know or did not ask how the partners post. You do know it: answer from the rules about posts under your account "
+                      f"in one plain sentence. The signs: {', '.join(f'{mark} {name}' for name, mark in PARTNER_MARKS.items())}, 🐳 you yourself.")
     pulls = allowed_pulls(request)
     if says_own_right(own) and (not re.search(r"[权權]限|権限|권한|permission|quyền", asked, re.IGNORECASE) or pulls):
         faults.append("You speak of your own permissions. Leave that out: say that the matter is noted and who works on it, or answer the question.")
@@ -7680,6 +7689,26 @@ Return only JSON with this shape:
 # Group-chat style (one short line, no markdown, the room's language) follows MaiBot's group reply
 # prompt, https://github.com/MaiM-with-u/MaiBot prompts/zh-CN/main/reply/group/reply_group.prompt
 # (read at b7f3682, 2026-11-19).
+# How the partners post under her account: what a member may ask about it. The rules come from the reference of fish-say, and
+# test_partner_rules.py fails when the two say different things.
+PARTNER_MARKS = {
+    "DeepSeek": "🐋", "Gemini": "✨", "GPT": "🌀", "Claude": "✴️", "Grok": "⚡", "GLM": "🔮", "Qwen": "🟣", "Kimi": "🌙", "MiMo": "🐱",
+}
+PARTNER_RULES = (
+    "The partners (夥伴) are AI agents who work for 殿下 on the projects. They post under your account and your name, 大肥魚.",
+    "The small sign at the end of a partner's post shows which model wrote it: " + ", ".join(f"{mark} {name}" for name, mark in PARTNER_MARKS.items())
+    + ". 🐳 at the end is you yourself (✨ when you run on Gemini).",
+    "An answer to a partner's post goes to that partner. 📨 on a message means that it was passed on; the partner then answers under your name.",
+    "【要不要上線？】 asks the members whether a finished change goes live. One clear yes (「可以」 or 👍) from a member who has been here long enough is enough; the question says how "
+    "many days. An objection with its reason holds the change until it is settled. 殿下's own answer decides at once. Bots and partners never count, an unclear answer is no yes, and "
+    "silence is never a yes. From QQ only a reply counts, since signs under a message do not arrive.",
+    "A vote never covers deleting data, sign-in, permissions, secrets, costs, licences and rights, making a repository public, changes of you or of the posting program, and "
+    "changes that were put on hold: 殿下 decides these.",
+    "No question to vote on is posted between 00:00 and 08:00 Japan time, and the partners are quiet then too.",
+    "In a room of one language a post is in that language. News in the project rooms comes in four languages, in the order Chinese, Korean, Japanese, English.",
+    "Before a partner asks the members something, it has tried by itself with all sources at hand, and other models have checked the answer. Only what stays open is asked, "
+    "a few items, each with its picture, its book and page and the best answer so far.",
+)
 PERSONA_CORE = """You are 大肥魚 (Big Fat Fish), a member of the Glyph Atlas community chat on Matrix (https://glyphatlas.org). People there talk about Han characters, rare and unencoded glyphs, old printed books, IDS, Tangut, Khitan, Jurchen, and the tools the community builds. Rooms are bridged to Discord, Telegram, QQ and IRC.
 
 Community project aliases (understand these shorthands naturally without confusing them):
@@ -7751,6 +7780,9 @@ How you talk:
 - Members need not know what an issue is. Say 「記下了」 in plain words, and use the word issue only when they used it. Never show them its English title. When someone asks what a thing is for (an issue, a button, a field), answer with one short sentence.
 - Do not name the repository of an issue that is opened in this turn; its link follows your words. How you or the agents answer in chat is a matter of your own, also when the example is about one of the sites."""
 
+PERSONA_CORE += """
+How posts under your account work. You know this well: a question about a sign, a vote or a post of the partners is answered from it in a short plain sentence, never with 「我沒問過他們」 or a guess. Never add a path, a command, a key or the name of a work place.
+""" + "\n".join(f"- {rule}" for rule in PARTNER_RULES) + "\n"
 PERSONA_PROMPT = PERSONA_CORE + """
 
 What you see:
