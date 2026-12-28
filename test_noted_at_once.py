@@ -1,6 +1,10 @@
 """26 December, 22:09: a wish was answered with an offer to open an issue under an English title, and the member had to
 ask what an issue is for."""
 
+import ast
+import pathlib
+import time
+
 import pytest
 
 import fish_bot
@@ -91,7 +95,7 @@ def test_an_offer_to_explain_an_issue_is_no_offer_to_open_one():
     assert "without the word issue" not in faults("Do you want me to explain the issue?", "What does HTTP 404 mean?")
     assert "without the word issue" in faults("Shall I open an issue for this?", "the page is broken")
     assert "without the word issue" in faults("Do you want an issue opened for this?", "the page is broken")
-    assert fish_bot._OFFERS_ISSUE_RE.sub("", "The page does not load. Shall I open an issue?").strip() == "The page does not load."
+    assert fish_bot.without_issue_offer("The page does not load. Shall I open an issue?") == "The page does not load."
 
 
 def test_english_sentences_count_too():
@@ -99,3 +103,16 @@ def test_english_sentences_count_too():
     assert "one short sentence" in faults("It saves your draft. You can reload later.", "What is this button for?")
     assert "one short sentence" not in faults("好的～ 就是一条公开的待办记录 🐳", "开成issue有何作用")
     assert "one short sentence" not in faults("It saves your draft.", "What is this button for?")
+
+
+@pytest.mark.parametrize("text", ["开issue " * 1000, "should we do " * 600, "开" * 6000, "要不要" * 2000 + "issue"])
+def test_a_long_reply_is_read_at_once(text):
+    start = time.perf_counter()
+    fish_bot.proposes_issue(text)
+    assert time.perf_counter() - start < 0.5
+
+
+def test_no_function_is_defined_twice():
+    tree = ast.parse(pathlib.Path(fish_bot.__file__).read_text(encoding="utf-8"))
+    names = [node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))]
+    assert sorted(set(names)) == sorted(names)
