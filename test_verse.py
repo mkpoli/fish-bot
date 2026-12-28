@@ -217,6 +217,8 @@ def test_the_sources_go_out_under_the_poem(tmp_path):
 
 
 @pytest.mark.parametrize("first, second, good", [
-    ("1. 甲〈一〉，《某書》卷一", "2. 甲〈一〉，《某書》卷一", False), ("唐·甲〈一〉", "甲〈一〉", False), ("甲〈一〉其五", "甲〈一〉其七", True)])
+    ("1. 甲〈一〉，《某書》卷一", "2. 甲〈一〉，《某書》卷一", False), ("唐·甲〈一〉", "甲〈一〉", False), ("甲〈一〉其五", "甲〈一〉其七", True),
+    ("甲（唐）〈一〉", "乙（宋）〈一〉", True), ("甲〈一〉", "甲（唐）〈一〉", False), ("唐甲〈一〉", "甲〈一〉", False),
+    ("甲〈一〉（其一）", "甲〈一〉（其二）", True), ("甲〈一〉之一", "甲〈一〉之二", True), ("甲〈一〉其1", "甲〈一〉其1", False)])
 def test_one_poem_is_one_however_it_is_written(first, second, good):
     assert verse.check("集句", "非必絲與竹\n山水有清音\n池塘生春草\n園柳變鳴禽", "\n".join([first, second, *SOURCES[2:]])).good is good
