@@ -13471,6 +13471,24 @@ def _set_other_titles(entry: dict[str, Any], aliases: Any) -> None:
         entry.pop("other_titles", None)
 
 
+def _roadmap_address(raw: Any) -> str:
+    """A link in the form in which the Roadmap compares two of them (normalizeUrl in glyph-atlas's roadmap.js)."""
+    text = str(raw or "").strip()
+    try:
+        parts = urllib.parse.urlsplit(text)
+        host = (parts.hostname or "").removeprefix("www.")
+    except ValueError:
+        host = ""
+    if not host:
+        return text.rstrip("/")
+    if host == "dl.ndl.go.jp" and (found := re.search(r"/(?:api/iiif|info:ndljp/pid|pid)/([0-9]+)", parts.path)):
+        return f"https://dl.ndl.go.jp/pid/{found[1]}"
+    if host == "commons.wikimedia.org" and parts.path.startswith("/wiki/Special:FilePath/"):
+        return "https://commons.wikimedia.org/wiki/File:" + parts.path.removeprefix("/wiki/Special:FilePath/")
+    route = "#" + parts.fragment.rstrip("/") if parts.fragment.startswith("/") else ""
+    return f"{parts.scheme}://{parts.netloc}".lower() + parts.path.rstrip("/") + (f"?{parts.query}" if parts.query else "") + route
+
+
 def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict[str, Any]]) -> list[dict[str, str]]:
     """Apply live D1 roadmap_overrides to parsed curated roadmap.js entries so fish-bot sees live edits."""
     if not overrides:
@@ -13576,7 +13594,7 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
             steps = (
                 [e for e in own if e.get("edition") == ed_match],
                 [e for e in own if _extent(e) and f"{e.get('edition')}（{_extent(e)}）" == ed_match],
-                [e for e in own if ed_match in (e.get("href"), e.get("iiif"))],
+                [e for e in own if _roadmap_address(ed_match) in (_roadmap_address(e.get("href")), _roadmap_address(e.get("iiif")))],
                 [e for e in own if any(ed_match in str(e.get(k) or "") for k in ("edition", "href", "iiif"))],
             )
             hits = next((step for step in steps if step), [])

@@ -11628,6 +11628,13 @@ def test_the_receipt_of_an_edit_tells_a_part_from_the_whole_book(tmp_path, monke
     assert receipt(named, part="隸書跋") == ("明刻本（隸書跋）", *theirs)
     assert receipt(named, part="") == ("明刻本（3-8）", *theirs)
     assert receipt(named, part="", pages="") == ("明刻本", *theirs)
+    # Links are compared as the site compares them, so a last slash does not send the edit to the other one.
+    whole["href"], part["href"] = "https://a.example/scan/", "https://a.example/scan"
+    assert receipt("https://a.example/scan", brief="全書") == ("明刻本", "甲館", "https://a.example/scan/")
+    for one, other in (("https://dl.ndl.go.jp/info:ndljp/pid/123/5", "https://dl.ndl.go.jp/api/iiif/123/manifest.json"),
+                       ("https://commons.wikimedia.org/wiki/Special:FilePath/A.pdf", "https://commons.wikimedia.org/wiki/File:A.pdf#page"),
+                       ("HTTPS://A.example/x/?p=1", "https://a.example/x?p=1")):
+        assert fish_bot._roadmap_address(one) == fish_bot._roadmap_address(other)
     assert receipt(op="add_edition", edition="明刻本", part="隸書跋", holder="丙館", href="https://a.example/new") == (
         "明刻本（隸書跋）", "丙館", "https://a.example/new")
 
