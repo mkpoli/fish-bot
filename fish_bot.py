@@ -1041,7 +1041,7 @@ RIGHTS_LINES: dict[str, str] = {
 # A member's wish about how their own work or name is used joins the member to a name, so it goes to the owner of the
 # sites and never into a public issue. Correcting the source or the credit of somebody else is an ordinary request.
 _OWN_WORK_RE = re.compile(
-    r"(?:我|本人)(?:自己)?(?:的(?!意思|理解|看法|[建提][議议]|感[覺觉])|[寫写做畫画編编拍]|[發发][布表])|是(?:我|本人)(?:自己)?(?:[寫写做畫画編编拍]|[發发][的布表]|的)|我[也才][^，。\n]{0,4}(?:有|是)"
+    r"(?:我|本人)(?:自己)?(?:的(?!意思|理解|看法|[建提][議议]|感[覺觉])|[寫写做畫画編编拍](?![错錯])|[發发][布表])|是(?:我|本人)(?:自己)?(?:[寫写做畫画編编拍]|[發发][的布表]|的)|我[也才][^，。\n]{0,4}(?:有|是)"
     r"|私の|私が|僕の|俺の|제가|저의|(?<![가-힣])[제내] |của tôi|tôi viết|\b(?:my(?! (?:opinion|view|understanding|guess|question|suggestion|mistake|bad)\b)|mine)\b|\bI(?: have|['’]ve)? (?:wrote|written|made|drew|own|authored)\b", re.IGNORECASE)
 _RIGHTS_WISH_RE = re.compile(
     r"版[权權](?![页頁])|著作[权權]|著作権|署名[权權]|(?:[轉转][載载]|使用|[發发]布|[经經])[^，。\n]{0,6}授[权權]|授[权權][^，。\n]{0,6}(?:使用|[轉转][載载]|[發发]布)"
@@ -1052,8 +1052,12 @@ _USE_OF_IT = (r"(?:[删刪撤隱隐藏匿改換换標标寫写加署用]|去掉|
               r"|削除|消し|消す|消して|載せ|外し|変え|表示|出さ|公開|삭제|지워|빼|바꿔|공개|표시|숨겨|\b(?:xóa|xoá|ẩn|đổi|ghi|bỏ|công khai)\b"
               r"|\b(?:remove|hide|delete|take|change|replace|show|use|add|put|print|display|credit|don['’]?t|do not|without|public|publish)\b)")
 _OWN_NAME_WISH_RE = re.compile(rf"{_USE_OF_IT}[^，。！？\n]{{0,16}}{_OWN_NAME}|{_OWN_NAME}[^。！？\n]{{0,16}}{_USE_OF_IT}", re.IGNORECASE)
-# The title of an issue that would carry such a wish, when the line it came from only asks for the issue.
-_RIGHTS_TITLE_RE = re.compile(r"\bcopyrights?\b|\blicen[cs]e\b|\bauthorship\b|\bcredit(?:s|ed)?\b|\battribution\b|\b(?:real|pen|legal|author['’]?s?) name\b"
+# Asking for one's name on a page, or for one's own pictures and texts to be used no more, without a word of rights.
+_OWN_USE_RE = re.compile(
+    r"[给給][我本](?:人)?(?:[加标標]上?)?署名|(?:不要|[别別]|[停禁]止|不[許许准]|未[經经])[^，。！？\n]{0,8}(?:用|[轉转][載载]|[發发]布|展示|收[錄录])[^，。！？\n]{0,4}(?:我|本人)(?:[拍寫写畫画做])?的?(?:照片|作品|文章|[論论]文|稿|字[體体]|[圖图畫画])"
+    r"|\b(?:stop|don['’]?t|do not)\b[^.!?\n]{0,20}\bus(?:e|ing)\b[^.!?\n]{0,10}\bmy (?:photos?|pictures?|work|article|paper|font|drawings?)\b", re.IGNORECASE)
+# What an issue that would carry such a wish says, when the line it came from only asks for the issue.
+_RIGHTS_TITLE_RE = re.compile(r"\bcopyrights?\b|\blicen[cs]e\b|\bnames?\b|名字|真名|本名|\bauthorship\b|\bcredit(?:s|ed)?\b|\battribution\b|\b(?:real|pen|legal|author['’]?s?) name\b"
                               r"|\bpersonal (?:information|data|details)\b|\b(?:member|contributor|user)['’]?s? name\b|版[权權]|著作[权權]|授[权權]|署名", re.IGNORECASE)
 _BARE_ASK_CHARS = 16
 PRIVATE_WISH_MS = 30 * 60_000
@@ -1068,12 +1072,14 @@ PRIVATE_LINES: dict[str, str] = {
 def private_wish(line: str) -> bool:
     """Whether a member's line is about how their own work or name is used."""
     line = _BOOK_TITLE_RE.sub(" ", _own_lines(line))
-    return bool(_RIGHTS_WISH_RE.search(line) and _OWN_WORK_RE.search(line) or _OWN_NAME_WISH_RE.search(line))
+    return bool(_RIGHTS_WISH_RE.search(line) and _OWN_WORK_RE.search(line) or _OWN_NAME_WISH_RE.search(line) or _OWN_USE_RE.search(line))
 
 
 def _only_asks(line: str) -> bool:
     """Whether a line is too short to say what an issue is to be about, as 「大肥魚，开个 issue」 or a yes."""
     said = " ".join(_own_lines(line).split())
+    if re.search(r"[改換换加補补添刪删]|\b(?:correct|change|add|fix|remove|replace)\b", said, re.IGNORECASE):
+        return False
     return len(re.sub(r"\s", "", said)) <= _BARE_ASK_CHARS or said.isascii() and len(said.split()) <= 8
 
 
@@ -15544,6 +15550,8 @@ class Lookup:
         if not clean_title:
             raise ValueError("title is required")
         lines = [f"## bookget download request", "", f"- **Title:** {clean_title}"]
+        if self._about_own_work(self.asked_in):
+            credit_name = note = ""
         if credit_name:
             lines.append(f"- **Requested by:** {self.store.canonical_name(credit_name)}")
         lines.append("- **URLs:**")
@@ -15669,12 +15677,16 @@ class Lookup:
         return {"ok": True, **filed, "note": "The picture is not on the page yet: an agent checks it and adds it. Say that, with this link, and do not set "
                                              "\"issue\" for the same picture."}
 
+    def _about_own_work(self, event_id: str) -> bool:
+        """Whether a message is a wish about its writer's own work or name, which goes into no public issue."""
+        row = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
+        return row is not None and private_wish(str(row["body"]))
+
     def _open_elsewhere(self, event_id: str, repo: str, title: str, body: str) -> IssueRef | None:
         """Open an issue in another repository, or nothing when its number comes later. The desk opens no second one."""
         if self.elsewhere is None or not self.here or not event_id:
             raise ValueError(f"issues in {repo} cannot be opened from here")
-        asked = self.store.db.execute("SELECT body FROM events WHERE event_id=?", (event_id,)).fetchone()
-        if asked is not None and private_wish(str(asked["body"])):
+        if self._about_own_work(event_id) or self._about_own_work(self.asked_in):
             raise ValueError("this message is about the member's own work or name, and issues are public: open none and set \"issue\"; it is then passed on privately")
         if event_id in self.opened_from:
             raise ValueError("one message opens one issue in a repository; say that the next one goes in when they send it in a message of its own")
@@ -21544,7 +21556,7 @@ class Bot:
         try:
             if decision.open:
                 self._file_pending(room_id, event_id, IssueQuestion(decision, item["source"], now_ms(), ""))
-            else:
+            elif not self._kept_private(room_id, event_id, decision, wish=item["source"]):
                 prompt = f"{row['body']}\n{decision.title}\n{decision.body}".strip()[:MAX_PROMPT]
                 self._answer(room_id, event_id, Call(mode="auto", prompt=prompt, confirmed=True), owed=True)
             self.store.set_setting("owed-issues", json.dumps(
@@ -21568,11 +21580,12 @@ class Bot:
 
     def _settle_question(self, room_id: str, event_id: str, prompt: str, sender: str, act: Act) -> bool:
         """Carry out what a turn decided about an issue she was not sure of; false when it decided nothing."""
+        # Whatever else the turn decided, so that such a wish always reaches the owner.
+        if self._kept_private(room_id, event_id, NO_DECISION):
+            return True
         if self._keeps_together(room_id, event_id):
             return True
         if offers_issue(act):
-            if self._kept_private(room_id, event_id, NO_DECISION):
-                return True
             self._keep_question(room_id, event_id, dataclasses.replace(NO_DECISION, reply=" ".join(act.say)))
             return True
         if act.proposal not in ("file", "drop"):
@@ -23509,7 +23522,7 @@ class Bot:
         if row is None:
             return False
         if not private_wish(str(row["body"])):
-            if not _RIGHTS_TITLE_RE.search(decision.title) or not quiet and not _only_asks(str(row["body"])):
+            if not _RIGHTS_TITLE_RE.search("\n".join((decision.title, decision.body, decision.comment, decision.note))) or not quiet and not _only_asks(str(row["body"])):
                 return False
             until = now_ms() if quiet else int(row["ts"])
             source = next((str(line["event_id"]) for line in self.store.db.execute(

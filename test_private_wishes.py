@@ -11,7 +11,7 @@ TITLE = "Record copyright claim for L2/26-216 and IRG N3010R"
 @pytest.mark.parametrize("line", [
     CLAIM, "这篇文档是我写的，请注明版权", "請把我的名字從頁面上刪掉", "不要公开我的真名", "the copyright of that document is mine",
     "please remove my name from the page", "この画像の著作権は私のものです",
-    "请注明我的名字", "Please show my name as the author", "私の名前を削除してください", "제 이름을 삭제해 주세요", "Xin xóa tên của tôi",
+    "请注明我的名字", "Please show my name as the author", "私の名前を削除してください", "제 이름을 삭제해 주세요", "请不要再使用我的照片", "请给我署名", "Xin xóa tên của tôi",
 ])
 def test_wishes_about_ones_own_work_or_name(line):
     assert fish_bot.private_wish(line)
@@ -20,7 +20,7 @@ def test_wishes_about_ones_own_work_or_name(line):
 @pytest.mark.parametrize("line", [
     "鱼，把表里的 Eisoch 改成 Eiso Chan", "来源写错了，应该是《康熙字典》同文书局本", "這本書的版權頁寫著1936年", "我的意思是这本书没有版权了，可以用",
     "这个字的出处不对，我查的是另一版", "我发的图是公版，没有版权", "把我的名單加進路線圖", "《我的版权》这本书加进路线图", "署名少了一个人，应补上原书编者",
-    "the credit of this form is wrong, it is from another book", "In my opinion the copyright credit should name Alice, not Bob",
+    "the credit of this form is wrong, it is from another book", "鱼，我写错了版权信息，作者应当是Alice", "In my opinion the copyright credit should name Alice, not Bob",
 ])
 def test_corrections_of_sources_and_credits_stay_requests(line):
     assert not fish_bot.private_wish(line)
@@ -128,3 +128,40 @@ def test_no_chat_tool_opens_an_issue_for_the_wish(tmp_path):
     lookup.elsewhere, lookup.here = object(), ROOM
     with pytest.raises(ValueError, match="privately"):
         lookup._open_elsewhere("$claim", "mkpoli/han-input", "Taboo picture", "x")
+
+
+def test_a_picture_sent_before_the_wish_opens_no_issue(tmp_path):
+    _, _, store, _ = issue_room(tmp_path, desk=None, act_value=None)
+    now = fish_bot.now_ms()
+    store.add_event("$picture", ROOM, "@alice:example", now - 5000, "[image] a.png", "m.image", backfilled=False)
+    store.add_event("$claim", ROOM, "@alice:example", now, "这张图是我拍的，版权归我，请放到页面上", "m.text", backfilled=False)
+    lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", memory=False)
+    lookup.elsewhere, lookup.here, lookup.asked_in = object(), ROOM, "$claim"
+    with pytest.raises(ValueError, match="privately"):
+        lookup._open_elsewhere("$picture", "mkpoli/han-input", "Taboo picture", "x")
+
+
+def test_a_short_correction_after_the_wish_is_filed(tmp_path):
+    bot, _, store, github = issue_room(tmp_path, desk=decision(title="Correct credit to Alice"), act_value=act("好～", issue=True))
+    store.add_event("$claim", ROOM, "@alice:example", fish_bot.now_ms() - 60_000, CLAIM, "m.text", backfilled=False)
+    talk_to(bot, "鱼，作者改成Alice", "$ask")
+    assert len(github.created) == 1
+
+
+def test_the_wish_is_passed_on_when_the_chat_only_nods(tmp_path):
+    bot, matrix, _, github = issue_room(tmp_path, desk=None, act_value=act("嗯嗯，明白～"))
+    talk_to(bot, "鱼，请不要公开我的真名", "$name")
+    assert not github.created and sent_texts(matrix)[-1] == fish_bot.PRIVATE_LINES["zh-Hans"]
+
+
+def test_an_owed_yes_keeps_the_line_it_came_from(tmp_path):
+    bot, matrix, store, github = issue_room(tmp_path, desk=decision(title="Remove personal information"), act_value=act(""))
+    now = fish_bot.now_ms()
+    store.add_event("$name", ROOM, "@alice:example", now - 3_600_000, "请不要公开我的真名", "m.text", backfilled=False)
+    store.add_event("$yes", ROOM, "@alice:example", now, "大肥魚，好", "m.text", backfilled=False)
+    bot._owe(ROOM, "$yes", decision(open=False, title=""), "$name")
+    owed = bot._owed()
+    store.set_setting("owed-issues", fish_bot.json.dumps([{**owed[0], "due": 0}]))
+    bot.pay_owed()
+    assert not github.created and not bot._owed()
+    assert sent_texts(matrix)[-1] == fish_bot.PRIVATE_LINES["zh-Hans"]
