@@ -161,3 +161,8 @@ def test_nobody_edits_the_message_of_another(tmp_path):
     bot.ingest(ROOM, event("甲", event_id="$own", sender=USER), backfilled=True)
     bot.ingest(ROOM, edit("丙", "$own", sender=USER, at=now + 100), backfilled=True)
     assert store.own_posts(ROOM, USER)[0]["body"] == "丙"
+
+
+@pytest.mark.parametrize(("line", "reply"), [("大肥鱼，好意思啊", "看过了。"), ("大肥魚，好意思啊", "看過了。"), ("好意思啊", "看過了。")])
+def test_the_name_she_is_called_by_tells_the_script(line, reply):
+    assert fish_bot.in_writers_script(["看过了。"], line) == [reply]

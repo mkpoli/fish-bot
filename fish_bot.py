@@ -11372,7 +11372,9 @@ def in_writers_script(texts: Sequence[str], request: str = "", *, earlier: Itera
     refused = {"zh-Hant" if re.search("[簡简]", found) else "zh-Hans" for found in _REFUSED_SCRIPT_RE.findall(lines)}
     # 「不要用繁體」 is no line in Traditional.
     written = (_own_part(re.sub(_SCRIPT_NAME, " ", line), names) for line in itertools.chain((lines,), earlier))
-    script = refused.pop() if len(refused) == 1 else next(filter(None, map(scripts.script, written)), "zh-Hant")
+    # 「大肥鱼」 is all that some lines tell.
+    called = next(("zh-Hans" if "鱼" in name[0] or "鲸" in name[0] else "zh-Hant" for name in _FISH_NAME_RE.finditer(lines)), "")
+    script = refused.pop() if len(refused) == 1 else next(filter(None, map(scripts.script, written)), "") or called or "zh-Hant"
     asked = {"zh-Hans" if re.search("[簡简]|simp", found, re.IGNORECASE) else "zh-Hant" for found in _ASKED_SCRIPT_RE.findall(_REFUSED_SCRIPT_RE.sub(" ", lines))}
     said = "".join(part for part, is_chinese in zip(own, chinese) if is_chinese)
     if len(asked) == 1 and asked != {script}:
