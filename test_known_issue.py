@@ -96,7 +96,7 @@ def test_the_question_is_asked_once(tmp_path):
 def test_nothing_is_claimed_before_it_is_written(tmp_path, claim):
     bot, matrix, _, _ = issue_room(tmp_path, desk=decision(open=False, reply=claim), act_value=act(f"看过了。{claim}", issue=True))
     talk_to(bot, f"大肥魚，看看 {LINK}", "$l")
-    assert sent_texts(matrix) == ["看过了。"]
+    assert sent_texts(matrix) == ["看過了。"]
 
 
 def test_the_desk_does_not_repeat_what_is_left_of_the_reply(tmp_path):

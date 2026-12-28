@@ -23,7 +23,9 @@ def room(tmp_path, reply, before=FIRST, **more):
     ("不用不好意思，直接貼圖就行。", "不用不好意思，直接貼圖就行。"), ("Sorry, the page is back. Reload it.", "the page is back. Reload it.")])
 def test_the_second_apology_is_left_out(tmp_path, reply, left):
     bot, matrix, _ = room(tmp_path, reply)
-    talk_to(bot, "大肥鱼，您好意思啊", "$l")
+    # Called in the script of the reply, which is then not turned into the other one.
+    name = "大肥魚" if any(char in reply for char in "請這貼") or "字頭" in reply else "大肥鱼"
+    talk_to(bot, f"{name}，您好意思啊", "$l")
     assert sent_texts(matrix)[-1] == left
 
 

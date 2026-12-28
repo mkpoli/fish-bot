@@ -62,6 +62,8 @@ def test_what_is_sent_kept_and_filed_has_the_name(tmp_path):
 
 def test_a_reply_and_a_held_reply_have_the_name(tmp_path):
     bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=act("好"))
+    for event_id in ("$a", "$b"):
+        store.add_event(event_id, ROOM, "@alice:example", 1, "这个呢，还没发吗", "m.text", backfilled=False)
     bot.perform(ROOM, "$a", act("等站主决定后再发。"), [], task="answer")
     bot.deliver_all(everything=True)
     assert sent_texts(matrix)[-1] == "等殿下决定后再发。"

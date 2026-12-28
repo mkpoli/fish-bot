@@ -89,13 +89,13 @@ def test_her_own_repository_needs_no_computer(room):
 def test_with_the_computer_off_the_number_comes_later(room):
     room.file()
     assert sum(room.pauses) == 20 and room.bot.github.created == []
-    assert sent_texts(room.matrix) == [fish_bot.ELSEWHERE_LINES["zh-Hant"]["later"].format(repo="mkpoli/han-input")]
+    assert sent_texts(room.matrix) == [fish_bot.ELSEWHERE_LINES["zh-Hans"]["later"].format(repo="mkpoli/han-input")]
     assert not any(word in sent_texts(room.matrix)[0] for word in ("权限", "搬", "glyph-atlas"))
     room.wait(3600)
     assert len(sent_texts(room.matrix)) == 1 and len(room.asked) == 1
     room.hear(room.answer(room.asked[0], number=502), after=5)
     room.wait(60)
-    assert sent_texts(room.matrix)[1:] == ["之前說的那條開好了：#502: https://github.com/mkpoli/han-input/issues/502"]
+    assert sent_texts(room.matrix)[1:] == ["之前说的那条开好了：#502: https://github.com/mkpoli/han-input/issues/502"]
     assert room.matrix.sent[-1][1]["m.relates_to"]["m.in_reply_to"]["event_id"] == "$ask"
 
 
@@ -160,7 +160,7 @@ def test_too_many_is_never_the_last_word(room):
 def test_what_was_too_many_is_still_sent_plainer_when_it_is_refused(room):
     room.answers = [{"state": "refused", "why": "too many issues"}, {"state": "refused", "why": "a name"}, {"state": "refused", "why": "a name"}, {}]
     room.file(body="> 千千結: 不對\n\nA wrong stroke.")
-    assert sent_texts(room.matrix) == [fish_bot.ELSEWHERE_LINES["zh-Hant"]["failed"].format(repo="mkpoli/han-input")]
+    assert sent_texts(room.matrix) == [fish_bot.ELSEWHERE_LINES["zh-Hans"]["failed"].format(repo="mkpoli/han-input")]
     for _ in range(6):
         room.wait(700)
         while room.chunk and room.chunk[0]["event_id"] != getattr(room, "last", ""):
@@ -218,14 +218,14 @@ def test_a_request_that_could_not_be_sent_goes_out_later(room, monkeypatch):
 
     monkeypatch.setattr(room.matrix, "send", broken)
     room.file()
-    assert room.asked == [] and room.pauses == [] and "一開就開" in sent_texts(room.matrix)[0]
+    assert room.asked == [] and room.pauses == [] and "一开就开" in sent_texts(room.matrix)[0]
     down[0] = False
     room.wait(fish_bot.ISSUE_AGAIN_SECONDS + 1)
     assert len(room.asked) == 1
 
 
 def test_the_reply_that_waited_goes_out_with_the_number_or_with_the_truth(room):
-    for number, answers, wanted in ((1, [{}], "#501"), (2, [], "一開就開")):
+    for number, answers, wanted in ((1, [{}], "#501"), (2, [], "一开就开")):
         room.answers = answers
         room.bot._awaiting[ROOM] = f"$w{number}"
         room.bot._outbox[ROOM] = [{"due": 0.0, "content": {"msgtype": "m.text", "body": "略字页确实还在列它。这就开一条 issue 记下。"}, "key": f"k{number}",
@@ -310,7 +310,7 @@ def test_one_message_opens_one_issue_in_a_repository(room, tmp_path):
 def test_a_failure_is_not_called_a_closed_workshop(room):
     room.answers = [{"state": "failed", "why": "GitHub cannot be asked now"}]
     room.file()
-    assert "在排隊" in sent_texts(room.matrix)[0] and "工作坊" not in sent_texts(room.matrix)[0]
+    assert "在排队" in sent_texts(room.matrix)[0] and "工作坊" not in sent_texts(room.matrix)[0]
 
 
 def test_a_refusal_that_comes_later_gets_its_second_try(room):
