@@ -113,7 +113,16 @@ def test_a_long_reply_is_read_at_once(text):
     assert time.perf_counter() - start < 0.5
 
 
-def test_no_function_is_defined_twice():
-    tree = ast.parse(pathlib.Path(fish_bot.__file__).read_text(encoding="utf-8"))
-    names = [node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))]
-    assert sorted(set(names)) == sorted(names)
+def test_no_name_is_defined_twice():
+    names = []
+    for node in ast.parse(pathlib.Path(fish_bot.__file__).read_text(encoding="utf-8")).body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        names += [target.id for target in targets if isinstance(target, ast.Name)]
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            names.append(node.name)
+    assert sorted(name for name in set(names) if names.count(name) > 1) == []
+
+
+def test_a_semicolon_ends_a_sentence_on_a_scheme():
+    text = "「龙」是简化字总表的字；「龍」见《说文》。"
+    assert [part for part in fish_bot._SENTENCE_RE.findall(text)] == ["「龙」是简化字总表的字；", "「龍」见《说文》。"]
