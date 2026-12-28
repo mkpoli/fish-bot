@@ -7458,7 +7458,7 @@ def test_date_milestone_seeding_announcement_and_anniversary(tmp_path, monkeypat
 
 def test_persona_core_distinguishes_chat_limits_from_maintainer_ingestion_and_matches_script():
     assert ".zip archive" in fish_bot.PERSONA_CORE
-    assert "Simplified Chinese when the caller wrote Simplified" in fish_bot.PERSONA_CORE
+    assert "in 简体 when the caller writes 简体 and in 繁體 otherwise" in fish_bot.PERSONA_CORE
     assert "NEVER repeat old excuses" in fish_bot.PERSONA_CORE
     assert "Never assume the script or language of a picture from the room's language" in fish_bot.PERSONA_CORE
     assert "Never volunteer a paleography analysis" in fish_bot.CHAT_TASKS["visit"]
@@ -11823,7 +11823,7 @@ def test_perform_suppresses_near_duplicate_rapid_cross_turn_reply(tmp_path):
     bot.perform(ROOM, "$e2", fish_bot.Act(say=(msg2,), react_to=None, react="", issue=False), [], task="called")
     bot.deliver(ROOM, everything=True)
     text_posts = [c["body"] for _, c, _ in matrix.sent if isinstance(c, dict) and c.get("msgtype") == "m.text"]
-    assert text_posts == [msg1]
+    assert text_posts == fish_bot.in_writers_script([msg1])
 
 def test_model_send_retries_transient_connection_reset(monkeypatch):
     ds = fish_bot.DeepSeek("key", "deepseek-chat", url="https://api.deepseek.com/chat/completions", timeout=5.0)
@@ -14524,7 +14524,7 @@ MIXED_COMPLAINT = "大笨鱼你能不能不要一半简体一半繁体，要么�
 @pytest.mark.parametrize(("request_", "say", "sent"), [
     ("鱼，添加至避讳字表的书影，来源为 论衡校释 p. 1298  from IRG N3010R, ⿰弓𤣥",
      "Roysama 老师，⿰弓𤣥就是「弦」缺笔那条，出处里已经写着 IRG N3010R 引《論衡校釋》p. 1298，由负责的夥伴转到 han-input。",
-     "Roysama 老师，⿰弓𤣥就是「弦」缺笔那条，出处里已经写着 IRG N3010R 引《論衡校釋》p. 1298，由负责的夥伴转到 han-input。"),
+     "Roysama 老师，⿰弓𤣥就是「弦」缺笔那条，出处里已经写着 IRG N3010R 引《論衡校釋》p. 1298，由负责的伙伴转到 han-input。"),
     ("> 由負責的夥伴轉過去，這條還沒開\n\n加issue了吗", "還沒有，本鯨現在開。", "还没有，本鲸现在开。"),
     ("看来鱼很喜欢 夥伴 不喜欢 伙伴，简繁混用", "刚才又写成了夥伴，應該是伙伴。", "刚才又写成了夥伴，应该是伙伴。"),
     (MIXED_COMPLAINT, "是本鲸的错，說好的全简体卻又混進了繁體。", "是本鲸的错，说好的全简体却又混进了繁体。"),
@@ -14554,12 +14554,12 @@ MIXED_COMPLAINT = "大笨鱼你能不能不要一半简体一半繁体，要么�
     ("「還沒」开issue吗", "還沒修好。", "还没修好。"),
     ("这条还没开", "老师，這個字在 chữ Nôm 裡常見，韓語叫 대비어，還沒收錄。", "老师，这个字在 chữ Nôm 里常见，韩语叫 대비어，还没收录。"),
     ("这条还没开", "国立公文書館所蔵の漢籍目録です。", "国立公文書館所蔵の漢籍目録です。"),
-    ("[file] 論衡校釋.pdf", "这个文件", "这个文件"),
+    ("[file] 論衡校釋.pdf", "这个文件", "這個文件"),
     ("请帮我把这句话转成繁体字：我今天去图书馆看书", "我今天去圖書館看書，還會說話", "我今天去圖書館看書，還會說話"),
     ("怎么用日语说确认？", "確認・編輯・調整・選擇", "確認・編輯・調整・選擇"),
     ("これは何と読む？", "これは說と同じだよ", "これは說と同じだよ"),
     ("what is this", "It is 說, an old form.", "It is 說, an old form."),
-    ("ok", "这个是對的，不过这里没写", "这个是對的，不过这里没写"),
+    ("ok", "这个是對的，不过这里没写", "這個是對的，不過這裡沒寫"),
 ])
 def test_a_reply_is_in_the_callers_script(request_, say, sent):
     assert fish_bot.in_writers_script([say], request_) == [sent]

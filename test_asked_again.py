@@ -104,9 +104,8 @@ def test_nothing_was_asked_before(night):
     ("浪已渐平，伏惟珍重。🐳", True), ("笔搁三回墨未干，催声又到耳边传。", True), ("风向东北，浪高两尺，海面还算平。Roysama老师，已经写上去了", True),
     ("十二月廿八，晴。这次改用简体", True), ("Misura老師，東邊日出，西邊雨；維基有字", False), ("已经写上了，在 #116。风平浪静。", False),
     ("这个字是对的，不用再改了。", False), ("已经改好了，您再看看吧。", False), ("查无此字，尚待核实。", False), ("字形相近，异体共存。", False), ("一月三日，晴，见于《集韵》。", False), ("风向标这个词怎么写", False), ("Roysama老师，波浪何来，细查即明。表上写的是巛", True)])
-def test_the_answer_comes_before_the_play(text, first):
-    assert fish_bot.plays_first(text) is first
-    assert any("begins with verse" in fault for fault in fish_bot.reply_faults(act(text), None, request="写好了吗")) is first
+def test_verse_and_sea_reports_are_left_out(text, first):
+    assert any("in verse or like a storyteller" in fault for fault in fish_bot.reply_faults(act(text), None, request="写好了吗")) is first
 
 
 def test_verse_is_not_what_is_left_of_a_promise(night):
@@ -118,28 +117,14 @@ def test_verse_is_not_what_is_left_of_a_promise(night):
     assert sent_texts(night.matrix) == ["这条要写到 mkpoli/fish-bot#116，还没写上"]
 
 
-@pytest.mark.parametrize("body", [COMPLAINT, REPORT, AGAIN, "大肥魚要用規範字", "你怎么又用文言回答"])
-def test_the_mixture_is_no_fault_to_file(night, body):
-    night.line(body, "$script")
-    night.bot._answer(ROOM, "$script", fish_bot.Call("auto", body))
-    said = sent_texts(night.matrix)
-    assert len(said) == 1 and "故意" in said[0] and "白话" in said[0].replace("話", "话") and not night.places
-
-
 @pytest.mark.parametrize("body", ["网页的简体繁体切换有问题，加issue", "搜索框输简体搜不到繁体，回答说没有", "这个字简体和繁体不一样", "繁体的「鯨」怎么写", "文言里这个字怎么读", "你查一下这个字在繁体里的写法，回答我", "大肥鱼，你觉得这个字简体和繁体是不是混了？",
                                   "你刚发的图片里简体和繁体混了，加issue", "你怎么把《说文》和文言搞混了"])
 def test_a_page_or_a_character_may_be_the_matter(body):
     assert not fish_bot.complains_of_script(body)
 
 
-def test_no_promise_of_one_script():
-    said = "Roysama老师，是我这边的问题：您用简体问，答案就该跟着用简体，不应当漂成繁体甚至文言。这条记下了，issue。"
-    assert any("on purpose" in fault for fault in fish_bot.reply_faults(act(said), None, request=COMPLAINT))
-    assert not any("on purpose" in fault for fault in fish_bot.reply_faults(act("混着写是故意的，文言难懂就说一声～"), None, request=COMPLAINT))
-
-
 def test_the_checks_are_quick():
     began = time.perf_counter()
     for text in ("你还" * 4000, "回复繁" * 3000, "简体问" * 3000, "月" * 9000, "怎么都" * 3000, "这条" * 3000):
-        fish_bot.complains_of_script(text), fish_bot.plays_first(text), fish_bot._NOT_THERE_RE.fullmatch(text)
+        fish_bot.complains_of_script(text), fish_bot.puts_on_an_act([text], ""), fish_bot._NOT_THERE_RE.fullmatch(text)
     assert time.perf_counter() - began < 1

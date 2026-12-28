@@ -1,0 +1,91 @@
+"""She writes in one script and in plain words, and she knows what stands under her name in the room."""
+
+import pytest
+
+import fish_bot
+from test_fish_bot import ROOM, USER, act, event, make_bot
+
+MIXED = "殿下这么一說就清楚了，本鯨照著记：造字要有公開、可查的源頭，並有另一个实体作出反應才算；日記本、草稿纸不算。这几句本鯨都补到 #685 那條裏了 🐳"
+TALE = "魚曰：忽文言忽白话、末句还蹦出「且听下回分解」，是本鲸自己配的腔调。欲知后事，且听下回分解。"
+
+
+@pytest.mark.parametrize("request_", ["", "ok", "殿下說的對嗎", "これは何と読む？"])
+def test_traditional_is_the_rule(request_):
+    said = fish_bot.in_writers_script([MIXED], request_)[0]
+    assert fish_bot.chinese_scripts().count(said)[0] == 0 and "這麼一說" in said
+
+
+@pytest.mark.parametrize(("request_", "earlier"), [("这条记下了吗", []), ("ok", ["这个字还没有"])])
+def test_who_writes_simplified_gets_simplified(request_, earlier):
+    said = fish_bot.in_writers_script([MIXED], request_, earlier=earlier)[0]
+    assert fish_bot.chinese_scripts().count(said)[1] == 0 and "这么一说" in said
+
+
+def test_nothing_changes_a_line_on_the_way_to_the_room(tmp_path):
+    line = "老師，這個字查過了，裏面沒有，還有一條在後面，兩處說法不一樣，等本鯨回來再告訴您。"
+    bot, matrix, store = make_bot(tmp_path, act=act(line))
+    trigger = event("大肥魚，這個字呢", event_id="$q")
+    bot.ingest(ROOM, trigger, backfilled=False)
+    bot.answer(ROOM, trigger)
+    content = matrix.sent[-1][1]
+    assert content["body"] == line and set(content) <= {"msgtype", "body", "m.relates_to"}
+    bot.ingest(ROOM, event("至扵這様", event_id="$own", sender=USER), backfilled=False)
+    assert store.own_posts(ROOM, USER)[0]["body"] == "至扵這様"
+
+
+def edit(body, target, *, sender):
+    changed = event("* " + body, event_id="$edit", sender=sender)
+    changed["content"].update({"m.new_content": {"msgtype": "m.text", "body": body}, "m.relates_to": {"rel_type": "m.replace", "event_id": target}})
+    return changed
+
+
+def test_an_edited_post_is_remembered_as_the_room_sees_it(tmp_path):
+    bot, _, store = make_bot(tmp_path)
+    bot.ingest(ROOM, event("寫錯的", event_id="$own", sender=USER), backfilled=False)
+    bot.ingest(ROOM, edit("改好的", "$own", sender="@alice:example"), backfilled=False)
+    assert store.own_posts(ROOM, USER)[0]["body"] == "寫錯的"
+    bot.ingest(ROOM, edit("改好的", "$own", sender=USER), backfilled=False)
+    assert store.own_posts(ROOM, USER)[0]["body"] == "改好的" and store.db.execute("SELECT count(*) FROM events").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("line", ["这鱼说话怎么了", "遣词造句混乱，用字字形混乱", "大约是昨晚开始 说话和用字都变得混乱", "鱼你说话好乱", "简中问繁中答", "你还用的繁体回答", "大肥魚你說話怎麼怪怪的"])
+def test_a_complaint_about_her_writing_is_known(line):
+    assert fish_bot.complains_of_script(line)
+
+
+@pytest.mark.parametrize("line", ["这个字怎么写", "韻圖的字形混亂，換一張吧", "网页的字体乱了", "鱼，帮我说句话", "大肥魚說的話有出處嗎", "以后这个房间只用简体", "这本书用字很讲究"])
+def test_other_talk_is_no_complaint(line):
+    assert fish_bot.complains_of_script(line) is (line == "韻圖的字形混亂，換一張吧")
+
+
+def test_a_complaint_shows_her_own_posts_and_is_filed_at_once(tmp_path):
+    bot, _, store = make_bot(tmp_path)
+    bot.ingest(ROOM, event("至扵繁简异体混着写", event_id="$own", sender=USER), backfilled=False)
+    trigger = event("大肥鱼你说话怎么了", event_id="$q")
+    bot.ingest(ROOM, trigger, backfilled=False)
+    bot.answer(ROOM, trigger)
+    assert [one["body"] for one in bot.gemini.room_facts["your_last_posts"]] == ["至扵繁简异体混着写"]
+
+
+def faults(say, request, **more):
+    return " ".join(fish_bot.reply_faults(act(say, **more), None, request=request))
+
+
+def test_the_night_of_28_december():
+    ask = "遣词造句混乱，用字字形混乱"
+    assert "do not wait to be asked" in faults("是乱了，这就去查。", ask) and "do not wait" not in faults("是乱了，记下了。", ask, issue=True)
+    for say in ("字形简繁异体混写是本鲸本来的笔法，不算乱，本鲸不改。", "这是本鲸平时就这样", "本鲸没写过这个字"):
+        assert "You defend how you wrote" in faults(say, ask, issue=True)
+    assert "storyteller" in faults(TALE, "你怎么了")
+
+
+def test_a_tale_is_told_only_when_asked_for():
+    assert fish_bot.puts_on_an_act([TALE], "这个字呢") and not fish_bot.puts_on_an_act([TALE], "用说书的口吻讲一遍")
+    assert fish_bot.without_act(["查到了，在《廣韻》。欲知后事，且听下回分解。"]) == ("查到了，在《廣韻》。",)
+    assert not fish_bot.puts_on_an_act(["《三國演義》每回末尾都有「且聽下回分解」。"], "這句出自哪裏")
+    core = fish_bot.PERSONA_PROMPT
+    assert '"manner"' not in core and "Nothing changes your words after you wrote them" in core and "each time, so write plainly" not in core
+
+
+def test_a_name_stays_when_the_script_is_turned():
+    assert fish_bot.in_writers_script(["陳時間剛剛說這裡沒問題。"], "这条还没查过吗", names=["陳時間"]) == ["陳時間刚刚说这里没问题。"]
