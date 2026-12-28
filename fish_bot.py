@@ -2205,6 +2205,19 @@ def _nest_record_quotes(value: Any) -> Any:
     return value
 
 
+# Set to "off" on the server while the choice of a picture for a record is being repaired.
+RECORD_PICTURES = os.environ.get("FISH_RECORD_PICTURES", "") != "off"
+NO_RECORD_PICTURES = ("Written without a picture: pictures cannot be put on records at the moment. Tell the member so in one short line, "
+                      "and do not say that a picture was added.")
+
+
+def without_pictures(value: Any) -> Any:
+    """What a record tool is asked to write, without the pictures. An empty list stays, as it takes pictures off."""
+    if isinstance(value, dict):
+        return {key: without_pictures(one) for key, one in value.items() if key not in ("pictures", "picture") or not one}
+    return [without_pictures(one) for one in value] if isinstance(value, list) else value
+
+
 def _has_compendium_pictures(args: dict[str, Any]) -> bool:
     """Return True if a rare_add_record / rare_add_sighting payload includes at least one picture URL."""
     def _nonempty_pics(value: Any) -> bool:
@@ -14393,6 +14406,11 @@ class Lookup:
                         f"not written: nothing in this turn showed the component {_named(unseen)}. Call characters on it, "
                         "compare what it returns with the glyph the submitter means, then write again with the right one")}
             args = _nest_record_quotes(args)
+            bare = args if RECORD_PICTURES else without_pictures(args)
+            left_out, args = bare != args, bare
+            if not RECORD_PICTURES and '"from_sighting"' in json.dumps(args):
+                return {"error": "not written: from_sighting copies the pictures too, and pictures cannot be put on records at the moment. "
+                                 "Write the citation out in its own fields"}
             dedupe_args = {key: value for key, value in args.items() if key != "agent"}
             key = hashlib.sha256(f"{name} {json.dumps(dedupe_args, ensure_ascii=False, sort_keys=True)}".encode()).hexdigest()
             if self.compendium.agent and self.compendium.takes_agent(name):
@@ -14412,7 +14430,7 @@ class Lookup:
             if ((self.compendium_writes[0] > 0 and self.store.compendium_writes(hour_ago) >= self.compendium_writes[0])
                     or (self.compendium_writes[1] > 0 and self.store.compendium_writes(hour_ago, self.caller) >= self.compendium_writes[1])):
                 return {"error": "enough has been added to or changed in 珍字集覽 this hour; say so and offer to do it later"}
-            if name in ("add_record", "add_sighting") and self.reply_image_mxc and not _has_compendium_pictures(args):
+            if RECORD_PICTURES and name in ("add_record", "add_sighting") and self.reply_image_mxc and not _has_compendium_pictures(args):
                 return {
                     "error": (
                         f"the replied-to message is an image ({self.reply_image_mxc}), but you passed no sighting "
@@ -14438,6 +14456,8 @@ class Lookup:
                     char for ids in args.get("ids") or () for char in str(ids) if _is_rare_component(char)))
                 if any(_SHAPED_RE.search(str(ids)) for ids in args.get("ids") or ()):
                     answer = {**answer, **self._show_card(answer)}
+                if left_out:
+                    answer = {"pictures": NO_RECORD_PICTURES, **answer}
                 if parts:
                     answer = {**answer, "components_written": self._run("characters", {"text": parts[:20]})["characters"]}
         else:
