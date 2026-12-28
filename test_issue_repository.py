@@ -95,8 +95,8 @@ def test_with_the_computer_off_the_number_comes_later(room):
     assert len(sent_texts(room.matrix)) == 1 and len(room.asked) == 1
     room.hear(room.answer(room.asked[0], number=502), after=5)
     room.wait(60)
-    assert sent_texts(room.matrix)[1:] == ["之前說的那條開好了：#502: https://github.com/mkpoli/han-input/issues/502"]
-    assert room.matrix.sent[-1][1]["m.relates_to"]["m.in_reply_to"]["event_id"] == "$ask"
+    assert sent_texts(room.matrix)[1:] == ["↳ 補充：開好了：#502: https://github.com/mkpoli/han-input/issues/502"]
+    assert room.matrix.sent[-1][1]["m.relates_to"]["m.in_reply_to"]["event_id"] == "$sent"
 
 
 def test_a_number_that_comes_at_night_waits_for_the_morning(room):
@@ -205,7 +205,7 @@ def test_the_same_message_opens_one_issue(room):
     room.answers = [{}, {"number": 999}]
     room.file()
     room.file()
-    assert len(room.asked) == 1 and [text.partition("\n")[2] for text in sent_texts(room.matrix)] == ["#501: https://github.com/mkpoli/han-input/issues/501"] * 2
+    assert len(room.asked) == 1 and [text.partition("\n")[2] for text in sent_texts(room.matrix)] == ["#501: https://github.com/mkpoli/han-input/issues/501"]
 
 
 def test_a_request_that_could_not_be_sent_goes_out_later(room, monkeypatch):

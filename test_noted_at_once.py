@@ -30,7 +30,7 @@ def test_a_clear_wish_or_fault_is_noted_without_a_question(tmp_path, line):
 def test_a_doubtful_remark_is_asked_about_once_in_plain_words(tmp_path):
     bot, matrix, _, github = issue_room(tmp_path, desk=decision(title=TITLE, confidence=0.4, reply=""), act_value=act("嗯～", issue=True))
     talk_to(bot, "大肥鱼，这个排法挺特别的", "$1")
-    assert sent_texts(matrix)[-1] == fish_bot.ISSUE_QUESTIONS["confirm"]["zh-Hans"]
+    assert sent_texts(matrix)[-1] == "↳ 补充：" + fish_bot.ISSUE_QUESTIONS["confirm"]["zh-Hans"]
     talk_to(bot, "大肥鱼，那个排法也挺特别", "$2")
     assert sum(fish_bot.ISSUE_QUESTIONS["confirm"]["zh-Hans"] in text for text in sent_texts(matrix)) == 1
     assert not github.created
@@ -81,7 +81,7 @@ def test_a_wish_about_ones_own_rights_stays_private(tmp_path):
 def test_the_desks_own_offer_is_put_in_plain_words(tmp_path, reply):
     bot, matrix, _, _ = issue_room(tmp_path, desk=decision(title=TITLE, confidence=0.4, reply=reply), act_value=act("嗯～", issue=True))
     talk_to(bot, "大肥鱼，这个排法挺特别的", "$1")
-    assert sent_texts(matrix)[-1] == fish_bot.ISSUE_QUESTIONS["confirm"]["zh-Hans"]
+    assert sent_texts(matrix)[-1] == "↳ 补充：" + fish_bot.ISSUE_QUESTIONS["confirm"]["zh-Hans"]
 
 
 def test_a_noted_matter_is_not_asked_about_any_more(tmp_path):

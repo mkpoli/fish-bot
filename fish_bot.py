@@ -3666,6 +3666,82 @@ FOUND_SURE = 4
 # Said with the link of each comment once it is written.
 WRITTEN_LINES = {"zh-Hans": "写上去了：\n{links}", "zh-Hant": "寫上去了：\n{links}", "ja": "書いておいたよ：\n{links}", "ko": "적어 뒀어요:\n{links}",
                  "vi": "Mình ghi lên rồi:\n{links}", "en": "Written there:\n{links}"}
+# Of how many messages it is remembered what she answered them with.
+SAID_KEPT = 400
+# A second post on a message she has answered opens with these words, before any name, and names the first answer under
+# this key. The agents who post on her account mark theirs in the same way.
+FOLLOWS_KEY = "io.github.mkpoli.fish_say.follows"
+FOLLOW_OPENINGS = {
+    "zh-Hant": {"adds": "↳ 補充：", "corrects": "↳ 更正："},
+    "zh-Hans": {"adds": "↳ 补充：", "corrects": "↳ 更正："},
+    "ja": {"adds": "↳ 補足：", "corrects": "↳ 訂正："},
+    "ko": {"adds": "↳ 보충: ", "corrects": "↳ 정정: "},
+    "vi": {"adds": "↳ Bổ sung: ", "corrects": "↳ Đính chính: "},
+    "en": {"adds": "↳ Addition: ", "corrects": "↳ Correction: "},
+}
+_FOLLOW_OPENING_RE = re.compile("|".join(re.escape(words.strip()) for pair in FOLLOW_OPENINGS.values() for words in pair.values()))
+# A sentence of which less than this is new has been said.
+NEW_IN_SENTENCE = 0.6
+_TAKES_BACK_RE = re.compile(
+    r"(?:剛才|刚才|前面|上面|先前|之前|上一?[條条則则]|本[鯨鲸]|我)[^。！？\n]{0,12}(?:[說说認认弄看寫写記记][錯错]|不對|不对|有誤|有误|看漏)"
+    r"|間違え|間違って|訂正|잘못 (?:말|알|봤)|정정|(?:nói|nhầm|viết) (?:sai|nhầm)|\b(?:I was wrong|my mistake|I misread|correction)\b", re.IGNORECASE)
+_PLEDGE_RE = re.compile(r"\s*(?:以[后後]|下次|今[后後]|次からは|これからは|앞으로|다음부터|lần sau|next time|from now on)", re.IGNORECASE)
+_FIGURE_RE = re.compile(r"(?:(?<![a-zA-Z0-9])[-+])?\d+(?:[.,]\d+)*")
+
+
+def _said_parts(text: str) -> tuple[set[str], set[str]]:
+    """The words of a text, with two neighbouring characters for one, and its numbers and links."""
+    links = {link.rstrip(".,;:!?)") for link in _LINK_RE.findall(text)}
+    plain = unicodedata.normalize("NFKC", chinese_scripts().write(_LINK_RE.sub(" ", text), "zh-Hans")).replace("\u2212", "-").casefold()
+    words: set[str] = set()
+    for run in re.findall("[\u3041-\u30ff\u3400-\u9fff\uac00-\ud7af\U00020000-\U0003ffff]+", plain):
+        words |= {run} if len(run) == 1 else {run[at:at + 2] for at in range(len(run) - 1)}
+    words.update(re.findall(r"[^\W\d_\u3041-\U0003ffff]+", plain))
+    return words, links | set(_FIGURE_RE.findall(plain))
+
+
+def what_is_new(text: str, answers: Sequence[str]) -> str:
+    """The sentences of a second post that say something the answers before it do not."""
+    known_words: set[str] = set()
+    known_facts: set[str] = set()
+    for answer in answers:
+        words, facts = _said_parts(answer)
+        known_words, known_facts = known_words | words, known_facts | facts
+    sorry = any(apologises(answer) for answer in answers)
+    if sorry:
+        text = "\n".join(without_apology((text,)))
+    address = _ADDRESS_RE.match(text)
+    text = text[address.end():] if address else re.sub(r"^\s*(?:老[師师]|先生)[，,]\s*", "", text)
+    kept, lead = "", ""
+    # 「ca. 1850」 is one piece.
+    for sentence in re.split(r"(?<=[。！？!?\n])|(?<=\.)(?=\s+[^\W\d_a-z])", text):
+        words, facts = _said_parts(sentence)
+        if re.search(r"[：:]\s*$", sentence):
+            # What a colon leads to decides.
+            lead += sentence
+            continue
+        if sorry and _PLEDGE_RE.match(sentence) and not facts - known_facts:
+            # To do better the next time belongs to the apology.
+            continue
+        if facts - known_facts or len(words) > 1 and len(words - known_words) >= NEW_IN_SENTENCE * len(words):
+            kept += lead + sentence
+            lead = ""
+        elif sentence.strip():
+            lead = ""
+        elif kept:
+            kept += sentence
+    kept = re.sub(r"\n{3,}", "\n\n", kept).strip(" ，,、\n")
+    return kept if re.search(r"\w", kept) else ""
+
+
+def follow_opening(text: str, lang: str) -> tuple[str, str]:
+    """A second post with the words it opens with, and whether it adds or corrects."""
+    kind = "corrects" if _TAKES_BACK_RE.search(text) else "adds"
+    # 「之前說的那條」 and 「之前说的那条」 say what the mark says.
+    text = re.sub(r"^(?:之前[說说]的那[條条]|前に言ってた件、|전에 말한 )", "", _FOLLOW_OPENING_RE.sub("", text, count=1).lstrip())
+    return (FOLLOW_OPENINGS.get(lang) or FOLLOW_OPENINGS["en"])[kind] + text, kind
+
+
 # How long the issues she opened belong to the same talk.
 ISSUE_TALK_MS = 3 * 3_600_000
 # 「不要新開」 「就在一個項目裡做」 「和598合併」 "keep it in one issue": the member wants no further issue.
@@ -20876,6 +20952,8 @@ class Bot:
         # When a job was first asked to wait by a site.
         self._paused_since: dict[tuple[str, int], int] = {}
         self._jobs_due = 0.0
+        # What she has answered a message with, by the message: her events and their texts.
+        self._said_on: dict[str, list[tuple[str, str]]] = {}
         self._outbox: dict[str, list[dict[str, Any]]] = {}
         self._undelivered: set[str] = set()
         self._pace = 1.0
@@ -22881,16 +22959,20 @@ class Bot:
         text = _apply_whale_puns(_replace_idc_table_headers(text))
         for number, part in enumerate(split_message(text)):
             content: dict[str, Any] = {**(extra_content or {}), "msgtype": "m.text", "body": part}
+            if number:
+                content.pop(FOLLOWS_KEY, None)
             part_reply = reply_to if number == 0 else None
             if part_reply:
                 content["m.relates_to"] = {"m.in_reply_to": {"event_id": part_reply}}
             mentions = self._resolve_mentions(room_id, part, reply_to=part_reply)
             if number == 0:
-                mentions = list(dict.fromkeys([*mentions, *called]))
+                mentions = list(dict.fromkeys([*mentions, *called, *(content.get("m.mentions") or {}).get("user_ids", ())]))
             if mentions:
                 content["m.mentions"] = {"user_ids": mentions}
             try:
-                self.matrix.send(room_id, content, f"{key}-{number}")
+                sent = self.matrix.send(room_id, content, f"{key}-{number}")
+                if answers and PLACEHOLDER_KEY not in content:
+                    self._note_said(answers, sent, part)
             except MatrixError as error:
                 if number == 0:
                     raise
@@ -24505,8 +24587,15 @@ class Bot:
         box = self._outbox.get(room_id, [])
         while box and (everything or box[0]["due"] <= time.monotonic()):
             item = box[0]
+            if item.get("follows"):
+                text, first, extra = self._following(room_id, item["follows"], item["content"]["body"], whole=True)
+                if first:
+                    item["content"] = {**item["content"], **extra, "body": text, "m.relates_to": {"m.in_reply_to": {"event_id": first}}}
+                item["follows"] = ""
             try:
-                self.matrix.send(room_id, self._voiced(room_id, item), item["key"], item["type"])
+                sent = self.matrix.send(room_id, self._voiced(room_id, item), item["key"], item["type"])
+                if item["type"] == "m.room.message" and (to := item.get("voice") or item.get("answers")):
+                    self._note_said(to, sent, str(item["content"]["body"]))
             except MatrixError as error:
                 log.warning("message in %s: %s", room_id, error)
                 for event_id in {lost["answers"] for lost in box if lost.get("answers")}:
@@ -24950,11 +25039,16 @@ class Bot:
         if text and held and linked and len(split_message(f"{held[-1]['content']['body']}\n{text}")) == 1:
             held[-1]["content"]["body"] += f"\n{text}"
             held[-1]["answers"] = event_id
-        elif text and not any(_bare(item["content"]["body"]) == _bare(text) for item in held):
-            for number, part in enumerate(split_message(text[:MAX_REPLY])):
-                key = hashlib.sha256(f"held {event_id}".encode()).hexdigest()[:40]
-                box.append({"due": time.monotonic(), "content": {"msgtype": "m.text", "body": part},
-                            "key": f"fish-h{number}-{key}", "type": "m.room.message", "task": "held", "answers": event_id})
+        elif text := what_is_new(text, [item["content"]["body"] for item in held]) if text and held else text:
+            if held and len(split_message(f"{held[-1]['content']['body']}\n{text}")) == 1:
+                # Both are ready, so they are one post.
+                held[-1]["content"]["body"] += f"\n{text}"
+                held[-1]["answers"] = event_id
+            else:
+                for number, part in enumerate(split_message(text[:MAX_REPLY])):
+                    key = hashlib.sha256(f"held {event_id}".encode()).hexdigest()[:40]
+                    box.append({"due": time.monotonic(), "content": {"msgtype": "m.text", "body": part}, "follows": event_id if held and not number else "",
+                                "key": f"fish-h{number}-{key}", "type": "m.room.message", "task": "held", "answers": event_id})
         if box:
             self._outbox[room_id] = box
         self.deliver(room_id, everything=True)
@@ -25562,7 +25656,8 @@ class Bot:
                 continue
             key = hashlib.sha256(f"issue {event_id} {repo} {told}".encode()).hexdigest()[:40]
             try:
-                self._post(room_id, text, f"fish-in-{key}", reply_to=event_id)
+                text, first, extra = self._following(room_id, event_id, text, whole=True)
+                self._post(room_id, text, f"fish-in-{key}", reply_to=first or event_id, extra_content=extra, answers=event_id)
             except MatrixError as error:
                 log.warning("giving an issue's number in %s: %s", room_id, error)
                 continue
@@ -25667,6 +25762,40 @@ class Bot:
             self._tell(room_id, event_id, f"Filed #{issue.number} ({target_repo}): {issue.url}", reply=True)
         self.store.mark_handled(event_id, "inbox-opened")
 
+    def _note_said(self, event_id: str, sent: str, text: str) -> None:
+        """Remember what she has answered a message with."""
+        if sent:
+            self._said_on.setdefault(event_id, []).append((sent, text))
+            while len(self._said_on) > SAID_KEPT:
+                self._said_on.pop(next(iter(self._said_on)))
+
+    def _answers_to(self, room_id: str, event_id: str) -> list[tuple[str, str]]:
+        """The answers a message has from this account, the first one first: the event and its text."""
+        said = list(self._said_on.get(event_id, ()))
+        waiting = {_bare(line) for lines in (WAIT_LINES, LEFT_LINES, WORKING_LINES, DRAWING_LINES) for line in lines.values()}
+        found = [(str(row["event_id"]), str(row["body"])) for row in self.store.db.execute(
+            "SELECT event_id, body FROM events WHERE room_id=? AND reply_to=? AND sender=? ORDER BY ts", (room_id, event_id, self.user_id))
+            if _bare(str(row["body"])) not in waiting]
+        known = {sent for sent, _ in said}
+        return [one for one in found if one[0] not in known] + said
+
+    def _following(self, room_id: str, event_id: str, text: str, *, whole: bool = False) -> tuple[str, str, dict[str, Any]]:
+        """A text for a message, the event it is a reply to and what its content carries. After a first answer only what is
+        new is left of it, with the mark, and nothing when all of it was said. `whole` keeps every sentence."""
+        answers = self._answers_to(room_id, event_id)
+        if not answers:
+            return text, "", {}
+        if not whole:
+            text = what_is_new(text, [answer for _, answer in answers])
+        if not text:
+            return "", "", {}
+        text, kind = follow_opening(self._in_writers_script(room_id, event_id, [text])[0], self._language(room_id, event_id))
+        extra: dict[str, Any] = {FOLLOWS_KEY: {"event": answers[0][0], "kind": kind}}
+        # A reply to her own post would call nobody.
+        if called := self._resolve_mentions(room_id, text, reply_to=event_id):
+            extra["m.mentions"] = {"user_ids": called}
+        return text, answers[0][0], extra
+
     def _tell(self, room_id: str, event_id: str, text: str, *, tag: str = "", reply: bool = False) -> None:
         if not text.strip():
             return
@@ -25677,8 +25806,18 @@ class Bot:
             reply = True
         seed = f"{tag}:{event_id}" if tag else event_id
         transaction = "fish-" + hashlib.sha256(seed.encode()).hexdigest()[:48]
+        first, extra = "", {}
+        if tag in ("working", "drawing"):
+            # Said from a timer, and no answer yet.
+            extra = {PLACEHOLDER_KEY: True}
+        elif not tag.startswith("failed"):
+            text, first, extra = self._following(room_id, event_id, text)
+            if not text:
+                log.info("nothing new for %s in %s, so nothing is said", event_id, room_id)
+                return
         try:
-            self._post(room_id, text[:MAX_REPLY], transaction, reply_to=event_id if reply else None, answers=event_id)
+            self._post(room_id, text[:MAX_REPLY], transaction, reply_to=first or (event_id if reply else None),
+                       extra_content=extra, answers="" if tag.startswith("failed") else event_id)
         except MatrixError as error:
             log.warning("reply in %s: %s", room_id, error)
             self.store.untold(event_id)

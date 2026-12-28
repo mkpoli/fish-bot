@@ -47,7 +47,7 @@ def test_nothing_is_claimed_while_the_computer_is_off_and_the_link_follows(room)
     assert sent_texts(room.matrix) == [fish_bot.NOTE_LINES["zh-Hant"]["later"].format(repo=PLACE)]
     room.hear(room.answer(room.asked[0]), after=60)
     room.wait(60)
-    assert sent_texts(room.matrix)[1:] == [f"之前說的那條寫到 #526 了：{WRITTEN}"]
+    assert sent_texts(room.matrix)[1:] == [f"↳ 補充：寫到 #526 了：{WRITTEN}"]
 
 
 def test_the_answer_must_be_about_that_issue(room):
