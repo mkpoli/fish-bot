@@ -3028,6 +3028,12 @@ def _public_link(*urls: Any) -> str:
     return urllib.parse.quote(url, safe="%/:?#[]@!$&'()*+,;=~") if re.search(r"[^\w!-~]", url) else url
 
 
+def _edition_label(entry: dict[str, Any]) -> str:
+    """An edition's name with the part of the book it is limited to, which tells it from the whole book."""
+    name, extent = str(entry.get("edition") or ""), str(entry.get("part") or entry.get("pages") or "")
+    return f"{name}（{extent}）" if name and extent else name
+
+
 def _roadmap_edition(tool: str, args: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     """What a write to the Roadmap did to an edition: its name, holder and link; `also`, its other address; `id`, its
     submission; `work`, the curated work it belongs to; `replaces`, how the write names the edition it changes or
@@ -3057,13 +3063,15 @@ def _roadmap_edition(tool: str, args: dict[str, Any], result: dict[str, Any]) ->
     def is_it(entry: dict[str, Any]) -> bool:
         """Whether an edition as it stands now is the one this write changed."""
         name, addresses = str(entry.get("edition") or ""), {str(entry.get(key) or "") for key in ("href", "iiif")} - {""}
-        return name == edition if edition else bool(match and any(match in one for one in (name, *addresses))
+        return name == edition if edition else bool(match and any(match in one for one in (_edition_label(entry), *addresses))
                                                    or addresses & {str(patch.get("href") or ""), str(patch.get("iiif") or "")})
 
     found = [entry for entry in live or [] if is_it(entry)]
+    # The list says which edition the write changed; the names and links are for an answer that does not say.
+    found = [entry for entry in live or [] if entry.get("changed")] or found
     now = found[0] if len(found) == 1 else {}
     # A write that changed several editions at once names them all, without the link of any one.
-    edition = edition or str(now.get("edition") or "、".join(str(entry.get("edition") or "") for entry in found) or match)
+    edition = _edition_label(now) or edition or "、".join(_edition_label(entry) for entry in found) or match
     link = _public_link(patch.get("href"), now.get("href"), patch.get("iiif"), now.get("iiif"))
     return {**out, "edition": "" if _NO_EDITION_RE.fullmatch(edition) or edition.startswith("https://") else edition,
             "holder": str(patch.get("holder") or now.get("holder") or "").strip(), "link": link, "also": _public_link(patch.get("iiif"), now.get("iiif")),
@@ -13229,6 +13237,9 @@ def _parse_roadmap_js(text: str) -> list[dict[str, str]]:
                 entry["credit"] = credit_m.group(1)
             if brief_m:
                 entry["brief"] = brief_m.group(1)
+            for key in ("part", "pages"):
+                if limit_m := re.search(rf"\b{key}:\s*'([^']+)'", line):
+                    entry[key] = limit_m.group(1)
             if cur_other_titles:
                 entry["other_titles"] = cur_other_titles
             entries.append(entry)
@@ -13599,6 +13610,25 @@ def _set_other_titles(entry: dict[str, Any], aliases: Any) -> None:
         entry.pop("other_titles", None)
 
 
+def _roadmap_address(raw: Any) -> str:
+    """A link in the form in which the Roadmap compares two of them (normalizeUrl in glyph-atlas's roadmap.js)."""
+    # Encoded as a browser encodes it, so the readable form of a link equals the other one.
+    text = urllib.parse.quote(str(raw or "").strip(), safe="%/:?#[]@!$&'()*+,;=~")
+    try:
+        parts = urllib.parse.urlsplit(text)
+        host = (parts.hostname or "").removeprefix("www.")
+    except ValueError:
+        host = ""
+    if not host:
+        return text.rstrip("/")
+    if host == "dl.ndl.go.jp" and (found := re.search(r"/(?:api/iiif|info:ndljp/pid|pid)/([0-9]+)", parts.path)):
+        return f"https://dl.ndl.go.jp/pid/{found[1]}"
+    if host == "commons.wikimedia.org" and parts.path.startswith("/wiki/Special:FilePath/"):
+        return "https://commons.wikimedia.org/wiki/File:" + parts.path.removeprefix("/wiki/Special:FilePath/")
+    route = "#" + parts.fragment.rstrip("/") if parts.fragment.startswith("/") else ""
+    return f"{parts.scheme}://{parts.netloc}".lower() + parts.path.rstrip("/") + (f"?{parts.query}" if parts.query else "") + route
+
+
 def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict[str, Any]]) -> list[dict[str, str]]:
     """Apply live D1 roadmap_overrides to parsed curated roadmap.js entries so fish-bot sees live edits."""
     if not overrides:
@@ -13672,6 +13702,7 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                 ]
                 if not any(
                     e.get("title") == work_title
+                    and (e.get("part") or e.get("pages") or "") == str(patch.get("part") or patch.get("pages") or "")
                     and ((ed_label and e.get("edition") == ed_label) or (href and e.get("href") == href))
                     for e in out
                 ):
@@ -13686,27 +13717,44 @@ def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict
                         "credit": str(patch.get("credit") or default_credit),
                         "status": str(patch.get("status") or "planned"),
                         "source": href,
+                        **{k: str(patch[k]) for k in ("part", "pages") if patch.get(k)},
+                        "changed_by": str(ov.get("id") or ""),
                     })
                     _set_other_titles(out[-1], other_titles)
                 continue
             ed_match = str(ov.get("edition_match") or "").strip()
             if not ed_match:
                 continue
-            def _ed_matches(e: dict[str, str]) -> bool:
-                if e.get("title") != work_title:
-                    return False
-                if e.get("edition") == ed_match or ed_match in str(e.get("edition") or ""):
-                    return True
-                return ed_match in str(e.get("href") or "") or ed_match in str(e.get("iiif") or "")
+            # The site's order: exact label, label with part, link, then a piece of either; the whole book before a part.
+            own = [e for e in out if e.get("title") == work_title]
+
+            def _extent(e: dict[str, str]) -> str:
+                return str(e.get("part") or e.get("pages") or "")
+
+            steps = (
+                [e for e in own if e.get("edition") == ed_match],
+                [e for e in own if _extent(e) and f"{e.get('edition')}（{_extent(e)}）" == ed_match],
+                [e for e in own if _roadmap_address(ed_match) in (_roadmap_address(e.get("href")), _roadmap_address(e.get("iiif")))],
+                [e for e in own if any(ed_match in str(e.get(k) or "") for k in ("edition", "href", "iiif"))],
+            )
+            hits = next((step for step in steps if step), [])
+            chosen = [e for e in hits if not _extent(e)][:1] or hits[:1]
             if op == "delete":
-                out = [e for e in out if not _ed_matches(e)]
+                out = [e for e in out if not any(e is c for c in chosen)]
             elif op == "patch":
-                for e in out:
-                    if not _ed_matches(e):
-                        continue
+                for e in chosen:
+                    e["changed_by"] = str(ov.get("id") or "")
                     for k in ("edition", "holder", "href", "iiif", "brief", "credit", "status"):
                         if k in patch:
                             e[k] = str(patch[k] or "")
+                    was_whole = not _extent(e)
+                    for k in ("part", "pages"):
+                        if patch.get(k):
+                            e[k] = str(patch[k])
+                        elif k in patch:
+                            e.pop(k, None)
+                    if was_whole and _extent(e):
+                        e["narrowed"] = "yes"
                     if "href" in patch and patch["href"]:
                         e["source"] = str(patch["href"])
     return out
@@ -16048,7 +16096,7 @@ class Lookup:
                  "work_title": {"type": "string", "description": "exact title of the work on the Roadmap (check via site_state kind='roadmap' first)"},
                  "edition_match": {"type": "string", "description": "required when target_type='edition' and op is 'patch' or 'delete'; omit for op='add_edition'"},
                  "op": {"type": "string", "enum": ["patch", "delete", "merge_work", "add_work", "add_edition"], "description": "operation (default: patch)"},
-                 "patch": {"type": "object", "description": "fields to add/update: for work (title, aliases, by, volumes, desc, stage, credit, lang, or merge_into for merge_work); for edition (edition, holder, href, iiif, brief, volumes, credit, status). brief is the small text: one or two verified facts in at most 120 characters, no URLs, worded like the briefs of the work's other editions (read them with site_state kind='roadmap' first). aliases is the full list of the work's other titles, for the search: it replaces the list shown as other_titles, so repeat the ones to keep; it does not say that two books are the same work"},
+                 "patch": {"type": "object", "description": "fields to add/update: for work (title, aliases, by, volumes, desc, stage, credit, lang, or merge_into for merge_work); for edition (edition, holder, href, iiif, brief, volumes, part, pages, credit, status). brief is the small text: one or two verified facts in at most 120 characters, no URLs, worded like the briefs of the work's other editions (read them with site_state kind='roadmap' first). aliases is the full list of the work's other titles, for the search: it replaces the list shown as other_titles, so repeat the ones to keep; it does not say that two books are the same work. When only one part of a book is wanted, such as its 隸書 preface, use op='add_edition' even if the scan has an IIIF manifest: part names it (隸書序), pages gives its images in the linked scan, counted from 1 (3-8 or 3-8,12; leave it out until you know it). Where the whole book has the same label, edition_match names the part as 明刻本（隸書序）"},
                  "reason": {"type": "string", "description": "short audit note (e.g. 'Added planned work per Syzygy request')"}},
                 ["target_type", "work_title"],
             ))
@@ -18164,7 +18212,7 @@ class Lookup:
         if status in (200, 201):
             self._site_json_cache.clear()
             title = str(clean_patch.get("merge_into") or clean_patch.get("title") or work_title)
-            return {"ok": True, "override": data.get("override"), "roadmap_url": roadmap_url, "live_now": self._live_editions(base, title)}
+            return {"ok": True, "override": data.get("override"), "roadmap_url": roadmap_url, "live_now": self._live_editions(base, title, str((data.get("override") or {}).get("id") or ""))}
         return {
             "ok": False,
             "status": status,
@@ -18195,16 +18243,20 @@ class Lookup:
         # Submissions beyond the first hundred were not read, so nothing is said about a scan that is not among these.
         return found if any(row["link"] for row in found) else [{**row, "scan": ""} for row in found]
 
-    def _live_editions(self, base: str, title: str) -> list[dict[str, str]] | str:
-        """The editions of a work as the Roadmap shows them after an edit, so a reply quotes that and not the chat."""
+    def _live_editions(self, base: str, title: str, override_id: str = "") -> list[dict[str, Any]] | str:
+        """The editions of a work as the Roadmap shows them after an edit, so a reply quotes that and not the chat; `changed`
+        marks the one the edit was about, which comes first."""
         try:
             data = _site_json(f"{base}/api/roadmap/submissions?limit=100", timeout=10.0)
         except (ModelError, ValueError, OSError) as error:
             log.info("reading the Roadmap after an edit: %s", error)
             return "not read; look it up with site_state before you say what the entry shows"
         overrides = [ov for ov in data.get("overrides") or [] if isinstance(ov, dict)] if isinstance(data, dict) else []
-        return [{key: entry[key] for key in ("edition", "holder", "href", "iiif", "brief", "status") if entry.get(key)}
-                for entry in _apply_roadmap_overrides(self._roadmap_entries(), overrides) if entry.get("title") == title][:8]
+        rows = [entry for entry in _apply_roadmap_overrides(self._roadmap_entries(), overrides) if entry.get("title") == title]
+        ours = [bool(override_id) and entry.get("changed_by") == override_id for entry in rows]
+        return [{**{key: entry[key] for key in ("edition", "part", "pages", "holder", "href", "iiif", "brief", "status") if entry.get(key)},
+                 **({"changed": True} if mine else {})}
+                for mine, entry in sorted(zip(ours, rows, strict=True), key=lambda pair: not pair[0])][:8]
 
     def _han_input_entries(self, kind: str, query: str) -> dict[str, Any]:
         """Taboo entries, split radicals or dialect characters as han.mkpo.li shows them now."""
@@ -20484,6 +20536,8 @@ class Lookup:
                 curated_urls = {
                     urllib.parse.unquote(u).rstrip("/").casefold()
                     for e in curated
+                    # A proposal is a whole book, which a part stands for only if an override narrowed it from the whole.
+                    if not (e.get("part") or e.get("pages")) or e.get("narrowed")
                     for u in (e.get("href", ""), e.get("iiif", ""), e.get("source", ""))
                     if u and u.startswith("http")
                 }
@@ -20526,7 +20580,7 @@ class Lookup:
                         if _matches_roadmap_fields(
                             e.get("title", ""), *(e.get("other_titles") or []), e.get("edition", ""), e.get("holder", ""),
                             e.get("href", ""), e.get("iiif", ""), e.get("source", ""),
-                            e.get("brief", ""), e.get("credit", ""),
+                            e.get("brief", ""), e.get("credit", ""), e.get("part", ""),
                         )
                     ]
                     # A submission has the other titles of its work; a work known only from submissions has them
@@ -20552,7 +20606,7 @@ class Lookup:
                     ]
                     out_rm["query"] = query
                     out_rm["matched_count"] = len(c_hits) + len(p_hits)
-                    out_rm["curated_matches"] = c_hits[:25]
+                    out_rm["curated_matches"] = [{k: v for k, v in e.items() if k not in ("changed_by", "narrowed")} for e in c_hits[:25]]
                     if p_hits:
                         out_rm["community_matches"] = p_hits[:15]
                     qs = urllib.parse.urlencode({"q": query, "limit": 15})
