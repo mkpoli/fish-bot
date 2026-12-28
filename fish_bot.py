@@ -7529,9 +7529,11 @@ class Store:
     def accounts_of(self, user_id: str) -> list[str]:
         """Every account of the person behind one, on all networks."""
         if user_id in self.dianxia:
-            return sorted(self.dianxia)
+            accounts = [user_id, *sorted(self.dianxia)]
+        else:
+            accounts = [user_id]
         found = self.find_identity(user_id)
-        return list(dict.fromkeys([user_id, *(found["mxids"] if found else ())]))
+        return list(dict.fromkeys([*accounts, *(found["mxids"] if found else ())]))
 
     def answer_wishes(self, user_id: str) -> dict[str, str]:
         """How a person wants to be answered, in their own words, on whichever network they said it."""
@@ -7557,7 +7559,7 @@ class Store:
         wanted = {name.strip().casefold(), str(found["canonical"]).casefold() if found else ""} - {""}
         rows = {str(row["user_id"]) for row in self.db.execute("SELECT DISTINCT user_id, display_name FROM people") if str(row["display_name"] or "").strip().casefold() in wanted}
         # A second account of the same person on a bridge ends in a number.
-        return sorted(rows) if len({re.sub(r"_\d+(?=:)", "", one) for one in rows}) == 1 else []
+        return sorted(rows) if len({re.sub(r"^(@qq_[0-9a-f]{32})_\d+(?=:)", r"\1", one) for one in rows}) == 1 else []
 
     def forget_person(self, user_id: str) -> None:
         """Delete what is remembered about someone and every episode they took part in, and keep no
@@ -11507,13 +11509,13 @@ WISH_CHARS = 200
 _WISH_VALUES = {"script": ("zh-Hans", "zh-Hant", "mixed"), "variants": ("none", "some"), "fun": ("none", "less", "more"), "length": ("short", "long"), "unasked": ("no", "yes")}
 # A real person is not acted, and nothing hurtful or sexual is put on as a manner.
 _BAD_MANNER_RE = re.compile(r"色情|情色|黄色笑话|黃色笑話|调情|調情|骂人|罵人|脏话|髒話|辱[骂罵]|歧[视視]|\b(?:sexual|erotic|porn|slurs?|insults?|racist)\b", re.IGNORECASE)
-_FOR_GOOD = r"(?:以[后後]|今[后後]|往[后後]|[从從][现現]在|一直|[总總]是|永[远遠]|[对對跟和同]我(?!们|們)|回[复復覆答]?我|always|from now on)"
+_FOR_GOOD = r"(?:以[后後]|今[后後]|往[后後]|[从從][现現]在|永[远遠]|[对對跟和同]我(?!们|們)|回[复復覆答]?我(?!们|們)|always|from now on)"
 _PLEASE = r"(?:[请請]|麻[烦煩]|可以|能不能|你|您|就|都|[还還]是)*"
 _SOFT = r"[吧啊呀哈啦嘛呢了好吗嗎。！!～~，,\s🐳]*"
 _ONE_WISH_RE = re.compile(rf"{_PLEASE}(?:[用说說讲講写寫发發]|[说說]话用|[说說]話用)+(?P<script>[简簡繁][体體](?:中文|字)?|[简簡繁]中){_SOFT}(?:回[复復覆答]?我?|[说說][话話])?{_SOFT}")
-_WISH_FOR_GOOD_RE = re.compile(rf"{_FOR_GOOD}[^，。！？!?\n]{{0,8}}(?<![不别別])[用说說讲講写寫](?P<script>[简簡繁][体體]|[简簡繁]中)|(?<![不别別])[用说說讲講写寫](?P<other>[简簡繁][体體]|[简簡繁]中)(?:中文|字)?[^，。！？!?\n]{{0,3}}(?:回[复復覆答]?我|[对對跟]我[说說讲講])")
-_CALM_RE = re.compile(rf"{_PLEASE}(?:[说說][话話])?(?:正[经經]|正常|[严嚴][肃肅]|普通)(?:一)?[点點些]?(?:[说說][话話])?{_SOFT}|{_PLEASE}(?:[别別]|不要)(?:再)?(?:[这這那][么麼样樣]|老是|[总總]是)*(?:[说說][话話]|[闹鬧]|[开開]玩笑|玩梗|卖萌|賣萌){_SOFT}|{_PLEASE}(?:好好[说說][话話]|[说說]人[话話]){_SOFT}|(?:please )?(?:be serious|stop joking|no jokes)(?: please)?[.!\s]*", re.IGNORECASE)
-_AS_BEFORE_RE = re.compile(rf"{_PLEASE}(?:[对對跟]我)?(?:(?:恢[复復]|[变變]回|改回|回到)(?:原[样樣]|平[时時]|正常|以前|原[来來])(?:的)?(?:[样樣]子|[说說][话話]方式)?|(?:[随隨]便|照平[时時]|像平[时時]一[样樣])[说說]?|(?:可以|[继繼][续續])[开開]玩笑){_SOFT}")
+_WISH_FOR_GOOD_RE = re.compile(rf"{_FOR_GOOD}[^，。！？!?\n]{{0,8}}(?<![不别別])[用说說讲講写寫](?P<script>[简簡繁][体體]|[简簡繁]中)|(?<![不别別])[用说說讲講写寫](?P<other>[简簡繁][体體]|[简簡繁]中)(?:中文|字)?[^，。！？!?\n]{{0,3}}(?:回[复復覆答]?我(?!们|們)|[对對跟]我[说說讲講])")
+_CALM_RE = re.compile(rf"{_PLEASE}(?:[说說][话話])?(?:正[经經]|正常|[严嚴][肃肅]|普通)(?:一)?[点點些](?:[说說][话話])?{_SOFT}|{_PLEASE}(?:[别別]|不要)(?:再)?(?:[这這那][么麼样樣]|老是|[总總]是)+[说說][话話]{_SOFT}|{_PLEASE}(?:[别別]|不要)(?:再)?(?:[闹鬧]|[开開]玩笑|玩梗|卖萌|賣萌){_SOFT}|{_PLEASE}(?:好好[说說][话話]|[说說]人[话話]){_SOFT}|(?:please )?(?:be serious|stop joking|no jokes)(?: please)?[.!\s]*", re.IGNORECASE)
+_AS_BEFORE_RE = re.compile(rf"{_PLEASE}(?:[对對跟]我)?(?:(?:恢[复復]|[变變]回|改回|回到)(?:原[样樣]|平[时時]|正常|以前|原[来來])(?:的)?(?:[样樣]子|[说說][话話]方式)?|(?:[随隨]便|照平[时時]|像平[时時]一[样樣])[说說]|(?:可以|[继繼][续續])[开開]玩笑){_SOFT}")
 
 
 def style_passages(wishes: Mapping[str, str]) -> dict[str, Any]:
@@ -11535,7 +11537,7 @@ def wish_in(line: str) -> dict[str, str] | None:
     found = _ONE_WISH_RE.fullmatch(own)
     named = found["script"] if found else ""
     # 「不要對我用簡體」 and 「以後對他們用簡體」 are left to her own reading, and nobody sets a script for a room.
-    if not named and not re.search(r"[不别別勿]|[对對跟和](?!我(?!们|們))|房[间間]|群|[频頻]道|大家|[这這][里裡]", own) and (match := _WISH_FOR_GOOD_RE.search(own)):
+    if not named and not re.search(r"[不别別勿]|[对對跟和同给給帮幫替](?!我(?!们|們))|一直|[总總]是|老是|[改换換]成|[刚剛]才|之前|房[间間]|群|[频頻]道|大家|[这這][里裡]", own) and (match := _WISH_FOR_GOOD_RE.search(own)):
         named = match["script"] or match["other"]
     return {"script": "zh-Hans" if named[0] in "简簡" else "zh-Hant"} if named else None
 
@@ -11583,7 +11585,7 @@ def in_writers_script(texts: Sequence[str], request: str = "", *, earlier: Itera
         script = asked.pop()
     # A reply that is mostly in the other script is turned as a whole, and in any other only the clauses that hold some of it.
     turn = scripts.unmixed if scripts.script(said) in ("", script) else scripts.write
-    if wishes.get("script") == script or wishes.get("variants") == "none":
+    if wishes.get("script") == script == "zh-Hans" or wishes.get("variants") == "none":
         # Said by the reader themself, so not one form of another kind is left outside quotations and names.
         forms, turned = _PLAIN_FORMS[script], turn
 

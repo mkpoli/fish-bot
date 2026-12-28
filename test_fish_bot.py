@@ -2478,7 +2478,7 @@ def test_a_called_turn_looks_something_up_before_it_answers(tmp_path, monkeypatc
                     bot_user_id=USER, lookup=lookup, on_step=lambda: steps.append(1))
     assert act.say == ("It is a script.",) and steps == [1] and web.queries == ["Tangut script"]
     assert [tool["name"] for tool in bodies[0]["tools"]] == [
-        "web_search", "read_page", "read_pdf", "read_file", "search_rare_catalog", "search_wikimedia", "characters", "unicode", "ids_lookup", "component_variants", "item_place", "search_chat", "chat_overview", "user_identity", "render_diagram", "work_overview", "site_state", "learn_memory", "recall",
+        "web_search", "read_page", "read_pdf", "read_file", "search_rare_catalog", "search_wikimedia", "characters", "unicode", "ids_lookup", "component_variants", "item_place", "search_chat", "chat_overview", "user_identity", "answer_wish", "render_diagram", "work_overview", "site_state", "learn_memory", "recall",
     ]
     assert bodies[1]["previous_interaction_id"] == "v1_r1"
     assert bodies[1]["input"][0]["type"] == "function_result"
@@ -6791,7 +6791,7 @@ def test_user_identity_database_seeds_resolves_and_updates_aliases(tmp_path):
     # Lookup tool supports list, lookup, and set (merging aliases and caller MXID).
     lookup = fish_bot.Lookup(FakeWeb(), None, store, owner="mkpoli")
     lookup.caller = "@qq_chris:example"
-    saved = lookup.run("user_identity", "answer_wish", {"action": "set", "canonical": "Syzygy", "github": "https://github.com/syzygyyuan", "aliases": ["Chris"]})
+    saved = lookup.run("user_identity", {"action": "set", "canonical": "Syzygy", "github": "https://github.com/syzygyyuan", "aliases": ["Chris"]})
     assert saved["saved"]["github"] == "syzygyyuan"
     assert "@qq_chris:example" in saved["saved"]["mxids"]
     assert "クリス" in saved["saved"]["aliases"] and "Chris" in saved["saved"]["aliases"]
