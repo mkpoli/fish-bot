@@ -3105,13 +3105,20 @@ def _chat_picture(picture: Any) -> str:
 
 
 # The caller made the character up, by the caller's own words. Characters made by somebody else are left to the model.
+_MAKES_UP = r"(?:自[創创造]|原[創创]|[設设][計计]|[發发]明|[創创造編编畫画])"
 _OWN_INVENTION_RE = re.compile(
-    r"(?:我|本人|俺|[咱自]己|在下)(?:自己|[剛刚]才?|昨天|今天|以前|[隨随]手|新)*(?:自[創创造]|[創创]|造|[發发]明|[編编])(?:了|的|出|[個个]|一|[這这]|[幾几]|新)*[^。！？!?\n]{0,4}字"
-    r"|[這这][個个]?字?(?:是|就是)我(?:自己)?(?:自?[創创造]|[發发]明|[編编])|(?<![\w])(?:自造|自[創创])(?:了|的)?(?:一|[個个]|[這这])*[^。！？!?\n]{0,3}字(?!典)"
-    r"|(?:私|僕|俺|自分)(?:が|で)(?:作|考)[^。\n]{0,6}(?:字|漢字)|\b(?:I|my own)\s+(?:just\s+)?(?:made up|invented|coined|created|invention)\b", re.IGNORECASE)
-# Where a form is put together from parts or talked about, which shows no use of it.
-_NO_PUBLICATION_RE = re.compile(r"https?://(?:[\w-]+\.)*(?:matrix\.to|zi\.tools|ids\.mkpo\.li|rare\.glyphatlas\.org)\S*|字[統统][網网]|zi\.tools|QQ群?|Telegram|Matrix|聊天|群[裡里組组]?|chat", re.IGNORECASE)
-_PLACE_FIELDS = ("place", "url", "book", "title", "container", "publication", "publisher", "page", "source", "author", "volume")
+    # 「我自己造了一個字」: only small words may stand between the making and the character.
+    rf"(?<![不非])(?<!不是)(?:我|本人|俺|[咱自]己)(?:自己|[剛刚]才?|昨天|今天|以前|[隨随]手|[隨随]便|[亂乱]|新)*{_MAKES_UP}(?:了|的|出|[來来]|[個个]|一|[這这]|[幾几]|些|新|[漢汉])*字(?!典|[體体])"
+    rf"|[這这][個个]?字?(?:是|就是)我(?:自己)?[剛刚]?才?{_MAKES_UP}(?:了|的|出)*(?=$|[\s，,。！!？?、；;～~])"
+    r"|(?<!不是)(?<!帝)(?<![國国])(?:^|(?<=[\s，,。！!？?、；;是個个把將将的]))(?:自造|自[創创]|原[創创])(?:了|的)?(?:一|[個个]|[這这])*[漢汉]?字(?!典|[體体])"
+    r"|(?:私|僕|俺|自分)(?:が|で)(?:作|考え|創作|造|デザイン)(?:っ|し|り|え)?(?:た|だ|出した)?(?:この|新しい)?(?:漢字|字)(?!典|じゃな|ではな)|自作の(?:漢)?字"
+    r"|(?<!not )\bmy own (?:invention|character)\b|\bI(?:'ve| have)? (?:just )?(?:made|invented|coined|created|designed|came up with) (?:up )?(?:this|a|an|my own|the)? ?(?:new )?(?:character|kanji|hanzi|glyph)\b"
+    r"|\b(?:character|kanji|hanzi|glyph)s? (?:that )?I (?:just )?(?:made|invented|coined|created|designed|came up with)\b", re.IGNORECASE)
+# Where a form is put together from parts or talked about, or a word that names no place: none of it shows a use.
+_NO_PUBLICATION_RE = re.compile(
+    r"(?:https?://)?(?<![\w.-])(?:[\w-]+\.)*(?:matrix\.to|zi\.tools|ids\.mkpo\.li|rare\.glyphatlas\.org)(?:/\S*)?|字[統统][網网]|QQ|[Tt]elegram|TG|Matrix|Discord|微信|LINE"
+    r"|聊天|[記记][錄录]|群友|群[裡里組组]?|chat|提供|自造|自[創创]|本人|自己|未知|不明|不知道?|不[確确]定|[無无]|某[處处]|\bself\b|unknown|\bn/?a\b|none|\bIDS\b|[頁页]面?|[見见]", re.IGNORECASE)
+_PLACE_FIELDS = ("place", "url", "book", "title", "container", "publication", "publisher", "source")
 NO_EVIDENCE_NOTE = ("not written: a new record needs evidence that the character has been published. Ask the member in one kind line where it was published "
                     "(a book with its page, an inscription or a sign, a page on the web) or for a picture of that place, and add it once they say so. "
                     "A drawing, a page that only puts parts together and a line in the chat are no evidence.")
@@ -15870,16 +15877,16 @@ class Lookup:
                     return {"error": (
                         f"not written: nothing in this turn showed the component {_named(unseen)}. Call characters on it, "
                         "compare what it returns with the glyph the submitter means, then write again with the right one")}
-            if name == "add_record":
-                own = bool(_OWN_INVENTION_RE.search(_QUOTED_RE.sub("", _own_lines(self.asked))))
-                if lacks_publication(args, own=own):
-                    return {"error": OWN_INVENTION_NOTE if own else NO_EVIDENCE_NOTE}
             args = _nest_record_quotes(args)
             args, foreign, theirs = self._own_pictures(args)
             if foreign and theirs and not _has_compendium_pictures(args) and not self.foreign_pictures_told:
                 self.foreign_pictures_told = True
                 return {"error": f"not written: {', '.join(foreign)} was posted in another talk and does not belong to this request. "
                                  f"The pictures of the request are {', '.join(theirs)}. Use the one that shows this source, or none"}
+            if name == "add_record":
+                own = bool(_OWN_INVENTION_RE.search(_QUOTED_RE.sub("", _own_lines(self.asked))))
+                if lacks_publication(args, own=own):
+                    return {"error": OWN_INVENTION_NOTE if own else NO_EVIDENCE_NOTE}
             args, writers = self._true_writers(args)
             dedupe_args = {key: value for key, value in args.items() if key != "agent"}
             key = hashlib.sha256(f"{name} {json.dumps(dedupe_args, ensure_ascii=False, sort_keys=True)}".encode()).hexdigest()

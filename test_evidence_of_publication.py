@@ -10,7 +10,9 @@ CHAT = "https://matrix.to/#/!r:x/$1"
 
 @pytest.mark.parametrize("args", [
     {"ids": ["⿰氵太"]}, {"sightings": [{}]}, {"sightings": [{"place": "https://zi.tools/zi/⿰氵太"}]}, {"sightings": [{"place": "字统网"}]},
-    {"sightings": [{"place": CHAT, "note": "群友提供"}]}, {"sightings": [{"place": "QQ群"}]}, {"sightings": [{"url": "https://ids.mkpo.li/⿰氵太"}]},
+    {"sightings": [{"place": "群友提供"}]}, {"sightings": [{"place": "QQ群聊天記錄"}]}, {"sightings": [{"place": "字統網 IDS 頁"}]}, {"sightings": [{"place": f"見 {CHAT}"}]},
+    {"sightings": [{"place": "zi.tools/zi/⿰氵太"}]}, {"sightings": [{"url": "ids.mkpo.li/⿰氵太"}]}, {"sightings": [{"place": "微信群"}]}, {"sightings": [{"place": "未知", "page": "1"}]},
+    {"sightings": [{"author": "本人", "place": "自造"}]}, {"sightings": [{"place": CHAT, "note": "群友提供"}]}, {"sightings": [{"place": "QQ群"}]}, {"sightings": [{"url": "https://ids.mkpo.li/⿰氵太"}]},
 ])
 def test_what_shows_no_use_is_no_evidence(args):
     assert lacks_publication(args)
@@ -32,7 +34,10 @@ def test_for_an_own_invention_a_picture_alone_is_not_enough():
 @pytest.mark.parametrize("line, own", [
     ("把我自造的字加進珍字", True), ("我剛才造了一個字，收錄一下", True), ("这个字是我自己创的，加珍", True), ("自創字⿰氵太 入珍", True), ("add the character I made up", True),
     ("私が作った漢字を追加して", True), ("武則天造的字加珍", False), ("自造字典裡的字加進去", False), ("我造访了大阪，看到这个字，加珍", False), ("加珍 ⿰氵太", False),
-    ("這是太平天國自創的字，入珍", False),
+    ("這是太平天國自創的字，入珍", False), ("這不是我造的字", False), ("我編的字典裡的字", False), ("我造訪時拍的字", False), ("我造句用的字", False), ("私が作った字じゃない", False),
+    ("私が作った辞書の字", False), ("add the glyph from the album I just created", False), ("this is not my own invention, here is a photo of the sign", False),
+    ("這是自造字，入珍", True), ("把這個自創字加進去", True), ("一個自造的字，幫我收錄", True), ("我隨便造的字", True), ("我設計的字", True), ("這是我剛造的", True), ("自作の漢字", True),
+    ("I designed this character", True), ("a character I made", True), ("我拍的字，加珍", False), ("我畫的圖裡有這個字", False),
 ])
 def test_an_own_invention_is_known_by_the_words_of_the_caller(line, own):
     assert bool(fish_bot._OWN_INVENTION_RE.search(line)) is own
