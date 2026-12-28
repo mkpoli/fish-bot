@@ -86,3 +86,24 @@ def test_a_bare_question_takes_its_subject_from_the_line_above(tmp_path):
     arrive(bot, {**event("鱼，问你伙伴啊，进度", sender="@r:example", event_id="$q"),
                  "content": {"msgtype": "m.text", "body": "鱼，问你伙伴啊，进度", "m.relates_to": {"m.in_reply_to": {"event_id": "$hers"}}}})
     assert [one["body"] for one in bot.gemini.room_facts["agent_posts_on_this"]] == [made]
+
+
+def test_a_comment_opens_with_who_wrote_it():
+    body = fish_bot.comment_body("The export is asked for again.", "!r:x", "中文", "2026-12-29")
+    assert body.startswith("**From 大肥魚, the bot of the chat, for a member there:**\n\nThe export is asked for again.")
+    assert fish_bot.comment_body(body, "!r:x", "中文", "2026-12-29") == body
+    assert fish_bot.for_github(body) == body and fish_bot.written_by("mkpoli", body) == fish_bot.HER_NOTE
+
+
+def test_her_name_stays_where_the_names_of_members_go():
+    body = fish_bot.comment_body("千千结 asks for it.", "!r:x", "中文", "2026-12-29")
+    cleaned = fish_bot.nameless(body, ["千千结", "大肥魚", "大肥鱼 🐳"], ["大肥魚"])
+    assert cleaned.startswith(fish_bot.COMMENT_OPENING) and "千千结" not in cleaned
+
+
+def test_the_last_line_is_kept_whole_in_a_long_comment():
+    ends = "on 2026-12-29."
+    long = fish_bot.comment_body("a" * 9000, "!r:x", "中文", "2026-12-29")
+    assert len(long) <= fish_bot.MAX_BODY and long.endswith(ends)
+    older = long.removeprefix(fish_bot.COMMENT_OPENING).lstrip()
+    assert fish_bot.comment_body(older, "!r:x", "中文", "2026-12-29").endswith(ends)

@@ -36,8 +36,8 @@ def test_the_promise_is_not_sent_and_the_next_writer_gets_their_own_script(tmp_p
 
 
 @pytest.mark.parametrize(("body", "sent"), [
-    ("以后这个房间只用简体", "一种写法哪够玩？这里简体、繁体、异体都欢迎，本鲸偏要混着写～ 🐳"),
-    ("以後這個房間只用繁體", "一種寫法哪夠玩？這裡簡體、繁體、異體都歡迎，本鯨偏要混著寫～ 🐳"),
+    ("以后这个房间只用简体", "本鲸平时写繁体，您写简体就用简体答 🐳"),
+    ("以後這個房間只用繁體", "本鯨平時寫繁體，您寫簡體就用簡體答 🐳"),
 ])
 def test_a_wish_for_one_script_gets_the_rule(tmp_path, body, sent):
     bot, matrix, _ = make_bot(tmp_path, act=act("以后这个房间里本鲸只用简体。"))
@@ -71,7 +71,7 @@ def test_what_sets_no_script_stays(text):
 @pytest.mark.parametrize("content", ["在中文房间只用简体。", "回复时一律用繁体。", "Always answer in Simplified Chinese in this room.", "大肥魚要用規範字。", "回复时不要用异体字。", "大肥魚不要再用異體字。", "這個群以後不要用簡體。", "Reply only in Simplified Chinese."])
 def test_nobody_teaches_one_script(tmp_path, content):
     lookup = checked_lookup(tmp_path)
-    with pytest.raises(ValueError, match="nobody sets one Chinese script"):
+    with pytest.raises(ValueError, match="holds for them alone"):
         lookup._learn_memory({"action": "save", "topic": "script", "content": content, "kind": "rule"})
 
 
@@ -95,14 +95,9 @@ def test_a_summary_of_nothing_else_keeps_its_facts():
     assert [edit.op for edit in fish_bot.parse_memory(raw, {}, [3]).edits] == ["delete", "add"]
 
 
-@pytest.mark.parametrize("say", ["是本鲸的错，说好的全简体却又混进了繁体。", "抱歉，又把简体和繁体混用了。", "Sorry, I mixed Simplified and Traditional again."])
-def test_mixing_is_nothing_to_apologise_for(tmp_path, say):
-    assert any("variety" in fault for fault in faults(checked_lookup(tmp_path), say))
-    assert not fish_bot.sorry_for_mixing("抱歉，页码写错了。") and not fish_bot.sorry_for_mixing("简体和繁体混着写才好玩～")
-
-
-def test_a_mixed_reply_keeps_its_forms_and_one_in_the_other_script_is_turned():
-    assert fish_bot.in_writers_script(["这条還没写，稍后补。"], "这条呢") == ["这条還没写，稍后补。"]
+def test_a_reply_is_in_one_script():
+    assert fish_bot.in_writers_script(["这条還没写，稍后补。"], "这条呢") == ["这条还没写，稍后补。"]
+    assert fish_bot.in_writers_script(["距離這裡三里路，这条還没写。"], "這條呢") == ["距離這裡三里路，這條還沒寫。"]
     assert fish_bot.in_writers_script(["這條還沒寫。"], "这条呢") == ["这条还没写。"]
 
 

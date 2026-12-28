@@ -67,7 +67,7 @@ def test_another_wish_of_the_same_member_is_filed(tmp_path):
 @pytest.mark.parametrize("line", fish_bot.PRIVATE_LINES.values())
 def test_the_line_goes_out_word_for_word(line):
     """fish-say knows the wish by these words, so nothing may rewrite them on the way."""
-    assert fish_bot._apply_whale_puns(fish_bot._replace_idc_table_headers(line)) == line
+    assert fish_bot._replace_idc_table_headers(line) == line
     assert len(fish_bot.split_message(line)) == 1
 
 

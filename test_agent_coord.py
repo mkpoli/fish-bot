@@ -146,6 +146,8 @@ def test_triage_routes_live_ops_wrong_repo_and_open_ended_issues():
     assert c.triage_issue("mkpoli/glyph-atlas", {"title": "Update rare.glyphatlas.org R+148E to U+314A9"}, "fish-pr") == ("live_ops", "live-ops")
     assert c.triage_issue("mkpoli/glyph-atlas", {"title": "Support linking one evidence to multiple rare.glyphatlas.org entries"}, "fish-pr") == ("wrong_repo", "wrong-repo")
     assert c.triage_issue("mkpoli/glyph-atlas", {"title": "Evaluate 明内府本《说文解字五音韵谱》 for roadmap"}, "fish-pr") == ("needs_spec", "needs-spec")
+    book = {"title": "廣韻（元刻本）", "body": FROM_CHAT, "labels": [{"name": "book scan-working"}]}
+    assert c.triage_issue("mkpoli/glyph-atlas", book, "fish-pr") == ("triaged_skip", "")
     assert c.triage_issue("mkpoli/glyph-atlas", {"title": "Avoid IME conflict for Next shortcut in glyph review", "body": FROM_CHAT}, "fish-pr") == ("label", "fish-pr")
     assert c.triage_issue("mkpoli/unencoded-db", {"title": "Support linking one evidence to multiple rare.glyphatlas.org entries", "body": FROM_CHAT}, "fish-pr") == ("label", "fish-pr")
 

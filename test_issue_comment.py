@@ -38,7 +38,7 @@ def test_it_is_written_on_the_issue_that_is_linked(room, line):
     room.ask(line, reply="好的，这就写。已经记上了。")
     (asked,) = room.asked
     assert asked["repo"] == PLACE and "one phase for both" in asked["body"] and "https://matrix.to/#/" in asked["body"]
-    assert sent_texts(room.matrix) == [f"#526: {WRITTEN}"]
+    assert sent_texts(room.matrix) == [f"写上去了：\n#526: {WRITTEN}"]
     assert room.store.outcome("$ask")[0] == "commented" and room.bot.github.created == room.bot.github.commented == []
 
 
@@ -103,9 +103,14 @@ def test_words_about_writing_wait_for_the_link(claim, goes):
     assert (fish_bot.without_claims(claim) == "") is goes
 
 
-def test_two_issues_in_one_line_are_not_guessed(room):
-    room.ask(f"把這點補充到 {LINK} 和 #999")
-    assert not [asked for asked in room.asked if "#" in asked["repo"]]
+def test_an_issue_that_is_only_mentioned_gets_no_comment(room):
+    room.answers = [{}]
+    line = f"把這點補充到 {LINK}，情況和 #999 一樣"
+    assert fish_bot.named_issues(line, [])[1] == {"999"}
+    room.store.add_event("$ask", ROOM, "@qq_1:example", room.now, line, "m.text", backfilled=False)
+    room.bot.gemini.decision = dataclasses.replace(decision(open=False, reply=""), notes=((PLACE, "The same case."), ("other/repo#1", "x")))
+    room.bot._answer(ROOM, "$ask", fish_bot.Call("auto", line, "@qq_1:example"))
+    assert [asked["repo"] for asked in room.asked] == [PLACE]
 
 
 @pytest.mark.parametrize("line", [f"大肥魚，{LINK} 進度怎樣？", "大肥魚，把這點補充到 #526", "大肥魚，把這點補充到 https://github.com/stranger/repo/issues/3", "大肥魚，添加一個表"])
@@ -119,3 +124,11 @@ def test_a_number_alone_is_known_by_the_issues_she_opened(room):
     room.answers = [{}]
     room.ask("大肥魚，把這點補充到 #526")
     assert room.asked[0]["repo"] == PLACE
+
+
+def test_the_comment_that_is_sent_opens_with_her_name(room):
+    room.store.db.execute("INSERT INTO people(room_id, user_id, display_name) VALUES(?, ?, '大肥魚')", (ROOM, room.bot.user_id))
+    room.store.add_event("$hers", ROOM, room.bot.user_id, room.now, "在這裡～", "m.text", backfilled=False)
+    room.answers = [{}]
+    room.ask(f"大肥魚，把這點補充到 {LINK}")
+    assert room.asked[0]["body"].startswith(fish_bot.COMMENT_OPENING)

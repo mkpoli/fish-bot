@@ -69,6 +69,10 @@ def foreign_repo_reason(repo_name: str, issue: dict[str, Any]) -> str | None:
     return None
 
 
+# The labels of a book request, from waiting to fetched.
+BOOK_LABELS = frozenset({"book scan", "book scan-working", "book scan-done", "book scan-failed"})
+
+
 def unsuitable_issue_reason(repo_name: str, issue: dict[str, Any]) -> str | None:
     """Decline issues that cannot be resolved by a code PR before launching an agent."""
     foreign = foreign_repo_reason(repo_name, issue)
@@ -81,8 +85,8 @@ def unsuitable_issue_reason(repo_name: str, issue: dict[str, Any]) -> str | None
         for item in (issue.get("labels") or [])
         if isinstance(item, dict)
     }
-    if title.lower().startswith("bookget:") or labels & {"bookget", "bookget-done", "bookget-failed"}:
-        return "bookget download requests are handled by bookget-worker, not a code PR"
+    if labels & BOOK_LABELS:
+        return "book requests are handled by a program of their own, not a code PR"
     if UPLOAD_INTAKE_TITLE_RE.search(title) and UPLOAD_REF_ID_RE.search(f"{title}\n{body}"):
         return "raw file.mkpo.li upload ingestion requires local Received files, not a code PR"
     return None
