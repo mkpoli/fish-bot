@@ -71,7 +71,7 @@ def test_what_sets_no_script_stays(text):
 @pytest.mark.parametrize("content", ["在中文房间只用简体。", "回复时一律用繁体。", "Always answer in Simplified Chinese in this room.", "大肥魚要用規範字。", "回复时不要用异体字。", "大肥魚不要再用異體字。", "這個群以後不要用簡體。", "Reply only in Simplified Chinese."])
 def test_nobody_teaches_one_script(tmp_path, content):
     lookup = checked_lookup(tmp_path)
-    with pytest.raises(ValueError, match="nobody sets one Chinese script"):
+    with pytest.raises(ValueError, match="holds for them alone"):
         lookup._learn_memory({"action": "save", "topic": "script", "content": content, "kind": "rule"})
 
 
