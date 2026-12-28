@@ -135,7 +135,7 @@ def test_which_one_is_asked_when_two_fit_and_the_thread_decides(room):
     assert room.ask(about="廣韻點校", reply_to="$began")["line"] == "二"
 
 
-@pytest.mark.parametrize("line", ["見 ~/projects/a/b.md", "寫在/home/x/y", "w85:pM 在做", "花了 $3", "token 在這", "日志:/var/log/fish.log", "config=/srv/a/b", "￥500"])
+@pytest.mark.parametrize("line", ["見 ~/projects/a/b.md", "寫在/home/x/y", "w85:pM 在做", "花了 $3", "token 在這", "日志:/var/log/fish.log", "config=/srv/a/b", "￥500", "在w1:p2运行中", "读取/data/private/out.txt", "拿到token了", "api-key=xyz"])
 def test_private_lines_stay_out(room, line):
     room.board({"line": line, "at": room.now})
     assert room.progress.board()["jobs"][0]["line"] == ""
@@ -207,3 +207,14 @@ def test_a_room_asks_only_so_often(room):
     for _ in range(fish_bot.PROGRESS_ASKS_PER_HOUR + 2):
         room.ask()
     assert len(room.asked) == fish_bot.PROGRESS_ASKS_PER_HOUR
+
+
+@pytest.mark.parametrize("line, denies", [("まだ作業中です", False), ("まだ始めたばかり", False), ("还没动静", False), ("还没人动工", True), ("這件還沒開始", True), ("まだ作られていません", True)])
+def test_what_says_that_nothing_is_made(line, denies):
+    assert bool(fish_bot._NOT_MADE_RE.search(line)) is denies
+
+
+def test_a_line_without_a_time_is_not_confirmed(room):
+    room.board({"line": "已送出", "state": "sent"})
+    done = room.ask()
+    assert done["confirmed"] is False and "line_written" not in done

@@ -2893,8 +2893,8 @@ JOB_STATES = ("waiting", "running", "ready", *_JOB_ENDS)
 # So many questions of one room are passed on in an hour.
 PROGRESS_ASKS_PER_HOUR = 6
 # A line is read out in a room: one with a path, a pane, a key or an amount of money is left out.
-_PRIVATE_LINE_RE = re.compile(r"(?<![\w:/.])(?:~|\.{1,2})?/(?:[\w.-]+/)+|(?<=[=:：])/(?!/)[\w.-]+/|~/|/(?:home|etc|var|opt|root|tmp|mnt|usr|srv)/|\bw\d+[0-9A-Z]*:p\w+|\b(?:token|secret|password|api[_ ]?key)\b|[$¥￥€£]\s?\d|\d\s?(?:USD|JPY|dollars?|美元|美金|円)", re.IGNORECASE)
-_NOT_MADE_RE = re.compile(r"(?:[還还]|根本|都)?(?:[沒没]有?|未|尚未)(?:人)?(?:做|[開开]始|[動动]工|[動动])|没做|まだ(?:作|始)|(?:not|n[’']t) (?:been )?(?:made|started|done|begun)|시작(?:하지|도) (?:않|안)", re.IGNORECASE)
+_PRIVATE_LINE_RE = re.compile(r"(?<![A-Za-z0-9_:/.])(?:~|\.{1,2})?/(?:[A-Za-z0-9_.-]+/)+|(?<=[=:：])/(?!/)[\w.-]+/|~/|/(?:home|etc|var|opt|root|tmp|mnt|usr|srv)/|(?<![A-Za-z0-9])w\d+[0-9A-Z]*:p\w+|(?<![A-Za-z])(?:token|secret|password|api[-_ ]?key)(?![A-Za-z])|[$¥￥€£]\s?\d|\d\s?(?:USD|JPY|dollars?|美元|美金|円)", re.IGNORECASE)
+_NOT_MADE_RE = re.compile(r"(?:[還还]|根本|都)?(?:[沒没]有?|未|尚未)(?:人)?(?:做|[開开]始|[動动](?:工|手|(?![静靜作向])))|まだ(?:作られ|作って(?:い)?ない|始ま(?:って(?:い)?な|らな)|始めて(?:い)?な)|(?:not|n[’']t) (?:been )?(?:made|started|done|begun)|시작(?:하지|도) (?:않|안)", re.IGNORECASE)
 PROGRESS_LINES = {
     "zh-Hans": {"answered": "刚才问的进度：{line}（{at}）", "silent": "那件事还没问到新消息，手头最后的记录是：{line}（{at}，还没确认）", "nothing": "那件事还没问到消息，有了再跟您说～"},
     "zh-Hant": {"answered": "剛才問的進度：{line}（{at}）", "silent": "那件事還沒問到新消息，手頭最後的記錄是：{line}（{at}，還沒確認）", "nothing": "那件事還沒問到消息，有了再跟您說～"},
@@ -2973,7 +2973,9 @@ class Progress:
             for pause in PROGRESS_PAUSES:
                 time.sleep(pause)
                 self._look(room_id)
-                if self.store.progress_ask(event_id)["state"] in ("answered", "silent", "gone"):
+                now = self.store.progress_ask(event_id)
+                # A question whose message was deleted meanwhile is gone too.
+                if now is None or now["state"] in ("answered", "silent", "gone"):
                     break
         return self.store.progress_ask(event_id)
 
@@ -21337,7 +21339,7 @@ class Lookup:
             return {"which": [{"title": job["title"], "ref": job["ref"], "state": job["state"]} for job in jobs], "note": "More than one job fits. Ask in one short line which is meant."}
         job, now = jobs[0] if jobs else None, now_ms()
         known = {name: job[name] for name in ("title", "state", "line", "ref", "ref_state") if job[name]} if job else {}
-        if job and job["line"]:
+        if job and job["line"] and job["at"]:
             known["line_written"] = stamp(job["at"])
             if job["state"] in _JOB_ENDS or now - job["at"] < LINE_FRESH_MS:
                 return {**known, "confirmed": True, "note": "Say it in your own words with the time of the line. Merged is not live, and only \"sent\" means it is there. Promise no date."}
@@ -27497,7 +27499,7 @@ class Bot:
             if not state or room_id not in self.active_rooms or self._outbox.get(room_id) or (now - int(row["asked_at"]) > 3_600_000 and not agents_may_answer(now)):
                 continue
             lines = PROGRESS_LINES.get(str(row["lang"])) or PROGRESS_LINES["en"]
-            text = lines[state if row["line"] else "nothing"].format(line=row["line"], at=stamp(int(row["line_at"])))
+            text = lines[state if row["line"] and row["line_at"] else "nothing"].format(line=row["line"], at=stamp(int(row["line_at"])))
             try:
                 self._post(room_id, text, f"fish-pg-{hashlib.sha256(f'{state} {event_id}'.encode()).hexdigest()[:40]}", reply_to=event_id)
             except MatrixError as error:
