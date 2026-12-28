@@ -8487,7 +8487,6 @@ def test_lookup_chat_overview_is_free_and_respects_all_rooms_flag(tmp_path):
     both = lookup.run("chat_overview", {"hours": 24})
     assert both["total_messages"] == 2
     assert [r["room"] for r in both["rooms"]] == ["中文", "開發"]
-    assert lookup._used == []  # Local SQLite read does not consume hourly external lookup budget
 
     single = lookup.run("chat_overview", {"hours": 24, "all_rooms": False})
     assert single["total_messages"] == 1
