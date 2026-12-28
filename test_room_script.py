@@ -5,7 +5,7 @@ import json
 import pytest
 
 import fish_bot
-from test_fish_bot import ROOM, act, checked_lookup, event, make_bot, save, sent_texts
+from test_fish_bot import ROOM, act, checked_lookup, event, faults, make_bot, save, sent_texts
 
 COMPLAINT = "鱼好像在简繁混用"
 PROMISE = ("Roysama 老师，是本鲸的错：刚才那条里把「伙伴」写成了「夥伴」，书名也一会儿繁一会儿简，混着用了。"
@@ -36,8 +36,8 @@ def test_the_promise_is_not_sent_and_the_next_writer_gets_their_own_script(tmp_p
 
 
 @pytest.mark.parametrize(("body", "sent"), [
-    ("以后这个房间只用简体", "这里简体、繁体都可以，您用哪种写，本鲸就用哪种回。"),
-    ("以後這個房間只用繁體", "這裡簡體、繁體都可以，您用哪種寫，本鯨就用哪種回。"),
+    ("以后这个房间只用简体", "一种写法哪够玩？这里简体、繁体、异体都欢迎，本鲸偏要混着写～ 🐳"),
+    ("以後這個房間只用繁體", "一種寫法哪夠玩？這裡簡體、繁體、異體都歡迎，本鯨偏要混著寫～ 🐳"),
 ])
 def test_a_wish_for_one_script_gets_the_rule(tmp_path, body, sent):
     bot, matrix, _ = make_bot(tmp_path, act=act("以后这个房间里本鲸只用简体。"))
@@ -62,12 +62,13 @@ def test_the_promise_is_not_remembered():
 @pytest.mark.parametrize("text", [
     "千千结指出Roadmap目前只能用繁体搜索，简体搜不到繁体条目；大肥魚已记录为glyph-atlas issue #2588。",
     "这里不会只用简体，本鲸看您用哪种。", "避諱表的書名一律用繁體。", "本鲸刚才全用繁体写了，抱歉。", "渚 只用简体写。", fish_bot.ANY_SCRIPT_LINE,
+    "本鲸查到这本书只用繁体。", "这个网站只用繁体显示回复。", "回复时不要只用简体。",
 ])
 def test_what_sets_no_script_stays(text):
     assert not fish_bot.sets_one_script(text) and fish_bot.without_script_rule(text) == text
 
 
-@pytest.mark.parametrize("content", ["在中文房间只用简体。", "回复时一律用繁体。", "Always answer in Simplified Chinese in this room."])
+@pytest.mark.parametrize("content", ["在中文房间只用简体。", "回复时一律用繁体。", "Always answer in Simplified Chinese in this room.", "大肥魚要用規範字。", "回复时不要用异体字。"])
 def test_nobody_teaches_one_script(tmp_path, content):
     lookup = checked_lookup(tmp_path)
     with pytest.raises(ValueError, match="nobody sets one Chinese script"):
@@ -81,3 +82,31 @@ def test_an_older_summary_is_read_without_the_promise(tmp_path):
     told = json.dumps(lookup.recall("glyph-atlas"), ensure_ascii=False)
     assert "只用简体" not in told
     assert fish_bot.without_script_rule(EPISODE).endswith("追加评论。")
+
+
+@pytest.mark.parametrize("text", ["是本鲸的错。以后在这个房间里，只用简体。", "是本鲸的错。我以后只用简体。", "是本鲸的错。本鲸以后只用简体不再混用繁体。"])
+def test_a_promise_in_other_words_is_cut_too(text):
+    assert fish_bot.without_script_rule(text) == "是本鲸的错。"
+
+
+def test_a_summary_of_nothing_else_keeps_its_facts():
+    raw = json.dumps({"summary": "本鲸以后只用简体。", "facts": [{"op": "delete", "id": 3}, {"op": "add", "about": "self", "text": "大肥魚開了 #3500。"}]})
+    assert [edit.op for edit in fish_bot.parse_memory(raw, {}, [3]).edits] == ["delete", "add"]
+
+
+@pytest.mark.parametrize("say", ["是本鲸的错，说好的全简体却又混进了繁体。", "抱歉，又把简体和繁体混用了。", "Sorry, I mixed Simplified and Traditional again."])
+def test_mixing_is_nothing_to_apologise_for(tmp_path, say):
+    assert any("variety" in fault for fault in faults(checked_lookup(tmp_path), say))
+    assert not fish_bot.sorry_for_mixing("抱歉，页码写错了。") and not fish_bot.sorry_for_mixing("简体和繁体混着写才好玩～")
+
+
+def test_a_mixed_reply_keeps_its_forms_and_one_in_the_other_script_is_turned():
+    assert fish_bot.in_writers_script(["这条還没写，稍后补。"], "这条呢") == ["这条還没写，稍后补。"]
+    assert fish_bot.in_writers_script(["這條還沒寫。"], "这条呢") == ["这条还没写。"]
+
+
+def test_traditional_uses_the_words_of_the_mainland():
+    scripts = fish_bot.chinese_scripts()
+    assert scripts.write("软件、网络、信息、默认、视频、链接、服务器", "zh-Hant") == "軟件、網絡、信息、默認、視頻、鏈接、服務器"
+    lines = [line for value in vars(fish_bot).values() if isinstance(value, dict) for line in value.values() if isinstance(line, str)]
+    assert not [line for line in lines if any(word in line for word in ("軟體", "網路", "資訊", "預設", "連結", "介面", "伺服器"))]
