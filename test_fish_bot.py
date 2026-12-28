@@ -11611,6 +11611,7 @@ def test_roadmap_works_are_found_by_their_other_titles(tmp_path, monkeypatch):
     posted = []
     lookup.allow_roadmap_submit = True
     monkeypatch.setattr(fish_bot, "_roadmap_post", lambda ep, path, tok, body, **kw: (posted.append(body) or (201, {})))
+    monkeypatch.setattr(fish_bot, "_site_json", lambda *_, **__: {"overrides": []})
     lookup.run("edit_roadmap_entry", {**work, "work_title": "乙書", "patch": {"aliases": ["乙書提要"]}})
     assert posted[0]["patch"] == {"aliases": ["乙書提要"]}
 
