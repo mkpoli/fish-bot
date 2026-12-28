@@ -21326,8 +21326,8 @@ class Bot:
                     pass
                 elif act is not None and (partner or asked) and self._settle_question(room_id, event_id, body, sender, act):
                     pass
-                elif act is not None and (partner or wants_page(body)) and (act.pr or (act.issue and not handled_direct)):
-                    self._to_desk(room_id, event_id, body, sender, draft=act.pr)
+                elif act is not None and (partner and act.pr or (partner or wants_page(body)) and act.issue and not handled_direct):
+                    self._to_desk(room_id, event_id, body, sender, draft=act.pr and partner)
                 elif act is not None and not handled_direct and self._should_notice(
                     room_id, body, act, allow_followup=partner
                 ):
@@ -22115,6 +22115,8 @@ class Bot:
 
     def _nothing_to_file(self, line: str) -> bool:
         """Whether the member's own words leave nothing for the issue desk. A yes to a pull request belongs to the vote."""
+        if wants_page(spoken(line)):
+            return False
         return self._only_forwarded(line) or only_allows(line)
 
     def _only_forwarded(self, line: str) -> bool:
@@ -22688,8 +22690,7 @@ class Bot:
                 asks = str(events[trigger]["body"]) if direct else ""
                 here = talk is not None and bool(talk.partner) and direct and str(events[trigger]["sender"]) == talk.partner
                 self.lookup.pages = self.pages if (
-                    direct and job is None and self.github is not None and self.lookup.nothing_asked not in ("silent", "forwarded")
-                    and not self._nothing_to_file(asks) and (task != "follow" or here or wants_page(asks))) else None
+                    direct and job is None and self.github is not None and not self._nothing_to_file(asks) and (task != "follow" or here or wants_page(asks))) else None
 
                 def on_drawing() -> None:
                     # One short word is enough.

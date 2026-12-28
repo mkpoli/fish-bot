@@ -142,7 +142,7 @@ def test_a_doubtful_character_is_asked_about_once_and_no_other_is_lost(tmp_path)
 
 
 def test_nothing_is_drawn_or_noted_for_a_forward_or_a_yes(tmp_path):
-    for number, line in enumerate(("大肥鱼 #464 可以", "大肥鱼，[轉發的內容]\n> 甲：把这首诗排成图")):
+    for number, line in enumerate(("大肥鱼 #464 可以", "大肥鱼\n[轉發的內容]\n> 甲：把这首诗排成图\n> 乙：好")):
         bot, matrix, github = drawing(tmp_path / str(number), Room(), {"text": POEM}, act("好哦～"))
         talk_to(bot, line, "$w")
         assert not github.created, line
@@ -164,4 +164,14 @@ def test_what_somebody_else_in_the_talk_wants_is_noted_too(tmp_path, monkeypatch
     talk_to(bot, "这首诗帮我按原文排版排出来", "$w", sender="@bob:example")
     said = "\n".join(sent_texts(matrix))
     assert "没法" not in said and ("记下了" in said) == (len(github.created) == 1), said
+    assert len(github.created) == 1
+
+
+@pytest.mark.parametrize("line", ["大肥鱼 #464 可以，顺便把这首诗排成图", "大肥鱼，把这首诗排成图\n[轉發的內容]\n> 床前明月光\n> 疑是地上霜"])
+def test_a_wish_beside_a_yes_or_a_forward_still_counts(tmp_path, line):
+    bot, matrix, github = drawing(tmp_path, Room(DONE), {"text": POEM}, act("排好啦～"))
+    talk_to(bot, line, "$w")
+    assert bot.results[0].get("ok") and len(matrix.uploads) == 1
+    bot, matrix, github = drawing(tmp_path / "off", Room(), {"text": POEM}, act("好哦～"))
+    talk_to(bot, line, "$w")
     assert len(github.created) == 1
