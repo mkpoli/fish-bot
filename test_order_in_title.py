@@ -16,6 +16,9 @@ SPLIT = ("鱼，把R+0E06按证据拆分，当前记录只保留《第三种是�
     ("大肥鱼，不要改《第三种是併字合写》那条", False),
     ("大肥鱼，《不要寫怪字》那条不要改", False),
     ("大肥鱼，R+0E06不要改", False),
+    ("大肥鱼，不要《語文學習》加进去", False),
+    ("Fish, don't add《語文學習》to R+06C2", False),
+    ("Fish, add《不要寫怪字》to R+06C2", True),
     ("大肥鱼，《不要改R+0E06", False),
 ])
 def test_the_title_of_a_book_shuts_no_tools(tmp_path, monkeypatch, line, writes):
