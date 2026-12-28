@@ -135,7 +135,7 @@ def test_which_one_is_asked_when_two_fit_and_the_thread_decides(room):
     assert room.ask(about="廣韻點校", reply_to="$began")["line"] == "二"
 
 
-@pytest.mark.parametrize("line", ["見 ~/projects/a/b.md", "寫在/home/x/y", "w85:pM 在做", "花了 $3", "token 在這"])
+@pytest.mark.parametrize("line", ["見 ~/projects/a/b.md", "寫在/home/x/y", "w85:pM 在做", "花了 $3", "token 在這", "日志:/var/log/fish.log", "config=/srv/a/b", "￥500"])
 def test_private_lines_stay_out(room, line):
     room.board({"line": line, "at": room.now})
     assert room.progress.board()["jobs"][0]["line"] == ""
@@ -162,3 +162,48 @@ def test_it_is_off_until_it_is_switched_on(room):
     assert "job_progress" not in {tool["name"] for tool in room.lookup.specs()}
     room.bot.tell_progress()
     assert isinstance(room.matrix, Account) and json.loads(fish_bot.FILTER)["account_data"]["types"] == [fish_bot.TOLD_KEY, fish_bot.JOBS_KEY]
+
+
+@pytest.mark.parametrize("line", ["上線了 https://han.mkpo.li/taboo/a", "做了12/20頁", "已經合併 mkpoli/glyph-atlas#12"])
+def test_links_and_counts_are_not_private(line):
+    assert not fish_bot._PRIVATE_LINE_RE.search(line)
+
+
+def test_a_job_of_a_private_room_is_known_there_only(room):
+    room.board({"line": "準備中", "at": room.now, "room_id": "!private:example", "ref": "a/b#9"})
+    assert "line" not in room.ask(ref="a/b#9")
+    room.progress.shared = lambda room_id: room_id == "!private:example"
+    assert room.ask(ref="a/b#9")["line"] == "準備中"
+
+
+def test_one_message_asks_about_one_job(room):
+    room.board({"title": "廣韻點校", "line": "一", "at": 1}, {"title": "集韻索引", "line": "二", "at": 1})
+    room.replies = [{"state": "answered", "line": "做好了", "at": 1, "job_state": "sent"}]
+    assert room.ask(about="廣韻點校")["line"] == "做好了"
+    second = room.lookup.run("job_progress", {"about": "集韻索引"})
+    assert second["line"] == "二" and second["confirmed"] is False and len(room.asked) == 1 and room.lookup.unconfirmed
+
+
+def test_a_silence_at_once_is_said_once(room):
+    room.board({"line": "等掃描", "at": 1})
+    room.replies = [{"state": "silent"}]
+    room.ask()
+    room.bot.tell_progress()
+    assert sent_texts(room.matrix) == []
+
+
+def test_a_question_that_was_not_sent_promises_nothing(room, monkeypatch):
+    room.board({"line": "等掃描", "at": 1})
+
+    def refuse(*_, **__):
+        raise fish_bot.MatrixError(500, "no")
+
+    monkeypatch.setattr(room.matrix, "send", refuse)
+    assert "promise no answer" in room.ask()["note"] and room.pauses == [] and room.store.progress_ask("$ask1") is None
+
+
+def test_a_room_asks_only_so_often(room):
+    room.board()
+    for _ in range(fish_bot.PROGRESS_ASKS_PER_HOUR + 2):
+        room.ask()
+    assert len(room.asked) == fish_bot.PROGRESS_ASKS_PER_HOUR
