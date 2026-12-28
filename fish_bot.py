@@ -2942,7 +2942,7 @@ class Progress:
             return
         kept = []
         for job in jobs[:400]:
-            if not isinstance(job, dict) or not isinstance(job.get("id"), str) or not re.fullmatch(r"[\w.:-]{1,80}", job["id"]):
+            if not isinstance(job, dict) or not isinstance(job.get("id"), str) or not re.fullmatch(r"[\w.:/#-]{1,120}", job["id"]):
                 continue
             state, line_at = job.get("state"), job.get("at")
             kept.append({"id": job["id"], "title": self.line(job.get("title")), "line": self.line(job.get("line")), "state": state if state in JOB_STATES else "",
