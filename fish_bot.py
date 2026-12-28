@@ -2291,6 +2291,8 @@ class Elsewhere:
         # Counted first, so that an answer lost on the way is asked for under a new key.
         self.store.set_elsewhere(event_id, repo, tries=int(row["tries"]) + 1, sent_at=now_ms(), state="", why="")
         try:
+            # Cleaned once more: the list of names may have changed while the request waited.
+            content = {name: for_github(value) if name in ("title", "body") and isinstance(value, str) else value for name, value in content.items()}
             self.matrix.send(row["room_id"], content, f"fish-is-{key}", ISSUE_TYPE)
         except MatrixError as error:
             log.warning("asking for an issue in %s: %s", repo, error)
@@ -6964,7 +6966,12 @@ class Store:
     def tell_names(self) -> None:
         """Give the list of preferred names every name an account has had in the rooms."""
         for row in self.db.execute("SELECT user_id, display_name AS name FROM people UNION SELECT user_id, name FROM names_borne").fetchall():
-            PREFERRED_NAMES.heard(str(row["user_id"]), [str(row["name"])])
+            if PREFERRED_NAMES.heard(str(row["user_id"]), [str(row["name"])]):
+                self.db.execute("INSERT OR IGNORE INTO names_borne(user_id, name) VALUES(?,?)", (row["user_id"], row["name"]))
+        self.db.commit()
+        for identity in self.list_identities():
+            for account in identity.get("mxids") or ():
+                PREFERRED_NAMES.heard(str(account), [str(identity.get("canonical") or ""), *map(str, identity.get("aliases") or ())])
 
     def know(self, user_ids: Iterable[str]) -> None:
         """Mark people as no longer new."""
@@ -10896,7 +10903,7 @@ class GitHub:
 
     def create_issue(self, title: str, body: str, labels: Iterable[str], *, repo: str | None = None) -> IssueRef:
         target = repo or self.repo
-        title, body = as_dianxia(title), as_dianxia(body)
+        title, body = for_github(as_dianxia(title)), for_github(as_dianxia(body))
         wanted = [label for label in labels if label in ALLOWED_LABELS or label in SYSTEM_LABELS]
         answer = self._call("POST", f"/repos/{target}/issues", {
             "title": title[:MAX_TITLE],
@@ -20395,7 +20402,7 @@ class PreferredNames:
             raise ValueError("no list of members")
         out = []
         for member in members:
-            accounts = member.get("accounts", member.get("account"))
+            accounts = member.get("accounts", member.get("account", []))
             accounts = [accounts] if isinstance(accounts, str) else accounts
             names, preferred, settled = member.get("names", []), member.get("preferred", ""), member.get("settled", False)
             if (not isinstance(accounts, list) or not isinstance(names, list) or not (accounts or names)
@@ -20426,18 +20433,29 @@ class PreferredNames:
         self._broken = False
         self._build()
 
+    @staticmethod
+    def _key(name: str) -> str:
+        return " ".join(unicodedata.normalize("NFKC", name).replace("\\", "").split()).casefold()
+
     def _build(self) -> None:
         written: dict[str, str] = {}
-        for member in self._members or ():
+        raw: set[str] = set()
+        # A name two members share is hidden while one of them has not settled theirs.
+        members = sorted(self._members or (), key=lambda member: member["written"] != A_MEMBER)
+        for member in members:
             forms = set(member["names"]).union(*(self._heard.get(account, ()) for account in member["accounts"]))
             for name in forms:
+                # One character alone is a word of its own far too often to be taken for a name.
                 if len(name) >= 2:
-                    written.setdefault(name.casefold(), member["written"])
-        for member in self._members or ():
+                    raw.add(name)
+                    written.setdefault(self._key(name), member["written"])
+        for member in members:
             # A name already right is left whole, also when a shorter one stands in it.
             if member["written"] != A_MEMBER:
-                written[member["written"].casefold()] = member["written"]
+                raw.add(member["written"])
+                written.setdefault(self._key(member["written"]), member["written"])
         self._written = written
+        looks = {form for name in raw | set(written) for form in (name, unicodedata.normalize("NFC", name), unicodedata.normalize("NFD", name))}
 
         def shape(name: str) -> str:
             body = r"\s+".join("".join(re.escape(char) if char.isalnum() else r"\\?" + re.escape(char) for char in word) for word in name.split())
@@ -20445,7 +20463,7 @@ class PreferredNames:
             after = rf"(?![{_LETTER}])" if re.search(rf"[{_LETTER}]\Z", name) else ""
             return f"{before}@?{body}{after}"
 
-        self._pattern = re.compile("|".join(shape(name) for name in sorted(written, key=len, reverse=True)), re.IGNORECASE) if written else None
+        self._pattern = re.compile("|".join(shape(name) for name in sorted(looks, key=len, reverse=True)), re.IGNORECASE) if looks else None
 
     def heard(self, account: str, names: Iterable[str]) -> bool:
         """Names an account goes by or went by in the rooms. Whether the account is on the list."""
@@ -20473,7 +20491,7 @@ class PreferredNames:
                 return text
 
             def one(match: re.Match[str]) -> str:
-                said = " ".join(match.group().replace("\\", "").split()).casefold()
+                said = self._key(match.group())
                 return self._written.get(said) or self._written.get(said.removeprefix("@")) or A_MEMBER
 
             return self._pattern.sub(one, text)
@@ -20505,10 +20523,11 @@ def issue_body(decision: Decision, room_id: str, room_name: str, events: list[sq
             mentioned.append(display)
         if display not in fallback and len(fallback) < 5:
             fallback.append(display)
+    may_name = PREFERRED_NAMES.ready()
     participants = list(dict.fromkeys(for_github(name) for name in mentioned or fallback))
     people = ", ".join(participants) if participants else "the room"
     named = f" Participants: {people}."
-    if not PREFERRED_NAMES.ready():
+    if not may_name:
         log.warning("the issue names no participants: the file of preferred names is missing or broken")
         named = ""
     label = (room_name or "Matrix room").replace("[", "\\[").replace("]", "\\]")
