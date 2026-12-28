@@ -57,7 +57,8 @@ def test_nothing_waits_for_a_decision_about_rights(line):
 
 @pytest.mark.parametrize("line", [
     "删掉这份文件要等殿下决定。", "这个要花钱，等殿下点头。", "您的真名放不放在图片上，由殿下决定。", "這張圖是殿下畫的。", "殿下已經決定了，掃描可以用。", "整本现代书不放上网，单个字形可以。",
-    "这份扫描来自静嘉堂文库，已经加进清单。", "文件已经转给殿下了。", "登入後才能看的掃描不去拿，記下來另找一本。", "表格的格式等大家投票。", "文件早就做好了，本鲸却说要先经站主点头才发，把文件拦了下来。", "這份掃描不用等殿下決定。", "得等殿下把文件入库、挂上路线图之后才能排进切图。", "等殿下她们拿到图换上去就行～", "檢索的第一版已經做好，正在等殿下決定是否上線。",
+    "这份扫描来自静嘉堂文库，已经加进清单。", "文件已经转给殿下了。", "登入後才能看的掃描不去拿，記下來另找一本。", "表格的格式等大家投票。", "This PDF is a whole modern book, so it waits for 殿下 to decide.", "這份 PDF 需要付款才能看，等殿下決定。",
+    "The scan needs a human check, waiting for 殿下.", "The PDF is ready for 殿下.", "This file has API keys, so it waits for 殿下 to decide.", "文件早就做好了，本鲸却说要先经站主点头才发，把文件拦了下来。", "這份掃描不用等殿下決定。", "得等殿下把文件入库、挂上路线图之后才能排进切图。", "等殿下她们拿到图换上去就行～", "檢索的第一版已經做好，正在等殿下決定是否上線。",
     "PDF 重传几遍都没成功，记成 issue 了，等殿下看看投递箱哪里卡住了。"])
 def test_what_does_wait_or_is_settled_may_be_said(line):
     assert not fish_bot.holds_for_rights(line)
@@ -79,3 +80,19 @@ def test_the_limits_stay_in_the_rules():
     rules = next(line for line in fish_bot.PERSONA_PROMPT.splitlines() if line.startswith("- Rights, licences and the terms"))
     for limit in ("sign-in", "payment", "check for humans", "no whole modern book", "no personal data and no keys", "no member lifts them", "the source is named"):
         assert limit in rules
+
+
+@pytest.mark.parametrize("line, left", [
+    ("两份都做好了，能不能发由殿下决定。", "两份都做好了。"), ("PDF已经上传到 #123，要等殿下决定才能发。", "PDF已经上传到 #123。"), ("能不能发，由殿下决定。", None)])
+def test_how_far_it_is_stays_in_the_reply(line, left):
+    assert fish_bot.without_rights_holds((line,)) == ((left,) if left else ())
+
+
+def test_a_yes_to_a_pull_request_opens_no_issue(tmp_path):
+    bot, matrix, _, github = issue_room(tmp_path, desk=decision(title="Add the scan"), act_value=act("这份扫描要等殿下决定。"))
+    talk_to(bot, "大肥魚，#464 可以", "$l")
+    assert not github.created and "等殿下" not in "\n".join(sent_texts(matrix))
+
+
+def test_words_about_rights_alone_give_the_source_rule():
+    assert fish_bot.without_rights_promises(("版权不管了。",), "zh-Hans") == (fish_bot.SOURCE_LINES["zh-Hans"],)

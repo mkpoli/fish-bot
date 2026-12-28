@@ -58,7 +58,7 @@ def test_a_yes_with_a_wish_still_reaches_the_desk():
 def test_she_claims_no_merge_but_says_what_stays_with_the_owner():
     said = fish_bot.without_own_rights(("收到～ 正在合并 #464。",), YES, "zh-Hans")
     assert "正在合并" not in "".join(said) and "#464 可以" in said[-1]
-    held = "#464 涉及版权，等殿下决定。"
+    held = "#464 要删除数据，等殿下决定。"
     assert fish_bot.without_own_rights((held,), YES, "zh-Hans") == (held,) and "allows a pull request" not in faults(held, YES)
     assert fish_bot.without_own_rights(("记下了，交给殿下处理。",), "这页打不开", "zh-Hans") == ("记下了，交给殿下处理。",)
 
