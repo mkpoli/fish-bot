@@ -72,6 +72,9 @@ from typing import Any, NoReturn
 import verse
 
 USER_AGENT = "glyph-atlas-fish-bot/1 (+https://glyphatlas.org)"
+# The project's own domains, and the header whose key their firewall rules let pass.
+OWN_DOMAINS = ("glyphatlas.org", "mkpo.li")
+OWN_KEY_HEADER = "X-Atlas-Own"
 HOMESERVER = "http://127.0.0.1:6167"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 GEMINI_API_REVISION = "2026-05-20"
@@ -5175,6 +5178,32 @@ def _secret(path: Path) -> str:
     return value
 
 
+class OwnKey(urllib.request.BaseHandler):
+    """Shows the key to the project's own sites, over https only. A redirect elsewhere does not carry it on."""
+
+    def __init__(self, key: str) -> None:
+        self._key = key
+
+    def https_request(self, request: urllib.request.Request) -> urllib.request.Request:
+        host = (urllib.parse.urlsplit(request.full_url).hostname or "").rstrip(".").lower()
+        if any(host == domain or host.endswith("." + domain) for domain in OWN_DOMAINS):
+            request.add_unredirected_header(OWN_KEY_HEADER, self._key)
+        return request
+
+
+OWN_KEY: list[OwnKey] = []
+
+
+def show_own_key(key: str) -> None:
+    """From now on every request shows the key to the project's own sites."""
+    OWN_KEY[:] = [OwnKey(key)]
+    urllib.request.install_opener(_opener())
+
+
+def _opener(*handlers: Any) -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(*handlers, *OWN_KEY)
+
+
 def _parse_env_file(text: str) -> dict[str, str]:
     """Parse KEY=VALUE lines (allowing comments, optional export, and matching quotes)."""
     values: dict[str, str] = {}
@@ -5566,6 +5595,7 @@ class Config:
     file_receiver_token_file: Path | None = None
     text_pages: bool = False
     read_own_pages: bool = False
+    own_key_file: Path | None = None
     tell_dianxia: bool = False
     job_progress: bool = False
     deepseek_model: str = DEEPSEEK_MODEL
@@ -5824,6 +5854,7 @@ class Config:
             glyph_cutter_device=glyph_cutter_device,
             text_pages=text_pages,
             read_own_pages=read_own_pages,
+            own_key_file=path_field(raw, "own_key_file", cls.own_key_file),
             tell_dianxia=tell_dianxia,
             job_progress=job_progress,
             codex_vision_url=codex_vision_url,
@@ -10674,7 +10705,7 @@ def _resolve_grounding_url(url: str, *, timeout: float = 5.0) -> str:
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "https" or parts.netloc != "vertexaisearch.cloud.google.com":
         return url
-    opener = urllib.request.build_opener(_NoRedirect)
+    opener = _opener(_NoRedirect)
     request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
     try:
         with opener.open(request, timeout=timeout):
@@ -13513,7 +13544,7 @@ class PhilologyLibrary:
             headers["CF-Access-Client-Secret"] = self.client_secret
         body = {"jsonrpc": "2.0", "id": self._number, "method": method, **({"params": params} if params else {})}
         request = urllib.request.Request(self.endpoint, data=json.dumps(body, ensure_ascii=False).encode(), headers=headers)
-        opener = urllib.request.build_opener(_NoRedirect)
+        opener = _opener(_NoRedirect)
         try:
             with opener.open(request, timeout=self.timeout) as response:
                 content_type = (response.headers.get("Content-Type") or "").lower()
@@ -13618,7 +13649,7 @@ class PhilologyLibrary:
         if self.client_secret:
             headers["CF-Access-Client-Secret"] = self.client_secret
         request = urllib.request.Request(f"{self.base_url}/__data.json", headers=headers)
-        opener = urllib.request.build_opener(_NoRedirect)
+        opener = _opener(_NoRedirect)
         try:
             with opener.open(request, timeout=self.timeout) as response:
                 raw_bytes = response.read(LIBRARY_MAX_BYTES + 1)
@@ -14806,7 +14837,7 @@ def _fetch_page_text(url: str, *, timeout: float = 15.0, limit: int = 500_000) -
             "Accept-Encoding": "gzip",
         },
     )
-    opener = urllib.request.build_opener(_PublicRedirectHandler)
+    opener = _opener(_PublicRedirectHandler)
     try:
         with opener.open(req, timeout=timeout) as resp:
             raw = resp.read(limit)
@@ -15094,7 +15125,7 @@ def _catalog_result(catalog: str, total: int, rows: list[dict[str, str]], editio
 def _search_rbook_ncl(title: str, *, edition: str = "", limit: int = 10, timeout: float = 35.0) -> dict[str, Any]:
     """Query Taiwan NCL Chinese Rare Book Union Catalog (rbook.ncl.edu.tw) by book title."""
     cj = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+    opener = _opener(urllib.request.HTTPCookieProcessor(cj))
     opener.addheaders = [
         ("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"),
     ]
@@ -17734,7 +17765,7 @@ class Lookup:
         with contextlib.suppress(ModelError, urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError):
             _assert_public_url(url)
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            opener = urllib.request.build_opener(_PublicRedirectHandler)
+            opener = _opener(_PublicRedirectHandler)
             with opener.open(req, timeout=10.0) as resp:
                 return _image_dimensions(resp.read(131_072))
         return None
@@ -19352,7 +19383,7 @@ class Lookup:
                 )
             resolved = _encode_url(_resolve_pdf_url(source))
             _assert_public_url(resolved)
-            opener = urllib.request.build_opener(_PublicRedirectHandler)
+            opener = _opener(_PublicRedirectHandler)
 
             def _download_pdf(target_url: str) -> tuple[str, bytes]:
                 req = urllib.request.Request(target_url, headers={"User-Agent": USER_AGENT})
@@ -19533,7 +19564,7 @@ class Lookup:
                 )
             resolved = _encode_url(source)
             _assert_public_url(resolved)
-            opener = urllib.request.build_opener(_PublicRedirectHandler)
+            opener = _opener(_PublicRedirectHandler)
             req = urllib.request.Request(resolved, headers={"User-Agent": USER_AGENT})
             try:
                 with opener.open(req, timeout=25.0) as resp:
@@ -19812,7 +19843,7 @@ class Lookup:
             elif source.startswith(("http://", "https://")):
                 resolved = _encode_url(_resolve_pdf_url(source))
                 _assert_public_url(resolved)
-                opener = urllib.request.build_opener(_PublicRedirectHandler)
+                opener = _opener(_PublicRedirectHandler)
                 req = urllib.request.Request(resolved, headers={"User-Agent": USER_AGENT})
                 try:
                     with opener.open(req, timeout=25.0) as resp:
@@ -20015,7 +20046,7 @@ class Lookup:
             elif src.startswith(("http://", "https://")):
                 resolved = _encode_url(_resolve_pdf_url(src))
                 _assert_public_url(resolved)
-                opener = urllib.request.build_opener(_PublicRedirectHandler)
+                opener = _opener(_PublicRedirectHandler)
                 req = urllib.request.Request(resolved, headers={"User-Agent": USER_AGENT})
                 try:
                     with opener.open(req, timeout=25.0) as resp:
@@ -20166,7 +20197,7 @@ class Lookup:
                 raise ValueError("private philology-library images cannot be fetched directly")
             resolved = _encode_url(source)
             _assert_public_url(resolved)
-            opener = urllib.request.build_opener(_PublicRedirectHandler)
+            opener = _opener(_PublicRedirectHandler)
             req = urllib.request.Request(resolved, headers={"User-Agent": USER_AGENT})
             try:
                 with opener.open(req, timeout=20.0) as resp:
@@ -28160,6 +28191,8 @@ def main(argv: list[str] | None = None) -> None:
                         format="%(asctime)s %(levelname)s %(message)s")
     try:
         config = Config.load(args.config)
+        if config.own_key_file is not None:
+            show_own_key(_secret(config.own_key_file))
         matrix = Matrix(config.homeserver, _secret(config.token_file))
         gemini = Gemini(_secret(config.gemini_key_file), config.gemini_model, config.gemini_url,
                         config.github_repo)
