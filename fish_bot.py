@@ -1914,11 +1914,10 @@ _VOLUME_RE = re.compile(r"卷(?P<number>[一二三四五1-5])(?![十0-9])|(?P<to
 
 
 @functools.lru_cache(maxsize=1)
-def guangyun() -> dict[str, list[tuple[str, str, str, str, str]]]:
+def guangyun() -> Mapping[str, list[tuple[str, str, str, str, str]]]:
     """The entries of the 《廣韻》 by character: rhyme, 反切, place in the sound system, number of the 小韻, gloss."""
     try:
-        with gzip.open(GUANGYUN_FILE, "rt", encoding="utf-8") as handle:
-            return {char: [tuple(entry) for entry in entries] for char, entries in json.load(handle).items()}
+        return verse.book()
     except (OSError, EOFError, ValueError) as error:
         log.warning("the 《廣韻》 cannot be read: %s", error)
         return {}
@@ -4367,7 +4366,6 @@ VARIANTS_FILE = Path(__file__).resolve().parent / "component-variants.json"
 # 異體字 with the entries that attest them, built by make_lively_forms.py from han-variants
 # (https://github.com/mkpoli/han-variants, sources and licences there).
 LIVELY_FILE = Path(__file__).resolve().parent / "lively-forms.json.gz"
-GUANGYUN_FILE = Path(__file__).resolve().parent / "guangyun.json.gz"
 IDS_TAGS = re.compile(r"\([^)]*\)|\[[^\]]*\]|\s+")
 IDC_CHARS = frozenset(chr(cp) for cp in (*range(0x2FF0, 0x3000), 0x31EF))
 IDS_OPERATORS: dict[str, int] = {

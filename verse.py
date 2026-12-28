@@ -6,6 +6,7 @@ English verse are held against their rhymes. Every fault names its rule."""
 
 from __future__ import annotations
 
+import collections.abc
 import dataclasses
 import functools
 import gzip
@@ -14,7 +15,7 @@ import itertools
 import json
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 GUANGYUN_FILE = Path(__file__).resolve().parent / "guangyun.json.gz"
@@ -63,14 +64,37 @@ class Reading:
     fanqie: str
 
 
+class Entries(collections.abc.Mapping):
+    """The entries of the 《廣韻》 by character: rhyme, 反切, place in the sound system, number of the 小韻, gloss. They are kept as
+    text and read when they are asked for, which takes a tenth of the memory."""
+
+    def __init__(self, path: Path = GUANGYUN_FILE) -> None:
+        with gzip.open(path, "rb") as handle:
+            lines = (line.rstrip(b",\n").partition(b":") for line in handle if line.startswith(b'"'))
+            self._lines = {json.loads(char): entries for char, _, entries in lines}
+
+    def __getitem__(self, char: str) -> list[tuple[str, str, str, str, str]]:
+        return [tuple(entry) for entry in json.loads(self._lines[char])]
+
+    def __contains__(self, char: object) -> bool:
+        return char in self._lines
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._lines)
+
+    def __len__(self) -> int:
+        return len(self._lines)
+
+
 @functools.lru_cache(maxsize=1)
-def book() -> dict[str, tuple[Reading, ...]]:
-    with gzip.open(GUANGYUN_FILE, "rt", encoding="utf-8") as handle:
-        found = {char: tuple(Reading("p" if place.endswith("平") else "z", rhyme, fanqie) for rhyme, fanqie, place, *_ in entries)
-                 for char, entries in json.load(handle).items()}
-    for char, more in JIYUN.items():
-        found[char] = (*found.get(char, ()), Reading(*more))
-    return found
+def book() -> Entries:
+    return Entries()
+
+
+@functools.lru_cache(maxsize=2048)
+def _book_readings(char: str) -> tuple[Reading, ...]:
+    found = tuple(Reading("p" if place.endswith("平") else "z", rhyme, fanqie) for rhyme, fanqie, place, *_ in book().get(char, ()))
+    return (*found, Reading(*JIYUN[char])) if char in JIYUN else found
 
 
 @functools.lru_cache(maxsize=1)
@@ -85,7 +109,7 @@ def _usage() -> dict[str, dict]:
 def readings(char: str, *, strict: bool = False) -> tuple[Reading, ...]:
     """The readings of a character, also of one that the book writes otherwise. A strict look leaves out what Tang verse hardly uses."""
     char = char if char in book() else _usage()["forms"].get(char, "")
-    known = book().get(char, ())
+    known = _book_readings(char)
     share = _usage()["shares"].get(char)
     if strict and share is not None and not 0.1 < share < 0.9:
         return tuple(one for one in known if one.sound == ("p" if share >= 0.9 else "z"))
@@ -404,6 +428,7 @@ FORMS = ("絕句", "律詩", "對句", "古詩", "俳句", "시조", "lục bát
 
 def check(form: str, text: str, reading: str = "", *, strict: bool = True) -> Verdict:
     """The verdict on new verse in one of FORMS. Chinese text has to be in traditional characters."""
+    form = re.sub(r"^[五七]言(?=[絕律古])", "", form)
     if form in ("絕句", "律詩"):
         found = regulated(text, strict=strict)
         if found.form and not found.form.endswith(form):
