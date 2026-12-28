@@ -5916,14 +5916,14 @@ WAIT_STICKERS = ("salute", "inspect", "read", "books", "thinking", "glasses", "c
 STICKER_OPENING = 48
 # "I looked through three places, and it is in none" says its outcome late: that wins over the looking.
 _FOUND_NOTHING_RE = re.compile(
-    r"[沒没](?:有|能)?(?:[查找搜翻見见]到|[查找搜翻見见]|收[錄录]|[結结]果)|[查找搜翻見见]不(?:到|著|着)(?![的編编])|(?:都|全)是?空的?|見つから|찾지 못|not? (?:found|results?)|n[’']t find", re.IGNORECASE)
+    r"[沒没](?:有|能)?(?:[查找搜翻見见]到|[查找搜翻見见]|收[錄录]|[結结]果)|[查找搜翻見见]不(?:到|著|着)(?![的編编])|(?:都|全)是?空的?|[裡里][面頭头]?(?:都|也|[還还])?[沒没]有|未(?:見|见|收)|見つから|찾지 못|not? (?:found|results?)|nothing (?:was )?found|n[’']t f(?:i|ou)nd", re.IGNORECASE)
 _ASKS_SOMETHING_RE = re.compile(r"[?？吗嗎]|什[麼么]|怎[麼么樣样]|哪[個个裡里些]|[誰谁]|多少|[幾几][個个]")
 _FOUND_SOME_RE = re.compile(r"(?<![沒没不未有能])[查找搜翻][到見见](?![的編编])")
 _QUOTED_LINE_RE = re.compile(r"^>.*$", re.MULTILINE)
 _SPOKEN_TO_RE = re.compile(r"^@?[^，,。！!？?\n]{0,24}?老[師师][，,：:～~！! ]*|^(?:回)?殿下[，,：:～~！! ]*")
 _ASKS_STICKER_RE = re.compile(r"表情|[貼贴][圖图紙纸]|スタンプ|스티커|이모티콘|\bstickers?\b|nhãn dán", re.IGNORECASE)
 _GRUMBLES_RE = re.compile(
-    r"不[對对](?![應应稱称])|[錯错]了|搞[錯错]|不是(?:這|这|那)[個个]?(?:意思)?|[別别](?:再|[說说]|[發发吵])|不要(?:再|[說说]|[發发])|[閉闭]嘴|(?<!麻)[煩烦](?![請请])|刷屏|[沒没]用|答非所|[胡亂乱]+[說说]|[笨蠢傻]"
+    r"(?:\bnot|n[’']t) (?:\w+ )?(?:great|good|nice|awesome|helpful|right)\b|\byou broke\b|不[對对](?![應应稱称])|[錯错]了|搞[錯错]|不是(?:這|这|那)[個个]?(?:意思)?|[別别](?:再|[說说]|[發发吵])|不要(?:再|[說说]|[發发])|[閉闭]嘴|(?<!麻)[煩烦](?![請请])|刷屏|[沒没]用|答非所|[胡亂乱]+[說说]|[笨蠢傻]"
     r"|混[亂乱]|有[問问][題题]|[還还]不快|[發发]怒|生[氣气]|投[訴诉]|怎[麼么]又|又[來来忘錯错]|[為为]什[麼么](?:[還还]|不)|移除(?:你|您|大肥|用[户戶])|￣[ー^へ︿]￣|[😒🙄😤😠😡💢😑🖕]|うるさい|違う|ちがう|やめて|아니(?:야|에요)|그만|틀렸|\b(?:wrong|stop|spam|shut up|annoying|useless)\b|sai rồi"
     , re.IGNORECASE)
 
@@ -5945,6 +5945,11 @@ def sticker_event(said: str, say: str = "") -> tuple[str, tuple[str, ...]]:
     opening = _SPOKEN_TO_RE.sub("", say.strip())[:STICKER_OPENING]
     lines = {"said": own, "say": opening, "end": say.strip()[-STICKER_OPENING:]}
     event, names = next(((event, names) for event, side, pattern, names in STICKER_EVENTS if pattern.search(lines[side])), ("", ()))
+    if event and any(side == "said" and name == event for name, side, *_ in STICKER_EVENTS):
+        # Thanks and jokes in the question count less than an answer that brings nothing.
+        failed = next(((name, names) for name, _, pattern, names in STICKER_EVENTS if name in ("nothing done", "not found", "cannot") and pattern.search(opening)), None)
+        if failed or _FOUND_NOTHING_RE.search(say[:140]) and not _FOUND_SOME_RE.search(say[:140]):
+            return failed or next((name, names) for name, _, _, names in STICKER_EVENTS if name == "not found")
     nothing, some = _FOUND_NOTHING_RE.search(say[:140]), _FOUND_SOME_RE.search(say[:140])
     if event in ("source found", "not found") and nothing:
         event = "source found" if some and some.start() < nothing.start() else "not found"
