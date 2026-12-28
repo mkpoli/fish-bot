@@ -5882,7 +5882,7 @@ WAIT_STICKERS = ("salute", "inspect", "read", "books", "thinking", "glasses", "c
 STICKER_OPENING = 48
 # "I looked through three places, and it is in none" says its outcome late: that wins over the looking.
 _FOUND_NOTHING_RE = re.compile(
-    r"[沒没](?:有|能)?(?:[查找搜翻見见]到|[查找搜翻見见]|收[錄录]|[結结]果)|[查找搜翻見见]不(?:到|著|着)(?![的編编])|(?:都|全)是?空的?|[裡里][面頭头]?(?:都|也|[還还])?[沒没]有|未(?:見|见|收)|見つから|찾지 못|not? (?:found|results?)|nothing (?:was )?found|n[’']t f(?:i|ou)nd", re.IGNORECASE)
+    r"[沒没](?:有|能)?(?:[查找搜翻見见]到|[查找搜翻見见]|收[錄录]|[結结]果)|[查找搜翻見见]不(?:到|著|着)(?![的編编])|(?:都|全)是?空的?|[裡里][面頭头]?(?:都|也|[還还])?[沒没]有(?=[這这那此該该它]|[字條条記记]|[，。！!～~\s]|$)|未(?:見|见|收)(?![異异錯错問问])|見つから|찾지 못|not? (?:found|results?)|nothing (?:was )?found|n[’']t f(?:i|ou)nd", re.IGNORECASE)
 _ASKS_SOMETHING_RE = re.compile(r"[?？吗嗎]|什[麼么]|怎[麼么樣样]|哪[個个裡里些]|[誰谁]|多少|[幾几][個个]")
 _FOUND_SOME_RE = re.compile(r"(?<![沒没不未有能])[查找搜翻][到見见](?![的編编])")
 _QUOTED_LINE_RE = re.compile(r"^>.*$", re.MULTILINE)
