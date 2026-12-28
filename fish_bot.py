@@ -2212,7 +2212,8 @@ def nameless(text: str, names: Iterable[str], others: Iterable[str] = ()) -> str
     """A text for the public record in which the members are not named. Those who only are in the room, `others`, may
     be called like a common word, so their names count with an @ or a title."""
     def clean(values: Iterable[str]) -> set[str]:
-        return {value.strip().lstrip("@").strip() for value in values} - {""}
+        # She is no member, and a comment of hers opens with her name.
+        return {name for value in values if (name := value.strip().lstrip("@").strip()) and not re.fullmatch(r"\W*大肥[魚鱼]\W*", name)}
 
     def found(name: str, sure: bool) -> str:
         word = re.escape(name)
@@ -20558,9 +20559,8 @@ def comment_body(comment: str, room_id: str, room_name: str, day: str) -> str:
     room = f"[#{label}]({_room_link(room_id)})"
     footer = f"\n\n---\nFrom the Matrix discussion in {room} on {day}."
     body = f"{COMMENT_OPENING}\n\n{comment.strip().removeprefix(COMMENT_OPENING).lstrip()}"
-    if footer.strip() not in body:
-        body = body[:max(0, MAX_BODY - len(footer))].rstrip() + footer
-    return body[:MAX_BODY]
+    body = body.replace(footer.strip(), "").rstrip().removesuffix("---").rstrip() if footer.strip() in body else body
+    return body[:max(0, MAX_BODY - len(footer))].rstrip() + footer
 
 
 def reply_for(decision: Decision, issue: IssueRef | None, *, prefix: str = "") -> str:
