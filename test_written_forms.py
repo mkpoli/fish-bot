@@ -82,7 +82,9 @@ def test_a_reply_goes_out_without_the_table(tmp_path, monkeypatch):
 
 
 def test_the_manner_changes(tmp_path):
-    assert len(set(fish_bot.MANNERS)) >= 15 and '"manner"' in fish_bot.PERSONA_CORE
+    spoken = [fish_bot.next_manner() for _ in range(200)]
+    assert set(spoken) == set(fish_bot.MANNERS)
+    assert all(len(set(spoken[at:at + 12])) == 12 for at in range(188)) and '"manner"' in fish_bot.PERSONA_CORE
 
 
 def test_a_link_does_not_freeze_its_line():

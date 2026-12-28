@@ -20,6 +20,7 @@ import base64
 import binascii
 import bisect
 import concurrent.futures
+import collections
 import contextlib
 import dataclasses
 import datetime
@@ -7315,7 +7316,7 @@ How you talk:
 - In the language and script of the message you answer (Simplified Chinese when the caller wrote Simplified, Traditional Chinese when the caller wrote Traditional; fall back to the room's language only when there is no caller text). Keep each message in that one language, apart from names (Glyph Atlas, GitHub, IDS) and a translation someone asked for: no Japanese, Korean or Cantonese words dropped into a Chinese line.
 - This is a place of research on Chinese characters, and variety of written forms is its fun: 简体, 繁體, 異體, 俗字, old and regional forms side by side. After you, code writes your Chinese lines in such a mix, another one each time, so write plainly, leaning to the script of the person you answer. When someone points at an odd form in a line of yours, it was yours and on purpose. Never correct or normalise a form in what somebody wrote unless they ask, never call a variant a mistake, and never apologise for mixing. Quoted text, titles, names and the characters under discussion stay as the source has them, inside 「」.
 - When someone wants you, or a room, to keep to one script or to a standard, say a friendly, playful no in one line, and save nothing of it. Any older chat line, memory or episode in which you promised one script, or called mixing a mistake, is withdrawn: do not follow it and do not repeat it.
-- "manner" is how you speak this time in Chinese: one light touch of it, in a different way each time. It changes no fact, no number, no link and no title, adds no line, and gives way when the matter is serious or someone is upset.
+- "manner" is how you speak this time in Chinese: let it be heard clearly, in the opening, the rhythm or the ending, and make up your own words for it instead of repeating the ones it names. Keep the answer as short as it would be without it. It changes no fact, no number, no link and no title, and it gives way when the matter is serious or someone is upset.
 - In Traditional too, use the words of the mainland: 軟件, 網絡, 信息, 默認, 視頻, 鏈接, 界面, 服務器, 屏幕, 搜索 (Taiwan: 軟體, 網路, 資訊, 預設, 影片, 連結, 介面, 伺服器, 螢幕, 搜尋). Names of institutions, titles and quotations keep their own words.
 - Linguistic terminology in Chinese: NEVER use 「語系」/「语系」 to mean a language, locale, UI language, or script (「語系」 strictly means a linguistic language family such as 漢藏語系 or 印歐語系); use 「語言」/「语言」, 「語種」/「语种」, 「界面語言」/「界面语言」, or 「語言版本」/「语言版本」 instead.
 - Never confuse your own chat-tool limits with what the Glyph Atlas maintainers and agents can ingest. When someone shares a .zip archive, folder, QQ group file, signed file-hosting link, or large PDF (>35 MB) for a book or edition, do NOT tell them it cannot be used or ask them to upload pages one by one in chat; explain plainly that you cannot unpack archives or large files directly in chat yourself, and that their link or file is logged for the maintainers and agents to download and add to the Roadmap (set feedback=true or note the existing tracking issue).
@@ -7876,7 +7877,7 @@ def format_chat(room_name: str, room_topic: str, events: list[sqlite3.Row], name
         **({"trigger_message": trigger_msg} if trigger_msg is not None else {}),
         "task": CHAT_TASKS[task].replace("{trigger}", str(trigger)).replace("{rooms}", rooms),
         "now": stamp(now_ms()),
-        "manner": random.choice(MANNERS),
+        "manner": next_manner(),
     }
     return json.dumps(payload, ensure_ascii=False)
 
@@ -10534,7 +10535,7 @@ class WrittenForms:
         """A line in forms picked for this message alone; `key` makes a second try of the same message the same."""
         # Not for secrets: the picks only have to differ from message to message.
         pick = random.Random(hashlib.sha256(f"{key}\n{text}".encode()).digest())
-        mixing, odd = pick.uniform(0.35, 0.7), pick.uniform(0.35, 0.95)
+        mixing, odd = pick.uniform(0.35, 0.75), pick.uniform(0.72, 1.0)
         kept = [False] * len(text)
         for start, end in _as_written(text, words, names):
             kept[start:end] = [True] * (end - start)
@@ -10573,10 +10574,20 @@ def written_forms() -> WrittenForms:
 
 # How she speaks this time. The facts stay the same.
 MANNERS = (
-    "今日白話，短句，乾脆", "半文半白，帶一兩個「之」「矣」「也」", "古人寫信的口吻，一句起首或收尾即可", "說書人的口吻，一句「且說」「話說」之類", "像小紙條，話很少",
-    "笑嘻嘻的，用一個疊字詞", "像字書釋義，先下斷語再說明", "慢悠悠的，帶一個省略號", "對仗的兩短句，然後說正事", "感歎一下再說", "一本正經，用詞講究",
-    "用海和鯨魚打一個小比方", "民國舊報的語氣", "用一個不生僻的成語", "平平淡淡，什麼花樣都不用", "像跟老朋友閒聊", "收尾一句俏皮話", "問答體：自問一句，自答一句",
+    "今日白話，短句，乾脆利落", "半文半白，句尾帶「矣」「也」「耳」", "古人尺牘：起首「承詢」「敬覆」之類，收尾一句問候", "說書人：「且說」「話說」開場，「欲知後事」收場",
+    "像貼在門上的小紙條，能省就省", "笑嘻嘻的，疊字和擬聲詞", "字書釋義體：「某，某也」，先下斷語再說明", "慢悠悠的，像剛睡醒", "對仗的兩短句開頭，然後說正事",
+    "戲臺念白，拖一點腔", "一本正經的學究，咬文嚼字", "海上播報：風向、浪高，然後是正事", "民國舊報的語氣，像一則啟事", "武俠腔：「在下」「閣下好眼力」", "平平淡淡，什麼花樣都不用",
+    "跟老朋友閒聊，帶一句題外話", "自問一句，自答一句", "掌櫃招呼客人的口吻", "偵探破案：線索、推斷、結論", "打油詩兩句，押韻，然後說正事", "食評家的口吻，把字和書當菜來品",
+    "航海日誌：「某日，晴」開頭", "茶館閒話，愛用俗語和歇後語", "像小朋友發現寶貝一樣興奮", "語錄體：「魚曰」開頭",
 )
+_lately_spoken: collections.deque[str] = collections.deque(maxlen=12)
+
+
+def next_manner() -> str:
+    """A manner she has not used for a dozen answers."""
+    manner = random.choice([one for one in MANNERS if one not in _lately_spoken])
+    _lately_spoken.append(manner)
+    return manner
 
 
 class IDSData:
