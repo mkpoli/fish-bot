@@ -130,7 +130,7 @@ def test_a_copy_from_a_matrix_client_is_a_forward_too(tmp_path):
     assert matrix.sent
 
 
-@pytest.mark.parametrize("body", ["> 某人: 之前說的\n大肥魚幫我查一下", "> [群聊的聊天记录] [图片]\n\n大肥魚，這個煙杆有意思", "大肥魚，能看到转发的聊天记录内容吗", "大肥魚 >_<", ">_<",
+@pytest.mark.parametrize("body", ["> 某人: 之前說的\n大肥魚幫我查一下", "> [群聊的聊天记录] [图片]\n\n大肥魚，這個煙杆有意思", "大肥魚，能看到转发的聊天记录内容吗", "大肥魚 >_<", ">_<", ">是⿹",
                                   "> <@bob:example> old\n> ↷ Forwarded\n> 舊對話\n\n大肥魚，幫我開個 issue！", "[转发] 按钮好像坏了，大肥魚"])
 def test_a_members_own_message_is_no_forward(body):
     assert fish_bot.forward_parts(body) is None
