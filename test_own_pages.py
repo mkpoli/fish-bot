@@ -160,7 +160,7 @@ def test_a_list_too_long_for_an_event_is_taken_from_the_server(lookup, monkeypat
     assert page["parts"] > 5 and "not all of the page" not in page["note"]
 
 
-@pytest.mark.parametrize("room", [Room(), Room(*[{"state": "failed", "why": "busy"}] * 9), Room({"state": "looking"}), Room(done(), sender="@x:example"), Room(done(page="https://example.org/"))])
+@pytest.mark.parametrize("room", [Room(), Room({"state": "looking"}), Room(done(), sender="@x:example"), Room(done(page="https://example.org/"))])
 def test_a_reading_that_fails_is_handed_on_and_never_refused(lookup, monkeypatch, room):
     lookup.looks = fish_bot.Looks(room, USER)
     monkeypatch.setattr(fish_bot, "_fetch_page_text", lambda url, **_: {"title": "略字 — 漢字檢索", "content": "略字", "links": []})
@@ -174,23 +174,21 @@ def test_what_the_server_sends_helps_when_the_computer_is_off(lookup, monkeypatc
     assert "審閱者" in page["text"] and "made in the browser" in page["note"]
 
 
-def test_a_page_waits_for_the_one_before_it(lookup, monkeypatch):
-    waited = []
-    monkeypatch.setattr(fish_bot.time, "sleep", waited.append)
-    room = Room({"state": "failed", "why": "busy"}, {"state": "failed", "why": "busy"}, done())
-    lookup.looks = fish_bot.Looks(room, USER)
-    assert "R+06B2" in lookup.run("read_page", {"url": LINK})["text"]
-    assert len({asked["look_id"] for asked, _ in room.asked}) == 3 and waited.count(fish_bot.LOOK_AGAIN) == 2
-
-
-def test_a_reader_that_stays_busy_is_not_taken_for_off(lookup):
-    looks = fish_bot.Looks(Room(*[{"state": "failed", "why": "busy"}] * 9), USER)
-    with pytest.raises(fish_bot.LookBusy):
-        looks.look(ROOM, "$w", LINK)
+def test_a_page_waits_as_long_as_there_are_others_before_it(lookup, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(fish_bot.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(fish_bot.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    waits = [{"state": "looking", "ahead": 2}] * 130 + [{"state": "looking"}] * 70
+    looks = fish_bot.Looks(Room(*waits, done()), USER)
+    assert looks.look(ROOM, "$w", LINK)["state"] == "done" and clock[0] > 1199
     assert looks.off_until == 0
+    # After its turn has come it has the usual time.
+    with pytest.raises(fish_bot.ModelError, match="too long"):
+        fish_bot.Looks(Room({"state": "looking", "ahead": 1}, {"state": "looking"}), USER).look(ROOM, "$w", LINK)
+    assert clock[0] < 1199 + 85
 
 
-@pytest.mark.parametrize("why, words", [("limit", "within the hour"), ("invalid", "older than ten minutes")])
+@pytest.mark.parametrize("why, words", [("limit", "forty pages"), ("invalid", "older than ten minutes")])
 def test_a_refusal_says_what_it_is(lookup, why, words):
     looks = fish_bot.Looks(Room({"state": "failed", "why": why}), USER)
     with pytest.raises(fish_bot.ModelError, match=words):

@@ -11983,7 +11983,7 @@ def test_compendium_validates_ids_before_add_and_edit(tmp_path, monkeypatch):
     assert "extra trailing" in bad["error"]
     assert "Do NOT silently guess" in bad["error"]
     assert not any(m == "tools/call" for m, _, _ in server.requests)
-    assert store.compendium_writes(0) == 0
+    assert store.db.execute("SELECT COUNT(*) FROM compendium_writes").fetchone()[0] == 0
 
     # Empty list, non-list, invisible char in custom component, and mixed valid+invalid lists are also rejected.
     for bad_ids in ([], "⿱二山", ["⿱二山", "⿱二"], ["⿰#(\u200b)木"], [123]):

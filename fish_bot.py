@@ -103,8 +103,8 @@ JOB_MONEY_SECONDS = 900
 # A job that one of our sites asked to wait goes on after this pause, for at most this long.
 JOB_PAUSE_SECONDS = 300
 JOB_PAUSED_FOR = 2 * 86400
-# Pauses before one of our own sites is asked again after it answered 429.
-SITE_PAUSES = (15.0, 25.0, 35.0)
+# Pauses before a write goes to one of our own sites again after it answered 429.
+SITE_PAUSES = (10.0, 25.0)
 # One message that leads to more changes of live pages than this is stopped until somebody has looked.
 EDITS_PER_MESSAGE = 200
 GITHUB_API = "https://api.github.com"
@@ -2402,7 +2402,8 @@ def _errand_answer(matrix: Any, user_id: str, room_id: str, event_id: str, state
                 and content.get(key) == number and content.get("event_id") == event_id):
             if content.get("state") in ("done", "failed"):
                 return content
-            if content.get("state") == doing:
+            # The newest word comes first in the room.
+            if content.get("state") == doing and begun is None:
                 begun = content
     return begun
 
@@ -2461,14 +2462,15 @@ OWN_PAGE_HOSTS = frozenset({
 WHOLE_PAGE_HOSTS = frozenset({"rare.glyphatlas.org", "moji.mkpo.li", "writing-fails.mkpo.li", "sinolog.mkpo.li"})
 _CLOSED_PAGE_RE = re.compile(r"/(?:admin|account|login|log-in|signin|sign-in|logout|auth|oauth|settings|drafts?|inbox|moderation|api)(?:[^\w-]|$)", re.IGNORECASE)
 # How long a page waits for the one before it, and how often it asks.
-LOOK_QUEUE_SECONDS, LOOK_AGAIN = 24.0, 4.0
+# How long one page takes that is read before this one.
+LOOK_AHEAD_SECONDS = 70.0
 LOOK_TAKEN_SECONDS, LOOK_SECONDS, LOOK_PAUSE = 20.0, 75.0, 1.0
 LOOK_KEPT_SECONDS = 600.0
 LOOK_OFF_SECONDS = 300.0  # the computer is not asked again for so long after it did not answer, since every room waits meanwhile
 OWN_PAGE_LINKS = 1_000
 OWN_PAGE_CHARS = 200_000
 LOOK_WHY = {
-    "busy": "another page is being read just now", "limit": "this member has had twelve pages in this hour, or all together sixty; it goes on within the hour", "new": "the writer is new here",
+    "limit": "this one message led to more than forty pages already", "new": "the writer is new here",
     "invalid": "the address is not one of our open pages, or the message is older than ten minutes and a new one is needed",
     "timeout": "the page took too long", "tool": "the reading program failed", "upload": "the picture could not be sent",
 }
@@ -2526,18 +2528,8 @@ class Looks:
         self.matrix, self.user_id, self.off_until = matrix, user_id, 0.0
 
     def look(self, room_id: str, event_id: str, url: str, *, picture: bool = False) -> dict[str, Any]:
-        """The page's fields, with the picture itself as `png` when one was asked for. One page is read at a time, so another one is waited for."""
-        until = time.monotonic() + LOOK_QUEUE_SECONDS
-        while True:
-            try:
-                return self._look(room_id, event_id, url, picture)
-            except LookBusy:
-                if time.monotonic() + LOOK_AGAIN > until:
-                    raise
-                time.sleep(LOOK_AGAIN)
-
-    def _look(self, room_id: str, event_id: str, url: str, picture: bool) -> dict[str, Any]:
-        """Ask once and wait for the answer."""
+        """The page's fields, with the picture itself as `png` when one was asked for. One page is read at a time; the
+        computer says how many are `ahead`, and says again that it is looking when the turn of this one has come."""
         look_id = hashlib.sha256(json.dumps([event_id, url, picture, now_ms(), time.perf_counter_ns()]).encode()).hexdigest()[:40]
         started = time.monotonic()
         if started < self.off_until:
@@ -2547,24 +2539,26 @@ class Looks:
             self.matrix.send(room_id, content, f"fish-lk-{look_id}", LOOK_TYPE)
         except MatrixError as error:
             raise ModelError(f"the page could not be asked for: {error}") from None
-        taken = False
-        while (waited := time.monotonic() - started) < (LOOK_SECONDS if taken else LOOK_TAKEN_SECONDS):
+        taken, ahead, until = False, -1, started + LOOK_TAKEN_SECONDS
+        while time.monotonic() < until:
             time.sleep(LOOK_PAUSE)
             answer = _errand_answer(self.matrix, self.user_id, room_id, event_id, LOOK_STATE_TYPE, "look_id", look_id, "looking")
             if answer is None:
                 continue
             if answer["state"] == "failed":
-                if answer.get("why") == "busy":
-                    raise LookBusy(LOOK_WHY["busy"])
                 raise ModelError(LOOK_WHY.get(str(answer.get("why")), "the reading failed"))
             taken = True
             if answer["state"] == "done":
-                log.info("a page of ours for %s was read in %.0f s", event_id, waited)
+                log.info("a page of ours for %s was read in %.0f s", event_id, time.monotonic() - started)
                 if picture and not 200 <= int(answer.get("status") or 0) < 400:
                     raise ModelError(f"it answered {answer.get('status')}")
                 if not isinstance(answer.get("text"), str) or not own_page(str(answer.get("page") or "")):
                     raise ModelError("the reading failed")
                 return {**answer, "png": _errand_picture(self.matrix, answer)} if picture else answer
+            waits = answer.get("ahead")
+            waits = waits if isinstance(waits, int) and 0 < waits < 100 else 0
+            if waits != ahead:
+                ahead, until = waits, time.monotonic() + LOOK_AHEAD_SECONDS * waits + LOOK_SECONDS
         self.off_until = time.monotonic() + LOOK_OFF_SECONDS
         raise ModelError("the page took too long" if taken else "the computer that reads pages is off")
 
@@ -5479,10 +5473,6 @@ class ModelError(Exception):
         self.status = status
 
 
-class LookBusy(ModelError):
-    """Another page is being read."""
-
-
 class SpendError(ModelError):
     """The day's money is spent, or the upstream provider refused payment (HTTP 402)."""
 
@@ -5507,7 +5497,7 @@ class CompendiumError(Exception):
 
 
 class PausedError(CompendiumError):
-    """珍字集覽 asked for a pause; nothing was written."""
+    """One of our own sites asked for a pause; nothing was written."""
 
 
 class LibraryError(Exception):
@@ -11996,7 +11986,7 @@ class Compendium:
         self._number = 0
 
     def _send(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        for pause in SITE_PAUSES:
+        for pause in SITE_PAUSES if method == "tools/call" and params and self.writes(str(params.get("name"))) else ():
             try:
                 return self._send_once(method, params)
             except PausedError:
@@ -12858,13 +12848,19 @@ PAUSED_NOTE = ("not saved yet: the site asks for a pause. Nothing is lost. When 
 def _roadmap_request(method: str, endpoint: str, path: str, token: str, body: dict[str, Any], *,
                      timeout: float = 35.0) -> tuple[int, dict[str, Any]]:
     """Send JSON to one of our own sites with bearer auth, again after a pause when it asks for one."""
-    for pause in SITE_PAUSES:
-        status, data = _roadmap_request_once(method, endpoint, path, token, body, timeout=timeout)
+    return _with_pauses(lambda: _roadmap_request_once(method, endpoint, path, token, body, timeout=timeout), f"{method} {endpoint}")
+
+
+def _with_pauses(send: Callable[[], tuple[int, dict[str, Any]]], what: str) -> tuple[int, dict[str, Any]]:
+    """What a site of ours answers, asked again after a pause while it says 429."""
+    for pause in (*SITE_PAUSES, None):
+        status, data = send()
         if status != 429:
             return status, data
-        log.info("%s asks for a pause; %s is sent again in %.0f s", endpoint, method, pause)
-        time.sleep(pause)
-    return _roadmap_request_once(method, endpoint, path, token, body, timeout=timeout)
+        if pause is not None:
+            log.info("%s: the site asks for a pause; sent again in %.0f s", what, pause)
+            time.sleep(pause)
+    raise PausedError(PAUSED_NOTE)
 
 
 def _roadmap_request_once(method: str, endpoint: str, path: str, token: str, body: dict[str, Any], *,
@@ -12914,6 +12910,10 @@ def _roadmap_patch(endpoint: str, path: str, token: str, body: dict[str, Any], *
 def _roadmap_delete(endpoint: str, path: str, token: str, *,
                     timeout: float = 35.0) -> tuple[int, dict[str, Any]]:
     """DELETE a glyphatlas.org roadmap submission or override with bearer auth."""
+    return _with_pauses(lambda: _roadmap_delete_once(endpoint, path, token, timeout=timeout), f"DELETE {endpoint}")
+
+
+def _roadmap_delete_once(endpoint: str, path: str, token: str, *, timeout: float) -> tuple[int, dict[str, Any]]:
     url = f"{endpoint.rstrip('/')}{path}"
     req = urllib.request.Request(
         url,
@@ -14884,8 +14884,6 @@ class HanInput:
                                        {"id": record, "base": base, "action": "publish", "data": data})
         if status == 200:
             return {"ok": True, "revision": answer.get("rev")}
-        if status == 429:
-            return {"error": PAUSED_NOTE}
         reason = {400: "the site refused the content; check each field",
                   401: "the site does not accept the bot's token",
                   403: "editing is closed for this page or record",
@@ -15014,8 +15012,8 @@ class Lookup:
         self.han_input_writes_succeeded: set[str] = set()
         # How many changes of live pages each of the latest messages led to.
         self._edits_from: dict[str, int] = {}
-        # Whether one of our sites asked for a pause in this turn.
-        self.paused = False
+        # Whether one of our sites asked for a pause in this turn, and whether a write was one too many for one message.
+        self.paused = self.stopped = False
         self.agents_status_path = agents_status_path
         self.glyph_cutter_bin = glyph_cutter_bin.strip()
         self.glyph_cutter_models = glyph_cutter_models.strip()
@@ -15604,6 +15602,7 @@ class Lookup:
                         tools.append(_tool(f"rare_{tool['name']}", f"珍字集覽: {tool.get('description', '')}",
                                            props, required))
             except CompendiumError as error:
+                self.paused = self.paused or isinstance(error, PausedError)
                 log.warning("reading the tools of 珍字集覽: %s", error)
         if self.library is not None:
             try:
@@ -15652,6 +15651,7 @@ class Lookup:
                 return {"error": taken}
             writes = self._writes(name)
             if writes and self._edits_from.get(self.asked_in, 0) >= EDITS_PER_MESSAGE:
+                self.stopped = True
                 log.error("stopped: %s led to %d changes already, %s is not run", self.asked_in, EDITS_PER_MESSAGE, name)
                 return {"error": f"stopped: this one message led to {EDITS_PER_MESSAGE} changes already, so 殿下 looks at it before it goes on. "
                                  "Say what is done and that the rest waits for that look"}
@@ -15669,12 +15669,10 @@ class Lookup:
                 result = self._library(name.removeprefix("lib_"), args)
             else:
                 result = self._run(name, args)
-            if writes and self.asked_in and isinstance(result, dict) and "error" not in result:
+            if writes and self.asked_in and isinstance(result, dict) and not {"error", "already_added"} & set(result) and result.get("ok") is not False:
                 self._edits_from[self.asked_in] = self._edits_from.pop(self.asked_in, 0) + 1
                 while len(self._edits_from) > 500:
                     self._edits_from.pop(next(iter(self._edits_from)))
-            if isinstance(result, dict) and result.get("error") == PAUSED_NOTE:
-                self.paused = True
         except PausedError as error:
             self.paused = True
             return {"error": str(error)}
@@ -17039,7 +17037,7 @@ class Lookup:
         self.local_writes_succeeded = set()
         self.received_files_inspected = False
         self.searches_unfinished = []
-        self.paused = False
+        self.paused = self.stopped = False
         self.forms_looked_up = set()
         self.own_ids_refused = []
         # What its tools returned, without her own lines.
@@ -20864,6 +20862,8 @@ class Bot:
         self._recent_stickers: dict[str, list[str]] = {}
         self._unread: dict[str, dict[str, Any]] = {}
         self._performed = ""
+        # When a job was first asked to wait by a site.
+        self._paused_since: dict[tuple[str, int], int] = {}
         self._jobs_due = 0.0
         self._outbox: dict[str, list[dict[str, Any]]] = {}
         self._undelivered: set[str] = set()
@@ -24142,14 +24142,19 @@ class Bot:
         if not counted:
             self.store.set_job(event_id, number, due=now_ms() + JOB_MONEY_SECONDS * 1000)
             return
-        if (self.lookup.paused and not self.lookup.saved and (act is None or act.job_state != "saved")
-                and now_ms() - int(kept["created_at"]) < JOB_PAUSED_FOR * 1000):
-            log.info("job %d of %s waits: a site asked for a pause", number, event_id)
-            self.store.set_job(event_id, number, tries=tries - 1, due=now_ms() + JOB_PAUSE_SECONDS * 1000)
-            return
         if self.lookup.left_to_list == HAN_TABOO_LIST and act is not None:
             self._leave_job(kept, job)
             return
+        if self.lookup.stopped and not self.lookup.saved:
+            self._fail_job(kept, job, act.job_reason if act is not None else "")
+            return
+        if self.lookup.paused and not self.lookup.saved and (act is None or act.job_state not in ("saved", "exists")):
+            since = self._paused_since.setdefault((event_id, number), now_ms())
+            if now_ms() - since < JOB_PAUSED_FOR * 1000:
+                log.info("job %d of %s waits: a site asked for a pause", number, event_id)
+                self.store.set_job(event_id, number, tries=tries - 1, due=now_ms() + JOB_PAUSE_SECONDS * 1000)
+                return
+        self._paused_since.pop((event_id, number), None)
         if act is not None:
             reason = act.job_reason
             if saved and act.job_state != "failed" and (act.job_state == "saved" or self.lookup.saved or not job["reason"]):

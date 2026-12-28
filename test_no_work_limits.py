@@ -35,15 +35,27 @@ def test_a_site_that_asks_for_a_pause_is_asked_again(monkeypatch, slept):
     site = fish_bot.HanInput("https://han.example", "tok")
     assert site.publish("taboo", "a", 1, {}) == {"ok": True, "revision": 7}
     answers(monkeypatch, 429, 200)
-    assert fish_bot.Compendium("https://rare.example/mcp", None).call("get_record", {}) == {"result": {}}
-    assert slept == [15.0, 25.0, 15.0]
+    assert fish_bot.Compendium("https://rare.example/mcp", None).call("add_record", {}) == {"result": {}}
+    assert slept == [10.0, 25.0, 10.0]
 
 
-def test_a_long_pause_is_no_failure(monkeypatch, slept):
+def test_a_long_pause_is_told_to_the_model_as_a_pause(monkeypatch, slept, tmp_path):
     answers(monkeypatch, 429)
-    assert fish_bot.HanInput("https://han.example", "tok").publish("taboo", "a", 1, {}) == {"error": fish_bot.PAUSED_NOTE}
+    lookup = fish_bot.Lookup(None, None, fish_bot.Store(tmp_path / "chat.sqlite3"), owner="mkpoli", memory=False)
+    for write in (lambda *_: fish_bot.HanInput("https://han.example", "tok").publish("taboo", "a", 1, {}),
+                  lambda *_: fish_bot._roadmap_delete("https://glyphatlas.example", "/x", "tok"),
+                  lambda *_: fish_bot.Compendium("https://rare.example/mcp", None).call("add_record", {})):
+        lookup.paused = False
+        monkeypatch.setattr(lookup, "_run", write)
+        assert lookup.run("set_han_radical", {}) == {"error": fish_bot.PAUSED_NOTE}
+        assert lookup.paused
+
+
+def test_a_reading_does_not_hold_the_bot_up(monkeypatch, slept):
+    answers(monkeypatch, 429)
     with pytest.raises(fish_bot.PausedError):
-        fish_bot.Compendium("https://rare.example/mcp", None).call("get_record", {})
+        fish_bot.Compendium("https://rare.example/mcp", None).tools()
+    assert slept == []
 
 
 def test_a_job_that_was_asked_to_wait_goes_on_by_itself(room, monkeypatch):  # noqa: F811
