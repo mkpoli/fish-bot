@@ -2060,7 +2060,7 @@ def _roadmap_edition(tool: str, args: dict[str, Any], result: dict[str, Any]) ->
     """What a write to the Roadmap did to an edition: its name, holder and link; `also`, its other address; `id`, its
     submission; `work`, the curated work it belongs to; `replaces`, how the write names the edition it changes or
     removes; `gone`, what it removed; and `scan`, which is `no` when the Roadmap links no scan for it."""
-    out: dict[str, Any] = {"edition": "", "holder": "", "link": "", "also": "", "id": "", "work": "", "replaces": "", "gone": "", "scan": "", "first_only": False}
+    out: dict[str, Any] = {"edition": "", "holder": "", "link": "", "also": "", "id": "", "work": "", "replaces": "", "gone": "", "scan": "", "first_only": False, "renamed": ""}
     if tool == "delete_roadmap_submission":
         return {**out, "replaces": str(args.get("id") or ""), "gone": "edition"}
     if tool != "edit_roadmap_entry":
@@ -2075,7 +2075,7 @@ def _roadmap_edition(tool: str, args: dict[str, Any], result: dict[str, Any]) ->
     live = [entry for entry in result["live_now"] if isinstance(entry, dict)] if isinstance(result.get("live_now"), list) else None
     out["work"] = str(args.get("work_title") or "").strip()
     if args.get("target_type") != "edition":
-        return {**out, "gone": "work" if args.get("op") == "delete" else "",
+        return {**out, "gone": "work" if args.get("op") == "delete" else "", "renamed": str(patch.get("merge_into") or patch.get("title") or "").strip(),
                 "scan": "" if live is None else "yes" if any(entry.get("href") or entry.get("iiif") for entry in live) else "no"}
     match = str(args.get("edition_match") or "").strip()
     if args.get("op") == "delete":
@@ -2085,11 +2085,13 @@ def _roadmap_edition(tool: str, args: dict[str, Any], result: dict[str, Any]) ->
     def is_it(entry: dict[str, Any]) -> bool:
         """Whether an edition as it stands now is the one this write changed."""
         name, addresses = str(entry.get("edition") or ""), {str(entry.get(key) or "") for key in ("href", "iiif")} - {""}
-        return name == edition if edition else bool(match and match in name or addresses & {match, str(patch.get("href") or ""), str(patch.get("iiif") or "")})
+        return name == edition if edition else bool(match and any(match in one for one in (name, *addresses))
+                                                   or addresses & {str(patch.get("href") or ""), str(patch.get("iiif") or "")})
 
     found = [entry for entry in live or [] if is_it(entry)]
     now = found[0] if len(found) == 1 else {}
-    edition = edition or str(now.get("edition") or match)
+    # A write that changed several editions at once names them all, without the link of any one.
+    edition = edition or str(now.get("edition") or "、".join(str(entry.get("edition") or "") for entry in found) or match)
     link = _public_link(patch.get("href"), now.get("href"), patch.get("iiif"), now.get("iiif"))
     return {**out, "edition": "" if _NO_EDITION_RE.fullmatch(edition) or edition.startswith("https://") else edition,
             "holder": str(patch.get("holder") or now.get("holder") or "").strip(), "link": link, "also": _public_link(patch.get("iiif"), now.get("iiif")),
@@ -2218,14 +2220,18 @@ def _editions_left(entries: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     for entry in entries:
         if "edition" not in entry:
             continue
-        if entry["gone"] == "work":
+        if entry["renamed"]:
+            left = [{**one, "work": entry["renamed"]} if one["work"] == entry["work"] else one for one in left]
+        elif entry["gone"] == "work":
             # What members submitted stands on its own and stays when the curated work goes.
             left = [one for one in left if one["work"] != entry["work"]]
         elif named := entry["replaces"]:
             # A write names an edition by its submission, its label or part of it, or one of its addresses.
-            address = _public_link(named)
-            left = [one for one in left if not (named == one["id"] or named in one["edition"] and (not entry["work"] or one["work"] in ("", entry["work"]))
-                                                or address and address in (one["link"], one["also"]))]
+            # What members submitted is changed by its submission alone, and stays when a curated edition like it goes.
+            if any(one["id"] == named and one["first_only"] for one in left):
+                entry = {**entry, "first_only": True}
+            left = [one for one in left if not (one["id"] == named if one["id"] or entry["id"] or not entry["work"] else
+                                                one["work"] == entry["work"] and any(named in part for part in (one["edition"], one["link"], one["also"])))]
         if not entry["gone"] and (entry["edition"] or entry["link"]):
             left = [one for one in left if (one["edition"], one["holder"], one["link"]) != (entry["edition"], entry["holder"], entry["link"])]
             left.append(entry)
@@ -16211,7 +16217,7 @@ class Lookup:
                 link = _public_link(row.get("href"), row.get("source_url"), row.get("iiif"), row.get("manifest_url"))
                 found.append({"tool": "", "title": "", "page": f"{base}/roadmap", "result": "", "link": link, "holder": str(row.get("holder") or ""),
                               "edition": "" if _NO_EDITION_RE.fullmatch(edition) else edition, "also": "", "id": "", "work": "", "replaces": "",
-                              "gone": "", "scan": "yes" if link else "no", "first_only": False})
+                              "gone": "", "scan": "yes" if link else "no", "first_only": False, "renamed": ""})
         # Submissions beyond the first hundred were not read, so nothing is said about a scan that is not among these.
         return found if any(row["link"] for row in found) else [{**row, "scan": ""} for row in found]
 

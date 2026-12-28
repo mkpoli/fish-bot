@@ -187,3 +187,30 @@ def test_a_scan_without_a_label_and_the_first_of_several_volumes():
 @pytest.mark.parametrize("url", ["https://library.mkpo.li/r/1", "https://me:pass@a.example/1", "https://a.example/1?%74oken=x", "https://a.example/1?token=x"])
 def test_private_addresses_stay_out(url):
     assert url not in report(done("甲", edited("甲", "清刊本", href=url)))
+
+
+def test_a_submitted_scan_stays_when_the_curated_edition_like_it_goes():
+    told = report(done("甲", submitted("甲", "清刊本", "甲館", "https://a.example/1"), edited("甲", op="delete", match="清刊本")))
+    assert "清刊本，甲館 https://a.example/1" in told
+
+
+def test_a_renamed_work_keeps_its_editions():
+    added, renamed = edited("甲", "清刊本", href="https://a.example/1"), edited("甲", op="patch", target="work")
+    renamed["renamed"] = "乙"
+    assert "清刊本" in report(done("甲", added, renamed))
+    assert "清刊本" not in report(done("甲", added, renamed, edited("乙", op="delete", match="清刊本")))
+    args = {"target_type": "work", "work_title": "甲", "op": "merge_work", "patch": {"merge_into": "乙"}}
+    assert fish_bot._saved_entry("edit_roadmap_entry", args, {"ok": True})["renamed"] == "乙"
+
+
+def test_part_of_an_address_and_several_editions_at_once():
+    now = [{"edition": "清刊本", "href": "https://a.example/GI40425_00_1"}, {"edition": "清抄本", "href": "https://a.example/2"}]
+    assert "清刊本 https://a.example/GI40425_00_1" in report(done("甲", edited("甲", op="patch", match="GI40425_00", live=now)))
+    assert "1. 甲：清刊本、清抄本，甲館" in report(done("甲", edited("甲", holder="甲館", op="patch", match="清", live=now)))
+
+
+def test_a_corrected_submission_still_says_what_its_link_covers():
+    args = {"title": "甲", "edition": "清刊本（三冊）", "url": "https://a.example/1"}
+    first = fish_bot._saved_entry("submit_roadmap_iiif", args, {"ok": True, "item": {"id": "x", **args}, "volumes": {"linked": 1}})
+    second = fish_bot._saved_entry("update_roadmap_submission", {"id": "x", "holder": "甲館"}, {"ok": True, "item": {"id": "x", **args, "source_url": args["url"], "holder": "甲館"}})
+    assert report(done("甲", first, second)).splitlines()[1] == "1. 甲：清刊本（三冊），甲館，链接只到第一册 https://a.example/1"
