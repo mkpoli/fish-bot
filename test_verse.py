@@ -119,7 +119,13 @@ def test_how_often_she_tried_is_not_said(tmp_path):
     whole = "四句都出自《昭明文選》卷二十二「遊覽」類。"
     _, matrix, _ = answer(tmp_path, "魚，寫首詩吧", GOOD.replace("夜分", "夜深"), say=f"{whole}詩寫了三回都沒合上律，換個題目再試～")
     assert sent(matrix) == [whole]
-    assert fish_bot.without_tries(["改了兩個字，頁面上了。", "這首詩不合律，第三句失粘。"]) == ("改了兩個字，頁面上了。", "這首詩不合律，第三句失粘。")
+    others = ("改了兩個字，頁面上了。", "這首詩不合律，第三句失粘。", "我试了两次没成功，现在终于查到了。", "你可以再试试这个题目。", "这首诗写了三回都不成问题。")
+    assert fish_bot.without_tries(others) == others
+
+
+def test_a_line_that_leads_up_to_a_poem_falls_with_it(tmp_path):
+    _, matrix, _ = answer(tmp_path, "魚，寫首詩吧", GOOD.replace("夜分", "夜深"), say="這首七絕獻給你：")
+    assert sent(matrix) == [fish_bot.POEM_FAILED_LINES["zh-Hant"]]
 
 
 @pytest.mark.parametrize("line, wishes, say", [

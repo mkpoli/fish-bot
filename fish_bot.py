@@ -1102,9 +1102,9 @@ _CLEARS_HERSELF_RE = re.compile(
 _OF_HERSELF_RE = re.compile(r"本[鲸鯨]|我|您|老[师師]|群友|[别別]人|[认認]人|\b(?:I|my)\b")
 # 「异体字那毛病早就关掉了」, 「往上翻几条不都挺正常的嘛」: what she says of the characters she wrote.
 _FORMS_DENIED_RE = re.compile(
-    r"(?:[异異][体體]|怪字|生僻字|那?毛病)[^。！？!?\n]{0,8}(?:早就?|已[经經]|[现現]在)[^。！？!?\n]{0,4}(?:[关關戒停]|改(?:好|掉|[过過])|[没沒]有?了|不[用写寫])"
-    r"|(?:翻|[写寫说說]|[条條]|[刚剛]才)[^。！？!?\n]{0,10}都?(?:挺|很|[蛮蠻])?正常(?:的|[呀啊嘛啦吧])"
-    r"|(?:[没沒](?:有)?|不|[从從]未)[^，。！？!?\n]{0,4}(?:用|[写寫])[^，。！？!?\n]{0,4}(?:[异異][体體]|怪字|生僻字)")
+    r"(?:[異异][体體]字?|怪字|生僻字)(?:的|[这這那])?(?:毛病|[习習][惯慣])?[^。！？!?，,\n]{0,4}(?:早就?|已[经經])[^。！？!?，,\n]{0,4}(?:[关關戒停]|改(?:好|掉))"
+    r"|翻[^。！？!?\n]{0,10}都?(?:挺|很|[蛮蠻])?正常(?:的|[呀啊嘛啦吧])"
+    r"|(?:本[鲸鯨]|我|大?肥[鱼魚])[^。！？!?，,\n]{0,6}(?:[没沒](?:有)?|不|[从從]未)[^，。！？!?\n]{0,4}(?:用|[写寫])[^，。！？!?\n]{0,4}(?:[异異][体體]|怪字|生僻字)")
 _OWNS_IT_RE = re.compile(r"[是您你][说說]?[对對]的|不[实實]|[说說][错錯]|收回|不只|不止|[还還][没沒](?:查|看|翻)|不知道|不[确確]定")
 
 
@@ -1124,9 +1124,9 @@ def denies_forms(text: str) -> bool:
     return any(_FORMS_DENIED_RE.search(one) and not _OWNS_IT_RE.search(one) and not re.search(r"以[后後]|今[后後]|[给給][您你]", one) for one in _sentences(_QUOTED_RE.sub("", text)))
 
 
-def without_clearing_herself(say: Iterable[str]) -> tuple[str, ...]:
-    """A reply without the sentences in which she clears herself."""
-    kept = ("".join(one for one in _sentences(text) if not clears_herself(one) and not denies_forms(one)).strip() for text in say)
+def without_clearing_herself(say: Iterable[str], clears: Callable[[str], bool] = clears_herself) -> tuple[str, ...]:
+    """A reply without the sentences in which she clears herself, or in which she denies her characters."""
+    kept = ("".join(one for one in _sentences(text) if not clears(one)).strip() for text in say)
     return tuple(text for text in kept if re.search(r"\w", text))
 
 
@@ -12482,7 +12482,9 @@ POEM_FAILED_LINES = {
 }
 # 「詩寫了三回都沒合上律」, 「換個題目再試」: how often she tried is nobody's matter.
 _TELLS_TRIES_RE = re.compile(
-    r"(?:[写寫试試改作])了?(?:好?[幾几]|[一二三四五六七八九十两兩\d]+)[回次遍稿版][^。！？!?～~\n]{0,14}(?:[没沒]|不)[^。！？!?～~\n]{0,4}(?:律|平仄|[韵韻]|成)|[没沒]合上律|不合律的?[凑湊]|(?:[换換]|再)[^。！？!?\n]{0,5}[试試][^。！？!?\n]{0,3}(?:[诗詩]|[题題])|[换換][个個]?[题題][^。！？!?\n]{0,3}[试試]")
+    r"[写寫試试改作]了?(?:好?[幾几]|[一二三四五六七八九十两兩\d]+)[回次遍稿版][^。！？!?，,～~\n]{0,6}(?:[没沒]|不)[^。！？!?，,～~\n]{0,4}(?:律|平仄|[韵韻])"
+    r"|[诗詩][^。！？!?，,～~\n]{0,3}[写寫試试改作]了?(?:好?[幾几]|[一二三四五六七八九十两兩\d]+)[回次遍稿版][^。！？!?，,～~\n]{0,4}[没沒][^。！？!?，,～~\n]{0,3}成"
+    r"|不拿不合律的?|[换換][个個]?[题題]目?[^。！？!?，,\n]{0,3}[试試]")
 
 
 def without_tries(say: Iterable[str]) -> tuple[str, ...]:
@@ -25511,7 +25513,7 @@ class Bot:
                 act = dataclasses.replace(act, say=without_act(act.say))
             if self.lookup is not None and getattr(self.lookup, "last_forms", ()) and any(map(denies_forms, act.say)):
                 log.info("a denial about her characters left out")
-                act = dataclasses.replace(act, say=without_clearing_herself(act.say) or (UNCHECKED_LINES[self._language(room_id, event_id, called_line)],))
+                act = dataclasses.replace(act, say=without_clearing_herself(act.say, denies_forms) or (UNCHECKED_LINES[self._language(room_id, event_id, called_line)],))
             if self.lookup is not None and getattr(self.lookup, "ways_doubted", False) and task in ("called", "follow", "catchup") and any(map(clears_herself, act.say)):
                 log.info("a second denial about her own ways left out")
                 act = dataclasses.replace(act, say=without_clearing_herself(act.say) or (UNCHECKED_LINES[self._language(room_id, event_id, called_line)],))
@@ -26160,7 +26162,9 @@ class Bot:
             return act
         log.info("a poem in %s is left out: %s, %d checks, sent back %d times", room_id, "; ".join(fault.rule for fault in verdict.faults) or state or "not its turn", *tries)
         act = dataclasses.replace(act, poem="", poem_form="", poem_reading="")
-        if state != "asked" or any(re.search(r"\w", text) for text in act.say):
+        # A line that only leads up to the poem says nothing without it.
+        act = dataclasses.replace(act, say=tuple(text for text in act.say if re.search(r"\w", text) and not re.search(r"[：:]\W*$", text)))
+        if state != "asked" or act.say:
             return act
         lines = POEM_FAILED_LINES
         return dataclasses.replace(act, say=(lines.get(self._language(room_id, event_id, called_line)) or lines["en"],))
@@ -26200,7 +26204,11 @@ class Bot:
 
     def _plain_reader_near(self, room_id: str) -> bool:
         """Whether somebody who wants no 異體字 wrote in a room lately and so reads what she tells others there."""
-        rows = self.store.db.execute("SELECT DISTINCT sender FROM events WHERE room_id=? AND ts>=? AND sender<>?", (room_id, now_ms() - READS_ALONG_MS, self.user_id)).fetchall()
+        since = now_ms() - READS_ALONG_MS
+        rows = self.store.db.execute(
+            "SELECT sender FROM events WHERE room_id=? AND ts>=? AND sender<>? UNION "
+            "SELECT a.sender FROM events e JOIN events a ON a.event_id=e.reply_to WHERE e.room_id=? AND e.ts>=? AND e.sender=?",
+            (room_id, since, self.user_id, room_id, since, self.user_id)).fetchall()
         return any(self.store.answer_wishes(str(row["sender"])).get("variants") == "none" for row in rows)
 
     def _with_forms(self, room_id: str, item: dict[str, Any]) -> tuple[dict[str, Any], str, list[LivelyForm]]:
