@@ -2186,12 +2186,12 @@ _ASKS_NOTE_RE = re.compile(
     r"[加添附放][^，。！？!?\n]{0,12}|[补補](?:[充上到进進]|一)|[记記写寫](?:[到进進在上下]|一)|[注註][释釋解]|[评評][论論]|留言|反映|[报報][告到]|追記|書いて|書き込|追加"
     r"|\b(?:add|note|comment|write|append|report|post|record|put|log)\b|추가|적어|댓글", re.IGNORECASE)
 NOTE_LINES = {
-    "zh-Hans": {"later": "这条要写到 {repo}，还没写上，写好就把链接给您～ 🐳", "opened": "之前说的那条写到 #{number} 了：{url}", "refused": "这条没能写到 {repo}：{why}"},
-    "zh-Hant": {"later": "這條要寫到 {repo}，還沒寫上，寫好就把鏈接給您～ 🐳", "opened": "之前說的那條寫到 #{number} 了：{url}", "refused": "這條沒能寫到 {repo}：{why}"},
-    "ja": {"later": "これは {repo} に書くよ。まだ書けてないから、書けたらリンクを貼るね～ 🐳", "opened": "前に言ってた件、#{number} に書いたよ：{url}", "refused": "この件は {repo} に書けなかったよ：{why}"},
-    "ko": {"later": "이건 {repo}에 적을 거예요. 아직 못 적었고, 적으면 링크를 드릴게요~ 🐳", "opened": "전에 말한 내용을 #{number}에 적었어요: {url}", "refused": "이건 {repo}에 적지 못했어요: {why}"},
-    "vi": {"later": "Việc này sẽ ghi vào {repo}. Chưa ghi được, ghi xong mình gửi link nha~ 🐳", "opened": "Việc nói lúc trước đã ghi vào #{number}: {url}", "refused": "Việc này chưa ghi được vào {repo}: {why}"},
-    "en": {"later": "This goes on {repo}. It isn't written yet, and you get the link once it is~ 🐳", "opened": "The note from before is on #{number}: {url}", "refused": "This could not be written on {repo}: {why}"},
+    "zh-Hans": {"later": "这条写到 {repo}，写字的工作坊这会儿没回应，它一醒就写上，链接随后给您～ 🐳", "failed": "这条写到 {repo}，GitHub 这会儿不收，它一好就写上，链接随后给您～ 🐳", "opened": "之前说的那条写到 #{number} 了：{url}", "refused": "这条没能写到 {repo}：{why}"},
+    "zh-Hant": {"later": "這條寫到 {repo}，寫字的工作坊這會兒沒回應，它一醒就寫上，鏈接隨後給您～ 🐳", "failed": "這條寫到 {repo}，GitHub 這會兒不收，它一好就寫上，鏈接隨後給您～ 🐳", "opened": "之前說的那條寫到 #{number} 了：{url}", "refused": "這條沒能寫到 {repo}：{why}"},
+    "ja": {"later": "これは {repo} に書くよ。書き込む工房がいま返事をしないから、起きたらすぐ書いてリンクを貼るね～ 🐳", "failed": "これは {repo} に書くよ。GitHub がいま受け付けてくれないから、直ったらすぐ書いてリンクを貼るね～ 🐳", "opened": "前に言ってた件、#{number} に書いたよ：{url}", "refused": "この件は {repo} に書けなかったよ：{why}"},
+    "ko": {"later": "이건 {repo}에 적을게요. 적어 주는 작업실이 지금 대답이 없어서, 깨어나면 바로 적고 링크를 드릴게요~ 🐳", "failed": "이건 {repo}에 적을게요. GitHub가 지금 받지 않아서, 풀리면 바로 적고 링크를 드릴게요~ 🐳", "opened": "전에 말한 내용을 #{number}에 적었어요: {url}", "refused": "이건 {repo}에 적지 못했어요: {why}"},
+    "vi": {"later": "Việc này ghi vào {repo}. Xưởng ghi đang không trả lời, nó tỉnh là mình ghi ngay rồi gửi link nha~ 🐳", "failed": "Việc này ghi vào {repo}. GitHub đang không nhận, nhận lại là mình ghi ngay rồi gửi link nha~ 🐳", "opened": "Việc nói lúc trước đã ghi vào #{number}: {url}", "refused": "Việc này chưa ghi được vào {repo}: {why}"},
+    "en": {"later": "This goes on {repo}. The workshop that writes there does not answer right now; it is written as soon as that wakes, and you get the link~ 🐳", "failed": "This goes on {repo}. GitHub takes nothing right now; it is written as soon as it does, and you get the link~ 🐳", "opened": "The note from before is on #{number}: {url}", "refused": "This could not be written on {repo}: {why}"},
 }
 # 「你还没有写上」, 「写好了吗」, 「编号呢」: a member waits for what she said she would write.
 _NOT_THERE_RE = re.compile(
@@ -2261,8 +2261,7 @@ ELSEWHERE_LINES = {
 def elsewhere_lines(repo: str, lang: str) -> dict[str, str]:
     """What the room hears about an issue in another repository, or about a comment on one."""
     if "#" in repo:
-        lines = NOTE_LINES.get(lang) or NOTE_LINES["en"]
-        return {**lines, "failed": lines["later"]}
+        return NOTE_LINES.get(lang) or NOTE_LINES["en"]
     return ELSEWHERE_LINES.get(lang) or ELSEWHERE_LINES["en"]
 
 
@@ -2343,6 +2342,12 @@ class Elsewhere:
             self.plainer(row)
             row = self._ask(event_id, repo)
         return row
+
+    def public(self, room_id: str, event_id: str, text: str) -> str:
+        """A text for the public record: no member named, no link with a key."""
+        hers = self.store.dianxia_names()
+        near = [name for name in self.store.names_near(room_id, event_id) if name not in hers]
+        return for_github(nameless(_KEYED_LINK_RE.sub("", self._as_dianxia(text)), near, self._members(room_id)))
 
     def _as_dianxia(self, text: str) -> str:
         """A text for the public record with 殿下 for the accounts of 殿下 and for what they are called."""
@@ -2443,6 +2448,90 @@ class Elsewhere:
         # One that was too many stands in a line; one that could not be sent, or that nobody answers, waits for the computer.
         state = "failed" if row["state"] == "unsent" and row["why"] else row["state"]
         return lines[state if state in ("refused", "failed") else "later"].format(repo=row["repo"], why=row["why"])
+
+
+# What stands under a text of hers on GitHub. The computer that writes keeps it, so it is no part of what she changes.
+_UNDER_HER_TEXT_RE = re.compile(r"\n*(?:---\n)?(?:^|(?<=\n))(?:From the Matrix discussion in \[#[^\n]*\d{4}-\d\d-\d\d\.[^\n]*(?:\n+<!-- from-chat (?:[0-9a-f]+ )?-->)?|<!-- from-chat (?:[0-9a-f]+ )?-->)\s*\Z")
+CHANGE_TYPE = "io.github.mkpoli.fish_say.issue_change"
+CHANGE_STATE_TYPE = "io.github.mkpoli.fish_say.issue_change_state"
+CHANGE_ACTS = ("edit", "close", "reopen", "edit_comment")
+CHANGE_LINES = {
+    "zh-Hans": {"done": "之前说的 {place} 改好了：{url} 🐳", "refused": "{place} 这处没改动：{why}"},
+    "zh-Hant": {"done": "之前說的 {place} 改好了：{url} 🐳", "refused": "{place} 這處沒改動：{why}"},
+    "ja": {"done": "前に言ってた {place}、直したよ：{url} 🐳", "refused": "{place} は直してないよ：{why}"},
+    "ko": {"done": "전에 말한 {place}, 고쳤어요: {url} 🐳", "refused": "{place}은(는) 고치지 않았어요: {why}"},
+    "vi": {"done": "{place} nói lúc trước đã sửa xong: {url} 🐳", "refused": "{place} chưa sửa: {why}"},
+    "en": {"done": "{place} from before is changed: {url} 🐳", "refused": "{place} was not changed: {why}"},
+}
+
+
+def her_part(body: str) -> str:
+    """A text of hers on GitHub without the block under it."""
+    return _UNDER_HER_TEXT_RE.sub("", body.replace("\r\n", "\n")).rstrip()
+
+
+class Changes:
+    """Changes of issues that stand already. They are asked for by an event, like the issues of other repositories, and the
+    answer comes in another one. The same change has the same number, so asking twice does it once."""
+
+    def __init__(self, store: Store, matrix: Any, user_id: str) -> None:
+        self.store, self.matrix, self.user_id = store, matrix, user_id
+
+    def ask(self, room_id: str, event_id: str, place: str, act: str, wanted: dict[str, Any]) -> sqlite3.Row:
+        """Ask for a change and wait shortly for the answer. The row says how it went: `done`, `refused`, `failed` while GitHub
+        takes nothing, or nothing yet."""
+        text = json.dumps(wanted, ensure_ascii=False, sort_keys=True)
+        change_id = hashlib.sha256(json.dumps([event_id, place, act, text]).encode()).hexdigest()[:40]
+        self.store.keep_change(change_id, event_id, room_id, place, act, text)
+        row = self.store.change(change_id)
+        if row["state"] in ("done", "refused"):
+            return row
+        if self.send(row):
+            for pause in ISSUE_PAUSES:
+                time.sleep(pause)
+                self._look(room_id)
+                if self.store.change(change_id)["state"]:
+                    break
+        return self.store.change(change_id)
+
+    def send(self, row: sqlite3.Row) -> bool:
+        change_id, tries = str(row["change_id"]), int(row["tries"]) + 1
+        self.store.set_change(change_id, tries=tries, sent_at=now_ms())
+        content = {**json.loads(row["wanted"]), "event_id": row["event_id"], "change_id": change_id, "place": row["place"], "act": row["act"]}
+        try:
+            self.matrix.send(row["room_id"], content, f"fish-ch-{change_id}-{tries}", CHANGE_TYPE)
+        except MatrixError as error:
+            log.warning("asking for a change of %s: %s", row["place"], error)
+            return False
+        return True
+
+    def _look(self, room_id: str) -> None:
+        """Look for the answer in the room, since the sync waits for the turn to end."""
+        try:
+            found = self.matrix.messages(room_id, limit=50)
+        except MatrixError as error:
+            log.info("looking for an answer in %s: %s", room_id, error)
+            return
+        for event in reversed(found.get("chunk") or []):
+            if isinstance(event, dict) and event.get("type") == CHANGE_STATE_TYPE:
+                self.hear(room_id, event)
+
+    def hear(self, room_id: str, event: dict[str, Any]) -> None:
+        """Keep what the computer reports about a change."""
+        content = event.get("content")
+        if event.get("sender") != self.user_id or not isinstance(content, dict) or not isinstance(content.get("change_id"), str):
+            return
+        row = self.store.change(content["change_id"])
+        if row is None or row["room_id"] != room_id or content.get("event_id") != row["event_id"] or row["state"] in ("done", "refused"):
+            return
+        state, url, repo = content.get("state"), content.get("url"), re.escape(str(row["place"]).partition("#")[0])
+        number = str(row["place"]).partition("#")[2]
+        if state == "done":
+            if isinstance(url, str) and re.fullmatch(rf"https://github\.com/{repo}/(?:issues|pull)/{number}(?:#issuecomment-\d+)?", url, re.IGNORECASE):
+                self.store.set_change(row["change_id"], state="done", url=url, why="")
+                log.info("%s of %s for %s", row["act"], row["place"], row["event_id"])
+        elif state in ("refused", "failed"):
+            self.store.set_change(row["change_id"], state=state, why=_one_line(content.get("why"), 200))
 
 
 # A whole text is drawn by a fixed program on a maintainer's computer. An event of the first type carries the text, and events
@@ -2788,7 +2877,7 @@ def gives_leave(text: str) -> bool:
     return any(_LEAVE_GIVEN_RE.search(clause) and not re.search(r"[?？吗嗎]|没|沒|未|不同意|不可以", clause) for clause in _CLAUSE_RE.findall(own))
 
 
-_SAVE_TOOLS = frozenset({"submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission",
+_SAVE_TOOLS = frozenset({"change_issue", "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission",
                          "edit_han_taboo", "set_han_radical", "edit_han_dialect", "file_taboo_picture", "queue_bookget", "submit_writing_fail", "lib_check_wanted"})
 _SAVE_VERBS = ("add_", "edit_", "create_", "update_", "merge_", "link_", "remove_", "restore_", "unmerge_",
                "set_", "redact_", "resolve_", "import_", "move_", "split_")
@@ -3383,7 +3472,7 @@ BROKE_LINES: dict[str, tuple[str, ...]] = {
 BROKE = {lang: lines[0] for lang, lines in BROKE_LINES.items()}
 SLOW_ACK_TOOLS = frozenset({
     "web_search", "read_page", "search_rare_catalog", "search_wikimedia", "chat_overview",
-    "github_search", "github_read", "github_item",
+    "github_search", "github_read", "github_item", "change_issue",
     "screenshot_page", "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "file_taboo_picture", "queue_bookget", "submit_writing_fail", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram", "text_picture",
 })
 WORKING_ACK_COOLDOWN = 120.0
@@ -5997,6 +6086,21 @@ class Store:
                 at INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS table_edits (record TEXT PRIMARY KEY, at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS issue_changes (
+                change_id TEXT PRIMARY KEY,
+                event_id TEXT NOT NULL,
+                room_id TEXT NOT NULL,
+                place TEXT NOT NULL,
+                act TEXT NOT NULL,
+                wanted TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                sent_at INTEGER NOT NULL DEFAULT 0,
+                tries INTEGER NOT NULL DEFAULT 0,
+                state TEXT NOT NULL DEFAULT '',
+                why TEXT NOT NULL DEFAULT '',
+                url TEXT NOT NULL DEFAULT '',
+                told INTEGER NOT NULL DEFAULT 0
+            );
             CREATE TABLE IF NOT EXISTS elsewhere (
                 event_id TEXT NOT NULL,
                 repo TEXT NOT NULL,
@@ -6420,6 +6524,7 @@ class Store:
         self.db.execute("DELETE FROM table_edits WHERE at < ?", (before_ts,))
         self.db.execute("DELETE FROM issue_questions WHERE created_at < ?", (before_ts,))
         self.db.execute("DELETE FROM elsewhere WHERE created_at < ?", (before_ts,))
+        self.db.execute("DELETE FROM issue_changes WHERE created_at < ?", (before_ts,))
         self.db.execute("DELETE FROM compendium_writes WHERE at < ?", (before_ts,))
         self.db.execute("DELETE FROM job_lists WHERE closed_at > 0 AND closed_at < ?", (before_ts,))
         self.db.execute("DELETE FROM jobs WHERE event_id NOT IN (SELECT event_id FROM job_lists)")
@@ -6691,6 +6796,7 @@ class Store:
         self.db.execute("UPDATE handled SET outcome='redacted' WHERE event_id=? AND outcome='held'", (event_id,))
         self.db.execute("DELETE FROM deferred WHERE event_id=?", (event_id,))
         self.db.execute("DELETE FROM elsewhere WHERE event_id=?", (event_id,))
+        self.db.execute("DELETE FROM issue_changes WHERE event_id=?", (event_id,))
         self.db.execute("DELETE FROM jobs WHERE event_id=? OR (source=? AND state='waiting')", (event_id, event_id))
         self.db.execute("DELETE FROM job_lists WHERE event_id=?", (event_id,))
         self.db.commit()
@@ -7499,6 +7605,23 @@ class Store:
         """The issues whose number the room has not been given."""
         return self.db.execute("SELECT * FROM elsewhere WHERE told<>'number' AND (told<>'given up' OR state='opened') AND (?='' OR room_id=?) ORDER BY created_at, rowid",
                                (room_id, room_id)).fetchall()
+
+    def keep_change(self, change_id: str, event_id: str, room_id: str, place: str, act: str, wanted: str) -> None:
+        self.db.execute("INSERT OR IGNORE INTO issue_changes(change_id, event_id, room_id, place, act, wanted, created_at) VALUES(?,?,?,?,?,?,?)",
+                        (change_id, event_id, room_id, place, act, wanted, now_ms()))
+        self.db.commit()
+
+    def change(self, change_id: str) -> sqlite3.Row | None:
+        """A change of an issue that was asked for."""
+        return self.db.execute("SELECT * FROM issue_changes WHERE change_id=?", (change_id,)).fetchone()
+
+    def set_change(self, change_id: str, **values: Any) -> None:
+        self.db.execute(f"UPDATE issue_changes SET {', '.join(f'{name}=?' for name in values)} WHERE change_id=?", (*values.values(), change_id))
+        self.db.commit()
+
+    def changes_untold(self) -> list[sqlite3.Row]:
+        """The changes whose end the room has not heard."""
+        return self.db.execute("SELECT * FROM issue_changes WHERE told=0 ORDER BY created_at, rowid").fetchall()
 
     def keep_elsewhere(self, event_id: str, repo: str, room_id: str, title: str, body: str, lang: str) -> None:
         self.db.execute("INSERT INTO elsewhere(event_id, repo, room_id, title, body, lang, created_at) VALUES(?,?,?,?,?,?,?) "
@@ -8342,7 +8465,7 @@ Community project aliases (understand these shorthands naturally without confusi
 - When you asked someone and they give the answer (「是“林”」), take it up and go on with it. Never put the same question to them again, also in other words.
 - Before you say that one of the community's sites or tools cannot do something, look at its page or search its code. Say where you looked, by the name of the page (「在樂譜頁裡沒找到」): not found in one place is not 「沒有」. A form may be written with other parts, so look for it by its parts too. Holders, books and people go by the full name the record gives, never 「某圖書館」.
 - Every issue goes into the repository it is about: name that one when someone asks where, and Glyph Atlas (mkpoli/glyph-atlas) only for Glyph Atlas itself. The bot opens it there after your line and posts the number, or says that it is opened there as soon as the workshop is open. Say that you note it, never that it is open before you have a number, never that you have no right in a repository, and never that somebody moves it. `room.issues_not_open_yet` lists those still waiting for their number.
-- `room.issues_of_this_talk` are the issues you opened in this talk. A further item on the same subject goes on the one that is there, never into a new one: say that you add it there. When a member asks to keep things in one issue, `room.one_issue` is that issue. You cannot close or merge issues; the bot lists the doubles there once for whoever works on it. Say that in one short line, without another apology, and do not promise what you will do in the future.
+- `room.issues_of_this_talk` are the issues you opened in this talk. A further item on the same subject goes on the one that is there, never into a new one: say that you add it there. When a member asks to keep things in one issue, `room.one_issue` is that issue. With change_issue you correct what you wrote in an issue, its title and its labels, close a double or a settled one, and open one again; do it when somebody asks, and give the link. Never say that you cannot edit an issue. Do not promise what you will do in the future.
 - People read the pages, never the data behind them. Say things in the words the page shows (避諱方式, 缺筆, 改旁, 省旁), never with names of fields, values, entry ids, files or code, unless the person speaks of code. Someone who asks how an entry should be treated gets a line or two: what the page shows now, and what is right. Change it when they ask for the change. When the page cannot show it yet, say so in one line and set "issue" to true in that turn. Do not explain how the data is built, and do not ask whether you may once they told you to go on.
 - Before you say that something has no plan or nobody works on it, search the open issues and pull requests with github_search. Work under way stands in pull requests.
 - A complaint gets a short apology for the thing itself and the fix, when a tool of yours can make it. One apology is enough: when you apologised in the last hour, or people only tease, do not apologise again and do not go over the old mistake. Say something only when it is new.
@@ -10010,7 +10133,7 @@ class Model:
 
 DEEPSEEK_FREE_TOOLS = frozenset({
     "characters", "unicode", "ids_lookup", "component_variants", "item_place", "search_chat", "chat_overview", "recall", "site_state", "screenshot_page", "show_glyph_images", "show_rare_evidence",
-    "rooms", "room_info", "members", "web_search", "read_page", "github_search", "github_read", "github_item",
+    "rooms", "room_info", "members", "web_search", "read_page", "github_search", "github_read", "github_item", "change_issue",
     "submit_roadmap_iiif", "update_roadmap_submission", "edit_roadmap_entry", "delete_roadmap_submission", "han_input_entries", "edit_han_taboo", "set_han_radical", "edit_han_dialect", "file_taboo_picture", "queue_bookget", "submit_writing_fail", "user_identity", "answer_wish", "learn_memory", "read_pdf", "read_file", "cut_glyphs", "codex_vision", "han2ids_read", "list_received_files", "work_overview", "render_diagram", "text_picture",
     "search_rare_catalog", "search_wikimedia",
 })
@@ -11293,10 +11416,17 @@ class GitHub:
                 answer = self._get(f"/repos/{repo}/issues/{number}/comments?per_page=5&page={page}")
                 comments += answer if isinstance(answer, list) else []
         hidden = self._hidden_comments(repo, number) if comments else set()
-        result["comments"] = [{"author": written_by(str((comment.get("user") or {}).get("login") or ""), str(comment.get("body") or "")),
+        result["comments"] = [{"id": comment.get("id"), "author": written_by(str((comment.get("user") or {}).get("login") or ""), str(comment.get("body") or "")),
                                "written": str(comment.get("created_at") or "")[:16], "body": str(comment.get("body") or "")[:600]}
                               for comment in [one for one in comments if isinstance(one, dict) and one.get("id") not in hidden][-5:]]
         return result
+
+    def text_of(self, repo: str, number: int, comment: int = 0) -> tuple[str, str]:
+        """The whole text of an issue, or of a comment on it, and its link."""
+        found = self._get(f"/repos/{repo}/issues/comments/{comment}" if comment else f"/repos/{repo}/issues/{number}")
+        if not isinstance(found, dict) or comment and not str(found.get("issue_url") or "").casefold().endswith(f"/{repo}/issues/{number}".casefold()):
+            raise GitHubError(f"there is no comment {comment} on {repo}#{number}")
+        return str(found.get("body") or ""), str(found.get("html_url") or "")
 
     def _hidden_comments(self, repo: str, number: int) -> set[int]:
         """The latest comments that were marked as outdated or otherwise hidden. What they say no longer holds."""
@@ -15242,6 +15372,8 @@ class Lookup:
         self.received_files_inspected: bool = False
         self.allow_screenshot = False
         self.allow_roadmap_submit = False
+        # Changes of issues that stand, asked for in the room.
+        self.changes: Changes | None = None
         self._roadmap_request = ""
         self._roadmap_reply = ""
         self.bookget_issues_created: list[int] = []
@@ -15654,6 +15786,26 @@ class Lookup:
                  "rights": {"type": "string", "description": "only what the person said about the rights in the picture"}},
                 ["picture", "book", "kind"],
             ))
+        if self.allow_roadmap_submit and self.github is not None and self.changes is not None:
+            tools.append(_tool(
+                "change_issue",
+                "Change an issue that stands already, in any repository of ours: its title, its text or its labels, close it, open it again, or change a "
+                "comment that you wrote. Do it when a member asks for it or corrects what you wrote there, and give the link of the result. "
+                "Read it with github_item first. Texts of others stay as they are: add to them with a comment (the note of your answer). To change a text, "
+                "give each piece as it stands with what goes in its place, or what is to be added at the end. Name no member in it. Close an issue only when "
+                "a member says that it is settled or double, or when you see on the live page that it is done.",
+                {"repo": {"type": "string", "description": "owner/name"}, "number": {"type": "integer"},
+                 "action": {"type": "string", "enum": list(CHANGE_ACTS)},
+                 "comment": {"type": "integer", "description": "for edit_comment: its id, as github_item gives it"},
+                 "title": {"type": "string", "description": "the new title"},
+                 "replace": {"type": "array", "description": "pieces of the text to change", "items": {
+                     "type": "object", "properties": {"old": {"type": "string", "description": "copied exactly; it must stand there once"}, "new": {"type": "string"}},
+                     "required": ["old", "new"]}},
+                 "append": {"type": "string", "description": "what is added at the end of the text"},
+                 "add_labels": {"type": "array", "items": {"type": "string"}}, "remove_labels": {"type": "array", "items": {"type": "string"}},
+                 "reason": {"type": "string", "enum": ["completed", "not_planned"], "description": "for close"}},
+                ["repo", "number", "action"],
+            ))
         if self.allow_roadmap_submit and self.github is not None:
             tools.append(_tool(
                 "queue_bookget",
@@ -15946,7 +16098,7 @@ class Lookup:
     def _unasked(self, name: str, action: str = "", *, named: str = "") -> str:
         """Why a write may not be made: nobody asked for it. Words that ask for nothing by themselves still leave the
         Roadmap and the other sites to her judgement, since a title or a name can be the whole request there."""
-        rare = name.startswith("rare_")
+        rare = name.startswith("rare_") or name == "change_issue"
         if name == "user_identity" and named and named.casefold() in self.asked.casefold():
             # The name stands in the member's own words.
             return ""
@@ -16988,6 +17140,8 @@ class Lookup:
             return {"results": found}
         if name == "github_read":
             return self.github.read(repo(), text("path", limit=500, required=False), text("ref", limit=200, required=False))
+        if name == "change_issue":
+            return self._change_issue(repo(), args)
         if name == "github_item":
             target = repo()
             number = args.get("number")
@@ -16995,6 +17149,68 @@ class Lookup:
                 raise ValueError("number must be a positive integer")
             return self.github.item(target, number)
         raise ValueError(f"no tool named {name}")
+
+    def _change_issue(self, repo: str, args: dict[str, Any]) -> dict[str, Any]:
+        if not self.allow_roadmap_submit or self.github is None or self.changes is None or self.elsewhere is None or not self.here or not self.asked_in:
+            raise ValueError("change_issue is only available on direct calls")
+        act, number, comment = str(args.get("action") or ""), args.get("number"), args.get("comment") or 0
+        if act not in CHANGE_ACTS:
+            raise ValueError(f"action is one of {', '.join(CHANGE_ACTS)}")
+        if type(number) is not int or number <= 0 or type(comment) is not int or comment < 0 or (act == "edit_comment") != bool(comment):
+            raise ValueError("number is the number of the issue, and comment the id of a comment for edit_comment only")
+        wanted: dict[str, Any] = {}
+        if act == "close":
+            wanted["reason"] = "not_planned" if args.get("reason") == "not_planned" else "completed"
+        elif act != "reopen":
+            pieces, more = args.get("replace") or [], str(args.get("append") or "").strip()
+            if not isinstance(pieces, list) or any(not isinstance(piece, dict) or not isinstance(piece.get("old"), str) or not piece["old"].strip()
+                                                   or not isinstance(piece.get("new"), str) for piece in pieces):
+                raise ValueError("replace is a list of {old, new}")
+            if pieces or more:
+                try:
+                    whole, link = self.github.text_of(repo, number, comment)
+                except GitHubError as error:
+                    raise ValueError(f"the text could not be read ({error}). Put the correction into the note of your answer: it goes there as a comment, and waits by itself") from None
+                if written_by(SHARED_ACCOUNT, whole) != HER_NOTE:
+                    raise ValueError("not changed: this text is not yours. Put what is to be added into the note of your answer: it goes there as a comment")
+                before = text = her_part(whole)
+                for piece in pieces:
+                    old, new = piece["old"].replace("\r\n", "\n"), self.elsewhere.public(self.here, self.asked_in, piece["new"])
+                    if new.strip() and new in text and (old not in text or old in new):
+                        continue  # An earlier try has written it.
+                    if text.count(old) != 1:
+                        raise ValueError(f"not changed: 「{old[:80]}」 stands {text.count(old)} times in the text. Copy a longer piece exactly")
+                    text = text.replace(old, new)
+                if more:
+                    more = self.elsewhere.public(self.here, self.asked_in, more)
+                    text = text if text.endswith(more) else f"{text}\n\n{more}"
+                if not text.strip() or len(text) > MAX_BODY:
+                    raise ValueError("not changed: the text would be empty or too long")
+                if text != before:
+                    wanted["body"] = text
+                elif not (args.get("title") or args.get("add_labels") or args.get("remove_labels")):
+                    return {"unchanged": True, "url": link, "note": "it stands there like this already; give the link"}
+            if act == "edit_comment":
+                wanted["comment"] = comment
+            else:
+                if title := " ".join(str(args.get("title") or "").split()):
+                    wanted["title"] = self.elsewhere.public(self.here, self.asked_in, title)[:MAX_TITLE]
+                for key in ("add_labels", "remove_labels"):
+                    if names := [str(name).strip() for name in args.get(key) or [] if str(name).strip()]:
+                        wanted[key] = names
+            if not wanted or act == "edit_comment" and "body" not in wanted:
+                raise ValueError("say what to change: title, replace, append or labels")
+        place = f"{repo}#{number}"
+        row = self.changes.ask(self.here, self.asked_in, place, act, wanted)
+        if row["state"] == "done":
+            self.changes.store.set_change(row["change_id"], told=1)
+            return {"ok": True, "url": row["url"], "changed": place, "note": "it is written; say what changed and give the link"}
+        if row["state"] == "refused":
+            self.changes.store.set_change(row["change_id"], told=1)
+            raise ValueError(f"not changed: {row['why']}. Say this in plain words; what you wanted to add can go there as a comment, in the note of your answer")
+        slow = "GitHub takes nothing just now" if row["state"] == "failed" else "the computer that writes there does not answer just now"
+        return {"ok": False, "status": "waiting", "note": f"{slow}. The change is made by itself as soon as it can be, and the room gets the link then. "
+                "Say this once, in one short line, with the reason. Do not say that it is done"}
 
     def _queue_bookget(
         self,
@@ -21132,6 +21348,7 @@ class Bot:
         self._drafts_due = 0.0
         # Whether issues can be opened in a repository, for each one GitHub gave an answer about.
         self.elsewhere = Elsewhere(store, matrix, config.user_id)
+        self.changes = Changes(store, matrix, config.user_id)
         self.pages = Pages(matrix, config.user_id) if config.text_pages else None
         self._chats: list[float] = []
         self._user_chats: dict[str, list[float]] = {}
@@ -21322,6 +21539,8 @@ class Bot:
                 for event in (room.get("timeline") or {}).get("events") or []:
                     if isinstance(event, dict) and event.get("type") == ISSUE_STATE_TYPE:
                         self.elsewhere.hear(room_id, event)
+                    elif isinstance(event, dict) and event.get("type") == CHANGE_STATE_TYPE:
+                        self.changes.hear(room_id, event)
                 if live:
                     self._process_inbox_room(room_id, room)
                 continue
@@ -21343,6 +21562,8 @@ class Bot:
                         self.receipt(room_id, event)
                     if event.get("type") == ISSUE_STATE_TYPE:
                         self.elsewhere.hear(room_id, event)
+                    elif event.get("type") == CHANGE_STATE_TYPE:
+                        self.changes.hear(room_id, event)
                     self.ingest(room_id, event, backfilled=not live)
                     if live and (self.store.outcome(str(event.get("event_id"))) or ("",))[0] != LEFT_OUT:
                         self._heard_at = self._heard_in[room_id] = time.monotonic()
@@ -22679,6 +22900,10 @@ class Bot:
         except Exception:
             log.exception("following up the issues of other repositories")
         try:
+            self.tell_changes()
+        except Exception:
+            log.exception("following up the changes of issues")
+        try:
             self.pay_owed()
         except Exception:
             log.exception("opening an issue that was promised")
@@ -23824,7 +24049,7 @@ class Bot:
             if waiting:
                 facts = {**facts, "issues_not_open_yet": waiting[-5:]}
             if self.lookup is not None:
-                self.lookup.elsewhere, self.lookup.asked_in = self.elsewhere, event_id
+                self.lookup.elsewhere, self.lookup.changes, self.lookup.asked_in = self.elsewhere, self.changes, event_id
             agent_rows = self.store.agent_posts(now_ms() - AGENT_POSTS_HOURS * 3_600_000)
             if agent_rows:
                 facts = {**facts, "agent_posts": [
@@ -25864,6 +26089,25 @@ class Bot:
         lead = "" if after_chat else without_promises(decision.reply.strip())[:MAX_REPLY - 400]
         self._tell(room_id, event_id, f"{lead}\n{Elsewhere.later(row, lang)}".strip())
         return None
+
+    def tell_changes(self) -> None:
+        """Give the links of the changes that could not be made at once, and ask again for those nobody answered."""
+        now = now_ms()
+        for row in self.store.changes_untold():
+            if not row["state"]:
+                if now - int(row["sent_at"]) >= ISSUE_AGAIN_SECONDS * 1000:
+                    self.changes.send(row)
+                continue
+            room_id, event_id = str(row["room_id"]), str(row["event_id"])
+            if row["state"] == "failed" or room_id not in self.active_rooms | {self.config.inbox_room} or not agents_may_answer(now):
+                continue
+            lines = CHANGE_LINES.get(self._language(room_id, event_id)) or CHANGE_LINES["en"]
+            try:
+                self._post(room_id, lines[row["state"]].format(place=row["place"], url=row["url"], why=row["why"]), f"fish-cd-{row['change_id']}", reply_to=event_id)
+            except MatrixError as error:
+                log.warning("giving the link of a change in %s: %s", room_id, error)
+                continue
+            self.store.set_change(row["change_id"], told=1)
 
     def tell_elsewhere(self) -> None:
         """Give the numbers of the issues that could not be opened at once, and ask again for those that failed."""
