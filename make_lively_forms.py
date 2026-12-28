@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Collect the 異體字 that 大肥魚 may write for a character, with the entry that attests each.
 
-    python3 make_lively_forms.py <han-variants>/data/blocks
+    python3 make_lively_forms.py <han-variants>/data/blocks ids-corpus.tsv.gz
 
 han-variants (https://github.com/mkpoli/han-variants) gives the pairs with their relations and sources. A pair is taken when a
 dictionary, a rhyme book, a stone or manuscript corpus or 珍字集覽 has the form under the character. Left out are pairs that share
 only one meaning, simplified and Japanese forms, forms that are a common character of their own or belong to several characters,
 and characters that stand for two words. The result is lively-forms.json.gz beside this file:
-{character: [[form, number of sources, [entry, ...]], ...]}.
+{character: [[form, number of sources, [entry, ...], 1 when it shares a part with the character and so reads at first sight], ...]}.
 """
 import collections
 import gzip
@@ -33,6 +33,10 @@ TWO_WORDS = set("只著着且否乾幹干里后後發髮复復台臺云雲几幾
 NEVER = set("囸吥𠇂冇乜嘅仔咁囧槑")
 # Forms with a word of their own: 瞾 is the name of 武則天, 斆 is to teach, 偁 to raise, 譍 to answer, 垷 to plaster, 覀 a part of characters.
 OWN_WORD = set("瞾曌斆偁譍垷覀")
+
+
+# Strokes that nearly every character has tell a reader nothing.
+TOO_SMALL = set("一丨丶丿乙亅二亠八十冂冖凵口丷丆乚𠃌𠄌㇏")
 
 
 def encodes(char: str, codec: str) -> bytes:
@@ -65,7 +69,27 @@ def entries(sources: set[str], references: str) -> list[str]:
     return list(dict.fromkeys([*found, *(name for source, name in NAMED.items() if source in sources)]))
 
 
-def main(blocks: Path) -> None:
+def parts_of(corpus: dict[str, str], char: str, depth: int = 3) -> set[str]:
+    """The parts of a character down to a depth, itself left out when it is made of others."""
+    ids = corpus.get(char, char)
+    if depth == 0 or ids == char:
+        return {char}
+    return {part for one in ids if "\u3400" <= one <= "\U0003ffff" or "\u2e80" <= one <= "\u2fdf" for part in {one, *parts_of(corpus, one, depth - 1)}}
+
+
+def read_ids(path: Path) -> dict[str, str]:
+    """One description of each character, from the corpus as tab-separated lines."""
+    found = {}
+    with gzip.open(path, "rt", encoding="utf-8") as file:
+        for line in file:
+            char, _, rest = line.rstrip("\n").partition("\t")
+            if len(char) == 1 and rest:
+                found[char] = re.sub(r"\([^)]*\)|\[[^\]]*\]", "", rest.split()[0])
+    return found
+
+
+def main(blocks: Path, ids: Path) -> None:
+    corpus = read_ids(ids)
     pairs, bases, headwords = [], collections.defaultdict(set), set()
     for path in sorted(blocks.glob("*.tsv")):
         for line in path.read_text().splitlines():
@@ -96,11 +120,12 @@ def main(blocks: Path) -> None:
         doubtful = (PARTIAL | MODERN) - (HARMLESS if count >= WELL_ATTESTED else set())
         if kinds & doubtful or not found or (count < 2 and bases[form] != {base}):
             continue
-        out[base].append([form, count, found])
+        near = parts_of(corpus, base) & parts_of(corpus, form) - TOO_SMALL
+        out[base].append([form, count, found, int(bool(near))])
     data = json.dumps(dict(sorted(out.items())), ensure_ascii=False, separators=(",", ":")).encode()
     Path(__file__).with_name("lively-forms.json.gz").write_bytes(gzip.compress(data, 9, mtime=0))
     print(f"{sum(map(len, out.values()))} forms of {len(out)} characters")
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), Path(sys.argv[2]))

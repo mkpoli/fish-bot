@@ -11581,11 +11581,12 @@ _ANSWER_IN_RE = re.compile(rf"{_SCRIPT_NAME}[^，。！？\n再怎轉转]{{0,4}}
 
 
 @functools.cache
-def lively_forms() -> dict[str, list[tuple[str, int, tuple[str, ...]]]]:
-    """Every 異體字 she may write, by the character it stands for: the form, how many sources have it, and their entries."""
+def lively_forms() -> dict[str, list[tuple[str, int, tuple[str, ...], bool]]]:
+    """Every 異體字 she may write, by the character it stands for: the form, how many sources have it, their entries, and
+    whether it shares a part with the character, so that it reads at first sight."""
     try:
         with gzip.open(LIVELY_FILE, "rt", encoding="utf-8") as file:
-            return {base: [(form, count, tuple(entries)) for form, count, entries in forms] for base, forms in json.load(file).items()}
+            return {base: [(form, count, tuple(entries), bool(near)) for form, count, entries, near in forms] for base, forms in json.load(file).items()}
     except (OSError, ValueError) as error:
         log.warning("no 異體字: %s", error)
         return {}
@@ -11613,6 +11614,9 @@ _KEPT_WORDS_RE = re.compile(
     rf"[{HAN}]{{1,3}}年[間间]|珍字集覽|珍字集览|文献学書庫|[圖图][譜谱]|[誤误][寫写]|字嗨|組字器|组字器|大?[肥笨][魚鱼]|本[鯨鲸]鯨?|殿下|夥伴|伙伴|老[師师]|異體字?|异体字?"
     rf"|[說说]文(?:解字)?|(?:[廣广集切唐平禮礼]|洪武正|五音集|中原音|古今)[韻韵]|玉篇|[類类]篇|康熙|元史|字典|辭典|词典|[{HAN}]{{1,3}}(?:[語语]|[國国]|省|市|縣|县|大[學学]|出版社|博物[館馆]|[圖图][書书][館馆]|王|帝|朝|代)"
     rf"|[{HAN}]字|[{HAN}](?=[旁部頭头底韻韵聲声母])|(?<=[字從从部]){_LONE}(?!{_LONE})|[一二三四五六七八九十百千萬万億亿兆零〇兩两0-9]+[{HAN}]?"
+    # Somebody named by surname and given name, and towns.
+    rf"|(?:[李王張张劉刘陳陈楊杨趙赵黃黄周吳吴徐孫孙胡朱高林何郭馬马羅罗梁宋鄭郑謝谢韓韩唐馮冯于董蕭萧程曹袁鄧邓許许傅沈曾彭呂吕蘇苏盧卢蔣蒋蔡賈贾丁魏薛葉叶閻阎余潘杜戴夏鍾钟汪田任姜范方石姚譚谭廖鄒邹熊金陸陆郝孔白崔康毛邱秦江史顧顾侯邵孟龍龙萬万段錢钱湯汤尹黎易常武喬乔賀贺賴赖龔龚文阮覃陶])[{HAN}]{{1,2}}"
+    rf"|(?:[{HAN}](?:州|波|陽|阳|江|京|海|山|津|門|门|溪|鳴|鸣|林|順|顺|興|兴))"
     # Countries, and who wrote or edited a book.
     r"|越南|朝[鮮鲜]|[韓韩]半[島岛]|日本|中[國国]|[臺台][灣湾]|香港|[廣广][東东西州]|[雲云]南|四川|福建|蒙古|西藏|新疆|北京|上海"
     rf"|[{HAN}]{{2,3}}(?=《|先生|教授|博士|那本|[這这]本|所著|[編编]著|校注)"
@@ -11639,24 +11643,26 @@ def lively(text: str, *, seed: str, used: Mapping[str, int] | None = None, about
     for at, char in enumerate(text):
         if char in talked or char not in known or any(start <= at < end for start, end in kept):
             continue
-        for form, count, entries in known[char]:
+        for form, count, entries, near in known[char]:
             told = any(map(_TOLD_BOOK_RE.search, entries))
             weight = (3.0 if told else 1.0) * (1.5 if any("高麗" in one or "HNG" in one or "珍字" in one for one in entries) else 1.0) * max(1, min(count, 4))
             if ord(form) < 0x10000:
                 # Every phone shows it, and many readers know it.
                 weight *= 1.8
+            weight *= 1 if near else 0.25
             # A character that is on everybody's lips would be changed in every post.
             weight /= (1 + 6 * used.get(char, 0)) * (1 + 12 * used.get(char + form, 0)) * max(1, han.count(char)) * len(known[char]) ** 0.5
-            places.append((chance.random() ** (1 / weight), at, char, form, entries))
+            places.append((chance.random() ** (1 / weight), at, char, form, entries, near))
     wanted = min(at_most, max(1, round(len(han) / HAN_PER_FORM * chance.uniform(0.5, 1.3))))
     chosen: dict[int, LivelyForm] = {}
-    new_plane = 0
-    for _, at, char, form, entries in sorted(places, reverse=True):
+    new_plane = riddles = 0
+    for _, at, char, form, entries, near in sorted(places, reverse=True):
         if len(chosen) >= wanted:
             break
         # Two together, or the same character twice, make a line hard to read.
-        if any(abs(at - other) < 4 for other in chosen) or any(one.base == char for one in chosen.values()) or (ord(form) >= NEW_PLANE and new_plane >= NEW_PLANE_AT_MOST):
+        if any(abs(at - other) < 4 for other in chosen) or any(one.base == char for one in chosen.values()) or (ord(form) >= NEW_PLANE and new_plane >= NEW_PLANE_AT_MOST) or (not near and riddles):
             continue
+        riddles += not near
         new_plane += ord(form) >= NEW_PLANE
         chosen[at] = LivelyForm(char, form, next((one for one in entries if _TOLD_BOOK_RE.search(one)), entries[0]))
     return "".join(chosen[at].form if at in chosen else char for at, char in enumerate(text)), [chosen[at] for at in sorted(chosen)]

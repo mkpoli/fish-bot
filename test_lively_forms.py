@@ -21,7 +21,7 @@ def test_every_form_has_its_entry_and_only_the_form_changes():
     text, chosen = lively(LINE, seed="1")
     assert chosen and text != LINE and plain(text, chosen) == LINE
     for one in chosen:
-        assert any(form == one.form and one.entry in entries for form, _, entries in lively_forms()[one.base])
+        assert any(form == one.form and one.entry in entries for form, _, entries, _ in lively_forms()[one.base])
 
 
 def test_the_same_line_is_sent_the_same_again_and_another_line_differs():
@@ -40,7 +40,7 @@ def test_what_was_used_lately_comes_seldom():
 
 
 @pytest.mark.parametrize("kept", [
-    "《前春集》", "「前面的圖」", "https://han.mkpo.li/taboo?q=春天", "春、前、圖", "⿱止舟", "（前春）", "前面 U+524D", "康熙年間", "春字"])
+    "《前春集》", "「前面的圖」", "https://han.mkpo.li/taboo?q=春天", "春、前、圖", "⿱止舟", "（前春）", "前面 U+524D", "康熙年間", "春字", "李自成", "寧波"])
 def test_what_keeps_its_characters(kept):
     for number in range(30):
         assert kept in lively(f"{LINE}{kept}也在那裡，您慢慢看。", seed=str(number))[0]
@@ -132,7 +132,7 @@ def test_a_line_sent_again_is_the_same_and_a_wish_said_meanwhile_counts(tmp_path
 def test_a_story_stays_in_what_she_remembers(tmp_path, monkeypatch):
     bot, _, _ = lively_room(tmp_path)
     monkeypatch.setattr(fish_bot, "TELL_OF_FORM", 1)
-    monkeypatch.setattr(fish_bot, "lively_forms", lambda: {"前": [("歬", 6, ("《集韻》古作",))]})
+    monkeypatch.setattr(fish_bot, "lively_forms", lambda: {"前": [("歬", 6, ("《集韻》古作",), True)]})
     arrive(bot, event("那張圖在哪裡", sender=A, event_id="$1"))
     content, plain, _ = bot._with_forms(ROOM, {"content": {"msgtype": "m.text", "body": LINE}, "key": "k", "forms": 4, "answering": "$1"})
     assert content["body"].splitlines()[1].startswith("「歬」就是「前」，《集韻》裡的「古作」") and plain == f"{LINE}\n{content['body'].splitlines()[1]}"
