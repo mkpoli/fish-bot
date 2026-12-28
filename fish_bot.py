@@ -1157,6 +1157,7 @@ _ASKS_POEM_RE = re.compile(
     rf"|(?:俳句|川柳|句)[をも]?[^。！？\n]{{0,6}}(?:詠|作|書|ひとつ|一つ)|\b(?:write|compose|make|give|another|viết|làm)\b[^.!?\n]{{0,30}}{_POEM_WORD}", re.IGNORECASE)
 _NO_POEM_RE = re.compile(rf"(?:不|[别別勿]|[没沒]|少|\bno\b|n[’']t|\bstop\b)[^，。！？!?\n]{{0,8}}(?:{_POEM_WORD}|[顺順]口溜|打油)", re.IGNORECASE)
 _FREE_VERSE_RE = re.compile(r"自由[体體]?[诗詩]|[现現]代[诗詩]|新[诗詩]|白[话話][诗詩]|自由詩|자유시|\bfree verse\b|thơ tự do", re.IGNORECASE)
+_NO_FREE_RE = re.compile(r"(?:不|[别別勿]|\bno\b|\bnot\b|n[’']t)[^，。！？!?\n]{0,8}$|(?:不|[别別勿]|\bnot?\b|n[’']t)[^，。！？!?\n]{0,24}(?:[诗詩]|verse|thơ)$", re.IGNORECASE)
 _OF_POEMS_RE = re.compile(r"[诗詩]|平仄|押[韵韻]|[韵韻]|格律|[绝絕]句|俳句|시|thơ|\bpoem|\bverse|\brhyme|什[么麼](?:体|體|形式)", re.IGNORECASE)
 
 
@@ -1169,7 +1170,8 @@ def asks_for_poem(said: str) -> bool:
 def poem_verdict(act: Act, request: str) -> verse.Verdict:
     """What the check says about the poem of a reply. Free verse passes only for somebody who asks for it."""
     if act.poem_form == "free":
-        return verse.Verdict("free", () if _FREE_VERSE_RE.search(request) else (verse.Fault("form", f"free verse only when it is asked for; else one of {', '.join(verse.FORMS)}"),))
+        wanted = _QUOTED_RE.sub("", _own_lines(request))
+        return verse.Verdict("free", () if (found := _FREE_VERSE_RE.search(wanted)) and not _NO_FREE_RE.search(wanted[:found.end()]) else (verse.Fault("form", f"free verse only when it is asked for; else one of {', '.join(verse.FORMS)}"),))
     return verse.check(act.poem_form, in_traditional(act.poem), act.poem_reading)
 
 

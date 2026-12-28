@@ -2,6 +2,7 @@
 import collections
 import dataclasses
 import json
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -64,6 +65,11 @@ def test_a_poem_knows_its_rhymes():
     ("lục bát", "Trăm năm trong cõi người ta\nChữ tài chữ mệnh khéo là ghét nhau\nTrải qua một cuộc bể dâu\nNhững điều trông thấy mà đau đớn lòng", "", True),
     ("lục bát", "Trăm năm trong cõi người ta\nChữ tài chữ mệnh khéo là ghét em", "", True),
     ("lục bát", "Trăm năm trong cõi người ta\nChữ tài chữ mệnh khéo cùng ghét nhau", "", False),
+    ("古詩", "春風吹入中\n滿院開新花\n秋雨落窗中\n歸去尋人家", "", True), ("古詩", "春風滿院天\n秋雨落窗天\n歸去尋人天\n燈下看殘天", "", False),
+    ("對句", "幾處殘燈尋墨色\n誰家古卷見秋山", "", True),
+    ("lục bát", "Đầu xuân vừa mới tháng giêng\nHoa đào trước ngõ nghiêng nghiêng cười chào", "", True),
+    ("lục bát", "Đường xa vạn dặm lưu ly\nHẹn ngày trở lại còn ghi trong lòng", "", True),
+    ("lục bát", unicodedata.normalize("NFD", "Trăm năm trong cõi người ta\nChữ tài chữ mệnh khéo là ghét nhau"), "", True),
     ("English", "The page is old, the ink is dry,\na whale has watched the night go by.", "", True),
     ("English", "The page is old, the ink is dry,\na whale has read it half the night.", "", False),
     ("English", "The page is old, the ink is bright,\na whale has read it half the night.", "", True),
@@ -135,3 +141,8 @@ def test_verse_in_the_line_goes_back_to_its_field():
     class Lookup:
         poem_state, poem_tries = "asked", 0
     assert "check_verse first" in fish_bot.reply_correction(act("今宵共辨蟲痕字，一筆初明已夜分。"), Lookup(), request="魚，寫首詩吧")
+
+
+@pytest.mark.parametrize("line, good", [("魚，寫首自由詩", True), ("不要寫自由詩，寫首絕句", False), ("> 自由詩\n魚，寫首詩", False), ("write me free verse", True)])
+def test_free_verse_only_when_asked_for(line, good):
+    assert fish_bot.poem_verdict(act("好", poem="風來\n書自己翻頁", poem_form="free"), line).good is good

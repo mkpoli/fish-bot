@@ -253,18 +253,23 @@ def old(text: str, *, strict: bool = True) -> Verdict:
     if len(lines) < 4 or not ways:
         return Verdict("", (Fault("體式", "四句以上，兩韻以上"),))
     form = "古絕" if len(lines) == 4 and {len(line) for line in lines} in ({5}, {7}) else "古詩"
-    ends = [unit[-1] for unit in ways[0]]
-    if missing := [end for end in ends if not readings(end, strict=strict)]:
-        return Verdict(form, (Fault("無音", f"「{'、'.join(missing)}」不見於《廣韻》"),))
+    ends = [unit[-1] for unit in ways[-1]]
     found = [whole for units in ways if (whole := _turns(units, strict))]
     if not found:
+        if missing := [end for end in ends if not readings(end, strict=strict)]:
+            return Verdict(form, (Fault("無音", f"「{'、'.join(missing)}」不見於《廣韻》"),))
         return Verdict(form, (Fault("出韻", f"「{'、'.join(ends)}」"),))
     turns, rhymes = min(found, key=lambda whole: whole[0])
-    faults = [Fault("重韻", f"「{char}」") for char in dict.fromkeys(ends) if ends.count(char) > 1] if len(lines) == 4 else []
+    # A long poem may come back to a rhyme word, a short one or two neighbours may not.
+    words = [char for char, _ in rhymes]
+    again = {char for char in words if words.count(char) > 1} if len(lines) <= 8 else {one for one, other in itertools.pairwise(words) if one == other}
+    faults = [Fault("重韻", f"「{char}」") for char in sorted(again)]
     return Verdict(form, tuple(faults), (f"換韻{turns - 1}次",) if turns > 1 else (), tuple((char, one.rhyme, one.fanqie) for char, one in rhymes))
 
 
-NUMBERS = set("一二三四五六七八九十百千萬兩雙半幾數")
+NUMBERS = set("二三四五六七八九十百千萬兩")
+# Words of number that stand against a figure as well: 一 and 孤, 雙 and 兩, 幾 and 三.
+OF_NUMBER = NUMBERS | set("一雙半幾數孤獨全諸群羣眾衆多少無重層疊滿萬")
 
 
 def couplet(text: str, *, strict: bool = True) -> Verdict:
@@ -282,7 +287,7 @@ def couplet(text: str, *, strict: bool = True) -> Verdict:
     for one, other in zip(*lines):
         if one == other:
             faults.append(Fault("對仗", f"「{one}」同字相對"))
-        elif (one in NUMBERS) != (other in NUMBERS):
+        elif {one, other} & NUMBERS and not {one, other} <= OF_NUMBER:
             faults.append(Fault("對仗", f"「{one}」對「{other}」，數目須對數目"))
     return Verdict("對句", tuple(faults), tuple(notes))
 
@@ -327,8 +332,10 @@ def _vietnamese(syllable: str) -> tuple[bool, str]:
     plain = unicodedata.normalize("NFD", syllable.casefold())
     tone = "".join(char for char in plain if char in "\u0300\u0301\u0303\u0309\u0323")
     bare = unicodedata.normalize("NFC", "".join(char for char in plain if char not in "\u0300\u0301\u0303\u0309\u0323"))
-    rhyme = re.sub(r"^(?:ngh|ng|nh|ch|gh|gi(?=[aăâeêoôơuư])|kh|ph|qu|th|tr|[bcdđghklmnpqrstvx])", "", bare)
-    return tone in LEVEL and not re.search(r"(?:c|ch|p|t)$", rhyme), rhyme
+    # giêng is gi with iêng, quy is qu with uy.
+    bare = {"gi": "gii"}.get(bare, re.sub(r"^qu(?=y)", "quu", re.sub(r"^gi(?=ê)", "gii", bare)))
+    rhyme = re.sub(r"^(?:ngh|ng|nh|ch|gh|gi(?=[aăâeêioôơuư])|kh|ph|qu|th|tr|[bcdđghklmnpqrstvx])", "", bare)
+    return tone in LEVEL and not re.search(r"(?:c|ch|p|t)$", rhyme), "i" if rhyme == "y" else re.sub(r"^yê", "iê", rhyme)
 
 
 # Rhymes that lục bát takes for one another.
@@ -339,7 +346,7 @@ _NEAR = [set(group.split()) for group in ("a ơ", "ai ay ây oai oay", "ong ông
 def luc_bat(text: str) -> Verdict:
     """六八: lines of six and eight syllables in turn, bằng and trắc at 2, 4, 6 and 8, the sixth syllable of the eight under the end of
     the six, and the end of the eight passed on to the next six."""
-    lines = [re.findall(r"[^\W\d_]+", line) for line in text.strip().splitlines() if line.strip()]
+    lines = [re.findall(r"[^\W\d_]+", line) for line in unicodedata.normalize("NFC", text).strip().splitlines() if line.strip()]
     if len(lines) < 2 or len(lines) % 2 or [len(line) for line in lines] != [6, 8] * (len(lines) // 2):
         return Verdict("lục bát", (Fault("lục bát", "các câu phải 6 và 8 chữ xen nhau"),))
     faults = []
