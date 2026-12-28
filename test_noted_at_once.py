@@ -90,8 +90,12 @@ def test_a_noted_matter_is_not_asked_about_any_more(tmp_path):
 def test_an_offer_to_explain_an_issue_is_no_offer_to_open_one():
     assert "without the word issue" not in faults("Do you want me to explain the issue?", "What does HTTP 404 mean?")
     assert "without the word issue" in faults("Shall I open an issue for this?", "the page is broken")
+    assert "without the word issue" in faults("Do you want an issue opened for this?", "the page is broken")
+    assert fish_bot._OFFERS_ISSUE_RE.sub("", "The page does not load. Shall I open an issue?").strip() == "The page does not load."
 
 
 def test_english_sentences_count_too():
     assert "one short sentence" in faults("It saves your draft. You can reload later. Shall I note this down?", "What is this button for?")
+    assert "one short sentence" in faults("It saves your draft. You can reload later.", "What is this button for?")
+    assert "one short sentence" not in faults("好的～ 就是一条公开的待办记录 🐳", "开成issue有何作用")
     assert "one short sentence" not in faults("It saves your draft.", "What is this button for?")

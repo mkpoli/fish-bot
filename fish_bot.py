@@ -1494,11 +1494,17 @@ _FISH_NAME_RE = re.compile(r"(?:大?肥|大笨?|本)?[魚鱼鯨鲸](?:姐姐|妹
 
 # 「这条要帮您开成 issue 吗？」, and a question what something is for.
 _OFFERS_ISSUE_RE = re.compile(
-    r"[^。！？!?\n]*(?:(?:[开開建提记記][^，。！？!?\n]{0,8}|要不要|需要)issue[^。！？!?\n]*(?:[吗嗎]|呢|[?？])|issue[^。！？!?\n]*(?:しておく|作る|立てる)[^。！？!?\n]*[?？]"
-    r"|\b(?:shall|should|want me to|do you want)\b[^.!?\n]*\b(?:open|file|create|raise|make|log|submit)\b[^.!?\n]{0,30}\bissue\b[^.!?\n]*\?)", re.IGNORECASE)
+    r"[^。！？!?\n]*(?:(?:[开開建提记記][^，。！？!?\n]{0,8}|要不要|需要)issue[^。！？!?\n]*(?:[吗嗎]|呢|[?？])|issue[^。！？!?\n]*(?:しておく|作る|立てる)[^。！？!?\n]*[?？])"
+    r"|\b(?:shall|should|want me to|do you want)\b(?=[^.!?\n]*\b(?:open|file|create|raise|make|log|submit)(?:ed|d)?\b)[^.!?\n]*\bissue\b[^.!?\n]*\?", re.IGNORECASE)
 _WHAT_FOR_RE = re.compile(
     r"有(?:何|[什甚][么麼]|啥)(?:作)?用|(?:[干幹]|做)(?:[什甚][么麼]|啥|嘛)用?的|[干幹]嘛用|用[来來](?:[干幹]|做)(?:[什甚][么麼]|啥|嘛)|何のため|何に使|무슨 소용|để làm gì"
     r"|\bwhat(?:'s| is| are)\b[^.!?\n]{0,40}\bfor\s*\?", re.IGNORECASE)
+
+
+def _sentences(text: str) -> int:
+    """How many sentences a reply has. A greeting, an emoji and a link are none."""
+    parts = re.split(r"[。！？!?～~\n]+|\.(?=\s|$)", _LINK_RE.sub("", text))
+    return sum(len(re.findall(r"\w", part)) >= 5 for part in parts)
 
 
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
@@ -1521,7 +1527,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if _OFFERS_ISSUE_RE.search(own) and not re.search(r"issue|[遗遺][书書]|イシュー|이슈", asked, re.IGNORECASE):
         faults.append("You ask a member whether to open an issue. A clear wish or fault is noted at once: set \"issue\" to true and say in plain words that you "
                       "note it, without the word issue and without a title. Only for a doubtful remark ask, in one short plain question, whether to note it down.")
-    if len(asked.strip()) <= 60 and _WHAT_FOR_RE.search(asked) and len(re.findall(r"[。！？!?～~](?=.)|\.(?=\s+\S)", _LINK_RE.sub("", own).strip(), re.DOTALL)) > 1:
+    if len(asked.strip()) <= 60 and _WHAT_FOR_RE.search(asked) and _sentences(own) > 1:
         faults.append("The member asks what something is for. Answer with one short sentence and nothing else.")
     if _SORRY_RE.search(own) and _PUN_RE.search(own):
         faults.append("You apologise and joke in one reply. Say plainly what was wrong and what it is now, without puns.")
