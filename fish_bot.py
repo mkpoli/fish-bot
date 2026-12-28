@@ -5323,10 +5323,64 @@ STICKER_SIZE = 240
 # The last stickers she sent in a room rest there: her next turns are offered the others, so a lively
 # talk gets different ones.
 STICKERS_RESTING = 8
-# The share of turns in which she is in the mood for a sticker. A wording alone works as a switch:
-# "now and then, not in every turn" gave one to the first answer of a talk and none to the next
-# ones, and anything stronger gave one to every answer (11-24).
-STICKER_MOOD = 0.6
+# After a sticker a room has none for STICKER_PAUSE seconds, and no more than STICKERS_AN_HOUR in any hour, so that
+# a lively talk is not flooded. A waiting line gives way to one only after STICKER_QUIET seconds without any.
+STICKER_PAUSE, STICKERS_AN_HOUR, STICKER_QUIET = 90.0, 12, 1800.0
+# How many stickers a turn is offered: the ones that fit the member's line, then the longest unsent.
+STICKERS_OFFERED = 14
+# What happens in a talk, and the stickers for it. "said" is the member's line, "say" the opening of hers
+# and "end" its last words; the first match counts.
+STICKER_EVENTS: tuple[tuple[str, str, re.Pattern[str], tuple[str, ...]], ...] = tuple(
+    (event, side, re.compile(pattern, re.IGNORECASE), names) for event, side, pattern, names in (
+        ("good night", "said", r"晚安|(?:去|先)睡(?:了|覺|觉)|おやすみ|잘 ?자|good ?night|ngủ ngon", ("sleepy", "cozy", "wave")),
+        ("greeting", "said", r"早安|早上好|大家好|(?:大肥)?[魚鱼]?[你您]好[呀啊！!～~ ]*$|おはよう|こんにちは|안녕|good morning|\bhello\b|\bhi\b|xin chào", ("wave", "hug", "coffee")),
+        ("thanks", "said", r"[謝谢][謝谢了]|多[謝谢]|感[謝谢恩]|辛苦|ありがと|고마|감사|\bthanks?\b|\bthx\b|cảm ơn", ("bow", "happy", "shy", "love", "pet")),
+        ("praise", "said", r"太[強强棒好]|真棒|好棒|厲害|厉害|牛[逼啊]|好[魚鱼]|乖|聰明|聪明|すごい|えらい|대단|\b(?:great|awesome|good fish|well done|nice)\b|giỏi", ("pet", "smug", "shy", "hearteyes", "sparkle")),
+        ("joke", "said", r"哈{2,}|笑死|笑[哭裂]|233|草$|[wｗ]{3,}$|ㅋ{2,}|\blo+l\b|\bha(?:ha)+\b|😂|🤣|😆", ("laugh", "tease", "popcorn", "whistle")),
+        ("food", "said", r"[飯饭吃餓饿]|米[飯饭糕]|湯圓|汤圆|烤|好吃|火[鍋锅]|ごはん|ご飯|밥|\b(?:rice|food|hungry|dinner|lunch)\b", ("skewer", "rice", "snack", "hungry")),
+        ("a sticker", "said", r"^\[sticker\]", ("peek", "hearteyes", "hug", "tease", "happy", "lurk")),
+        ("member was right", "say", r"[您你][說说]得[對对]|[說说]得是|原[來来](?:如此|是)|受教|[領领]教|長知識|长知识|そうだったのか|おっしゃる通り|말씀이 맞|you(?:'re| are) right", ("corrected", "goldfish", "wry", "bow")),
+        ("nothing done", "say", r"都[沒没]做成|失[敗败]|[沒没](?:能)?(?:改|存|寫|写|做|加)(?:成|上|好)|failed", ("sorry", "sweat", "dead", "beg")),
+        ("live", "say", r"(?:已[經经]?|正式|[總总]算都?|全部?)上[線线](?![書书的條条])|修好了|公開しました|\b(?:is|now) live\b", ("yay", "megaphone", "cheer", "clap")),
+        ("entered", "say", r"已[經经]?(?:入珍|入[庫库]|[錄录]|[寫写]|[補补]|[掛挂]|改|加|收|[標标]|建|[換换]|[貼贴])|(?:改|加|建|掛|挂|補|补|錄|录|收|換|换|貼|贴|標|标)(?:好|上)(?:了|啦)|(?:加|放|[補补])[進进]去?了|入珍啦|登録しました|\b(?:added|updated|entered|saved)\b", ("stamp", "fingergun", "ok", "camera")),
+        ("work noted", "say", r"[記记](?:下|進|进|到|上)|[轉转交][給给]|開成|开成|メモし|적어|\bnoted\b", ("note", "salute", "stamp", "books")),
+        ("not found", "say", r"[确確][实實]?[还還]?[没沒]有|[还還][没沒]有|(?:[沒没]有?|[查找搜翻]不|未)(?:能)?[查找搜翻見见]?(?:到|著|着)(?![的編编出])|[確确][認认]不了|不敢[亂乱断斷]|見つからな|찾지 못|(?:could|did)n[’']t find", ("shrug", "dizzy", "blank", "inspect")),
+        ("source found", "say", r"找到|查[到了過过]|翻(?:了|到)|[讀读]完|出[處处自]|[著着][錄录]|見於|见于|調べ|찾아|\bfound\b", ("idea", "books", "read", "glasses", "inspect")),
+        ("cannot", "say", r"做不[了到]|改不了|[開开打][不沒没][開开]|[點点]不[開开]|畫不|画不|できな|못 ?해|\bcan(?:no|')t\b", ("shrug", "beg", "slack", "cry")),
+        ("writing", "say", r"[筆笔][畫画順顺劃划]|[書书]法|草[書书]|毛[筆笔]|[寫写]法|缺[筆笔末]", ("brush", "glasses", "inspect")),
+        ("question back", "end", r"[？?][^？?\n]{0,12}$|想[確确][認认]", ("huh", "thinking", "peek")),
+        ("agreed", "say", r"^(?:好[的嘞呀啊]|可以|行[，呀啊]|[沒没][問问][題题]|能[，呀啊做]|當然|当然|はい|네|\bsure\b)", ("ok", "fingergun", "salute")),
+    ))
+# What goes out while she looks something up, in place of the waiting line.
+WAIT_STICKERS = ("salute", "inspect", "read", "books", "thinking", "glasses", "coffee", "camera")
+# How much of her answer says what it is about. A word deep in a long one belongs to a detail.
+STICKER_OPENING = 48
+_QUOTED_LINE_RE = re.compile(r"^>.*$", re.MULTILINE)
+_SPOKEN_TO_RE = re.compile(r"^@?[^，,。！!？?\n]{0,24}?老[師师][，,：:～~！! ]*|^(?:回)?殿下[，,：:～~！! ]*")
+_ASKS_STICKER_RE = re.compile(r"表情|[貼贴][圖图紙纸]|スタンプ|스티커|이모티콘|\bstickers?\b|nhãn dán", re.IGNORECASE)
+_GRUMBLES_RE = re.compile(
+    r"不[對对](?![應应稱称])|[錯错]了|搞[錯错]|不是(?:這|这|那)[個个]?(?:意思)?|[別别](?:再|[說说]|[發发吵])|不要(?:再|[說说]|[發发])|[閉闭]嘴|[煩烦]|刷屏|[沒没]用|答非所|[胡亂乱]+[說说]|[笨蠢傻]"
+    r"|混[亂乱]|[對对]不上|有[問问][題题]|[還还]不快|[發发]怒|生[氣气]|投[訴诉]|怎[麼么]又|又[來来忘錯错]|[為为]什[麼么](?:[還还]|不)|移除|うるさい|違う|ちがう|やめて|아니(?:야|에요)|그만|틀렸|\b(?:wrong|stop|spam|shut up|annoying|useless)\b|sai rồi"
+    , re.IGNORECASE)
+
+
+def no_sticker_under(said: str) -> bool:
+    """Whether a member's line is a complaint or about rights, where a sticker would make light of it."""
+    own = spoken(said)
+    return bool(_GRUMBLES_RE.search(own) or _RIGHTS_RE.search(own)) or complains_of_script(own)
+
+
+def sticker_event(said: str, say: str = "") -> tuple[str, tuple[str, ...]]:
+    """What happens in a member's line and her answer, and the stickers for it."""
+    own = _QUOTED_LINE_RE.sub("", said if said.startswith("[sticker]") else spoken(said)).strip()
+    opening = _SPOKEN_TO_RE.sub("", say.strip())[:STICKER_OPENING]
+    lines = {"said": own, "say": opening, "end": say.strip()[-STICKER_OPENING:]}
+    return next(((event, names) for event, side, pattern, names in STICKER_EVENTS if pattern.search(lines[side])), ("", ()))
+
+
+def longest_unsent(names: Iterable[str], sent_at: Mapping[str, int]) -> list[str]:
+    """Stickers in the order of their last sending, the ones never sent first."""
+    return sorted(names, key=lambda name: sent_at.get(name, 0))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -7197,6 +7251,13 @@ class Store:
             if wanted.get(str(row["name"])) == row["sha256"]
         }
 
+    def stickers_sent(self, user_id: str) -> list[tuple[str, int, str]]:
+        """Room, time and name of every sticker an account has sent, the oldest first."""
+        names = {sticker.meaning: sticker.name for sticker in STICKERS}
+        rows = self.db.execute("SELECT room_id, ts, body FROM events WHERE sender=? AND msgtype='m.sticker' ORDER BY ts", (user_id,))
+        return [(str(row["room_id"]), int(row["ts"]), names[body]) for row in rows
+                if (body := str(row["body"]).removeprefix("[sticker]").strip()) in names]
+
     def set_sticker(self, name: str, sha256: str, mxc: str, size: int) -> None:
         self.db.execute(
             "INSERT INTO stickers(name, sha256, mxc, size) VALUES(?,?,?,?) "
@@ -7973,7 +8034,7 @@ The user message is JSON describing the room. `forwarded_record` in a message is
 
 Return only a json object with this shape:
 {"say": "what you post, empty to stay quiet; a line break starts a new chat bubble", "react": null or {"to": index of a message, "emoji": "one emoji"}, "sticker": null or the name of one sticker, "issue": false, "feedback": false, "pr": false, "recap": false, "remember": false, "proposal": null}
-"stickers" in the user message lists the stickers you have, drawn as you; send one alone or after a line. When "sticker_mood" is true, send one whenever one of them shows the mood of what you say. When it is false, send one only when someone asks for a sticker.
+"stickers" in the user message lists the stickers you have, drawn as you; send one alone or after a line. When "sticker_mood" is true, send one whenever one of them shows the mood of what you say or what has just happened, also after an answer with data or a link; people enjoy the rare ones. When it is false, send one only when someone asks for a sticker.
 Set "issue" to true when someone explicitly asks you to file, open, track, update, comment on, or close a GitHub issue (including adding a correction, attribution fix, or link to an existing issue like #1725), or to report a bug to the maintainers.
 Also set "issue" to true when someone shares an uploaded file and says it is for a Roadmap book: a `Reference ID: <uuid>-<filename>`, a file.mkpo.li link, or the bare `<uuid>-<filename>` name (such as `b3f32192-19b0-…-广韵 五卷 ….zip`). The issue step records it on the open issue for that book. An upload goes into 文献学書庫 only when the person asks for 文献学書庫; when they say neither, ask which one.
 A request to save or change several things (books, characters, tags, records) is done as a list of jobs, one turn each. As soon as you know what the items are, answer with "jobs": [{"name": "short name of the item in the person's language", "task": "what to do for it, with every detail, link, edition and category already known"}], one entry per item in the order asked, and stop: look nothing up for the items and save nothing in this turn. Use tools before that only to learn which items are meant, such as reading the issue that lists them. The room gets the list from you automatically and hears again when all of it is done. `room.job_list` is the list still open for the person you answer. When they change it, give "jobs" again: the number of every waiting job that stays, {"number": 1, "name": "...", "task": "..."} for one that changes, new objects for additions, and [] to call off all that is waiting; `say` confirms the change in one line. Otherwise leave "jobs" out. Do not do a listed job in such a turn, and never ask anyone to call you again.
@@ -20488,6 +20549,11 @@ class Bot:
         self._user_chats: dict[str, list[float]] = {}
         self._room_chats: dict[str, list[float]] = {}
         self._recent_stickers: dict[str, list[str]] = {}
+        # When each sticker was last sent anywhere, and when each room had its last ones.
+        self._sticker_last: dict[str, int] = {}
+        self._sticker_times: dict[str, list[int]] = {}
+        for room_id, at, name in store.stickers_sent(self.user_id):
+            self._sticker_sent(room_id, name, at)
         self._unread: dict[str, dict[str, Any]] = {}
         self._performed = ""
         self._jobs_due = 0.0
@@ -21396,18 +21462,14 @@ class Bot:
         self._broke_count[room_id] = count + 1
         lines = BROKE_LINES[self._language(room_id, event_id, line)]
         self._tell(room_id, event_id, lines[count % len(lines)], reply=True)
-        uploaded = self.store.stickers().get(BROKE_STICKER)
-        if uploaded is not None:
-            mxc, size = uploaded
-            sticker = next((item for item in STICKERS if item.name == BROKE_STICKER), None)
-            if sticker is not None:
-                key = hashlib.sha256(f"broke {event_id}".encode()).hexdigest()[:40]
-                content = {"body": sticker.meaning, "url": mxc, "info": {
-                    "w": STICKER_SIZE, "h": STICKER_SIZE, "mimetype": "image/png", "size": size}}
-                try:
-                    self.matrix.send(room_id, content, f"fish-bk-{key}", "m.sticker")
-                except MatrixError as error:
-                    log.warning("broke sticker in %s: %s", room_id, error)
+        content = self._sticker_content(BROKE_STICKER)
+        if content is not None:
+            key = hashlib.sha256(f"broke {event_id}".encode()).hexdigest()[:40]
+            try:
+                self.matrix.send(room_id, content, f"fish-bk-{key}", "m.sticker")
+                self._sticker_sent(room_id, BROKE_STICKER)
+            except MatrixError as error:
+                log.warning("broke sticker in %s: %s", room_id, error)
 
     def _replies_to_me(self, room_id: str, event: dict[str, Any]) -> bool:
         """Whether a person's message replies to one of the bot's own, by the log or else by asking
@@ -23265,6 +23327,9 @@ class Bot:
                 acked = False
                 # Read here, since the line itself goes out from a timer, which may not read the database.
                 lang = self._language(room_id, event_id) if task == "called" else ""
+                wait_name = next(iter(self._stickers_free(room_id, WAIT_STICKERS)), "") if (
+                    task == "called" and self._sticker_due(room_id, asks, STICKER_QUIET)) else ""
+                wait_sticker = self._sticker_content(wait_name) if wait_name else None
 
                 def ack_working(_tool: str) -> None:
                     nonlocal acked, ack_timer, ack_done
@@ -23282,7 +23347,11 @@ class Bot:
                             self._acked_at[room_id] = time.monotonic()
                             # Sent under the lock so cancel_working_ack waits for it and the ack never lands after the reply.
                             with contextlib.suppress(MatrixError):
-                                self._tell(room_id, event_id, WORKING_LINES[lang], tag="working")
+                                if wait_sticker is None or self._awaiting.get(room_id) == event_id:
+                                    self._tell(room_id, event_id, WORKING_LINES[lang], tag="working")
+                                else:
+                                    self.matrix.send(room_id, wait_sticker, f"fish-ws-{hashlib.sha256(event_id.encode()).hexdigest()[:40]}", "m.sticker")
+                                    self._sticker_sent(room_id, wait_name)
 
                     with ack_lock:
                         if acked or ack_done or ack_timer is not None:
@@ -23380,8 +23449,9 @@ class Bot:
                     self.perform(room_id, event_id, gated, events, task=task, reply_to=reply_to, typed=0.0)
                     self._spoke_at[room_id] = time.monotonic()
                 return gated
-            offered = self._stickers_now(room_id)
-            mood = self._random() < STICKER_MOOD
+            sticker_line = "" if trigger is None or trigger >= len(events) else str(events[trigger]["body"])
+            offered = self._stickers_now(room_id, sticker_line)
+            mood = self._sticker_due(room_id, sticker_line)
             mem = self.recall(room_id, events, names)
             named = self._records_named(events, trigger, called=[line for _, line in asked or ()] if task == "catchup" else (), whole=task == "visit")
             if named and self.lookup is not None and self.lookup.compendium is not None:
@@ -23514,7 +23584,7 @@ class Bot:
                                           say=act.say if act.interest >= SAY_INTEREST else (),
                                           react=act.react if act.interest >= REACT_INTEREST else "",
                                           sticker=act.sticker if act.interest >= REACT_INTEREST else "")
-            if act.sticker and act.sticker not in offered:
+            if act.sticker and (act.sticker not in offered or not mood and not _ASKS_STICKER_RE.search(sticker_line)):
                 act = dataclasses.replace(act, sticker="")
             if trigger is not None and trigger < len(events) and self._nothing_to_file(str(events[trigger]["body"])):
                 # Only what the member says themselves can ask for an issue or a job.
@@ -23522,6 +23592,8 @@ class Bot:
             saved = self.lookup is not None and bool(self.lookup.local_writes_succeeded)
             if act.sticker == "note" and not (saved or act.issue or act.pr or act.feedback or act.jobs or self._direct_write_handled(act)):
                 act = dataclasses.replace(act, sticker="")
+            if mood and not act.sticker and task in ("called", "follow"):
+                act = dataclasses.replace(act, sticker=self._fitting_sticker(room_id, sticker_line, act, noted=saved or act.issue))
             if any(vows(line) for line in act.say) and _admits_mistake("\n".join(act.say)):
                 act = dataclasses.replace(act, say=without_vows(act.say))
             if any(sets_one_script(line) for line in act.say):
@@ -24061,12 +24133,8 @@ class Bot:
             if self._awaiting.get(room_id) == event_id:
                 entry["held"] = True
             box.append(entry)
-        uploaded = self.store.stickers().get(act.sticker) if act.sticker else None
-        if uploaded is not None:
-            mxc, size = uploaded
-            sticker = next(item for item in STICKERS if item.name == act.sticker)
-            content = {"body": sticker.meaning, "url": mxc, "info": {
-                "w": STICKER_SIZE, "h": STICKER_SIZE, "mimetype": "image/png", "size": size}}
+        content = self._sticker_content(act.sticker) if act.sticker else None
+        if content is not None:
             box.append({"due": due + 1.0 * self._pace, "content": content, "key": f"fish-k-{key}", "type": "m.sticker",
                         "sticker": act.sticker, "task": task,
                         # It says that something was noted, and stays only when the issue came of it.
@@ -24121,7 +24189,7 @@ class Bot:
                     self._last_bot_say = last_map
                 last_map[room_id] = (item["say_summary"], time.monotonic())
             if item.get("sticker"):
-                self._recent_stickers[room_id] = [*self._recent_stickers.get(room_id, []), item["sticker"]][-STICKERS_RESTING:]
+                self._sticker_sent(room_id, item["sticker"])
         if not box:
             self._outbox.pop(room_id, None)
             return
@@ -24463,10 +24531,44 @@ class Bot:
                 if room_id not in self._outbox:
                     self.matrix.typing(room_id, self.user_id, timeout_ms=0)
 
-    def _stickers_now(self, room_id: str) -> dict[str, tuple[str, int]]:
-        """The stickers she may send in a room this turn: all but the last few she sent there."""
-        resting = self._recent_stickers.get(room_id, [])
-        return {name: image for name, image in self.store.stickers().items() if name not in resting}
+    def _sticker_sent(self, room_id: str, name: str, at: int | None = None) -> None:
+        """Take down a sticker that went out."""
+        at = now_ms() if at is None else at
+        self._sticker_last[name] = at
+        self._sticker_times[room_id] = [*(one for one in self._sticker_times.get(room_id, []) if one > at - 3_600_000), at]
+        self._recent_stickers[room_id] = [*self._recent_stickers.get(room_id, []), name][-STICKERS_RESTING:]
+
+    def _sticker_due(self, room_id: str, said: str, pause: float | None = None) -> bool:
+        """Whether a room can have a sticker now, under a line that bears one."""
+        times = [one for one in self._sticker_times.get(room_id, []) if one > now_ms() - 3_600_000]
+        return len(times) < STICKERS_AN_HOUR and not (times and now_ms() - times[-1] < (STICKER_PAUSE if pause is None else pause) * 1000) and not no_sticker_under(said)
+
+    def _stickers_free(self, room_id: str, names: Iterable[str] | None = None) -> list[str]:
+        """Stickers that do not rest in a room, the longest unsent first."""
+        uploaded, resting = self.store.stickers(), self._recent_stickers.get(room_id, [])
+        return longest_unsent([name for name in (uploaded if names is None else names) if name in uploaded and name not in resting], self._sticker_last)
+
+    def _stickers_now(self, room_id: str, said: str = "") -> list[str]:
+        """The stickers of a turn: the ones that fit the member's line, then the longest unsent. A member who asks for one has them all."""
+        free = self._stickers_free(room_id)
+        if _ASKS_STICKER_RE.search(said):
+            return free
+        fitting = self._stickers_free(room_id, sticker_event(said)[1])
+        return list(dict.fromkeys([*fitting, *free]))[:STICKERS_OFFERED]
+
+    def _fitting_sticker(self, room_id: str, said: str, act: Act, *, noted: bool) -> str:
+        """A sticker for an answer the model gave none, when what happens in it has one."""
+        say = "\n".join(act.say)
+        if not say or apologises(say):
+            return ""
+        return next((name for name in self._stickers_free(room_id, sticker_event(said, say)[1]) if noted or name != "note"), "")
+
+    def _sticker_content(self, name: str) -> dict[str, Any] | None:
+        uploaded = self.store.stickers().get(name)
+        if uploaded is None:
+            return None
+        return {"body": next(item.meaning for item in STICKERS if item.name == name), "url": uploaded[0],
+                "info": {"w": STICKER_SIZE, "h": STICKER_SIZE, "mimetype": "image/png", "size": uploaded[1]}}
 
     def ensure_stickers(self, fetch: Any = None, stickers_dir: Path = STICKERS_DIR) -> None:
         """Upload the stickers the homeserver does not hold yet, each checked against its hash."""

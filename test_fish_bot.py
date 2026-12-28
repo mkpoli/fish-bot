@@ -1223,6 +1223,7 @@ def test_sends_the_sticker_the_model_picks_after_its_line(tmp_path):
 
 def test_a_sticker_follows_right_after_another_but_not_the_same(tmp_path, monkeypatch):
     monkeypatch.setattr(fish_bot, "STICKERS_RESTING", 2)
+    monkeypatch.setattr(fish_bot, "STICKER_PAUSE", 0.0)
     bot, matrix, store = make_bot(tmp_path)
     for name in ("yay", "love", "ok"):
         store.set_sticker(name, next(s.sha256 for s in fish_bot.STICKERS if s.name == name), f"mxc://example/{name}", 1)
@@ -1236,19 +1237,7 @@ def test_a_sticker_follows_right_after_another_but_not_the_same(tmp_path, monkey
     assert offers == [{"yay", "love", "ok"}, {"love", "ok"}, {"ok"}, {"yay"}]
     sent = [content["url"] for _, kind, content in matrix.events if kind == "m.sticker"]
     assert sent == ["mxc://example/yay", "mxc://example/love", "mxc://example/ok", "mxc://example/yay"]
-    assert bot._stickers_now("!elsewhere:example").keys() == {"yay", "love", "ok"}
-
-
-@pytest.mark.parametrize(("drawn", "mood"), [(0.0, True), (fish_bot.STICKER_MOOD, False), (0.99, False)])
-def test_a_turn_draws_whether_she_is_in_the_mood_for_a_sticker(tmp_path, drawn, mood):
-    bot, _, store = make_bot(tmp_path, act=act("好耶"))
-    store.set_sticker("yay", next(s.sha256 for s in fish_bot.STICKERS if s.name == "yay"), "mxc://example/yay", 1)
-    bot._random = lambda: drawn
-    trigger = event("大肥魚!", event_id="$call")
-    bot.ingest(ROOM, trigger, backfilled=False)
-    bot.answer(ROOM, trigger)
-    assert bot.gemini.sticker_mood is mood
-    assert bot.gemini.sticker_offers == ("yay",)
+    assert set(bot._stickers_now("!elsewhere:example")) == {"yay", "love", "ok"}
 
 
 def test_the_model_is_told_her_sticker_mood():
