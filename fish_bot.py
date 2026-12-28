@@ -520,8 +520,7 @@ _BOOK_TITLE_RE = re.compile(r"《[^《》\n]*》|〈[^〈〉\n]*〉")
 
 def _told_not_to_write(line: str) -> bool:
     """Whether a line says to leave the compendium alone. The title of a book, 《不要寫怪字》, says nothing of the kind."""
-    # Without a gap 「不要《…》加」 still reads as one order, and with one "don't add《…》to" does.
-    return any(COMPENDIUM_NOT.search(_BOOK_TITLE_RE.sub(gap, line)) for gap in ("", " "))
+    return bool(COMPENDIUM_NOT.search(_BOOK_TITLE_RE.sub(" ", line)))
 
 
 # Of several callers answered at once, the one whose words ask to write to the compendium is the one it counts against.
