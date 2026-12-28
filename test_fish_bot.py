@@ -620,15 +620,12 @@ def test_ingest_skips_an_edit(tmp_path):
 
 def test_issues_have_no_daily_cap(tmp_path):
     github = FakeGitHub()
-    config = fish_bot.Config(user_id=USER, display_name="Big Fat Fish",
-                             context_messages=20)
-    bot, matrix, store = make_bot(tmp_path, decision_value=decision(), github=github, config=config)
-    trigger = event("Big Fat Fish, open an issue, this should be fixed", event_id="$call")
-    bot.ingest(ROOM, trigger, backfilled=False)
+    bot, matrix, store = make_bot(tmp_path, decision_value=decision(), github=github)
+    for number in range(200):
+        store.add_issue("mkpoli/glyph-atlas", 1000 + number, f"Other matter {number}", "https://example.com", ROOM, f"$old{number}")
+    bot.ingest(ROOM, event("Big Fat Fish, open an issue, this should be fixed", event_id="$call"), backfilled=False)
     bot._to_desk(ROOM, "$call", "open an issue, this should be fixed", "@reader:example")
-    assert len(github.created) == 1
-    assert store.outcome("$call")[0] == "opened"
-    assert "issue limit" not in matrix.sent[0][1]["body"]
+    assert len(github.created) == 1 and store.outcome("$call")[0] == "opened"
 
 
 def test_config_reads_toml_and_resolves_relative_paths(tmp_path):
@@ -6356,7 +6353,7 @@ def test_site_state_roadmap_parses_curated_siku_editions_and_direct_feedback_byp
     bk = lookup.run("site_state", {"site": "glyphatlas", "kind": "books", "query": "洪武正韵"})
     assert bk["curated_editions"][0]["title"] == "洪武正韻"
 
-    # Direct feedback right after a prior feedback filing in the same room is read too.
+    # Direct feedback is read.
     github = FakeGitHub()
     bot, _, store = make_bot(tmp_path / "fb", github=github)
     bot.gemini.act_value = act("收到！洪武正韵也会一并补标好～", feedback=True)
@@ -13737,6 +13734,15 @@ def test_what_only_github_holds_up_is_tried_until_it_is_written(tmp_path):
     github.error = None
     pay(bot)
     assert len(github.created) == 1 and not bot._owed() and "/issues/42" in sent_texts(matrix)[-1]
+
+
+def test_what_github_will_never_take_is_given_up_and_said(tmp_path):
+    bot, matrix, _, github = issue_room(tmp_path, desk=decision(title="Qing forms"), act_value=act("好～", issue=True))
+    github.error = fish_bot.GitHubError("GitHub answered 422: Validation Failed")
+    talk_to(bot, "大肥魚，幫我記這條", "$a")
+    for _ in range(5):
+        pay(bot)
+    assert not bot._owed() and sent_texts(matrix)[-1] == fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"]
 
 
 def test_a_failed_desk_keeps_what_was_asked_for(tmp_path):

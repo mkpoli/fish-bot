@@ -2259,7 +2259,7 @@ class Elsewhere:
             for pause in ISSUE_PAUSES:
                 time.sleep(pause)
                 self._look(event_id)
-                if self.store.elsewhere(event_id, repo)["state"] in ("opened", "refused", "failed"):
+                if self.store.elsewhere(event_id, repo)["state"]:
                     break
         return self.store.elsewhere(event_id, repo)
 
@@ -2313,8 +2313,8 @@ class Elsewhere:
                 log.info("opened %s#%s for %s", row["repo"], number, row["event_id"])
         elif state in ("refused", "failed") and told_by not in str(row["heard"]).split():
             if state == "refused" and str(content.get("why") or "").startswith("too many"):
-                # Its number says nothing against a text. It waits for its turn.
-                state = "failed"
+                # The number of the others says nothing against this one. It is sent again a little later.
+                state = "unsent"
             # The answer to an earlier try is still in the room and says nothing about this one.
             until = content.get("until") if content.get("waits") is True else 0
             until = until if isinstance(until, int) and not isinstance(until, bool) and 0 < until < now_ms() + 2 * 86_400_000 else 0
@@ -2554,6 +2554,8 @@ def _drawn_chars(value: Any) -> list[str]:
 # has to be written is tried each hour after that, until it is.
 OWED_WAITS = (60, 300, 1800)
 OWED_HOUR = 3600
+# What GitHub answers to a text or a place it will never take. Everything else can pass: a limit, a key, a bad line.
+_NEVER_TAKEN_RE = re.compile(r"GitHub answered (?:404|410|422)\b")
 OWED_LINES = {
     "zh-Hans": "这条暂时没记上，本鲸自己会再试，好了把链接贴上来。",
     "zh-Hant": "這條暫時沒記上，本鯨自己會再試，好了把鏈接貼上來。",
@@ -22934,7 +22936,8 @@ class Bot:
             self.store.set_setting("owed-issues", json.dumps(rest, ensure_ascii=False))
             return
         item["tries"] += 1
-        last = item["tries"] >= len(OWED_WAITS) and not item["decision"].get("open")
+        tried = item["tries"] >= len(OWED_WAITS)
+        last = tried and not item["decision"].get("open")
         if not last:
             item["due"] = now_ms() + (OWED_WAITS[item["tries"]] if item["tries"] < len(OWED_WAITS) else OWED_HOUR) * 1000
         # Counted before the try, so that one that brings the bot down is not made forever.
@@ -22959,7 +22962,8 @@ class Bot:
         except (ModelError, GitHubError) as error:
             self.github._issues = []
             log.warning("the issue owed in %s for %s, try %d: %s", room_id, event_id, item["tries"], error)
-            if last:
+            if last or tried and isinstance(error, GitHubError) and _NEVER_TAKEN_RE.match(str(error)):
+                self.store.set_setting("owed-issues", json.dumps(rest, ensure_ascii=False))
                 log.error("issue given up after %d tries: %s in %s: %s", item["tries"], event_id, room_id, error)
                 lang = self._language(room_id, event_id)
                 self._tell(room_id, event_id, ISSUE_QUESTIONS["retry"].get(lang) or ISSUE_QUESTIONS["retry"]["en"], tag="given-up")
@@ -25054,11 +25058,17 @@ class Bot:
             return issue
         lang = self._language(room_id, event_id)
         body = re.sub(r"(\nFrom the Matrix discussion in [^\n]*?) Participants: [^\n]*$", r"\1", body)
-        row = self.elsewhere.open(room_id, event_id, repo, decision.title, body, lang, names=names.values())
+        # A second line on a matter whose issue is still on its way is no second issue.
+        row = next((one for one in self.store.elsewheres(room_id) if one["repo"] == repo and one["event_id"] != event_id
+                    and one["state"] != "refused" and similar_title(decision.title, str(one["title"]))), None)
+        if row is not None:
+            kept_for = str(row["event_id"])
+        else:
+            row, kept_for = self.elsewhere.open(room_id, event_id, repo, decision.title, body, lang, names=names.values()), event_id
         if row["state"] == "opened":
-            self.store.set_elsewhere(event_id, repo, told="number")
+            self.store.set_elsewhere(kept_for, repo, told="number")
             return Elsewhere.issue(row)
-        self.store.set_elsewhere(event_id, repo, told="given up" if row["state"] == "refused" else "later")
+        self.store.set_elsewhere(kept_for, repo, told="given up" if row["state"] == "refused" else "later")
         if row["state"] == "refused":
             log.error("no issue in %s for %s: %s", repo, event_id, row["why"])
         lead = "" if after_chat else without_promises(decision.reply.strip())[:MAX_REPLY - 400]

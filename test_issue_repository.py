@@ -135,15 +135,26 @@ def test_a_failure_waits_for_the_computer_which_tries_again(room):
     assert "#501" in sent_texts(room.matrix)[1]
 
 
+def test_a_second_line_on_a_matter_that_waits_opens_no_second_issue(room):
+    room.file(title="Add the phases of the Qing table", event_id="$one")
+    room.file(title="Add the phases of the Qing table", event_id="$two")
+    room.file(title="Search forgets its page on phones", event_id="$three")
+    assert [asked["event_id"] for asked in room.asked] == ["$one", "$three"]
+
+
 def test_too_many_is_never_the_last_word(room):
     """27 December, 19:47: 「这条还没能开进 mkpoli/fish-bot：too many issues were opened just now; send it again later」."""
-    room.answers = [{"state": "refused", "why": "too many issues were opened just now; send it again later"}]
+    room.answers = [{"state": "refused", "why": "too many issues were opened just now; send it again later"}] * 2 + [{}]
     room.file()
-    said = sent_texts(room.matrix)
-    assert said == [fish_bot.ELSEWHERE_LINES["zh-Hant"]["failed"].format(repo="mkpoli/han-input")] and len(room.asked) == 1
-    room.hear(room.answer(room.asked[0]), after=5)
+    assert len(room.asked) == 1 and len(sent_texts(room.matrix)) == 1 and "too many" not in sent_texts(room.matrix)[0]
+    room.wait(3600)
+    assert len(room.asked) >= 2 and [asked["body"] for asked in room.asked] == [room.asked[0]["body"]] * len(room.asked)
+    if len(room.asked) == 2:
+        room.hear(room.answer(room.asked[1], "refused", why="too many"), after=5)
+        room.wait(3600)
+    room.hear(room.answer(room.asked[-1]), after=5)
     room.wait(60)
-    assert "#501" in sent_texts(room.matrix)[1]
+    assert len(sent_texts(room.matrix)) == 2 and "#501" in sent_texts(room.matrix)[1]
 
 
 def test_a_refused_one_that_opens_later_is_told(room):
