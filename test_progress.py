@@ -81,3 +81,16 @@ def test_the_newest_post_on_it_is_always_there():
     live = "樂譜的「按音高」已經上線：樂譜頁搜尋框右邊有兩個按鈕。"
     found = [row["body"] for row in fish_bot.posts_on("樂譜按音高做好了嗎", [*posts(), *posts(*older)[:5], {"body": live}])]
     assert live in found and any("pull/560" in body for body in found)
+
+
+@pytest.mark.parametrize("line", ["魚 度量衡頁面上線了嗎", "魚 樂譜按音高做好了嗎", "表格弄好了没", "IDS做完了嗎"])
+def test_is_it_done_is_such_a_question(line):
+    assert fish_bot.asks_progress(line)
+
+
+def test_a_name_beside_chinese_words_is_found():
+    assert fish_bot.posts_on("魚 IDS什麼時候上線", posts("IDS輸入法已完成"))
+
+
+def test_a_subject_every_post_is_about_is_found():
+    assert fish_bot.posts_on("魚 度量衡什麼時候上線", [{"body": f"度量衡第{number}次更新"} for number in range(4)])

@@ -2349,13 +2349,13 @@ PROGRESS_DAYS = 7
 PROGRESS_POSTS_SHOWN = 4
 _WHEN = r"(?:什[么麼麽][时時]候|啥[时時]候|[几幾何][时時]|哪[天日])"
 _ASKS_PROGRESS_RE = re.compile(
-    rf"{_WHEN}|[进進]度|[进進]展|(?:好|完|完成|上[线線綫綾]|[动動]工|[开開]始|做|弄|修|更新)(?:了|好|完){0,3}(?:[吗嗎沒没]|[?？])|做到(?:哪|什)|[还還][没沒]"
+    rf"{_WHEN}|[进進]度|[进進]展|(?:好|完|完成|上[线線綫綾]|[动動]工|[开開]始|做|弄|修|更新)(?:了|好|完){{0,3}}(?:[吗嗎沒没]|[?？])|做到(?:哪|什)|[还還][没沒]"
     r"|いつ|進捗|できた|언제|진행|bao giờ|khi nào|tiến độ|\b(?:when|progress|status|eta|(?:done|ready|live|finished) yet|is [^?\n]{1,40} (?:done|ready|live|up))\b", re.IGNORECASE)
 # The words of the question itself, and what is set before a picture's text.
 _PROGRESS_WORDS_RE = re.compile(
     rf"{_WHEN}|[进進]度|[进進]展|[上][线線綫綾]|(?:怎[么麼麽][样樣]?|如何)|^\s*\[(?:image|file|video|audio|sticker)\]|いつ|進捗|언제|진행|bao giờ|khi nào|tiến độ"
     r"|\b(?:when|will|the|is|are|has|have|page|pages|live|ready|done|finished|yet|status|progress|what|how|about|for|and|does|coming)\b", re.IGNORECASE)
-_WHOLE_RE = re.compile(rf"[{HAN}ぁ-ヶー가-힣]+|[^\W_]+")
+_WHOLE_RE = re.compile(rf"[{HAN}ぁ-ヶー가-힣]+|(?:(?![{HAN}ぁ-ヶー가-힣])[^\W_])+")
 
 
 def _pieces(text: str) -> set[str]:
@@ -2382,7 +2382,7 @@ def posts_on(question: str, posts: Sequence[sqlite3.Row], limit: int = PROGRESS_
     pieces = [_pieces(str(post["body"])) for post in posts]
     asked = _pieces(_PROGRESS_WORDS_RE.sub(" ", _own_lines(question)))
     counts = {piece: sum(piece in own for own in pieces) for piece in asked}
-    weight = {piece: math.log(1 + len(posts) / count) for piece, count in counts.items() if 0 < count <= max(3, len(posts) // 3)}
+    weight = {piece: math.log(1 + len(posts) / count) for piece, count in counts.items() if 0 < count <= max(8, len(posts) // 3)}
     seen: dict[str, int] = {}
     kept: list[int] = []
     first = 0.0
