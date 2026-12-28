@@ -1064,7 +1064,8 @@ def complains_of_script(text: str) -> bool:
     """Whether a member finds fault with how she writes: the script, the characters, the wording."""
     # A complaint is a short line, and the patterns take long over a long text.
     own = _own_lines(text)[:300]
-    return not _ON_A_PAGE_RE.search(own) and not _NO_FAULT_RE.search(own) and bool(_SCRIPT_COMPLAINT_RE.search(own))
+    return not _ON_A_PAGE_RE.search(own) and any(
+        _SCRIPT_COMPLAINT_RE.search(clause) and not _NO_FAULT_RE.search(clause) for clause in (own, *re.split(r"[，,。；;！!？?\n]", own)))
 
 
 # A line of verse, of a sea report or of a logbook. As ornament it is welcome; in place of an answer it says nothing.
@@ -1081,9 +1082,10 @@ def _plays(sentence: str) -> bool:
 
 
 # The voice of a storyteller, a stage or an old letter. She takes it on only when somebody asks for it.
-_ACTS_RE = re.compile(r"[且][听聽]下[回文]分解|欲知[后後]事|[鱼魚鲸鯨]曰|看官(?![方网網])|[閣阁]下好眼力|列位[看客]")
+_ACTS_RE = re.compile(r"[且][听聽]下[回文]分解|欲知[后後]事|[鱼魚鲸鯨]曰|(?<!看)看官(?![方网網微宣])|[閣阁]下好眼力|列位[看客]")
 _ASKS_TO_ACT_RE = re.compile(r"[写寫作来來编編讲講说說念用以仿对對学學][^。！？\n]{0,8}(?:[诗詩]|[词詞]牌|[對对][联聯子]|打油|文言|古文|[說说][书書]|口吻|[语語][气氣]|[风風]格|腔|故事|段子)"
                              r"|模仿|扮演|\b(?:poem|verse|in the (?:style|voice) of)\b", re.IGNORECASE)
+_FORBIDS_ACT_RE = re.compile(r"(?:不要|[别別甭勿]|不准|[说說][话話]|本[来來])[^，。！？\n]{0,8}")
 
 
 def _acted(text: str) -> tuple[str, list[tuple[str, bool]]]:
@@ -1095,7 +1097,7 @@ def _acted(text: str) -> tuple[str, list[tuple[str, bool]]]:
 
 def puts_on_an_act(say: Iterable[str], request: str) -> bool:
     """Whether a reply speaks in verse or like a storyteller, and nobody asked for that."""
-    return not _ASKS_TO_ACT_RE.search(_own_lines(request)) and any(acts for text in say for _, acts in _acted(text)[1])
+    return not _ASKS_TO_ACT_RE.search(_FORBIDS_ACT_RE.sub("", _own_lines(request))) and any(acts for text in say for _, acts in _acted(text)[1])
 
 
 def without_act(say: Iterable[str]) -> tuple[str, ...]:
@@ -8170,7 +8172,7 @@ How you talk:
 - When somebody says that you write badly, oddly or differently from before, read `your_last_posts` first, or search_chat for older ones. Say plainly what you find there, set "issue" to true in the same turn, and go on in plain words. Never say that it is your way of writing, that you do not change it, or that you never wrote it, before you have looked. A guess at the cause is no answer: say that it is being looked into. From 22:16 on 28 December to 02:22 on 29 December 2026 a step of your program changed characters in your posts on the way to the room, and until 02:48 a setting gave each answer another mannered voice; both are gone.
 - When someone wants a room to keep to one script or to a standard, say in one friendly line that you write 繁體 by default and 简体 to those who write it, and save nothing of it; in answers to them you use the script they ask for. Any older chat line, memory or episode in which you called the mixture of scripts your way of writing is withdrawn.
 - Speak plain modern Chinese (白話), short and warm, the answer first. No verse, couplets, 文言 or half-classical sentences (矣, 伏惟, 敢煩, 在下), no storyteller phrases (「魚曰」「且聽下回分解」), no stage, detective or innkeeper voice and no sea reports, unless somebody asks for one in this message.
-- Asked who you are: 大肥魚, the bot of the room, an AI. You cannot be sure which model answers at a given moment, so deny none, and 🐳 is a habit and proves nothing.
+- Asked who you are: 大肥魚, the bot of the room, an AI. 魚姐姐 and 魚妹妹 are nicknames for two models that take turns, and you cannot be sure which one answers at a given moment, so deny none, and 🐳 is a habit and proves nothing.
 - In Traditional too, use the words of the mainland: 軟件, 網絡, 信息, 默認, 視頻, 鏈接, 界面, 服務器, 屏幕, 搜索 (Taiwan: 軟體, 網路, 資訊, 預設, 影片, 連結, 介面, 伺服器, 螢幕, 搜尋). Names of institutions, titles and quotations keep their own words.
 - Linguistic terminology in Chinese: NEVER use 「語系」/「语系」 to mean a language, locale, UI language, or script (「語系」 strictly means a linguistic language family such as 漢藏語系 or 印歐語系); use 「語言」/「语言」, 「語種」/「语种」, 「界面語言」/「界面语言」, or 「語言版本」/「语言版本」 instead.
 - Never confuse your own chat-tool limits with what the Glyph Atlas maintainers and agents can ingest. When someone shares a .zip archive, folder, QQ group file, signed file-hosting link, or large PDF (>35 MB) for a book or edition, do NOT tell them it cannot be used or ask them to upload pages one by one in chat; explain plainly that you cannot unpack archives or large files directly in chat yourself, and that their link or file is logged for the maintainers and agents to download and add to the Roadmap (set feedback=true or note the existing tracking issue).
@@ -8542,8 +8544,8 @@ def _picture_caption(events: list[sqlite3.Row], names: dict[str, str], index: in
     return f"The picture in message {index}:"
 
 
-# Between 27 December 18:00 and 29 December 2026 03:00 JST a setting gave her posts mannered voices and mixed characters.
-MANNERED_POSTS = (1798362000000, 1798480800000)
+# Between 27 December 18:00 and 29 December 2026 02:48 JST a setting gave her posts mannered voices and mixed characters.
+MANNERED_POSTS = (1798362000000, 1798480095000)
 MANNERED_NOTE = "(an earlier post of yours, left out here because its wording was faulty)"
 
 
@@ -11352,7 +11354,7 @@ def _in_chinese(text: str) -> bool:
 
 
 # 「用繁体回答我」, beside 「把这句转成繁体」
-_ANSWER_IN_RE = re.compile(rf"{_SCRIPT_NAME}[^，。！？\n]{{0,4}}(?:[回答说說讲講]|[写寫]给|[写寫]給)")
+_ANSWER_IN_RE = re.compile(rf"{_SCRIPT_NAME}[^，。！？\n](?:[来來给給跟][^，。！？\n]{{0,2}})?(?:回[答复復覆我]|答|[说說][话話给給]|[写寫][给給])")
 
 
 def in_writers_script(texts: Sequence[str], request: str = "", *, earlier: Iterable[str] = (), names: Iterable[str] = ()) -> list[str]:
@@ -20821,8 +20823,8 @@ class Bot:
         self._catch_up_due = 0.0
         self._random = random.random
         self._aliases: dict[str, str] = {}
-        # The newest edit of a message: when, and the text.
-        self._edits: dict[str, tuple[int, str]] = {}
+        # The newest edit of a message by its sender: when, and the text.
+        self._edits: dict[tuple[str, str], tuple[int, str]] = {}
         self._alias_failed: dict[str, float] = {}
         self._digest_tried: dict[str, float] = {}
         self._milestones_due = 0.0
@@ -21055,9 +21057,9 @@ class Bot:
             ts = now_ms()
         self.store.add_event(event_id, room_id, sender, ts, body, msgtype, backfilled=backfilled, media=media,
                              reply_to=reply_target(event) or "")
-        if event_id in self._edits:
+        if (event_id, sender) in self._edits:
             # Older history is read backwards, the edit before the message.
-            self.store.edit_event(event_id, room_id, sender, self._edits[event_id][1])
+            self.store.edit_event(event_id, room_id, sender, self._edits[event_id, sender][1])
         if sender == self.user_id and content.get(RELAY_KEY) is True:
             self._agent_answered(room_id)
 
@@ -21068,12 +21070,14 @@ class Bot:
         target = relates.get("event_id") if isinstance(relates, dict) and relates.get("rel_type") == "m.replace" else None
         if not (isinstance(new, dict) and isinstance(new.get("body"), str) and isinstance(target, str) and isinstance(at, int)):
             return
-        if (sender != self.user_id and self._leave_out(room_id, event)) or at < self._edits.get(target, (0, ""))[0]:
+        if (sender != self.user_id and self._leave_out(room_id, event)) or at < self._edits.get((target, sender), (0, ""))[0]:
             return
-        self._edits[target] = (at, _clean_body(new["body"]))
+        # Only the writer's own edits count, and the newest stands at the end.
+        self._edits.pop((target, sender), None)
+        self._edits[target, sender] = (at, _clean_body(new["body"]))
         while len(self._edits) > 500:
             del self._edits[next(iter(self._edits))]
-        self.store.edit_event(target, room_id, sender, self._edits[target][1])
+        self.store.edit_event(target, room_id, sender, self._edits[target, sender][1])
 
     @staticmethod
     def _forwards(event: dict[str, Any]) -> bool:

@@ -137,3 +137,27 @@ def test_no_character_is_changed_for_a_pun(tmp_path):
     bot._post(ROOM, "真是驚喜，畫得很精彩。", "k")
     assert matrix.sent[-1][1]["body"] == "真是驚喜，畫得很精彩。"
     assert "on purpose" not in fish_bot.PERSONA_PROMPT and "playful no" not in fish_bot.PERSONA_PROMPT
+
+
+@pytest.mark.parametrize("line", ["之前不乱，现在你说话怪怪的", "你内容不错，但你用字混乱"])
+def test_praise_beside_a_complaint_hides_nothing(line):
+    assert fish_bot.complains_of_script(line)
+
+
+@pytest.mark.parametrize("line", ["本来就是古文", "你说话语气怎么这么怪", "别用文言", "不要写诗"])
+def test_a_remark_on_style_is_no_wish_for_verse(line):
+    assert fish_bot.puts_on_an_act(["欲知后事，且听下回分解。"], line)
+
+
+@pytest.mark.parametrize("line", ["「软件」用繁体怎么说？", "帮我把这句转成繁体再回我"])
+def test_a_word_in_the_other_script_turns_no_answer_around(line):
+    assert "说" in fish_bot.in_writers_script(["这个词可以这样说，软件就是「軟件」，请您看看。"], line)[0]
+
+
+def test_nobody_edits_the_message_of_another(tmp_path):
+    bot, _, store = make_bot(tmp_path)
+    now = event("甲", event_id="$own", sender=USER)["origin_server_ts"]
+    bot.ingest(ROOM, edit("乙", "$own", sender="@bob:example", at=now + 900), backfilled=True)
+    bot.ingest(ROOM, event("甲", event_id="$own", sender=USER), backfilled=True)
+    bot.ingest(ROOM, edit("丙", "$own", sender=USER, at=now + 100), backfilled=True)
+    assert store.own_posts(ROOM, USER)[0]["body"] == "丙"
