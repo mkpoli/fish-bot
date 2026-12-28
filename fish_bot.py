@@ -1102,9 +1102,9 @@ _CLEARS_HERSELF_RE = re.compile(
 _OF_HERSELF_RE = re.compile(r"本[鲸鯨]|我|您|老[师師]|群友|[别別]人|[认認]人|\b(?:I|my)\b")
 # 「异体字那毛病早就关掉了」, 「往上翻几条不都挺正常的嘛」: what she says of the characters she wrote.
 _FORMS_DENIED_RE = re.compile(
-    r"(?:[異异][体體]字?|怪字|生僻字)(?:的|[这這那])?(?:毛病|[习習][惯慣])?[^。！？!?，,\n]{0,4}(?:早就?|已[经經])[^。！？!?，,\n]{0,4}(?:[关關戒停]|改(?:好|掉))"
-    r"|翻[^。！？!?\n]{0,10}都?(?:挺|很|[蛮蠻])?正常(?:的|[呀啊嘛啦吧])"
-    r"|(?:本[鲸鯨]|我|大?肥[鱼魚])[^。！？!?，,\n]{0,6}(?:[没沒](?:有)?|不|[从從]未)[^，。！？!?\n]{0,4}(?:用|[写寫])[^，。！？!?\n]{0,4}(?:[异異][体體]|怪字|生僻字)")
+    r"(?:[異异][体體]字?|怪字|生僻字)(?:的|[这這那])?(?:毛病|[习習][惯慣])?[^。！？!?，,\n]{0,4}(?:早就?|已[经經])[^。！？!?，,\n]{0,4}(?:[关關][掉上了]|戒|停了|改(?:好|掉))"
+    r"|翻(?:[这這那]?[几幾]|[看出]|回|[条條])[^。！？!?\n]{0,10}都?(?:挺|很|[蛮蠻])?正常(?:的|[呀啊嘛啦吧])"
+    r"|(?:本[鲸鯨]|我|大?肥[鱼魚])[^。！？!?，,\n]{0,6}(?:[没沒](?:有)?|不|[从從]未)[^，。！？!?\n]{0,2}(?:用|[写寫])(?:[过過了])?[^，。！？!?\n那这這]{0,3}(?:[异異][体體]|怪字|生僻字)")
 _OWNS_IT_RE = re.compile(r"[是您你][说說]?[对對]的|不[实實]|[说說][错錯]|收回|不只|不止|[还還][没沒](?:查|看|翻)|不知道|不[确確]定")
 
 
@@ -1121,7 +1121,7 @@ def clears_herself(text: str) -> bool:
 
 def denies_forms(text: str) -> bool:
     """Whether a text of hers says that she writes no 異體字, or that her posts are in order."""
-    return any(_FORMS_DENIED_RE.search(one) and not _OWNS_IT_RE.search(one) and not re.search(r"以[后後]|今[后後]|[给給][您你]", one) for one in _sentences(_QUOTED_RE.sub("", text)))
+    return any(_FORMS_DENIED_RE.search(one) and not _OWNS_IT_RE.search(one) and not re.search(r"不[会會]|[这這](?:次|[条條])|以[后後]|今[后後]|[给給][您你]", one) for one in _sentences(_QUOTED_RE.sub("", text)))
 
 
 def without_clearing_herself(say: Iterable[str], clears: Callable[[str], bool] = clears_herself) -> tuple[str, ...]:
@@ -12487,9 +12487,13 @@ _TELLS_TRIES_RE = re.compile(
     r"|不拿不合律的?|[换換][个個]?[题題]目?[^。！？!?，,\n]{0,3}[试試]")
 
 
+# 「杜甫改了三稿」 is about somebody else's poem.
+_OF_A_POET_RE = re.compile(rf"[李杜王白蘇苏陸陆黃黄][{HAN}]{{1,2}}[写寫试試改作]了|[他她]|古人|[诗詩]人")
+
+
 def without_tries(say: Iterable[str]) -> tuple[str, ...]:
     """A reply without the sentences that count her attempts at a poem."""
-    kept = ("".join(one for one in _sentences(text) if not _TELLS_TRIES_RE.search(_QUOTED_RE.sub("", one))).strip() for text in say)
+    kept = ("".join(one for one in _sentences(text) if not _TELLS_TRIES_RE.search(bare := _QUOTED_RE.sub("", one)) or _OF_A_POET_RE.search(bare)).strip() for text in say)
     return tuple(text for text in kept if re.search(r"\w", text))
 
 
@@ -26163,7 +26167,7 @@ class Bot:
         log.info("a poem in %s is left out: %s, %d checks, sent back %d times", room_id, "; ".join(fault.rule for fault in verdict.faults) or state or "not its turn", *tries)
         act = dataclasses.replace(act, poem="", poem_form="", poem_reading="")
         # A line that only leads up to the poem says nothing without it.
-        act = dataclasses.replace(act, say=tuple(text for text in act.say if re.search(r"\w", text) and not re.search(r"[：:]\W*$", text)))
+        act = dataclasses.replace(act, say=tuple(filter(None, ("".join(one for one in _sentences(text) if re.search(r"\w", one) and not re.search(r"[：:]\W*$", one)).strip() for text in act.say))))
         if state != "asked" or act.say:
             return act
         lines = POEM_FAILED_LINES
