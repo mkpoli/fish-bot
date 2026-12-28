@@ -1038,6 +1038,35 @@ RIGHTS_LINES: dict[str, str] = {
 }
 
 
+# A member's wish about how their own work or name is used joins the member to a name, so it goes to the owner of the
+# sites and never into a public issue. Correcting the source or the credit of somebody else is an ordinary request.
+_OWN_WORK_RE = re.compile(
+    r"(?:我|本人)(?:自己)?(?:的(?!意思|理解|看法|[建提][議议]|感[覺觉])|[寫写做畫画編编拍]|[發发][布表])|是(?:我|本人)(?:自己)?(?:[寫写做畫画編编拍]|[發发][的布表]|的)|我[也才][^，。\n]{0,4}(?:有|是)"
+    r"|私の|私が|僕の|俺の|제가|저의|(?<![가-힣])[제내] |của tôi|tôi viết|\b(?:my|mine)\b|\bI(?: have|['’]ve)? (?:wrote|written|made|drew|own|authored)\b", re.IGNORECASE)
+_RIGHTS_WISH_RE = re.compile(
+    r"版[权權](?![页頁])|著作[权權]|著作権|署名[权權]|(?:[轉转][載载]|使用|[發发]布|[经經])[^，。\n]{0,6}授[权權]|授[权權][^，。\n]{0,6}(?:使用|[轉转][載载]|[發发]布)"
+    r"|저작권|bản quyền|\bcopyrights?\b|\blicen[cs]e\b", re.IGNORECASE)
+_OWN_NAME = (r"(?:(?:我|本人)(?:自己)?的?(?:真|[实實]|本|[笔筆])?(?:名字|名(?![單单])|署名)|\bmy (?:real |pen |legal |full )?name\b)")
+_TAKE_OFF = r"(?:[删刪撤隱隐藏匿改換换]|去掉|拿掉|不要|[别別]|公[开開]|\b(?:remove|hide|delete|take|change|replace|don['’]?t|do not|without|public)\b)"
+_OWN_NAME_WISH_RE = re.compile(rf"{_TAKE_OFF}[^，。！？\n]{{0,16}}{_OWN_NAME}|{_OWN_NAME}[^。！？\n]{{0,16}}{_TAKE_OFF}", re.IGNORECASE)
+# The title of an issue that would carry such a wish, when the line it came from only asks for the issue.
+_RIGHTS_TITLE_RE = re.compile(r"\bcopyrights?\b|\blicen[cs]e\b|\bauthorship\b|\bcredit(?:s|ed)?\b|\battribution\b|\b(?:real|pen|legal|author['’]?s?) name\b"
+                              r"|版[权權]|著作[权權]|授[权權]|署名", re.IGNORECASE)
+PRIVATE_WISH_MS = 30 * 60_000
+PRIVATE_LINES: dict[str, str] = {
+    "zh-Hans": "您的这个愿望已经转给管理网站的人了，之后会给您答复 🐳", "zh-Hant": "您的這個願望已經轉給管理網站的人了，之後會給您答覆 🐳",
+    "ja": "このご希望はサイトを運営している人に伝えました。あとでお返事しますね 🐳", "ko": "이 요청은 사이트를 운영하는 사람에게 전했어요. 나중에 답을 드릴게요 🐳",
+    "vi": "Mong muốn này đã được chuyển tới người điều hành trang, sẽ có trả lời sau 🐳",
+    "en": "Your wish has been passed on to the person who runs the sites, and an answer will follow 🐳",
+}
+
+
+def private_wish(line: str) -> bool:
+    """Whether a member's line is about how their own work or name is used."""
+    line = _BOOK_TITLE_RE.sub(" ", _own_lines(line))
+    return bool(_RIGHTS_WISH_RE.search(line) and _OWN_WORK_RE.search(line) or _OWN_NAME_WISH_RE.search(line))
+
+
 def _masked(text: str) -> str:
     """A text with its quotations blanked, as long as before."""
     return _QUOTED_RE.sub(lambda match: "□" * len(match[0]), text)
@@ -23103,6 +23132,9 @@ class Bot:
                         "Gemini" if prefer_deepseek else "DeepSeek", error)
             decision = secondary.decide(room_name, room_topic, events, names, call, open_issues, **decide_kw)
         after_chat = getattr(self, "_after_chat_event", "") == event_id
+        if (decision.open or decision.title or decision.comment or decision.note or decision.extends) and self._kept_private(
+                room_id, event_id, decision):
+            return
         if call.linked and decision.note:
             asked = dataclasses.replace(decision, open=False, duplicate_of=None, close_issue=None, extends=call.linked, comment=decision.note)
             if not self._on_the_one_issue(room_id, event_id, asked, names, ((call.linked, ""),)):
@@ -23448,6 +23480,35 @@ class Bot:
             log.info("the issue of %s belongs to %s, the model said %s", event_id, home, decision.repo or "nothing")
         return dataclasses.replace(decision, repo=home)
 
+    def _kept_private(self, room_id: str, event_id: str, decision: Decision, *, wish: str = "") -> bool:
+        """Whether a wish is about the member's own work or name. It is written nowhere in public. The line said
+        here in reply to it is what fish-say's listener knows it by (fish_findings.py) and passes on to the owner."""
+        source = wish or event_id
+        row = self.store.db.execute("SELECT sender, body, ts FROM events WHERE event_id=?", (source,)).fetchone()
+        if row is None:
+            return False
+        if not private_wish(str(row["body"])):
+            earlier = self.store.db.execute(
+                "SELECT event_id, body FROM events WHERE room_id=? AND sender=? AND ts BETWEEN ? AND ? ORDER BY ts DESC",
+                (room_id, row["sender"], int(row["ts"]) - PRIVATE_WISH_MS, int(row["ts"]))).fetchall() if _RIGHTS_TITLE_RE.search(decision.title) else []
+            source = next((str(line["event_id"]) for line in earlier if private_wish(str(line["body"]))), "")
+            if not source:
+                return False
+        self.store.drop_question(room_id, str(row["sender"]))
+        log.info("a private wish, not for an issue: %s in %s", source, room_id)
+        if self._awaiting.get(room_id) == event_id:
+            # What waited for a link goes out without its promise of an issue.
+            self._settle_held(room_id, stopping=True)
+        try:
+            self._post(room_id, PRIVATE_LINES[self._language(room_id, source)],
+                       "fish-pw-" + hashlib.sha256(source.encode()).hexdigest()[:40], reply_to=source, answers=event_id)
+        except MatrixError as error:
+            log.warning("reply in %s: %s", room_id, error)
+            self.store.untold(event_id)
+            return True
+        self.store.mark_handled(event_id, "private")
+        return True
+
     def _open_issue(self, room_id: str, event_id: str, decision: Decision, body: str, names: dict[str, str], *, after_chat: bool) -> IssueRef | None:
         """Open an issue in the repository it is about, and in no other. Nothing is returned when its number comes
         later; the room has been told so."""
@@ -23509,6 +23570,8 @@ class Bot:
               events: list[sqlite3.Row], names: dict[str, str], *, day: str | None = None,
               asker: str | None = None, after_chat: bool = False, wish: str = "") -> None:
         """Open an issue. `wish` is the line it came from when `event_id` only confirms it."""
+        if self._kept_private(room_id, event_id, decision, wish=wish):
+            return
         if self.github is not None:
             decision = self._at_home(wish or event_id, decision, events)
             if wish and self._on_the_one_issue(room_id, event_id, decision, names, self._issues_elsewhere(room_id, decision.title, events), wish=wish):
