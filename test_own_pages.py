@@ -260,6 +260,12 @@ def test_the_tables_of_a_page_come_as_one_sheet(lookup, monkeypatch, tables, sai
     assert asked == {"url": GUKJA, "picture": True, "tables": True, "lang": "zh-Hans"}
 
 
+@pytest.mark.parametrize("whole", [True, False])
+def test_a_sheet_of_a_slow_page_is_not_called_complete(lookup, whole):
+    lookup.allow_screenshot, lookup.looks = True, fish_bot.Looks(Room(done(url="mxc://example/p", tables=4, whole=whole)), USER)
+    assert ("do not call the sheet complete" in lookup.run("screenshot_page", {"url": GUKJA, "tables": True})["note"]) is not whole
+
+
 @pytest.mark.parametrize("url, looks", [("https://github.com/mkpoli/fish-bot", True), (GUKJA, False)])
 def test_tables_need_a_page_of_ours_and_its_reader(lookup, url, looks):
     lookup.allow_screenshot, lookup.looks = True, fish_bot.Looks(Room(), USER) if looks else None

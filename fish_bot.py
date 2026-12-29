@@ -21115,6 +21115,8 @@ class Lookup:
         note = "Screenshot queued and will be posted automatically with your reply."
         if sheets:
             note = f"One sheet with all {sheets} tables of the page is queued and posted with your reply. Say in one or two lines what it shows, with the link and the source the page names."
+            if not seen.get("whole"):
+                note += " The page was slow and may not have been ready: say that something may be missing, and do not call the sheet complete."
         elif tables:
             note = ("The page has no table, or its tables are too large for one readable sheet. The picture shows only the top of the page and is posted with your reply. "
                     "Say so, and give an address with a filter when the page has one.")
