@@ -1178,9 +1178,10 @@ POEM_REST_MS = {"less": 12 * 3_600_000, "": 1_800_000, "more": 600_000}
 POEM_SHARE = {"less": 25, "": 60, "more": 90}
 _POEM_WORD = r"(?:集句|[诗詩]|[绝絕]句|律[诗詩]|[对對][联聯句]|俳句|川柳|시조|삼행시|시(?=\s*(?:한|하나|를|좀|써))|lục bát|\bthơ\b|\bpoems?\b|\bverses?\b|\bhaiku\b|\blimerick\b)"
 _ASKS_POEM_RE = re.compile(
-    rf"(?:[写寫作来來赋賦吟题題和对對]|再[来來]|[给給]我|想[看听聽要])[^，。！？!?\n]{{0,10}}{_POEM_WORD}|{_POEM_WORD}[^，。！？!?\n]{{0,6}}(?:[来來]一|一首|一句|詠|よんで|詠んで|作って|書いて|써|지어)"
-    rf"|集句[^，。！？!?\n]{{0,6}}(?:[一兩两幾几]?首|[来來]一)|(?:俳句|川柳|句)[をも]?[^。！？\n]{{0,6}}(?:詠|作|書|ひとつ|一つ)|\b(?:write|compose|make|give|another|viết|làm)\b[^.!?\n]{{0,30}}{_POEM_WORD}", re.IGNORECASE)
-_NO_POEM_RE = re.compile(rf"(?:不|[别別勿]|[没沒]|少|\bno\b|n[’']t|\bstop\b)[^，。！？!?\n]{{0,8}}(?:{_POEM_WORD}|[顺順]口溜|打油)", re.IGNORECASE)
+    rf"(?:[写寫作来來赋賦吟题題和对對]|(?<![收搜聚])集|(?<![標标句斷断重這这])[点點]|再[来來]|[给給]我|想[看听聽要])[^，。！？!?\n]{{0,10}}{_POEM_WORD}|{_POEM_WORD}[^，。！？!?\n]{{0,6}}(?:[来來]一|一首|一句|詠|よんで|詠んで|作って|書いて|써|지어)"
+    rf"|集句[^，。！？!?\n]{{0,6}}(?:[一兩两幾几]?首|[来來]一)|(?:再|重|(?<![收搜聚]))集[一兩两幾几]首(?![歌曲])|再[点點][一兩两幾几]?首(?![歌曲])"
+    rf"|(?:俳句|川柳|句)[をも]?[^。！？\n]{{0,6}}(?:詠|作|書|ひとつ|一つ)|\b(?:write|compose|make|give|another|viết|làm)\b[^.!?\n]{{0,30}}{_POEM_WORD}", re.IGNORECASE)
+_NO_POEM_RE = re.compile(rf"(?:不|[别別勿]|[没沒]|少|\bno\b|n[’']t|\bstop\b)[^，。！？!?\n]{{0,8}}(?:{_POEM_WORD}|(?<![收搜聚])集[一兩两幾几]?首|[点點][一兩两幾几]?首|[顺順]口溜|打油)", re.IGNORECASE)
 _FREE_VERSE_RE = re.compile(r"自由[体體]?[诗詩]|[现現]代[诗詩]|新[诗詩]|白[话話][诗詩]|自由詩|자유시|\bfree verse\b|thơ tự do", re.IGNORECASE)
 _NO_FREE_RE = re.compile(r"(?:不要|不用|不想要?|[别別勿]|\bno|\bnot|n[’']t|không|đừng)\s*(?:再|[写寫作来來]|write|give me|want|viết|muốn)?\s*(?:[一1]?首|any|a|bài)?\s*$", re.IGNORECASE)
 # Somebody tells of a fault: verse has no place there.
@@ -1227,6 +1228,40 @@ def _loose_verse(say: Iterable[str]) -> bool:
         if match and len(match[1]) == len(match[2]) in (5, 7) and not verse.known_line(in_traditional(match[1])) and not _PLAIN_WORD_RE.search(one):
             return True
     return False
+
+
+_POEM_ANNOUNCE_RE = re.compile(
+    r"(?:(?:(?:重|再)集|(?<![重再收搜聚])集)(?:句)?[凑湊寫写了]?|另[写寫作集]|新[写寫作集]|奉上|[獻献]上|[写寫作凑湊]了)[一两兩]首(?![歌曲])"
+    r"|(?:這|这)首(?:集句|[绝絕]句|律[诗詩]|古[诗詩]|山水[诗詩]|[诗詩])?(?:四句|各句|押|同押|[獻献]給|[獻献]给|送給|送给|出[处處])"
+    r"|出[处處](?:依[序次]|分[别別]|如下)?[是为為]?[：:][^。\n]*〈[^〉]+〉")
+_POEM_SOURCE_LINE_RE = re.compile(
+    r"^\s*(?:(?:[一二三四五六七八九十\d]+[、.．)]|第[一二三四五六七八九十\d]+句?)\s*)?"
+    r"[^。！？!?\n]{0,20}〈[^〉]+〉(?:[^。！？!?\n]*[；;][^。！？!?\n]*〈[^〉]+〉|[^。！？!?\n]{0,40})[。．]?\s*$")
+
+
+def _matches_poem_announce(sentence: str) -> bool:
+    for match in _POEM_ANNOUNCE_RE.finditer(sentence):
+        if match.group(0).startswith(("出處", "出处")) or not re.search(r"[沒没不未無无別别莫勿][^，。！？!?\n]{0,4}$", sentence[:match.start()]):
+            return True
+    return False
+
+
+def _is_poem_lead(sentence: str) -> bool:
+    """Whether a sentence only introduces a poem or lists its per-line sources."""
+    return bool(re.search(r"[：:]\W*$", sentence) or _matches_poem_announce(sentence) or _POEM_SOURCE_LINE_RE.fullmatch(sentence))
+
+
+def _announces_poem(say: Iterable[str]) -> bool:
+    """Whether a reply announces a poem or lists per-line sources without the poem itself."""
+    sentences = [one for text in say for one in _sentences(text)]
+    if any(_matches_poem_announce(one) for one in sentences):
+        return True
+    return sum(len(re.findall(r"〈[^〉]+〉", one)) for one in sentences if _POEM_SOURCE_LINE_RE.fullmatch(one)) >= 2
+
+
+def _without_poem_lead(say: Iterable[str]) -> tuple[str, ...]:
+    """Drop sentences that only lead up to a poem or list orphan sources when no poem is sent."""
+    return tuple(filter(None, ("".join(one for one in _sentences(text) if re.search(r"\w", one) and not _is_poem_lead(one)).strip() for text in say)))
 
 
 def puts_on_an_act(say: Iterable[str], request: str) -> bool:
@@ -2088,6 +2123,9 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         elif state == "asked" and not act.poem and _loose_verse(act.say):
             lookup.poem_tries = getattr(lookup, "poem_tries", 0) + 1
             faults.append("Your verse stands in \"say\", where nothing checks it. Put it into \"poem\" with its form, and pass it through check_verse first.")
+        elif state == "asked" and not act.poem and _announces_poem(act.say):
+            lookup.poem_tries = getattr(lookup, "poem_tries", 0) + 1
+            faults.append("Your reply announces a poem or lists its sources in \"say\", while \"poem\" is empty. Put the poem lines into \"poem.text\" (and for 集句, one source per line in \"poem.reading\"), pass it through check_verse first, and do not list orphan sources in \"say\".")
     if not act.say:
         return faults
     text = "\n".join(act.say)
@@ -26119,9 +26157,9 @@ class Bot:
                         log.warning("posting screenshot %s in %s: %s", filename, room_id, error)
             if act.say:
                 self._last_say[room_id] = " ".join(act.say)
-            if act.say or act.react or act.sticker or sent_image:
+            if act.say or act.poem or act.react or act.sticker or sent_image:
                 self._spoke_at[room_id] = time.monotonic()
-            if act.say or act.sticker or sent_image:
+            if act.say or act.poem or act.sticker or sent_image:
                 self._listen(room_id, sender)
             if act.say and task == "follow" and sender and trigger is not None and 0 <= trigger < len(events):
                 self.store.clear_deferred_for_sender(room_id, sender, before_ts=int(events[trigger]["ts"]))
@@ -26628,7 +26666,7 @@ class Bot:
             verdict = poem_verdict(act, "\n".join(str(row["body"]) for row in events if str(row["event_id"]) == event_id))
             lines, note = self._in_writers_script(room_id, event_id, [act.poem])[0], rhyme_note(verdict, event_id)
             if verdict.form == "集句":
-                note = f"（{'；'.join(one.strip() for one in act.poem_reading.splitlines() if one.strip())}）"
+                note = f"（{'；'.join(verse.source_lines(act.poem_reading))}）"
             if note:
                 note = "\n" + self._in_writers_script(room_id, event_id, [note])[0]
             due += typing_seconds(lines) * self._pace
@@ -26669,6 +26707,8 @@ class Bot:
         """The reply with its poem only when that keeps its form and fits what the reply is about."""
         if state == "asked" and not act.poem and _loose_verse(act.say):
             act = dataclasses.replace(act, say=without_act(act.say), poem="-", poem_form="-")
+        if state == "asked" and not act.poem and _announces_poem(act.say):
+            act = dataclasses.replace(act, say=_without_poem_lead(act.say), poem="-", poem_form="-")
         if state and any(map(_TELLS_TRIES_RE.search, act.say)):
             act = dataclasses.replace(act, say=without_tries(act.say))
             if state == "asked" and not act.poem and not any(act.say):
@@ -26684,8 +26724,8 @@ class Bot:
             return act
         log.info("a poem in %s is left out: %s, %d checks, sent back %d times", room_id, "; ".join(fault.rule for fault in verdict.faults) or state or "not its turn", *tries)
         act = dataclasses.replace(act, poem="", poem_form="", poem_reading="", poem_meant="")
-        # A line that only leads up to the poem says nothing without it.
-        act = dataclasses.replace(act, say=tuple(filter(None, ("".join(one for one in _sentences(text) if re.search(r"\w", one) and not re.search(r"[：:]\W*$", one)).strip() for text in act.say))))
+        # A line that only leads up to the poem or lists its sources says nothing without it.
+        act = dataclasses.replace(act, say=_without_poem_lead(act.say))
         if state != "asked" or act.say:
             return act
         lines = POEM_FAILED_LINES

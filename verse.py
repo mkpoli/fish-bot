@@ -461,9 +461,14 @@ def _one_poem(one: tuple[str, str, str], other: tuple[str, str, str]) -> bool:
     return one[1:] == other[1:] and (one[0].endswith(other[0]) or other[0].endswith(one[0]))
 
 
+def source_lines(sources: str) -> list[str]:
+    """The per-line sources of a 集句, separated by newlines or semicolons."""
+    return [one.strip() for one in re.split(r"[\n；;]+", sources) if one.strip()]
+
+
 def gathered(text: str, sources: str, *, strict: bool = True) -> Verdict:
     """A 集句, made of old lines: it rhymes, and each line comes from another poem, which is named."""
-    lines, named = lines_of(text), [one.strip() for one in sources.splitlines() if one.strip()]
+    lines, named = lines_of(text), source_lines(sources)
     found = old(text, strict=strict)
     faults = [fault for fault in found.faults if fault.rule != "成句"]
     if len(named) != len(lines) or not all(re.search(r"〈[^〉]+〉", one) for one in named):

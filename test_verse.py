@@ -259,3 +259,62 @@ def test_the_sources_go_out_under_the_poem(tmp_path):
     ("甲〈一〉（其一）", "甲〈一〉（其二）", True), ("甲〈一〉之一", "甲〈一〉之二", True), ("甲〈一〉其1", "甲〈一〉其1", False)])
 def test_one_poem_is_one_however_it_is_written(first, second, good):
     assert verse.check("集句", "非必絲與竹\n山水有清音\n池塘生春草\n園柳變鳴禽", "\n".join([first, second, *SOURCES[2:]])).good is good
+
+
+def test_semicolon_separated_sources_in_gathered_verse(tmp_path):
+    poem = "大江流日夜\n山水有清音\n景昃鳴禽集\n猴猿臨岸吟"
+    joined = "；".join(SOURCES)
+    wrapped = f"{SOURCES[0]}；{SOURCES[1]}\n{SOURCES[2]}；{SOURCES[3]}"
+    assert verse.check("集句", poem, joined).good and verse.check("集句", poem, wrapped).good
+    bot, matrix, _ = make_bot(tmp_path, act=act("", poem=poem, poem_form="集句", poem_reading=wrapped))
+    trigger = event("魚，從昭明文選裡集一首山水詩", event_id="$gathered-semi")
+    bot.ingest(ROOM, trigger, backfilled=False)
+    bot.answer(ROOM, trigger)
+    assert sent(matrix)[-1] == f"{poem}\n（{joined}）"
+
+
+@pytest.mark.parametrize("line, asked", [
+    ("從昭明文選裡集一首山水詩", True), ("幫我集一首詩", True), ("再集一首", True), ("重集一首山水詩", True),
+    ("點一首集句", True), ("再點一首", True), ("用集句方式，從昭明文選裡集一首", True),
+    ("不要再集一首", False), ("再點一首歌", False), ("集句是什麼", False),
+    ("這個頁面收集詩人的資料。", False), ("請收集一首歌的歌詞", False),
+])
+def test_asks_for_gathered_verse_phrasings(line, asked):
+    assert fish_bot.asks_for_poem(line) is asked
+
+
+def test_orphan_sources_without_poem_lines_are_sent_back_and_dropped(tmp_path):
+    """29 December 2026, 05:33: only the four sources went out when the poem itself was dropped."""
+    say = "黃老師指正得是，集句該一句一出處。重集一首，四句各分屬一篇、同押侵韻，出處依序是：甲〈一〉，卷一；乙〈二〉，卷二；丙〈三〉，卷三；丁〈四〉，卷四。"
+
+    class Lookup:
+        poem_state, poem_tries = "asked", 0
+
+    assert "poem.text" in fish_bot.reply_correction(act(say), Lookup(), request="魚，從文選集一首山水詩")
+    assert "poem.text" in fish_bot.reply_correction(act("甲〈一〉，卷一\n乙〈二〉，卷二"), Lookup(), request="魚，從文選集一首山水詩")
+    assert "poem.text" not in fish_bot.reply_correction(act("這次沒有重集一首，先核對原句。"), Lookup(), request="魚，從文選集一首山水詩")
+    # When the poem is dropped or absent, the orphan source list falls with it while the plain reply stays.
+    bot, matrix, _ = make_bot(tmp_path, act=act(say))
+    trigger = event("魚，從文選集一首山水詩", event_id="$orphan-1")
+    bot.ingest(ROOM, trigger, backfilled=False)
+    bot.answer(ROOM, trigger)
+    assert sent(matrix) == ["黃老師指正得是，集句該一句一出處。"]
+
+    # Multiline orphan sources and bare source announcements fall back to POEM_FAILED_LINES.
+    for idx, orphan in enumerate([
+        ("重集一首，出處依序是：甲〈一〉；乙〈二〉；丙〈三〉；丁〈四〉。",),
+        ("重集一首。出處如下：", "甲〈一〉；乙〈二〉\n丙〈三〉；丁〈四〉"),
+    ]):
+        bot2, matrix2, _ = make_bot(tmp_path, act=act(*orphan))
+        trigger2 = event("魚，再集一首", event_id=f"$orphan-{idx + 2}")
+        bot2.ingest(ROOM, trigger2, backfilled=False)
+        bot2.answer(ROOM, trigger2)
+        assert sent(matrix2) == [fish_bot.POEM_FAILED_LINES["zh-Hant"]]
+
+    # A negated remark about not composing a poem stays intact.
+    for idx, negated in enumerate(["這次沒有重集一首，先核對原句。", "這次不會集一首。", "這次並未重新集一首，先核對原句。"]):
+        bot3, matrix3, _ = make_bot(tmp_path, act=act(negated))
+        trigger3 = event("魚，再集一首", event_id=f"$negated-{idx}")
+        bot3.ingest(ROOM, trigger3, backfilled=False)
+        bot3.answer(ROOM, trigger3)
+        assert sent(matrix3) == [negated]
