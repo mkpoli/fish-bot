@@ -1482,7 +1482,7 @@ _ASKS_RE = re.compile(r"[?？]|[吗嗎]|[咋怎][么麼]?|是不是|是否|[谁�
 _TELLS_HOW_RE = re.compile(
     r"口[气氣吻癖头頭]|[语語][气氣调調]|文[风風]|(?:[说說][话話]|打字|用[词詞字]|[语語]言)[^，。！？\n]{0,4}(?:[习習][惯慣]|[风風]格|方式|[样樣]子|[调調])|一[模摸]一[样樣]|[闻聞](?:就|出|得)|鼻子|[认認看猜听聽][得]?出|[头頭]像|[账帳賬][号號戶户]"
     r"|話し方|書き方|口調|말투|cách (?:nói|viết)|giọng|\b(?:writing style|way of (?:writing|speaking|talking)|tone|sounds? (?:like|the same)|typing)\b", re.IGNORECASE)
-_MANNER_RE = re.compile(r"口[气氣吻癖头頭]|[语語][气氣调調]|文[风風]|(?:[说說][话話]|打字)[^，。！？\n]{0,4}(?:[习習][惯慣]|[风風]格|方式|[样樣]子)|話し方|書き方|口調|말투|cách nói|\bwriting style\b", re.IGNORECASE)
+_MANNER_RE = re.compile(r"口[气氣吻癖]|[语語][气氣](?![词詞助])|文[风風]|(?:[说說][话話]|打字)[^，。！？\n]{0,4}(?:[习習][惯慣]|[风風]格|方式|[样樣]子)|話し方|書き方|口調|말투|cách nói|\bwriting style\b", re.IGNORECASE)
 _LEFT_UNGUESSED_RE = re.compile(r"不[会會去来來]?(?:猜|[说說讲講]|[谈談聊])|保密|[别別]猜|推測しない|当てっこ|秘密|内緒|추측하지|비밀|không (?:đoán|nói)|\b(?:won't|don't|do not|never|not going to) (?:guess|say|tell)\b", re.IGNORECASE)
 NO_GUESS_LINES = {"zh-Hans": "本鲸不猜这个～ 🐳", "zh-Hant": "本鯨不猜這個～ 🐳", "ja": "そういうのは当てっこしないよ～ 🐳", "ko": "그런 건 추측하지 않아요~ 🐳",
                   "vi": "Chuyện đó mình không đoán đâu~ 🐳", "en": "I don't guess about that~ 🐳"}
@@ -1497,8 +1497,8 @@ def _members_in(text: str, names: Iterable[str]) -> list[str]:
 
 def _pairs(sentence: str, members: Sequence[str]) -> bool:
     """「甲就是乙」, 「甲（乙）」 of two members."""
-    title, between = r"(?:老[师師]|さん|님)?", r"(?:就是|其[实實](?:就)?是|也就是|即是|也叫|又叫|又名|[=＝]|[（(](?:也?就是|即|又名|aka)?|\baka\b|a\.k\.a\.|\bis(?: also| really| actually)?\b|こと)"
-    return any(re.search(rf"{re.escape(one)}[」』”\"]?{title}\s*{between}\s*[「『“\"@]?{re.escape(other)}", sentence.casefold())
+    title, between = r"(?:老[师師]|さん|님)?", r"(?:就是|其[实實](?:就)?是|也就是|即是|也叫|又叫|又名|[=＝]|[（(](?:也?就是|即|又名|aka)|\baka\b|a\.k\.a\.|\bis(?: also| really| actually)?\b|こと)"
+    return any(re.search(rf"{re.escape(one)}[」』”\"]?{title}\s*{between}\s*[「『“\"@]?{re.escape(other)}|{re.escape(one)}{title}\s*[（(]\s*@?{re.escape(other)}{title}\s*[）)]", sentence.casefold())
                for one in members for other in members if one != other)
 
 
