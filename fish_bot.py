@@ -1477,7 +1477,7 @@ _ONE_PERSON_RE = re.compile(
 _OTHER_ACCOUNT_RE = re.compile(
     r"(?:的|有|[开開])小[号號](?!字|的|一|楷|[体體]|更|[码碼])|[马馬]甲|(?:[另别別副]|其他|其它|多|[两兩二三几幾][个個])[^，。！？\n]{0,3}(?:[账帳賬][号號戶户]|垢|アカ(?:ウント)?)|裏垢|サブ垢|부계(?:정)?|부캐|(?:acc|tài khoản|nick) phụ|\balt(?:ernate|ernative)?(?:s\b| accounts?\b)|\b(?:second|other) accounts?\b|\bsock ?puppets?\b",
     re.IGNORECASE)
-_ASKS_RE = re.compile(r"[?？]|[吗嗎呢嘛]|[咋怎][么麼]?|是不是|是否|[谁誰]|[为為][什甚][么麼]|如何|知道|猜|[认認]出|どう|なぜ|誰|か[。？\s]*$|어떻게|누구|왜|\b(?:how|why|who|is|are|did|do)\b|(?:sao|ai|không)\b", re.IGNORECASE)
+_ASKS_RE = re.compile(r"[?？]|[吗嗎]|[咋怎][么麼]?|是不是|是否|[谁誰]|[为為][什甚][么麼]|如何|猜|[认認]出|どう|なぜ|誰|か[。？\s]*$|어떻게|누구|왜|\b(?:how|why|who)\b|(?:sao|ai|không)\b", re.IGNORECASE)
 # What would tell how one guesses: a manner of speech, habits, times.
 _TELLS_HOW_RE = re.compile(
     r"口[气氣吻癖头頭]|[语語][气氣调調]|文[风風]|(?:[说說][话話]|打字|用[词詞字]|[语語]言)[^，。！？\n]{0,4}(?:[习習][惯慣]|[风風]格|方式|[样樣]子|[调調])|一[模摸]一[样樣]|[闻聞](?:就|出|得)|鼻子|[认認看猜听聽][得]?出|[头頭]像|[账帳賬][号號戶户]"
@@ -1504,10 +1504,8 @@ def _pairs(sentence: str, members: Sequence[str]) -> bool:
 
 def asks_who_is_who(line: str, names: Iterable[str]) -> bool:
     """Whether a line asks which accounts are one member, or how one knows it."""
-    line = _own_lines(line)
-    if not _ASKS_RE.search(line):
-        return False
-    return bool(_OTHER_ACCOUNT_RE.search(line)) or bool(_ONE_PERSON_RE.search(line)) and bool(_members_in(line, names))
+    return any(_OTHER_ACCOUNT_RE.search(one) or _ONE_PERSON_RE.search(one) and _members_in(one, names)
+               for one in _sentences(_own_lines(line)) if _ASKS_RE.search(one))
 
 
 def ties_accounts(say: Sequence[str], names: Iterable[str], line: str = "") -> bool:
@@ -1517,13 +1515,13 @@ def ties_accounts(say: Sequence[str], names: Iterable[str], line: str = "") -> b
     if not text.strip():
         return False
     # What stands in the same clause as 「不猜」 is what she leaves alone; the clauses beside it count as any other.
-    kept = "".join(part for part in re.split(r"(?<=[，,；;。！？!?\n])|(?=但|不[过過]|\bbut\b)", text) if not _LEFT_UNGUESSED_RE.search(part))
+    kept = "".join(part for part in re.split(r"(?<=[，,；;：:。！？!?\n])|(?=[（(—–]|\s-\s|但|不[过過]|\bbut\b)", text) if not _LEFT_UNGUESSED_RE.search(part))
     if asks_who_is_who(line, names) and (kept == text or _TELLS_HOW_RE.search(kept) or _ONE_PERSON_RE.search(kept) or _OTHER_ACCOUNT_RE.search(kept)
                                          or len(_members_in(kept, names)) > 1):
         return True
     for sentence in _sentences(kept):
         members = _members_in(sentence, names)
-        two = len(members) > 1 or members and re.search(r"[跟和与與同][您你]|[您你][跟和与與同就]", sentence)
+        two = len(members) > 1 or members and re.search(r"[跟和与與同][您你]|[您你][跟和与與同就]|\byou\b|あなた|당신|\bbạn\b", sentence, re.IGNORECASE)
         if _pairs(sentence, members) or two and (_ONE_PERSON_RE.search(sentence) or _MANNER_RE.search(sentence)):
             return True
         if _OTHER_ACCOUNT_RE.search(sentence) and (members or re.search(r"[您你他她]|\b(?:your|their|his|her)\b", sentence)):

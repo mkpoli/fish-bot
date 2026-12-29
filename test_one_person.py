@@ -34,7 +34,8 @@ def test_other_questions_are_free(line):
 @pytest.mark.parametrize("said, line", [
     (SAID, ASKED), ("甲山老师就是jia-shan老师呀", ""), ("甲山（jia-shan）老师说得对", ""), ("他俩是同一个人", ASKED), ("甲山和乙川是同一個人", ""),
     ("您的小号也这么说过", ""), ("本鲸不猜这个，不过你们俩口气倒是很像", ASKED), ("Bing is also 乙川", ""), ("嘿嘿，本鲸就是知道", ASKED), ("本鲸不猜这个，不过您和jia-shan肯定是同一个人", ASKED), ("本鲸不猜这个，不过您的小号确实发过这个", ASKED), ("本鲸不猜这个，但甲山和jia-shan是同一个人", ""),
-    ("甲山和jia-shan是一个账号", ""), ("Bing is 乙川", ""), ("甲山（也就是jia-shan）", ""), ("甲山老师，跟您「jia-shan」常说的口气一模一样，12 点也这么叫", "大笨鱼你怎么看出来的？"),
+    ("本鲸不猜这个：甲山就是jia-shan", ASKED), ("本鲸不猜这个（甲山的小号也这么说过）", ASKED), ("I won't guess — Bing is 乙川", ASKED),
+    ("You and Bing are the same person.", ""), ("あなたは乙川さんと同一人物ですね", ""), ("甲山和jia-shan是一个账号", ""), ("Bing is 乙川", ""), ("甲山（也就是jia-shan）", ""), ("甲山老师，跟您「jia-shan」常说的口气一模一样，12 点也这么叫", "大笨鱼你怎么看出来的？"),
     ("一看就知道，都爱叫大笨鱼", "鱼，甲山是乙川的马甲吗"),
 ])
 def test_what_ties_accounts_does_not_go_out(lookup, said, line):
@@ -46,6 +47,7 @@ def test_what_ties_accounts_does_not_go_out(lookup, said, line):
     *((line, ASKED) for line in fish_bot.NO_GUESS_LINES.values()), ("本鯨不猜這個", ASKED), ("鄭樵字漁仲，兩個名字是同一個人。", "鄭樵和鄭漁仲是同一個人嗎？"),
     ("甲山老师说的就是乙川老师贴的那张图", ""), ("今天做刺身吗？本鲸先游走了～", "把大笨鱼做成刺身"), ("甲山老师，《通志》是鄭樵一个人编的。", "《通志》谁编的"), ("这两个号码都对", ""),
     ("甲山老师，71个避讳字表里已经有同一人的条目。", ""), ("甲山老师刚问的几个号查到了：S.3663、S.5550", ""), ("您后面还有别的号吗？", ""), ("甲山老师，您问的另一个号是 S.5550", ""), ("S.5550 在敦煌遗书里", "另一个号呢？"),
+    ("Done, I've updated your profile.", "This is my second account, please link it to my GitHub."), ("《通志》是鄭樵编的。", "这是我的另一个账号\n《通志》是谁编的？"),
     ("甲山老师，这个小号一点的楷书更清楚", ""), ("甲山老师的图和乙川老师的一模一样", ""), ("本鲸不猜谁和谁是一个人～", ASKED), ("甲山老师说得对，三个符号竖着叠就是 ⿳", ""),
     ("甲山老师、乙川老师，两位说的都对", ""), ("两书的语气一模一样，像是同一人写的", "这两本书是同一个作者吗"),
 ])
