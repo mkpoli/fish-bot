@@ -1377,7 +1377,7 @@ def without_rights_holds(say: Sequence[str]) -> tuple[str, ...]:
 # A member's wish about how their own work or name is used joins the member to a name, so it goes to the owner of the
 # sites and never into a public issue. Correcting the source or the credit of somebody else is an ordinary request.
 _OWN_WORK_RE = re.compile(
-    r"(?:我|本人)(?:自己)?(?:的(?!意思|理解|看法|情[况況形]|[时時]候|那[次回件]|原因|理由|[问問][题題]|[建提][議议]|感[覺觉])|[寫写做畫画編编拍](?![错錯])|[發发][布表])|是(?:我|本人)(?:自己)?(?:[寫写做畫画編编拍]|[發发][的布表]|的)|我[也才][^，。\n]{0,4}(?:有|是)"
+    r"(?:我|本人)(?:自己)?(?:的(?!意思|理解|看法|情[况況形]|[时時]候|原因|理由|[问問][题題]|[建提][議议]|感[覺觉])|[寫写做畫画編编拍](?![错錯])|[發发][布表])|是(?:我|本人)(?:自己)?(?:[寫写做畫画編编拍]|[發发][的布表]|的)|我[也才][^，。\n]{0,4}(?:有|是)|[权權](?:利)?(?:都|全)?(?:[归歸]|[属屬][于於]|在)(?:我|本人)(?![国國])"
     r"|私の|私が|僕の|俺の|제가|저의|(?<![가-힣])[제내] |của tôi|tôi viết|\b(?:my(?! (?:opinion|view|understanding|guess|question|suggestion|mistake|bad)\b)|mine)\b|\bI(?: have|['’]ve)? (?:wrote|written|made|drew|own|authored)\b", re.IGNORECASE)
 _RIGHTS_WISH_RE = re.compile(
     r"版[权權](?![页頁])|著作[权權]|著作権|署名[权權]|(?:[轉转][載载]|使用|[發发]布|[经經])[^，。\n]{0,6}授[权權]|授[权權][^，。\n]{0,6}(?:使用|[轉转][載载]|[發发]布)"
