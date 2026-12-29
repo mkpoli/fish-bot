@@ -30,7 +30,7 @@ def test_nothing_changes_a_line_on_the_way_to_the_room(tmp_path):
     bot.ingest(ROOM, trigger, backfilled=False)
     bot.answer(ROOM, trigger)
     content = matrix.sent[-1][1]
-    assert content["body"] == line and set(content) <= {"msgtype", "body", "m.relates_to"}
+    assert content["body"] == f"{line} 🐳" and set(content) <= {"msgtype", "body", "m.relates_to"}
     bot.ingest(ROOM, event("至扵這様", event_id="$own", sender=USER), backfilled=False)
     assert store.own_posts(ROOM, USER)[0]["body"] == "至扵這様"
 
@@ -135,7 +135,7 @@ def test_no_answer_is_given_a_manner(tmp_path):
 def test_no_character_is_changed_for_a_pun(tmp_path):
     bot, matrix, _ = make_bot(tmp_path)
     bot._post(ROOM, "真是驚喜，畫得很精彩。", "k")
-    assert matrix.sent[-1][1]["body"] == "真是驚喜，畫得很精彩。"
+    assert matrix.sent[-1][1]["body"] == "真是驚喜，畫得很精彩。 🐳"
     assert "on purpose" not in fish_bot.PERSONA_PROMPT and "playful no" not in fish_bot.PERSONA_PROMPT
 
 

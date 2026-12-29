@@ -5495,6 +5495,33 @@ def _match(terms: Iterable[str]) -> str:
     return " OR ".join('"' + term.replace('"', '""') + '"' for term in terms)
 
 
+_OWN_SIGNS = ("🐳", "✨")
+
+
+def with_own_sign(body: str) -> str:
+    """Ensure every outgoing text post of 大肥魚 ends with her own speaker mark (🐳, or ✨ when already present)."""
+    stripped = body.rstrip()
+    if not stripped:
+        return body
+    if stripped.rstrip("\ufe0f").endswith(_OWN_SIGNS):
+        return stripped
+    return f"{stripped} 🐳"
+
+
+def _split_for_sign(text: str, limit: int = MAX_MESSAGE) -> list[str]:
+    """Split text so each part stays within `limit` after appending a trailing speaker sign."""
+    if not text.strip():
+        return []
+    if len(with_own_sign(text)) <= limit:
+        return [text]
+    parts = split_message(text, limit=limit - 2)
+    if len(parts) > 1 and parts[-1].strip().rstrip("\ufe0f") in _OWN_SIGNS:
+        sign = parts.pop().strip()
+        if not parts[-1].rstrip().rstrip("\ufe0f").endswith(_OWN_SIGNS) and len(f"{parts[-1].rstrip()} {sign}") <= limit:
+            parts[-1] = f"{parts[-1].rstrip()} {sign}"
+    return parts
+
+
 def split_message(text: str, limit: int = MAX_MESSAGE) -> list[str]:
     """A text cut into parts of at most `limit` characters: between paragraphs where possible, then
     between lines, then after a sentence, and only as a last resort in the middle."""
@@ -25099,12 +25126,13 @@ class Bot:
         called = self._resolve_mentions(room_id, text) if as_dianxia(text) != text else []
         text = self._in_writers_script(room_id, answers or reply_to or "", [text])[0]
         text = _replace_idc_table_headers(text)
-        for number, part in enumerate(split_message(text)):
-            content: dict[str, Any] = {**(extra_content or {}), "msgtype": "m.text", "body": part}
+        for number, part in enumerate(_split_for_sign(text)):
+            signed = with_own_sign(part)
+            content: dict[str, Any] = {**(extra_content or {}), "msgtype": "m.text", "body": signed}
             part_reply = reply_to if number == 0 else None
             if part_reply:
                 content["m.relates_to"] = {"m.in_reply_to": {"event_id": part_reply}}
-            mentions = self._resolve_mentions(room_id, part, reply_to=part_reply)
+            mentions = self._resolve_mentions(room_id, signed, reply_to=part_reply)
             if number == 0:
                 mentions = list(dict.fromkeys([*mentions, *called]))
             if mentions:
@@ -26751,7 +26779,7 @@ class Bot:
                 say_lines = ()
                 joined_say = ""
         forms = self._forms_allowed(event_id, act, task) if say_lines else 0
-        parts = [part for said in say_lines for part in split_message(said)]
+        parts = [part for said in say_lines for part in _split_for_sign(said)]
         # One answer has its forms in one bubble, the longest.
         longest = max(range(len(parts)), key=lambda number: len(parts[number]), default=0)
         for number, line in enumerate(parts):
@@ -26903,7 +26931,7 @@ class Bot:
             if chosen and int(item["forms"]) > FORMS_IN_SIMPLIFIED and int(hashlib.sha256(str(item["key"]).encode()).hexdigest(), 16) % TELL_OF_FORM == 0:
                 told = [one for one in chosen if _TOLD_BOOK_RE.search(one.entry)]
                 shapes = IDSData().decompositions({one.form for one in told}) if told else {}
-                if note := tells_of_form(told, lambda form: IDS_TAGS.sub("", (shapes.get(form) or [""])[0])):
+                if (note := tells_of_form(told, lambda form: IDS_TAGS.sub("", (shapes.get(form) or [""])[0]))) and len(with_own_sign(f"{text}\n{note}")) <= MAX_MESSAGE:
                     text, item["story"] = f"{text}\n{note}", note
             whole = f"{plain}\n{item['story']}" if item.get("story") else plain
             item["picked"] = (plain, text, whole, chosen)
@@ -26921,6 +26949,10 @@ class Bot:
         while box and (everything or box[0]["due"] <= time.monotonic()):
             item = box[0]
             content, plain, chosen = self._with_forms(room_id, item)
+            if content.get("msgtype") == "m.text" and isinstance(content.get("body"), str):
+                content = {**content, "body": with_own_sign(content["body"])}
+                if chosen:
+                    plain = with_own_sign(plain)
             try:
                 sent = self.matrix.send(room_id, content, item["key"], item["type"])
             except MatrixError as error:
@@ -27375,11 +27407,11 @@ class Bot:
         empty = [item for item in held if not item["content"]["body"]]
         box[:] = [item for item in box if not any(item is gone for gone in empty)]
         held = [item for item in held if item["content"]["body"]]
-        if text and held and linked and len(split_message(f"{held[-1]['content']['body']}\n{text}")) == 1:
+        if text and held and linked and len(_split_for_sign(f"{held[-1]['content']['body']}\n{text}")) == 1:
             held[-1]["content"]["body"] += f"\n{text}"
             held[-1]["answers"] = event_id
         elif text and not any(_bare(item["content"]["body"]) == _bare(text) for item in held):
-            for number, part in enumerate(split_message(text[:MAX_REPLY])):
+            for number, part in enumerate(_split_for_sign(text[:MAX_REPLY])):
                 key = hashlib.sha256(f"held {event_id}".encode()).hexdigest()[:40]
                 box.append({"due": time.monotonic(), "content": {"msgtype": "m.text", "body": part},
                             "key": f"fish-h{number}-{key}", "type": "m.room.message", "task": "held", "answers": event_id})

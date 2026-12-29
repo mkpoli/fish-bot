@@ -30,9 +30,9 @@ def test_the_promise_is_not_sent_and_the_next_writer_gets_their_own_script(tmp_p
     assert "只用简体" not in said and "是本鲸" in said
     bot.gemini.act_value = act("这条还没写。")
     ask(bot, "這條避諱寫了嗎", "b", "@other:example")
-    assert sent_texts(matrix)[-1] == "這條還沒寫。"
+    assert sent_texts(matrix)[-1] == "這條還沒寫。 🐳"
     ask(bot, "这条避讳写了吗", "c", "@roysama:example")
-    assert sent_texts(matrix)[-1] == "这条还没写。"
+    assert sent_texts(matrix)[-1] == "这条还没写。 🐳"
 
 
 @pytest.mark.parametrize(("body", "sent"), [
@@ -48,7 +48,7 @@ def test_a_wish_for_one_script_gets_the_rule(tmp_path, body, sent):
 def test_a_post_to_the_whole_room_keeps_its_script(tmp_path):
     bot, matrix, _ = make_bot(tmp_path)
     bot._post(ROOM, "新的字形表上線了，歡迎來看。", "k")
-    assert sent_texts(matrix) == ["新的字形表上線了，歡迎來看。"]
+    assert sent_texts(matrix) == ["新的字形表上線了，歡迎來看。 🐳"]
 
 
 def test_the_promise_is_not_remembered():

@@ -102,7 +102,7 @@ def test_jobs_for_missing_periods_end_without_a_try(tmp_path, monkeypatch):
     room.call("沒有就加🐟")
     room.go_on(7)
     assert room.states() == ["failed"] * 6 
-    assert room.said[-1] == f"{'、'.join(names)}：夥伴正照書逐條補，進度看 {LIST}"
+    assert room.said[-1] == f"{'、'.join(names)}：夥伴正照書逐條補，進度看 {LIST} 🐳"
 
 
 @pytest.mark.parametrize("name, left", [

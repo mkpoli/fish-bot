@@ -38,7 +38,7 @@ def test_it_is_written_on_the_issue_that_is_linked(room, line):
     room.ask(line, reply="好的，这就写。已经记上了。")
     (asked,) = room.asked
     assert asked["repo"] == PLACE and "one phase for both" in asked["body"] and "https://matrix.to/#/" in asked["body"]
-    assert sent_texts(room.matrix) == [f"写上去了：\n#526: {WRITTEN}"]
+    assert sent_texts(room.matrix) == [f"写上去了：\n#526: {WRITTEN} 🐳"]
     assert room.store.outcome("$ask")[0] == "commented" and room.bot.github.created == room.bot.github.commented == []
 
 
@@ -47,7 +47,7 @@ def test_nothing_is_claimed_while_the_computer_is_off_and_the_link_follows(room)
     assert sent_texts(room.matrix) == [fish_bot.NOTE_LINES["zh-Hant"]["later"].format(repo=PLACE)]
     room.hear(room.answer(room.asked[0]), after=60)
     room.wait(60)
-    assert sent_texts(room.matrix)[1:] == [f"之前說的那條寫到 #526 了：{WRITTEN}"]
+    assert sent_texts(room.matrix)[1:] == [f"之前說的那條寫到 #526 了：{WRITTEN} 🐳"]
 
 
 def test_the_answer_must_be_about_that_issue(room):

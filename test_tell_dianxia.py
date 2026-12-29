@@ -87,7 +87,7 @@ def test_a_computer_that_is_off_is_on_its_way_and_told_later(room):
     room.now += fish_bot.TELL_LATE_MS
     room.bot.tell_arrivals()
     room.bot.tell_arrivals()
-    assert sent_texts(room.matrix) == [fish_bot.TELL_LINES["zh-Hant"]["late"]]
+    assert sent_texts(room.matrix) == [f"{fish_bot.TELL_LINES['zh-Hant']['late']} 🐳"]
     room.matrix.arrive()
     room.bot._hear_account({"account_data": {"events": [{"type": fish_bot.TOLD_KEY, "content": room.matrix.data[fish_bot.TOLD_KEY]}]}})
     room.bot.tell_arrivals()

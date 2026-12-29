@@ -26,7 +26,7 @@ def test_the_second_apology_is_left_out(tmp_path, reply, left):
     # Called in the script of the reply, which is then not turned into the other one.
     name = "大肥魚" if any(char in reply for char in "請這貼") or "字頭" in reply else "大肥鱼"
     talk_to(bot, f"{name}，您好意思啊", "$l")
-    assert sent_texts(matrix)[-1] == left
+    assert sent_texts(matrix)[-1] == f"{left} 🐳"
 
 
 def test_nothing_but_an_apology_becomes_a_reaction(tmp_path):
@@ -48,7 +48,7 @@ def test_a_second_sorry_sticker_alone_becomes_a_reaction(tmp_path):
 def test_the_first_apology_goes_out(tmp_path):
     bot, matrix, _ = room(tmp_path, "是本鲸看错了，对不起。", before="")
     talk_to(bot, "大肥鱼，你看错了", "$l")
-    assert sent_texts(matrix) == ["是本鲸看错了，对不起。"]
+    assert sent_texts(matrix) == ["是本鲸看错了，对不起。 🐳"]
 
 
 def test_an_agents_apology_or_an_old_one_is_not_hers(tmp_path):
@@ -65,7 +65,7 @@ def test_a_permission_that_was_given_is_not_asked_for_again(tmp_path, given):
     assert not bot._leave_given(ROOM, "@alice:example")
     store.add_event("$given", ROOM, "@alice:example", fish_bot.now_ms() - 1000, given, "m.text", backfilled=False)
     talk_to(bot, "大肥鱼，表在这里", "$l")
-    assert sent_texts(matrix) == ["表收到了。"]
+    assert sent_texts(matrix) == ["表收到了。 🐳"]
 
 
 @pytest.mark.parametrize("line", ["可以用吗？", "还没授权", "这个字不用改", "避諱字表可以看了"])

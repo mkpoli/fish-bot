@@ -53,7 +53,7 @@ def test_no_fixed_line_has_another_name():
 def test_what_is_sent_kept_and_filed_has_the_name(tmp_path):
     bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=act("好"))
     bot._post(ROOM, "已經做好，等站主決定。", "k")
-    assert sent_texts(matrix)[-1] == "已經做好，等殿下決定。"
+    assert sent_texts(matrix)[-1] == "已經做好，等殿下決定。 🐳"
     store.save_lesson("白文", "文件等站主決定")
     assert store.db.execute("SELECT content FROM lessons").fetchone()[0] == "文件等殿下決定"
     store.keep_elsewhere("$a", "mkpoli/han-input", ROOM, "Wait for the site owner", "The site owner decides.", "en")
@@ -66,7 +66,7 @@ def test_a_reply_and_a_held_reply_have_the_name(tmp_path):
         store.add_event(event_id, ROOM, "@alice:example", 1, "这个呢，还没发吗", "m.text", backfilled=False)
     bot.perform(ROOM, "$a", act("等站主决定后再发。"), [], task="answer")
     bot.deliver_all(everything=True)
-    assert sent_texts(matrix)[-1] == "等殿下决定后再发。"
+    assert sent_texts(matrix)[-1] == "等殿下决定后再发。 🐳"
     bot._awaiting[ROOM] = "$b"
     bot.perform(ROOM, "$b", act("好，等站长看。"), [], task="answer")
     bot._settle_held(ROOM, "已开 https://github.com/mkpoli/han-input/issues/1，等站长决定。")

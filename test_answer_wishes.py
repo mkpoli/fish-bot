@@ -25,7 +25,7 @@ def test_a_wish_holds_from_the_very_answer_and_for_nobody_else(tmp_path):
     talk_to(bot, "大肥魚，以後對我用簡體", "$1", sender=A)
     talk_to(bot, "大肥魚，這個字讀什麼", "$2", sender=B)
     talk_to(bot, "大肥魚，這個字讀什麼", "$3", sender=A)
-    assert sent_texts(matrix) == ["这个字读这样，里面有个头。", "這個字讀這樣，裏面有個頭。", "这个字读这样，里面有个头。"]
+    assert sent_texts(matrix) == ["这个字读这样，里面有个头。 🐳", "這個字讀這樣，裏面有個頭。 🐳", "这个字读这样，里面有个头。 🐳"]
     assert store.answer_wishes(A) == {"script": "zh-Hans"} and store.answer_wishes(B) == {}
 
 
@@ -56,7 +56,7 @@ def test_two_people_in_one_talk_get_their_own_manner(tmp_path):
     store.wish_answers(A, {"manner": "說書人口吻"}, said_by=A)
     talk_to(bot, "大肥魚，字頭是什麼", "$1", sender=A)
     talk_to(bot, "大肥魚，字頭是什麼", "$2", sender=B)
-    assert sent_texts(matrix) == ["且聽下回分解。字頭是「龍」。\n（應alice之請，換了口吻）", "字頭是「龍」。"]
+    assert sent_texts(matrix) == ["且聽下回分解。字頭是「龍」。\n（應alice之請，換了口吻） 🐳", "字頭是「龍」。 🐳"]
 
 
 @pytest.fixture
@@ -96,7 +96,7 @@ def test_a_manner_says_once_in_a_talk_for_whom_it_is(tmp_path):
         talk_to(bot, "大肥魚，這是什麼字", f"${number}", sender=A)
         for body in sent_texts(matrix)[number - 1:]:
             store.add_event(f"$own{number}", ROOM, bot.user_id, fish_bot.now_ms(), body, "m.text", backfilled=False)
-    assert sent_texts(matrix) == ["是日，得「龍」字，錄之。\n（應渚之請，用《元史》體）", "是日，得「龍」字，錄之。"]
+    assert sent_texts(matrix) == ["是日，得「龍」字，錄之。\n（應渚之請，用《元史》體） 🐳", "是日，得「龍」字，錄之。 🐳"]
 
 
 def test_the_note_without_a_book_and_in_other_languages():

@@ -25,7 +25,7 @@ def ask(tmp_path, found, *, line=LINE, say="這件事還沒開成 issue。", des
 @pytest.mark.parametrize("state", ["open", "closed"])
 def test_the_issue_is_named_wherever_it_is(tmp_path, repo, state):
     said, github, _ = ask(tmp_path, [issue(repo, state=state)])
-    assert said == fish_bot.FOUND_LINES["zh-Hant"][state].format(link=f"#553: https://github.com/{repo}/issues/553")
+    assert said == f"{fish_bot.FOUND_LINES['zh-Hant'][state].format(link=f'#553: https://github.com/{repo}/issues/553')} 🐳"
     assert not github.created
 
 

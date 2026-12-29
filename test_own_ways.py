@@ -48,7 +48,7 @@ def test_the_second_answer_never_repeats_the_claim(tmp_path):
     arrive(bot, event(claim, sender=bot.user_id, event_id="$own"))
     bot.gemini.act_value = act("不信就翻最近的记录：元史腔只在回Bob老师的几条里。")
     talk_to(bot, "大肥鱼，我不信", "$2", sender=A)
-    assert sent_texts(matrix) == [claim, fish_bot.UNCHECKED_LINES["zh-Hans"]]
+    assert sent_texts(matrix) == [f"{claim} 🐳", f"{fish_bot.UNCHECKED_LINES['zh-Hans']} 🐳"]
 
 
 def test_a_doubt_ends_with_its_turn_and_a_first_question_is_none(tmp_path):
@@ -101,7 +101,7 @@ def test_her_characters_are_never_denied(tmp_path):
     bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=act(DENIAL))
     store.add_lively_post(ROOM, "$own", "還請老師指正", [fish_bot.LivelyForm("正", "𧾸", "《異體字字典》A02067-004")])
     talk_to(bot, "大肥鱼，你在说繁体的时候已经陷入异体无法自拔", "$1", sender=A)
-    assert sent_texts(matrix) == [fish_bot.UNCHECKED_LINES["zh-Hans"]]
+    assert sent_texts(matrix) == [f"{fish_bot.UNCHECKED_LINES['zh-Hans']} 🐳"]
     lookup = checked_lookup(tmp_path, ran=())
     lookup.last_forms = ["𧾸 for 正"]
     assert any("𧾸 for 正" in fault for fault in reply_faults(act(DENIAL), lookup, request="鱼"))

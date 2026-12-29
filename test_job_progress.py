@@ -115,7 +115,7 @@ def test_a_job_without_a_line_is_asked_by_its_number(room):
     assert room.asked == [{"event_id": "$ask1", "ref": "mkpoli/glyph-atlas#12"}]
     room.now += 10 * MINUTE
     room.bot.tell_progress()
-    assert sent_texts(room.matrix) == [fish_bot.PROGRESS_LINES["zh-Hant"]["nothing"]]
+    assert sent_texts(room.matrix) == [f"{fish_bot.PROGRESS_LINES['zh-Hant']['nothing']} 🐳"]
 
 
 def test_the_question_carries_no_word_of_the_member(room):

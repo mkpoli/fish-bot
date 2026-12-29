@@ -141,33 +141,33 @@ def answer(tmp_path, line, poem, wishes=None, say="某某老師，那部書掛�
 
 def test_a_poem_that_was_asked_for_goes_out_by_itself_and_is_known(tmp_path):
     _, matrix, store = answer(tmp_path, "魚，寫首詩吧", GOOD)
-    assert sent(matrix)[-1] == GOOD
+    assert sent(matrix)[-1] == f"{GOOD} 🐳"
     kept = store.poems(ROOM)[0]
     assert kept["form"] == "七言絕句" and json.loads(kept["rhymes"])[0] == ["雲", "文", "王分"]
 
 
 def test_a_poem_without_its_form_is_not_sent(tmp_path):
     _, matrix, store = answer(tmp_path, "魚，寫首詩吧", GOOD.replace("夜分", "夜深"), say="")
-    assert sent(matrix) == [fish_bot.POEM_FAILED_LINES["zh-Hant"]] and not store.poems(ROOM)
+    assert sent(matrix) == [f"{fish_bot.POEM_FAILED_LINES['zh-Hant']} 🐳"] and not store.poems(ROOM)
 
 
 def test_how_often_she_tried_is_not_said(tmp_path):
     """29 December 2026, 05:20: 「詩寫了三回都沒合上律，本鯨不拿不合律的湊數，換個題目再試～」 under an answer that was whole."""
     whole = "四句都出自《昭明文選》卷二十二「遊覽」類。"
     _, matrix, _ = answer(tmp_path, "魚，寫首詩吧", GOOD.replace("夜分", "夜深"), say=f"{whole}詩寫了三回都沒合上律，換個題目再試～")
-    assert sent(matrix) == [whole]
+    assert sent(matrix) == [f"{whole} 🐳"]
     others = ("改了兩個字，頁面上了。", "這首詩不合律，第三句失粘。", "我试了两次没成功，现在终于查到了。", "你可以再试试这个题目。", "这首诗写了三回都不成问题。", "杜甫改了三稿还是不押韵。")
     assert fish_bot.without_tries(others) == others
 
 
 def test_what_stands_before_the_lead_stays(tmp_path):
     _, matrix, _ = answer(tmp_path, "魚，寫首詩吧", GOOD.replace("夜分", "夜深"), say="查到了，是東韻。順便寫了一首：")
-    assert sent(matrix) == ["查到了，是東韻。"]
+    assert sent(matrix) == ["查到了，是東韻。 🐳"]
 
 
 def test_a_line_that_leads_up_to_a_poem_falls_with_it(tmp_path):
     _, matrix, _ = answer(tmp_path, "魚，寫首詩吧", GOOD.replace("夜分", "夜深"), say="這首七絕獻給你：", name="$other")
-    assert sent(matrix) == [fish_bot.POEM_FAILED_LINES["zh-Hant"]]
+    assert sent(matrix) == [f"{fish_bot.POEM_FAILED_LINES['zh-Hant']} 🐳"]
 
 
 @pytest.mark.parametrize("line, wishes, say", [
@@ -184,11 +184,11 @@ def test_no_poem_where_none_is_wanted(tmp_path, monkeypatch, line, wishes, say):
 def test_a_room_rests_after_a_poem(tmp_path, monkeypatch):
     monkeypatch.setattr(fish_bot, "POEM_SHARE", dict.fromkeys(fish_bot.POEM_SHARE, 100))
     bot, matrix, _ = answer(tmp_path, "魚，那部書呢", GOOD)
-    assert sent(matrix).count(GOOD) == 1
+    assert sent(matrix).count(f"{GOOD} 🐳") == 1
     second = event("魚，另一部呢", event_id="$second")
     bot.ingest(ROOM, second, backfilled=False)
     bot.answer(ROOM, second)
-    assert sent(matrix).count(GOOD) == 1
+    assert sent(matrix).count(f"{GOOD} 🐳") == 1
 
 
 def test_a_broken_poem_goes_back_three_times_with_what_to_change():
@@ -213,7 +213,7 @@ def test_free_verse_only_when_asked_for(line, good):
 def test_a_reader_of_simplified_gets_the_same_poem_in_simplified(tmp_path, monkeypatch):
     monkeypatch.setattr(fish_bot, "TELL_OF_RHYME", 1)
     _, matrix, _ = answer(tmp_path, "鱼，写首诗吧", GOOD, wishes={MEMBER: {"script": "zh-Hans"}}, say="好的")
-    assert sent(matrix)[-1] == "残页青灯照旧文\n千年墨色尚如云\n今宵共辨虫痕字\n一笔初明已夜分\n（七言绝句，文韵：云 王分切、分 府文切）"
+    assert sent(matrix)[-1] == "残页青灯照旧文\n千年墨色尚如云\n今宵共辨虫痕字\n一笔初明已夜分\n（七言绝句，文韵：云 王分切、分 府文切） 🐳"
 
 
 def test_the_tries_stand_in_the_log(tmp_path, caplog):
@@ -248,7 +248,7 @@ def test_the_sources_go_out_under_the_poem(tmp_path):
     trigger = event("魚，用集句寫首詩吧", event_id="$gathered")
     bot.ingest(ROOM, trigger, backfilled=False)
     bot.answer(ROOM, trigger)
-    assert sent(matrix)[-1].endswith("丁〈四〉，《某書》卷四）")
+    assert sent(matrix)[-1].endswith("丁〈四〉，《某書》卷四） 🐳")
     assert fish_bot.asks_for_poem("魚，集句一首") and not fish_bot.asks_for_poem("魚，集句是什麼")
     assert all(map(fish_bot.asks_for_poem, ("魚，寫一首集句", "魚，來一首集句"))) and not fish_bot.asks_for_poem("魚，不要寫集句")
 
@@ -270,7 +270,7 @@ def test_semicolon_separated_sources_in_gathered_verse(tmp_path):
     trigger = event("魚，從昭明文選裡集一首山水詩", event_id="$gathered-semi")
     bot.ingest(ROOM, trigger, backfilled=False)
     bot.answer(ROOM, trigger)
-    assert sent(matrix)[-1] == f"{poem}\n（{joined}）"
+    assert sent(matrix)[-1] == f"{poem}\n（{joined}） 🐳"
 
 
 @pytest.mark.parametrize("line, asked", [
@@ -298,7 +298,7 @@ def test_orphan_sources_without_poem_lines_are_sent_back_and_dropped(tmp_path):
     trigger = event("魚，從文選集一首山水詩", event_id="$orphan-1")
     bot.ingest(ROOM, trigger, backfilled=False)
     bot.answer(ROOM, trigger)
-    assert sent(matrix) == ["黃老師指正得是，集句該一句一出處。"]
+    assert sent(matrix) == ["黃老師指正得是，集句該一句一出處。 🐳"]
 
     # Multiline orphan sources and bare source announcements fall back to POEM_FAILED_LINES.
     for idx, orphan in enumerate([
@@ -309,7 +309,7 @@ def test_orphan_sources_without_poem_lines_are_sent_back_and_dropped(tmp_path):
         trigger2 = event("魚，再集一首", event_id=f"$orphan-{idx + 2}")
         bot2.ingest(ROOM, trigger2, backfilled=False)
         bot2.answer(ROOM, trigger2)
-        assert sent(matrix2) == [fish_bot.POEM_FAILED_LINES["zh-Hant"]]
+        assert sent(matrix2) == [f"{fish_bot.POEM_FAILED_LINES['zh-Hant']} 🐳"]
 
     # A negated remark about not composing a poem stays intact.
     for idx, negated in enumerate(["這次沒有重集一首，先核對原句。", "這次不會集一首。", "這次並未重新集一首，先核對原句。"]):
@@ -317,4 +317,4 @@ def test_orphan_sources_without_poem_lines_are_sent_back_and_dropped(tmp_path):
         trigger3 = event("魚，再集一首", event_id=f"$negated-{idx}")
         bot3.ingest(ROOM, trigger3, backfilled=False)
         bot3.answer(ROOM, trigger3)
-        assert sent(matrix3) == [negated]
+        assert sent(matrix3) == [f"{negated} 🐳"]

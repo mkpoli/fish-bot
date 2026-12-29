@@ -109,7 +109,7 @@ def test_without_a_receipt_she_answers_once_and_leaves_it(table):
     table.bot.perform(ROOM, "$false", fish_bot.Act(react_to=None, react="", issue=False, say=("第36頁沒有寫到吉宗。", "這就改掉")), [], task="called", reply_to="$false")
     table.wait(60)
     said = list(table.said)
-    assert "第36页没有写到吉宗。" in said and not any("改掉" in line for line in said)
+    assert "第36页没有写到吉宗。 🐳" in said and not any("改掉" in line for line in said)
     for number in range(3):
         table.member("還是不對", f"$n{number}", to="$added", sender=ROY)
         table.wait(60)

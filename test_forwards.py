@@ -74,7 +74,7 @@ def test_words_in_front_of_the_record_call_her_and_the_record_is_shown_apart(tmp
     call = fish_bot.call_of(new, USER, "大肥魚", aliases=fish_bot.DEFAULT_ALIASES)
     assert call is not None and "這段在說什麼" in call.prompt and "issue" not in call.prompt
     arrive(bot, new)
-    assert sent_texts(matrix) == ["看到了～"]
+    assert sent_texts(matrix) == ["看到了～ 🐳"]
     rows = store.context(ROOM, fish_bot.now_ms() + 1000, 10)
     shown = json.loads(fish_bot.format_chat("中文", "", rows, {}, task="called", trigger=0, bot_user_id=USER))
     assert shown["messages"][0]["body"] == "大肥魚，這段在說什麼？" and "開個 issue" in shown["messages"][0]["forwarded_record"]

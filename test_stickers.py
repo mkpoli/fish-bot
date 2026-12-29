@@ -141,7 +141,7 @@ def test_a_quiet_room_gets_a_sticker_with_the_waiting_line(tmp_path, monkeypatch
     ask(bot, line)
     lines = [message["body"] for _, message, _ in matrix.sent]
     # The words always go out: a sticker alone answers nobody.
-    assert sent(matrix) == (["salute"] if shown == "sticker" else []) and lines == [fish_bot.WORKING_LINES["zh-Hant"], "久等了"]
+    assert sent(matrix) == (["salute"] if shown == "sticker" else []) and lines == [fish_bot.WORKING_LINES["zh-Hant"], "久等了 🐳"]
 
 
 @pytest.mark.parametrize("line", ["麻煩老師幫我看一下", "這個字已經從表裡移除了", "2330", "https://www"])

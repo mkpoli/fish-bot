@@ -40,7 +40,7 @@ def test_a_fault_or_a_wish_still_gets_the_question(tmp_path, line):
 def test_an_offer_that_is_not_made_leaves_no_question_behind(tmp_path):
     bot, matrix, store, _ = issue_room(tmp_path, desk=decision(open=True, confidence=0.3, reply="要記給殿下嗎？"), act_value=act("還好。已經記給殿下了。", issue=True))
     talk_to(bot, "魚過載了？", "$l")
-    assert sent_texts(matrix) == ["還好。"] and store.question(ROOM, "@alice:example") is None
+    assert sent_texts(matrix) == ["還好。 🐳"] and store.question(ROOM, "@alice:example") is None
 
 
 def test_a_matter_an_agent_has_is_not_offered(tmp_path):

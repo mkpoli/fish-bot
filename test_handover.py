@@ -405,7 +405,7 @@ def test_a_quote_no_agent_takes_is_answered(dictionary):
     room.hear(quoting("$rb"), after=90)
     room.wait(16)
     assert called(room.bot) == ["called"] and "error" not in results[0], "it came back, so the record is hers to edit"
-    assert "Done." in room.said
+    assert "Done. 🐳" in room.said
 
 
 def test_a_quote_that_calls_her_by_name_is_hers(dictionary):
@@ -445,7 +445,7 @@ def test_a_record_an_agent_works_on_is_left_to_it(dictionary):
     assert room.passed == [("$own", "$post")]
     room.take("$own")
     room.wait(601)
-    assert len(room.records.calls) == 1 and "Done." in room.said
+    assert len(room.records.calls) == 1 and "Done. 🐳" in room.said
 
 
 def test_another_record_and_an_old_post_do_not_stop_her(dictionary):
@@ -496,7 +496,7 @@ def test_a_follow_up_that_cannot_be_passed_on_is_answered(dictionary, monkeypatc
     room.agent(ASK, "$again", "$doubt")
     room.hear(event("R+0A19 的出處改成難僻字字典", sender=OTHER, event_id="$more"), after=20)
     room.wait(60)
-    assert len(room.records.calls) == 1 and room.said.count("Done.") >= 2
+    assert len(room.records.calls) == 1 and room.said.count("Done. 🐳") >= 2
 
 
 def test_a_record_that_a_note_only_mentions_does_not_stop_a_write(dictionary):
@@ -508,7 +508,7 @@ def test_a_record_that_a_note_only_mentions_does_not_stop_a_write(dictionary):
 
     room.bot.gemini.act = act_
     room.hear(event("大肥魚，R+0B22 的出處加上與 R+0A19 同書", sender=OTHER, event_id="$own"), after=60)
-    assert len(room.records.calls) == 1 and room.passed == [] and room.said == ["Done."]
+    assert len(room.records.calls) == 1 and room.passed == [] and room.said == ["Done. 🐳"]
 
 
 def test_the_first_post_of_an_agent_in_a_quiet_room_is_seen(dictionary):
