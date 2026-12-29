@@ -283,3 +283,25 @@ def test_of_two_jobs_a_closed_one_without_a_line_is_not_called_waiting(room):
 def test_times_of_github_are_told_in_the_time_of_the_rooms(written, here):
     """29 December 2026, 11:32: an issue closed at 04:48 that morning was said to be closed on the evening before."""
     assert fish_bot.hub_time(written) == here
+
+
+FORWARDED = "[轉發的內容] 轉發的聊天記錄 · 群聊的聊天记录\n> 大肥魚:\n> 朝鮮國字聲韻圖按您說的次序重排了，見圖：\n> ・韻：收唇、收喉、收舌。"
+
+
+@pytest.mark.parametrize("before, room_name, start, line", [
+    (["没让你搞成这样mermaid的形式", FORWARDED, "[image] [轉發的內容] DE0EE311.png"], "中文", "刚才问的进度：", "图还没做好"),
+    ([FORWARDED], "中文", "刚才问的进度：", "图还没做好"),
+    (["這張圖畫得真好，謝謝"], "中文", "剛才問的進度：", "圖還沒做好"),
+    ([], "English", "How far it is: ", "圖還沒做好"),
+])
+def test_a_bare_call_is_answered_in_the_language_of_its_writer(room, before, room_name, start, line):
+    """「鱼」 of 29 December 2026: the answer began in English, and went into Traditional after posts of hers were forwarded."""
+    room.store.set_room(ROOM, room_name, "")
+    for n, body in enumerate(before):
+        room.store.add_event(f"$before{n}", ROOM, MEMBER, room.now - MINUTE + n, body, "m.text", backfilled=False)
+    room.board({"line": "", "at": 0})
+    room.ask("鱼" if room_name == "中文" else "fish?")
+    room.bot.lookup.progress.hear(ROOM, room.event("answered", line="图还没做好", at=room.now, job_state="running"))
+    room.bot.tell_progress()
+    said = sent_texts(room.matrix)[-1]
+    assert said.startswith(start) and line in said

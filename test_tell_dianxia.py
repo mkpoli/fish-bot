@@ -46,6 +46,7 @@ class Room:
         self.bot.active_rooms.add(ROOM)
         self.lookup = self.bot.lookup = fish_bot.Lookup(self.bot.gemini, None, self.store, owner="mkpoli")
         self.lookup.tells = self.tells = fish_bot.Tells(self.store, self.matrix, USER)
+        self.lookup.language = self.bot._language
         self.lookup.allow_roadmap_submit, self.lookup.here = True, ROOM
 
     def tell(self, line="魚，跟殿下說一下首頁第二段容易誤會", sender=MEMBER, what=WHAT, wanted="看是否改寫", **more):

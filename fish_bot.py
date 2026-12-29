@@ -16616,6 +16616,8 @@ class Lookup:
         self.page_doubtful: list[str] = []
         self.page_credit = False
         self.asked_in = ""
+        # The language of what is said to a message, which the bot knows from its writer and its room.
+        self.language: Callable[[str, str], str] = lambda room_id, event_id: "en"
         self.opened_from: set[str] = set()
         self._search_pages = 0
         self._search_seconds = 0.0
@@ -21530,7 +21532,7 @@ class Lookup:
             self.unconfirmed = True
             return {**known, "confirmed": False, "note": "The agents cannot be reached at the moment. Say what the last line and the issue show, with the time, as not confirmed. "
                     "Never say that it is not made or not begun: that is not known."}
-        asked = self.progress.ask(self.asked_in, self.here, _reply_language(str(row["body"]) if row else ""), job, ref)
+        asked = self.progress.ask(self.asked_in, self.here, self.language(self.here, self.asked_in), job, ref)
         self.unconfirmed = asked is None or asked["state"] != "answered"
         if asked is None:
             return {**known, "confirmed": False, "note": "Nobody could be asked just now. Say what the last line and the issue show, with the time, as not confirmed, and promise no answer. "
@@ -21559,7 +21561,7 @@ class Lookup:
         done = self.tells.tell(
             self.here, self.asked_in, self.caller, self.store.canonical_name(self.store.display_name(self.here, self.caller) or "", self.caller) or "一位成員",
             what=str(args.get("what") or ""), wanted=str(args.get("wanted") or ""), links=[str(link) for link in links], said=said,
-            lang=_reply_language(said), room=str(room["name"]) if room else "", joins=str(args.get("joins") or ""))
+            lang=self.language(self.here, self.asked_in), room=str(room["name"]) if room else "", joins=str(args.get("joins") or ""))
         self.told_dianxia = done["state"]
         return {"ok": True, **done, "note": (
             "It has arrived. Say in one plain line that you have told 殿下 in private. Promise no answer and no date." if done["state"] == "told" else
@@ -22691,6 +22693,7 @@ class Bot:
                        if config.lookup_enabled else None)
         if self.lookup is not None:
             self.lookup.bot_user_id = config.user_id
+            self.lookup.language = self._language
             self.lookup.looks = Looks(matrix, config.user_id) if config.read_own_pages else None
             self.lookup.tells = Tells(self.store, matrix, config.user_id) if config.tell_dianxia else None
             self.lookup.progress = Progress(self.store, matrix, config.user_id) if config.job_progress else None
@@ -24755,10 +24758,11 @@ class Bot:
         return mentioned
 
     def _earlier_lines(self, room_id: str, sender: str, before: int) -> list[str]:
-        """What somebody wrote in a room before a time, the newest first."""
-        return [str(line["body"]) for line in self.store.db.execute(
+        """What somebody wrote in a room before a time, the newest first, without what they quoted or forwarded."""
+        lines = (_own_lines(str(line["body"])) for line in self.store.db.execute(
             "SELECT body FROM (SELECT sender, body, ts FROM events WHERE room_id=? AND ts<? ORDER BY ts DESC LIMIT ?) "
-            "WHERE sender=? ORDER BY ts DESC LIMIT ?", (room_id, before, SCRIPT_EVENTS, sender, SCRIPT_LINES))]
+            "WHERE sender=? ORDER BY ts DESC", (room_id, before, SCRIPT_EVENTS, sender)))
+        return list(itertools.islice((line for line in lines if line.strip()), SCRIPT_LINES))
 
     def _language(self, room_id: str, event_id: str, line: str | None = None) -> str:
         """The language of what she answers to a message."""
