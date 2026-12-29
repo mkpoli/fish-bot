@@ -5495,6 +5495,63 @@ def _match(terms: Iterable[str]) -> str:
     return " OR ".join('"' + term.replace('"', '""') + '"' for term in terms)
 
 
+def _read_with_deadline(response: Any, deadline: float, chunk_size: int = 16384, *, max_bytes: int | None = None) -> bytes:
+    """Read an HTTP response body without exceeding `deadline`, even if the peer trickles keep-alive bytes."""
+    def _live_sock() -> Any:
+        cur = response
+        for _ in range(3):
+            raw = getattr(cur, "raw", None)
+            sock = getattr(raw, "_sock", None)
+            if sock is not None:
+                return None if getattr(sock, "_closed", False) else sock
+            nxt = getattr(cur, "fp", None)
+            if nxt is None or nxt is cur:
+                break
+            cur = nxt
+        return None
+
+    reader = getattr(response, "read1", None)
+    if not callable(reader):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("response read exceeded total timeout")
+        sock = _live_sock()
+        if sock is not None and hasattr(sock, "settimeout"):
+            sock.settimeout(remaining)
+        try:
+            data = response.read(max_bytes) if max_bytes is not None else response.read()
+        except TypeError:
+            data = response.read()
+        if time.monotonic() > deadline:
+            raise TimeoutError("response read exceeded total timeout")
+        return data[:max_bytes] if max_bytes is not None else data
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        isclosed = getattr(response, "isclosed", None)
+        if callable(isclosed) and isclosed():
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("response read exceeded total timeout")
+        sock = _live_sock()
+        if sock is not None and hasattr(sock, "settimeout"):
+            sock.settimeout(remaining)
+        want = min(chunk_size, max_bytes - total) if max_bytes is not None else chunk_size
+        if want <= 0:
+            break
+        chunk = reader(want)
+        if time.monotonic() > deadline:
+            raise TimeoutError("response read exceeded total timeout")
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+        if max_bytes is not None and total >= max_bytes:
+            break
+    return b"".join(chunks)
+
+
 _OWN_SIGNS = ("🐳", "✨")
 
 
@@ -11023,11 +11080,17 @@ class Model:
         _require_service()
         payload_bytes = json.dumps(body).encode()
         headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT, **self._headers()}
+        budget = timeout or self.timeout
+        deadline = time.monotonic() + budget
+        min_retry = min(5.0, budget * 0.5)
         for attempt in range(2):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ModelError(f"{self.name} could not be reached: timed out after {budget:.0f}s")
             request = urllib.request.Request(self.url, data=payload_bytes, headers=headers)
             try:
-                with urllib.request.urlopen(request, timeout=timeout or self.timeout) as response:
-                    data = json.loads(response.read())
+                with urllib.request.urlopen(request, timeout=remaining) as response:
+                    data = json.loads(_read_with_deadline(response, deadline))
                 was_depleted = bool(self._consecutive_402 or self._depleted)
                 self._consecutive_upstream_errors = 0
                 self._consecutive_402 = 0
@@ -11040,9 +11103,10 @@ class Model:
                 if error.code in RETRY_STATUSES and attempt == 0:
                     wait = _retry_after_seconds(error.headers)
                     delay = wait if wait is not None else 1.5
-                    log.warning("%s answered %s, retrying in %.1fs", self.name, error.code, delay)
-                    self._sleep(delay)
-                    continue
+                    if deadline - time.monotonic() - delay >= min_retry:
+                        log.warning("%s answered %s, retrying in %.1fs", self.name, error.code, delay)
+                        self._sleep(delay)
+                        continue
                 if error.code == 402:
                     self._depleted = True
                     self._consecutive_402 += 1
@@ -11059,13 +11123,15 @@ class Model:
                                     self.name, BREAKER_COOLDOWN, self._consecutive_upstream_errors)
                 payload = ""
                 try:
-                    payload = (error.read() or b"").decode(errors="replace")[:500]
-                except OSError:
+                    err_deadline = min(deadline, time.monotonic() + 5.0)
+                    if err_deadline > time.monotonic():
+                        payload = _read_with_deadline(error.fp or error, err_deadline, max_bytes=4096).decode(errors="replace")[:500]
+                except (OSError, TimeoutError):
                     pass
                 err_cls = SpendError if error.code == 402 else ModelError
                 raise err_cls(f"{self.name} answered {error.code}: {payload or error.reason}", status=error.code) from None
             except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as error:
-                if attempt == 0:
+                if attempt == 0 and deadline - time.monotonic() >= min_retry:
                     log.warning("%s connection error (%s), retrying in 1.0s", self.name, getattr(error, "reason", error))
                     self._sleep(1.0)
                     continue
@@ -11084,9 +11150,13 @@ class Model:
         pictures = [(f"Picture {number}:", url) for number, (_, url) in enumerate(images, 1)]
         last: Exception | None = None
         failures = 0
+        deadline = time.monotonic() + MEMORY_TIMEOUT
         while failures < 2:
+            remaining = deadline - time.monotonic()
+            if remaining < 5.0:
+                raise ModelError(str(last or f"{self.name} memory timed out"))
             try:
-                text = self._ask(MEMORY_PROMPT, user, pictures, kind="memory", timeout=MEMORY_TIMEOUT)
+                text = self._ask(MEMORY_PROMPT, user, pictures, kind="memory", timeout=remaining)
                 if not text.strip():
                     raise TypeError("the answer has no message content")
                 return parse_memory(text, keys, [int(fact["id"]) for fact in known], left_out=left_out)
