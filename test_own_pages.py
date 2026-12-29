@@ -254,7 +254,7 @@ def test_the_tables_of_a_page_come_as_one_sheet(lookup, monkeypatch, tables, sai
     room = Room({"state": "looking"}, done(url="mxc://example/p", page=GUKJA, tables=tables))
     lookup.allow_screenshot, lookup.looks, lookup.language = True, fish_bot.Looks(room, USER), lambda room_id, event_id: "zh-Hans"
     monkeypatch.setattr(fish_bot, "_capture_screenshot", lambda *_, **__: pytest.fail("the outside service was asked"))
-    shown = lookup.run("screenshot_page", {"url": GUKJA, "tables": True})
+    shown = lookup.run("screenshot_page", {"url": GUKJA, "tables": True, "full_page": True})
     assert shown["ok"] and said in shown["note"] and lookup.pending_images[0][0] == PNG
     asked = {key: value for key, value in room.asked[0][0].items() if key not in ("event_id", "look_id")}
     assert asked == {"url": GUKJA, "picture": True, "tables": True, "lang": "zh-Hans"}

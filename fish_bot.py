@@ -21094,6 +21094,7 @@ class Lookup:
             if len(self._screenshots) >= SCREENSHOT_PER_HOUR:
                 return {"error": "screenshot hourly limit reached; try again later"}
         raw, sheets = b"", 0
+        full_page = full_page and not tables
         if tables:
             if not own_page(url) or self.looks is None or not self.here or not self.asked_in:
                 return {"error": "tables come only from open pages of our own sites; take the picture without tables"}
