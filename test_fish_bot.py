@@ -15008,10 +15008,13 @@ def test_her_name_alone_behind_a_question_she_is_answering_is_no_second_question
 
 def test_her_name_alone_behind_a_direct_question_or_after_silence(tmp_path, monkeypatch):
     bot, _, store, clock = talking(tmp_path, monkeypatch)
-    hear(bot, clock, "魚", "$name", ts=fish_bot.now_ms() - 1)
-    assert store.outcome("$name")[0] == "joined" and len(bot.gemini.turns) == 1
+    # The answer to the first question took a minute.
+    bot._answered = {key: (event_id, ready + 60_000) for key, (event_id, ready) in bot._answered.items()}
+    hear(bot, clock, "魚", "$name")
+    hear(bot, clock, "魚！", "$twice")
+    assert store.outcome("$name")[0] == store.outcome("$twice")[0] == "joined" and len(bot.gemini.turns) == 1
     bot.gemini.act_value = QUIET
-    hear(bot, clock, "未編碼的有多少", "$quiet", ts=fish_bot.now_ms() - 1)
+    hear(bot, clock, "未編碼的有多少", "$quiet")
     bot.gemini.act_value = act("三個")
-    hear(bot, clock, "魚", "$again", ts=fish_bot.now_ms() - 1, after=10.0)
+    hear(bot, clock, "魚", "$again", after=10.0)
     assert [turn[0] for turn in bot.gemini.turns] == ["called", "follow", "called"]

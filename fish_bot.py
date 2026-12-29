@@ -23137,9 +23137,13 @@ class Bot:
         if (not event_id or call.mode != "chat" or re.search(r"\w", call.prompt) or event["content"].get("msgtype") != "m.text"
                 or reply_target(event) not in (None, event_id) or not isinstance(ts, int) or ts >= ready):
             return False
-        before = self.store.db.execute("SELECT event_id FROM events WHERE room_id=? AND sender=? AND event_id<>? AND ts<=? ORDER BY ts DESC LIMIT 1",
+        before = self.store.db.execute("SELECT event_id FROM events WHERE room_id=? AND sender=? AND event_id<>? AND ts<=? ORDER BY ts DESC, rowid DESC LIMIT 1",
                                        (room_id, sender, event["event_id"], ts)).fetchone()
-        return before is not None and before["event_id"] == event_id
+        if before is None or before["event_id"] != event_id:
+            return False
+        # A second call behind this one is settled as well.
+        self._answered[room_id, sender] = (str(event["event_id"]), ready)
+        return True
 
     def receipt(self, room_id: str, event: dict[str, Any]) -> None:
         """An agent has a reply that was waiting: say once that it was passed on, and leave it there."""
