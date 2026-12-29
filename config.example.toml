@@ -8,13 +8,25 @@
 homeserver = "http://127.0.0.1:6167"
 token_file = "/etc/fish-bot/matrix-token"
 
-[gemini]
-api_key_file = "/etc/fish-bot/gemini-key"
-model = "gemini-helium"
+[brain]
+# Provider priority order. Only enabled providers are used; DeepSeek is on by default and Gemini
+# (Helium/Hydrogen) is off by default.
+order = ["deepseek"]
+# Optional external fish-brain plugin specs ("module.path:register" or "module.path").
+# plugins = []
+# Optional per-task provider overrides (chat, visit, decide, remember, digest, recap, translate, search, fetch).
+# [brain.tasks]
+# chat = ["deepseek"]
 
 [deepseek]
-# Work nobody hears, at about a tenth of the price. Without this table Gemini does it.
+enabled = true
 api_key_file = "/etc/fish-bot/deepseek-key"
+
+# [gemini]
+# Disabled by default; set enabled = true to opt in.
+# enabled = false
+# api_key_file = "/etc/fish-bot/gemini-key"
+# model = "gemini-helium"
 
 [compendium]
 # 珍字集覽 through its MCP endpoint. She reads it when the chat asks about it, and adds a record or a
