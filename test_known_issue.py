@@ -27,7 +27,7 @@ def test_a_linked_issue_is_never_called_missing(tmp_path, line, say, desk):
 def test_the_link_is_given_when_nothing_else_is_left(tmp_path):
     bot, matrix, _, _ = issue_room(tmp_path, desk=decision(open=False, reply=""), act_value=act("本鯨轉給殿下了。", issue=True))
     talk_to(bot, f"大肥魚，看看這個 {LINK}", "$l")
-    assert sent_texts(matrix) == [f"#526: {LINK}"]
+    assert sent_texts(matrix) == [f"#526: {LINK} 🐳"]
 
 
 def test_an_issue_in_the_line_that_is_answered_counts(tmp_path):
@@ -45,21 +45,21 @@ def test_a_number_without_a_mark_is_an_issue_too(line, claim):
 def test_a_claim_that_was_all_she_had_becomes_the_question(tmp_path):
     bot, matrix, _, _ = issue_room(tmp_path, desk=decision(open=False, reply="本鯨轉給殿下了。"), act_value=act("", proposal="file"))
     talk_to(bot, "大肥魚，幫我記這個錯誤", "$l")
-    assert sent_texts(matrix) == [fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hant"]]
+    assert sent_texts(matrix) == [f"{fish_bot.ISSUE_QUESTIONS['detail']['zh-Hant']} 🐳"]
 
 
 def test_the_desk_still_answers_after_the_chat(tmp_path):
     bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=None)
     store.add_event("$l", "!r", "@a:example", 1, f"看看 {LINK}", "m.text", backfilled=False)
     bot._decide("!r", "$l", fish_bot.Call("auto", "x"), decision(open=False, reply="需要檢查候選順序。"), [], {}, [], after_chat=True)
-    assert sent_texts(matrix) == ["需要檢查候選順序。"]
+    assert sent_texts(matrix) == ["需要檢查候選順序。 🐳"]
 
 
 def test_her_own_words_about_a_missing_issue_go_too(tmp_path):
     bot, matrix, _, _ = issue_room(tmp_path, desk=decision(open=False, reply=""),
                                    act_value=act("這條我看過了。這件事還沒開成issue，您想改哪裡？本鯨轉給殿下了。", issue=True))
     talk_to(bot, f"大肥魚，看看這個 {LINK}", "$l")
-    assert sent_texts(matrix) == ["這條我看過了。"]
+    assert sent_texts(matrix) == ["這條我看過了。 🐳"]
 
 
 def test_a_known_issue_without_a_comment_claims_none():
@@ -71,7 +71,7 @@ def test_a_known_issue_without_a_comment_claims_none():
 def test_a_number_is_enough(tmp_path, line):
     bot, matrix, _, _ = issue_room(tmp_path, desk=decision(open=False, reply=""), act_value=act("本鯨轉給殿下了。", issue=True))
     talk_to(bot, line, "$l")
-    assert sent_texts(matrix) == ["#526"]
+    assert sent_texts(matrix) == ["#526 🐳"]
 
 
 def test_an_issue_far_up_the_thread_counts(tmp_path):
@@ -86,17 +86,17 @@ def test_the_question_is_asked_once(tmp_path):
     bot, matrix, store, _ = issue_room(tmp_path, desk=decision(open=False, reply=""), act_value=act("本鯨轉給殿下了。", issue=True))
     talk_to(bot, "大肥魚，字圖太小了", "$one")
     asked = sent_texts(matrix)[-1]
-    assert asked == fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hant"]
+    assert asked == f"{fish_bot.ISSUE_QUESTIONS['detail']['zh-Hant']} 🐳"
     store.add_event("$asked", ROOM, bot.user_id, fish_bot.now_ms(), asked, "m.text", backfilled=False)
     talk_to(bot, "大肥魚，頁面太慢了", "$two")
-    assert sent_texts(matrix)[-1] == fish_bot.UNRECORDED_LINES["zh-Hant"]
+    assert sent_texts(matrix)[-1] == f"{fish_bot.UNRECORDED_LINES['zh-Hant']} 🐳"
 
 
 @pytest.mark.parametrize("claim", ["记上了。", "已经记上了。", "已加进 issue 了。", "issue 开好了。", "本鲸已经加到 #556 了。"])
 def test_nothing_is_claimed_before_it_is_written(tmp_path, claim):
     bot, matrix, _, _ = issue_room(tmp_path, desk=decision(open=False, reply=claim), act_value=act(f"看过了。{claim}", issue=True))
     talk_to(bot, f"大肥魚，看看 {LINK}", "$l")
-    assert sent_texts(matrix) == ["看過了。"]
+    assert sent_texts(matrix) == ["看過了。 🐳"]
 
 
 def test_the_desk_does_not_repeat_what_is_left_of_the_reply(tmp_path):
@@ -104,7 +104,7 @@ def test_the_desk_does_not_repeat_what_is_left_of_the_reply(tmp_path):
     bot, matrix, _, _ = issue_room(tmp_path, desk=decision(open=False, reply="收到。🐳"), act_value=act("收到。已經轉給殿下了。", issue=True))
     bot._awaiting[ROOM], bot._outbox[ROOM] = "$l", [{"due": 0, "content": {"msgtype": "m.text", "body": "收到。已經轉給殿下了。"}, "key": "k", "type": "m.room.message", "task": "chat", "held": True, "answers": "$l"}]
     bot._settle_held(ROOM, "收到。🐳")
-    assert sent_texts(matrix) == ["收到。"]
+    assert sent_texts(matrix) == ["收到。 🐳"]
 
 
 @pytest.mark.parametrize("line, claim", [

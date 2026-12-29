@@ -54,7 +54,7 @@ def test_the_held_reply_does_not_end_as_a_name(night):
     night.bot._outbox[ROOM] = [{"due": 0, "content": {"msgtype": "m.text", "body": "Misura老師，記到 #607 了。"}, "key": "k",
                                 "type": "m.room.message", "task": "chat", "held": True, "answers": "$more"}]
     night.bot._settle_held(ROOM, "字表還在找。")
-    assert sent_texts(night.matrix) == ["字表還在找。"]
+    assert sent_texts(night.matrix) == ["字表還在找。 🐳"]
 
 
 def test_what_is_left_of_the_reply_goes_out_too(night):
@@ -96,7 +96,7 @@ def test_a_name_in_a_bubble_of_its_own_goes_too(night):
     night.bot._outbox[ROOM] = [{"due": 0, "content": {"msgtype": "m.text", "body": body}, "key": body, "type": "m.room.message",
                                 "task": "chat", "held": True, "answers": "$more"} for body in ("Misura老師。", "這條記進去了。")]
     night.bot._settle_held(ROOM, "字表還在找。")
-    assert sent_texts(night.matrix) == ["字表還在找。"]
+    assert sent_texts(night.matrix) == ["字表還在找。 🐳"]
 
 
 def test_the_link_may_stand_under_other_numbers(night):
@@ -113,7 +113,7 @@ def test_the_lines_of_an_answer_stay_apart(night):
     assert "做一下在線辭典\n- 字形\n- 讀音" in night.asked[0]["body"]
 
 
-@pytest.mark.parametrize("bubble, left", [("是王力先生。", ["是王力先生。", "字表還在找。"]), ("Misura老師。", ["字表還在找。"])])
+@pytest.mark.parametrize("bubble, left", [("是王力先生。", ["是王力先生。 🐳", "字表還在找。 🐳"]), ("Misura老師。", ["字表還在找。 🐳"])])
 def test_an_answer_that_ends_in_a_title_stays(night, bubble, left):
     night.line("這是誰", "$more", "$link607")
     night.bot._awaiting[ROOM] = "$more"

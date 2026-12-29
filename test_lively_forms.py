@@ -102,9 +102,9 @@ def test_her_own_log_shows_the_plain_text_and_the_forms_beside_it(tmp_path):
     talk_to(bot, "大肥魚，那張圖在哪裡", "$1", sender=A)
     sent = sent_texts(matrix)[-1]
     (event_id, chosen), = store.lively_posts(ROOM)
-    assert sent != LINE and plain(sent.split("\n「")[0], chosen) == LINE
+    assert sent != LINE and plain(sent.split("\n「")[0], chosen) == f"{LINE} 🐳"
     arrive(bot, event(sent, sender=bot.user_id, event_id=event_id))
-    assert [row["body"] for row in store.context(ROOM, fish_bot.now_ms() + 1000, 5)][-1] == LINE
+    assert [row["body"] for row in store.context(ROOM, fish_bot.now_ms() + 1000, 5)][-1] == f"{LINE} 🐳"
     arrive(bot, event(f"「{chosen[0].form}」是什麼字", sender=A, event_id="$2"))
     row = store.context(ROOM, fish_bot.now_ms() + 1000, 5)[-1]
     assert {"form": chosen[0].form, "stands_for": chosen[0].base, "entry": chosen[0].entry} in bot._forms_told(ROOM, row)
@@ -113,7 +113,7 @@ def test_her_own_log_shows_the_plain_text_and_the_forms_beside_it(tmp_path):
 def test_who_wants_it_plain_gets_it_plain_at_once(tmp_path):
     bot, matrix, store = lively_room(tmp_path)
     talk_to(bot, "大肥魚，別用異體字", "$1", sender=A)
-    assert sent_texts(matrix) == [LINE] and store.answer_wishes(A) == {"variants": "none"}
+    assert sent_texts(matrix) == [f"{LINE} 🐳"] and store.answer_wishes(A) == {"variants": "none"}
 
 
 @pytest.mark.parametrize("content", [{"issue": True}, {"feedback": True}])

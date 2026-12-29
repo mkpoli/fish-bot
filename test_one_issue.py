@@ -109,7 +109,7 @@ def test_a_reply_waiting_for_its_issue_gets_the_link(night):
     night.line("就不能在一個項目裡做麼", "$one")
     night.bot._awaiting[ROOM] = "$one"
     assert settle(night, "$one")
-    assert sent_texts(night.matrix)[-1].endswith(f"#598: https://github.com/{HAN}/issues/598")
+    assert sent_texts(night.matrix)[-1].endswith(f"#598: https://github.com/{HAN}/issues/598 🐳")
     assert not any("還沒開成" in said for said in sent_texts(night.matrix))
 
 

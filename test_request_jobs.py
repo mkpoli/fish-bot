@@ -253,7 +253,7 @@ def test_someone_elses_question_goes_first(room):
     here.go_on(2)
     assert here.titles == ["甲"]
     here.bot.release(ROOM)
-    assert here.said[-1] == "在的"
+    assert here.said[-1] == "在的 🐳"
     here.go_on()
     assert here.titles == ["甲", "乙"]
 
@@ -266,7 +266,7 @@ def test_the_person_who_asked_changes_and_drops_what_is_waiting(room):
     here.call()
     here.call("大肥鱼，曹操集这个书目名字下掉，直接用魏武帝集，五灯会元不要了，加上警世通言", "$change")
     assert [row["state"] for row in here.model.facts[1]["job_list"]] == ["waiting"] * 3
-    assert here.said[-1] == "好，改用《魏武帝集》，《五灯会元》不挂了"
+    assert here.said[-1] == "好，改用《魏武帝集》，《五灯会元》不挂了 🐳"
     here.go_on(4)
     assert here.titles == ["魏武帝集", "鹤林玉露", "警世通言"]
     assert here.states() == ["done", "done", "cancelled", "done"] and "五灯会元" not in here.said[-1]

@@ -86,7 +86,7 @@ def test_words_under_a_picture_get_the_question(tmp_path):
     bot, matrix = chinese_room(tmp_path)
     bot.store.add_event("$cap", ROOM, "@reader:example", fish_bot.now_ms(), "[image] 这个字切错了，帮忙开个 issue", "m.image", backfilled=False)
     hold(bot, "$cap")
-    assert sent_texts(matrix) == [fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hans"]]
+    assert sent_texts(matrix) == [f"{fish_bot.ISSUE_QUESTIONS['detail']['zh-Hans']} 🐳"]
 
 
 def test_a_picture_sent_as_a_reply_and_words_are_answered_in_the_rooms_language(tmp_path):
@@ -105,4 +105,4 @@ def test_the_lines_for_a_failure_and_for_no_money(tmp_path, body):
     bot.ingest(ROOM, event(body, event_id="$z"), backfilled=False)
     bot._say_failed(ROOM, "$z", body)
     bot._say_broke(ROOM, "$z", body)
-    assert sent_texts(matrix)[:2] == [fish_bot.FAILED_LINES["retry"]["zh-Hans"], fish_bot.BROKE_LINES["zh-Hans"][0]]
+    assert sent_texts(matrix)[:2] == [fish_bot.FAILED_LINES["retry"]["zh-Hans"], f"{fish_bot.BROKE_LINES['zh-Hans'][0]} 🐳"]

@@ -114,7 +114,7 @@ def test_verse_is_not_what_is_left_of_a_promise(night):
     night.bot._outbox[ROOM] = [{"due": 0, "content": {"msgtype": "m.text", "body": "这条记到 #116 了。浪已渐平，伏惟珍重。🐳"}, "key": "k",
                                 "type": "m.room.message", "task": "chat", "held": True, "answers": "$more"}]
     night.bot._settle_held(ROOM, "这条要写到 mkpoli/fish-bot#116，还没写上")
-    assert sent_texts(night.matrix) == ["这条要写到 mkpoli/fish-bot#116，还没写上"]
+    assert sent_texts(night.matrix) == ["这条要写到 mkpoli/fish-bot#116，还没写上 🐳"]
 
 
 @pytest.mark.parametrize("body", ["网页的简体繁体切换有问题，加issue", "搜索框输简体搜不到繁体，回答说没有", "这个字简体和繁体不一样", "繁体的「鯨」怎么写", "文言里这个字怎么读", "你查一下这个字在繁体里的写法，回答我", "大肥鱼，你觉得这个字简体和繁体是不是混了？",

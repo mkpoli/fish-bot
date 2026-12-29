@@ -710,7 +710,7 @@ def test_answers_a_call_as_a_reply(tmp_path):
     bot.ingest(ROOM, trigger, backfilled=False)
     bot.answer(ROOM, trigger)
     assert bot.gemini.turns[0][0] == "called"
-    assert [content["body"] for _, content, _ in matrix.sent] == ["嗨嗨～", "本鯨在這裡！"]
+    assert [content["body"] for _, content, _ in matrix.sent] == ["嗨嗨～ 🐳", "本鯨在這裡！ 🐳"]
     assert matrix.sent[0][1]["m.relates_to"] == {"m.in_reply_to": {"event_id": "$call"}}
     assert "m.relates_to" not in matrix.sent[1][1]
     assert store.outcome("$call")[0] == "chatted"
@@ -800,7 +800,7 @@ def test_feedback_nobody_asked_to_file_is_filed_and_linked(tmp_path):
 def test_feedback_that_is_unclear_is_dropped_without_a_word(tmp_path, value):
     bot, matrix, store, github = noticing_bot(tmp_path, value)
     report(bot)
-    assert not github.created and sent_texts(matrix) == ["欸真的耶"]
+    assert not github.created and sent_texts(matrix) == ["欸真的耶 🐳"]
     assert store.question(ROOM, "@alice:example") is None
 
 
@@ -975,7 +975,7 @@ def test_one_who_asked_is_answered_once_when_the_pull_request_is_ready(tmp_path)
         assert not matrix.sent
     looked_at(bot, 8)
     looked_at(bot, 9)
-    assert sent_texts(matrix) == ["#12: the pull request is ready for review. https://github.com/mkpoli/glyph-atlas/pull/77"]
+    assert sent_texts(matrix) == ["#12: the pull request is ready for review. https://github.com/mkpoli/glyph-atlas/pull/77 🐳"]
     assert matrix.sent[0][1]["m.relates_to"] == {"m.in_reply_to": {"event_id": "$pr"}}
     assert not store.drafts_waiting()
 
@@ -983,7 +983,7 @@ def test_one_who_asked_is_answered_once_when_the_pull_request_is_ready(tmp_path)
 def test_a_merged_pull_request_is_told_as_merged(tmp_path):
     bot, matrix, _, _ = asked_draft(tmp_path, state="closed", merged=True, draft=False)
     looked_at(bot)
-    assert sent_texts(matrix) == ["#12: the pull request is merged. https://github.com/mkpoli/glyph-atlas/pull/77"]
+    assert sent_texts(matrix) == ["#12: the pull request is merged. https://github.com/mkpoli/glyph-atlas/pull/77 🐳"]
 
 
 @pytest.mark.parametrize("labels, pull", [
@@ -1203,7 +1203,7 @@ def test_sends_the_sticker_the_model_picks_after_its_line(tmp_path):
     trigger = event("大肥魚 we shipped it!", event_id="$call")
     bot.ingest(ROOM, trigger, backfilled=False)
     bot.answer(ROOM, trigger)
-    assert matrix.sent[0][1]["body"] == "好耶"
+    assert matrix.sent[0][1]["body"] == "好耶 🐳"
     assert matrix.events[-1][1] == "m.sticker"
     assert matrix.events[-1][2]["url"] == "mxc://example/yay"
     assert bot.gemini.sticker_offers == ("yay",)
@@ -1304,7 +1304,7 @@ def test_opens_a_room_at_a_random_time_after_its_first_unread_line(tmp_path, mon
     clock["now"] += 450
     bot.tick()
     assert bot.gemini.turns == [("visit", 0, ["$a", "$b"])]
-    assert matrix.sent[0][1]["body"] == "哈哈哈好可愛" and "m.relates_to" not in matrix.sent[0][1]
+    assert matrix.sent[0][1]["body"] == "哈哈哈好可愛 🐳" and "m.relates_to" not in matrix.sent[0][1]
     assert matrix.typed == [] and bot._unread == {}
     clock["now"] += 10_000
     bot.tick()
@@ -1403,7 +1403,7 @@ def test_asking_for_the_whole_server_gets_the_catch_up(tmp_path, monkeypatch):
         [{"room_id": ROOM, "end_ts": 1, "summary": "They built a glyph atlas."}], []))
     bot.gemini.act_value = fish_bot.Act(say=(), react_to=None, react="", issue=False, recap=True)
     hear(bot, clock, "I mean the whole server!", "$more")
-    assert matrix.sent[-1][1]["body"] == "Welcome! Here is what we talked about."
+    assert matrix.sent[-1][1]["body"] == "Welcome! Here is what we talked about. 🐳"
     assert bot.gemini.recaps[0][3] == "大肥魚, what did we talk about?\nI mean the whole server!"
     hear(bot, clock, "shorter?", "$short")
     assert len(bot.gemini.recaps) == 2
@@ -1880,10 +1880,10 @@ def test_types_each_bubble_before_it_goes_out(tmp_path, monkeypatch):
     assert matrix.sent == [] and matrix.typed == [ROOM] and bot._sync_wait_ms() == 2000
     clock["now"] += 2
     bot.tick()
-    assert [content["body"] for _, content, _ in matrix.sent] == [first] and matrix.typed == [ROOM, ROOM]
+    assert [content["body"] for _, content, _ in matrix.sent] == [f"{first} 🐳"] and matrix.typed == [ROOM, ROOM]
     clock["now"] += 2
     bot.tick()
-    assert [content["body"] for _, content, _ in matrix.sent] == [first, second] and matrix.stopped == [ROOM]
+    assert [content["body"] for _, content, _ in matrix.sent] == [f"{first} 🐳", f"{second} 🐳"] and matrix.stopped == [ROOM]
     assert bot._outbox == {}
 
 
@@ -1959,7 +1959,7 @@ def test_a_stop_in_the_middle_of_a_bubble_sends_it_again(tmp_path, monkeypatch):
         bot.tick()
     matrix.send = send
     bot.deliver_all(everything=True)
-    assert [content["body"] for _, content, _ in matrix.sent] == ["one", "two"]
+    assert [content["body"] for _, content, _ in matrix.sent] == ["one 🐳", "two 🐳"]
 
 
 def test_forgetting_cancels_a_welcome_being_typed(tmp_path, monkeypatch):
@@ -2033,7 +2033,7 @@ def test_posts_the_digest_once_a_day_from_its_hour(tmp_path):
     bot._clock = at(21)
     bot.digest()
     bot.digest()
-    assert [(room, content["body"]) for room, content, _ in matrix.sent] == [("!ja:example", "digest in Japanese")]
+    assert [(room, content["body"]) for room, content, _ in matrix.sent] == [("!ja:example", "digest in Japanese 🐳")]
     assert all(content.get("org.glyphatlas.digest") is True for _, content, _ in matrix.sent)
     _, _, changes, others = bot.gemini.digests[0]
     assert changes[0]["merged"][0]["title"] == "Add X"
@@ -3153,7 +3153,7 @@ def test_a_reply_to_her_message_is_a_call(tmp_path):
     thanks = reply("고마워요 딥식이!", "$digest")
     bot.ingest(ROOM, thanks, backfilled=False)
     bot.answer(ROOM, thanks)
-    assert bot.gemini.turns[0][0] == "called" and matrix.sent[0][1]["body"] == "不客氣～"
+    assert bot.gemini.turns[0][0] == "called" and matrix.sent[0][1]["body"] == "不客氣～ 🐳"
     assert store.outcome("$reply")[0] == "chatted"
 
 
@@ -3791,7 +3791,7 @@ def test_out_of_money_she_says_so_in_varied_ways_with_dead_sticker(tmp_path):
         bot.ingest(ROOM, call, backfilled=False)
         bot.answer(ROOM, call)
     texts = [content["body"] for _, content, *_ in matrix.sent if content.get("msgtype") == "m.text"]
-    assert texts == list(fish_bot.BROKE_LINES["en"][:3])
+    assert texts == [f"{line} 🐳" for line in fish_bot.BROKE_LINES["en"][:3]]
     stickers = [content["url"] for _, kind, content in matrix.events if kind == "m.sticker"]
     assert stickers == ["mxc://example/slack"] * 3
 
@@ -4173,7 +4173,7 @@ def test_missed_calls_of_a_room_are_answered_together_when_the_money_is_back(tmp
     assert [(task, read[trigger]) for task, trigger, read in bot.gemini.turns] == [("catchup", "$two")]
     missed = json.loads(bot.gemini.rooms)
     assert [line["line"] for line in missed] == ["大肥魚，「萍」幾畫？", "大肥魚宕機了喵？"]
-    assert matrix.sent[-1][1]["body"] == "啊，剛醒！萍是十九畫～"
+    assert matrix.sent[-1][1]["body"] == "啊，剛醒！萍是十九畫～ 🐳"
     assert matrix.sent[-1][1]["m.relates_to"] == {"m.in_reply_to": {"event_id": "$two"}}
     assert store.outcome("$one")[0] == store.outcome("$two")[0] == "caught-up"
     wake(60)
@@ -4272,7 +4272,7 @@ def test_a_call_cut_off_by_a_stop_is_answered_after_the_restart(tmp_path, where)
     bot.gemini.act, bot.refresh = answering, refresh
     bot.restore_held(bot.active_rooms)
     bot.release()
-    assert [msg["body"] for _, msg, _ in matrix.sent] == ["在！"]
+    assert [msg["body"] for _, msg, _ in matrix.sent] == ["在！ 🐳"]
     assert store.outcome("$one")[0] == "chatted"
 
 
@@ -4293,7 +4293,7 @@ def test_a_stop_after_the_answer_went_out_does_not_answer_again(tmp_path):
     bot._listen = raises(SystemExit(0))
     with pytest.raises(SystemExit):
         call_her(bot, "$one")
-    assert [msg["body"] for _, msg, _ in matrix.sent] == ["在！"] and store.outcome("$one")[0] == "started"
+    assert [msg["body"] for _, msg, _ in matrix.sent] == ["在！ 🐳"] and store.outcome("$one")[0] == "started"
 
 
 def test_a_reaction_after_the_working_line_is_still_posted(tmp_path, monkeypatch):
@@ -4407,7 +4407,7 @@ def test_a_reply_of_which_the_first_bubble_got_out_is_not_posted_again(tmp_path,
 
     monkeypatch.setattr(matrix, "send", once)
     bot.catch_up()
-    assert sent == ["答案甲"] and store.outcome("$one")[0] == "caught-up"
+    assert sent == ["答案甲 🐳"] and store.outcome("$one")[0] == "caught-up"
 
 
 def test_the_calls_are_closed_only_once_the_reply_is_out(tmp_path, monkeypatch):
@@ -6485,7 +6485,7 @@ def test_slow_tool_sends_single_ack_before_work_and_result_while_fast_local_tool
     assert order == [("before_slow", 0), ("after_first_slow", 1), ("after_second_slow", 1)]
     bodies = [msg["body"] for _, msg, _ in matrix.sent]
     assert bodies[0] == fish_bot.WORKING_LINES["zh-Hant"]
-    assert bodies[-1] == "查到了！這是結果～"
+    assert bodies[-1] == "查到了！這是結果～ 🐳"
     assert bot.lookup.on_slow is None
 
     # Fast local tools (e.g. characters) do not trigger a separate ack bubble.
@@ -6498,7 +6498,7 @@ def test_slow_tool_sends_single_ack_before_work_and_result_while_fast_local_tool
     bot.gemini.act = act_with_fast_tool
     store.add_event("$s2", ROOM, "@alice:example", fish_bot.now_ms(), "大肥魚，魚的碼位", "m.text", backfilled=False)
     bot.turn(ROOM, "$s2", task="called", reply_to="$s2")
-    assert [msg["body"] for _, msg, _ in matrix.sent] == ["魚是 U+9B5A"]
+    assert [msg["body"] for _, msg, _ in matrix.sent] == ["魚是 U+9B5A 🐳"]
 
 
 def test_failed_issue_desk_and_unexpected_errors_reply_instead_of_silence(tmp_path, monkeypatch):
@@ -6508,7 +6508,7 @@ def test_failed_issue_desk_and_unexpected_errors_reply_instead_of_silence(tmp_pa
     monkeypatch.setattr(bot, "_to_desk", raises(fish_bot.ModelError("GitHub timeout")))
     call_her(bot, "$if1", "大肥魚，幫我開個 issue")
     bodies = [msg["body"] for _, msg, _ in matrix.sent]
-    assert bodies[0] == "收到，我去開 issue！"
+    assert bodies[0] == "收到，我去開 issue！ 🐳"
     assert bodies[-1] == fish_bot.FAILED_LINES["issue"]["zh-Hant"]
     # Distinct transaction IDs so Matrix does not deduplicate the failure notice.
     txns = [txn for _, _, txn in matrix.sent]
@@ -6598,7 +6598,7 @@ def test_working_ack_cooldown_notice_outbox_flush_and_decide_retry_thinking_off(
     store_d.add_event("$d1", ROOM, "@alice:example", fish_bot.now_ms(), "大肥魚，查字彙", "m.text", backfilled=False)
     bot_d.turn(ROOM, "$d1", task="called", reply_to="$d1")
     time.sleep(0.08)
-    assert [msg["body"] for _, msg, _ in matrix_d.sent] == ["馬上查到了！"]
+    assert [msg["body"] for _, msg, _ in matrix_d.sent] == ["馬上查到了！ 🐳"]
 
     matrix_d.sent.clear()
 
@@ -6611,7 +6611,7 @@ def test_working_ack_cooldown_notice_outbox_flush_and_decide_retry_thinking_off(
     store_d.add_event("$d2", ROOM, "@alice:example", fish_bot.now_ms() + 1000, "大肥魚，查諧聲品字箋", "m.text", backfilled=False)
     bot_d.turn(ROOM, "$d2", task="called", reply_to="$d2")
     bodies_d = [msg["body"] for _, msg, _ in matrix_d.sent]
-    assert bodies_d == [fish_bot.WORKING_LINES["zh-Hant"], "久等了，查到了！"]
+    assert bodies_d == [fish_bot.WORKING_LINES["zh-Hant"], "久等了，查到了！ 🐳"]
 
     # 2. _notice flushes queued outbox bubbles before _answer posts an issue.
     bot2, matrix2, _ = make_bot(tmp_path / "notice-flush", github=FakeGitHub())
@@ -6623,7 +6623,7 @@ def test_working_ack_cooldown_notice_outbox_flush_and_decide_retry_thinking_off(
 
     bot2._answer = fake_answer
     bot2._notice(ROOM, "$n1", "feedback prompt")
-    assert order == [("answer", ["queued bubble"])]
+    assert order == [("answer", ["queued bubble 🐳"])]
 
     # 3. DeepSeek.decide retries with thinking disabled when attempt 0 returns empty content.
     reqs = []
@@ -7993,7 +7993,7 @@ def test_notice_after_chat_posts_only_compact_issue_link(tmp_path):
     bot._notice(room, "$e1", "把版本线索补到那条下面", direct=True)
     assert len(matrix.sent) == 1
     body = matrix.sent[0][1]["body"]
-    assert body == "#1829: https://github.com/mkpoli/glyph-atlas/issues/1829#issuecomment-1"
+    assert body == "#1829: https://github.com/mkpoli/glyph-atlas/issues/1829#issuecomment-1 🐳"
 
 
 def test_format_chat_highlights_trigger_message_to_prevent_topic_bleed():
@@ -9353,7 +9353,7 @@ def test_to_desk_after_chat_posts_compact_link_without_repeating_prose(tmp_path)
     bot._to_desk(ROOM, "$c1", "在 issue 里说明一下", "@alice:example")
     assert len(github.commented) == 1
     sent_bodies = [msg["body"] for _, msg, _ in matrix.sent]
-    assert sent_bodies == ["#2014: https://github.com/mkpoli/glyph-atlas/issues/2014#issuecomment-1"]
+    assert sent_bodies == ["#2014: https://github.com/mkpoli/glyph-atlas/issues/2014#issuecomment-1 🐳"]
 
     # 2. Opening a new issue after chat already replied -> compact link only.
     open_dec = decision(title="Add new book", body="Details", reply="我给开了个新 issue，书名都写进去了！")
@@ -9365,7 +9365,7 @@ def test_to_desk_after_chat_posts_compact_link_without_repeating_prose(tmp_path)
     bot2._to_desk(ROOM, "$o1", "开个 issue", "@alice:example")
     assert len(github2.created) == 1
     sent_bodies2 = [msg["body"] for _, msg, _ in matrix2.sent]
-    assert sent_bodies2 == ["记下了，已交给负责Glyph Atlas的伙伴：\n#42: https://github.com/mkpoli/glyph-atlas/issues/42"]
+    assert sent_bodies2 == ["记下了，已交给负责Glyph Atlas的伙伴：\n#42: https://github.com/mkpoli/glyph-atlas/issues/42 🐳"]
 
 
 def test_media_upload_follow_grace_pause_and_call_cancels_pending_follow(tmp_path, monkeypatch):
@@ -9459,7 +9459,7 @@ def test_notice_after_chat_posts_compact_link_even_without_promised_regex_match(
     bot._last_say[ROOM] = "老赵老师，本鲸觉得这个思路很棒，先记给维护者评估～"
     bot._notice(ROOM, "$n1", "我推荐一个工作流", after_chat=True)
     assert len(github.created) == 1
-    assert [msg["body"] for _, msg, _ in matrix.sent] == ["记下了，已交给负责Glyph Atlas的伙伴：\n#42: https://github.com/mkpoli/glyph-atlas/issues/42"]
+    assert [msg["body"] for _, msg, _ in matrix.sent] == ["记下了，已交给负责Glyph Atlas的伙伴：\n#42: https://github.com/mkpoli/glyph-atlas/issues/42 🐳"]
 
 
 def test_show_glyph_images_filters_diversifies_and_posts_to_matrix(tmp_path, monkeypatch):
@@ -9640,7 +9640,7 @@ def test_sister_emoji_strict_roadmap_discipline_and_localized_low_confidence(tmp
     bot._answer(ROOM, "$lc1", fish_bot.Call(mode="auto", prompt="肥鱼你应该调整一下roadmap的注明方式"))
     assert len(matrix.sent) == 1
     body = matrix.sent[0][1]["body"]
-    assert body == fish_bot.ISSUE_QUESTIONS["confirm"]["zh-Hans"]
+    assert body == fish_bot.ISSUE_QUESTIONS["confirm"]["zh-Hans"] + " 🐳"
 
 
 def test_recap_falls_back_to_deepseek_when_gemini_breaker_open(tmp_path):
@@ -13374,7 +13374,7 @@ def test_nothing_is_said_to_be_noted_when_no_issue_came_of_it(tmp_path):
         "这张书影挂不上表。本鲸先记下了。", feedback=True))
     talk_to(bot, "大肥魚，添加这张书影", "$f")
     assert not github.created and not any("记下" in text for text in sent_texts(matrix))
-    assert sent_texts(matrix)[0] == "这张书影挂不上表。"
+    assert sent_texts(matrix)[0] == "这张书影挂不上表。 🐳"
 
 
 @pytest.mark.parametrize(("say", "left"), [
@@ -13440,7 +13440,7 @@ def test_a_promise_is_taken_out_of_an_apology_before_it_is_sent(tmp_path):
     trigger = event("大肥魚，你又简繁混用", event_id="$mix")
     bot.ingest(ROOM, trigger, backfilled=False)
     bot.answer(ROOM, trigger)
-    assert sent_texts(matrix) == ["是本鲸的错，又混进了繁体。"]
+    assert sent_texts(matrix) == ["是本鲸的错，又混进了繁体。 🐳"]
 
 
 def test_a_claimed_roadmap_or_library_change_needs_a_write(tmp_path):
@@ -13695,13 +13695,13 @@ def test_an_unsure_desk_asks_and_a_bare_yes_opens_the_issue(tmp_path):
     bot.deepseek = types.SimpleNamespace(gate=lambda *a, **k: pytest.fail("an answer to her question was gated"),
                                          breaker_open=lambda: False)
     talk_to(bot, "大肥魚，这个加不加，袁世凯避讳字", "$ask")
-    assert not github.created and sent_texts(matrix)[-1] == "这条要记给殿下加袁世凯的避讳字吗？"
+    assert not github.created and sent_texts(matrix)[-1] == "这条要记给殿下加袁世凯的避讳字吗？ 🐳"
     bot.gemini.act_value = act("", proposal="file")
     talk_to(bot, "好", "$yes")
     question = bot.gemini.room_facts["open_issue_question"]
     assert question["you_asked"] == "这条要记给殿下加袁世凯的避讳字吗？" and question["title"] == "Add a test"
     assert len(github.created) == 1 and len(bot.gemini.calls) == 1
-    assert sent_texts(matrix)[-1] == "记下了，已交给负责Glyph Atlas的伙伴：\n#42: https://github.com/mkpoli/glyph-atlas/issues/42"
+    assert sent_texts(matrix)[-1] == "记下了，已交给负责Glyph Atlas的伙伴：\n#42: https://github.com/mkpoli/glyph-atlas/issues/42 🐳"
     assert store.question(ROOM, "@alice:example") is None
 
 
@@ -13712,7 +13712,7 @@ def test_a_no_drops_the_question(tmp_path):
     bot.gemini.act_value = act("好，那就不记啦～", proposal="drop")
     talk_to(bot, "不用了", "$no")
     assert store.question(ROOM, "@alice:example") is None and not github.created
-    assert sent_texts(matrix)[-1] == "好，那就不记啦～"
+    assert sent_texts(matrix)[-1] == "好，那就不记啦～ 🐳"
 
 
 def test_her_own_question_is_settled_by_the_answer(tmp_path):
@@ -13747,7 +13747,7 @@ def test_a_promise_the_desk_cannot_keep_ends_in_a_question(tmp_path):
     bot, matrix, store, _ = issue_room(tmp_path, desk=decision(open=False, reply="收到，謝謝。"),
                                        act_value=act("本鯨轉給殿下了。", feedback=True))
     talk_to(bot, "大肥魚，字圖太小了", "$p")
-    assert sent_texts(matrix) == ["收到，謝謝。\n\n" + fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hant"]]
+    assert sent_texts(matrix) == ["收到，謝謝。\n\n" + fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hant"] + " 🐳"]
     assert store.question(ROOM, "@alice:example") is not None
 
 
@@ -13797,7 +13797,7 @@ def test_what_github_will_never_take_is_given_up_and_said(tmp_path):
     talk_to(bot, "大肥魚，幫我記這條", "$a")
     for _ in range(5):
         pay(bot)
-    assert not bot._owed() and sent_texts(matrix)[-1] == fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"]
+    assert not bot._owed() and sent_texts(matrix)[-1] == fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"] + " 🐳"
 
 
 def test_a_failed_desk_keeps_what_was_asked_for(tmp_path):
@@ -13833,7 +13833,7 @@ def test_a_retry_opens_the_issue_as_it_was(tmp_path):
     github.error = fish_bot.GitHubError("GitHub answered 502")
     talk_to(bot, "大肥魚，字圖太小，開個 issue", "$f")
     pay(bot)
-    assert sent_texts(matrix) == [fish_bot.OWED_LINES["zh-Hant"]]
+    assert sent_texts(matrix) == [fish_bot.OWED_LINES["zh-Hant"] + " 🐳"]
     github.error = None
     pay(bot)
     assert [issue[0] for issue in github.created] == ["Larger glyphs"] and len(bot.gemini.calls) == 1
@@ -13852,7 +13852,7 @@ def test_an_issue_the_desk_never_settles_is_told_and_logged_once(tmp_path, caplo
     talk_to(bot, "大肥魚，字圖太小，開個 issue", "$f")
     for _ in range(5):
         pay(bot)
-    assert sent_texts(matrix)[1:] == [fish_bot.OWED_LINES["zh-Hant"], fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"]]
+    assert sent_texts(matrix)[1:] == [fish_bot.OWED_LINES["zh-Hant"] + " 🐳", fish_bot.ISSUE_QUESTIONS["retry"]["zh-Hant"] + " 🐳"]
     assert caplog.text.count("issue given up after 3 tries: $f") == 1
     assert store.question(ROOM, "@alice:example").event_id == "$f"
 
@@ -13876,13 +13876,13 @@ def test_a_promise_nothing_comes_of_is_left_out(tmp_path):
     bot, matrix, _, github = issue_room(tmp_path, desk=decision(open=False, reply=""), act_value=act(
         "袁世凱這條是詞語避諱，沒法填進字形條目。本鯨這就把這條記給殿下。", feedback=False))
     talk_to(bot, "大肥魚，袁世凱的呢", "$f")
-    assert sent_texts(matrix) == ["袁世凱這條是詞語避諱，沒法填進字形條目。"] and not github.created
+    assert sent_texts(matrix) == ["袁世凱這條是詞語避諱，沒法填進字形條目。 🐳"] and not github.created
 
 
 def test_a_question_after_a_long_reason_is_whole(tmp_path):
     bot, matrix, _, _ = issue_room(tmp_path, desk=None, act_value=None)
     bot._ask_back(ROOM, "$long", decision(open=False, reply="收到。" * 1000), "detail")
-    assert "".join(sent_texts(matrix)).endswith(fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hant"])
+    assert "".join(sent_texts(matrix)).endswith(fish_bot.ISSUE_QUESTIONS["detail"]["zh-Hant"] + " 🐳")
 
 
 def test_no_text_of_hers_sends_people_to_a_command():
@@ -14410,7 +14410,7 @@ def test_a_line_that_comes_while_she_works_is_answered_with_the_first(tmp_path):
     arrive(bot, event("大肥魚，類合的記號改成 Y95", event_id="$first", ts=now))
     assert "Y95h 是另一部" in seen["note"] and "我也想看" not in seen["note"]
     assert store.outcome("$later")[0] == "joined" and store.outcome("$other") is None
-    assert sent_texts(matrix) == ["兩部都改好了"]
+    assert sent_texts(matrix) == ["兩部都改好了 🐳"]
     arrive(bot, later)
     assert not bot._talks[ROOM].event_id
 
@@ -14428,7 +14428,7 @@ def test_a_roadmap_edit_returns_the_entry_as_it_now_stands(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize(("failures", "error", "said"), [
-    (1, fish_bot.ModelError("busy"), ["好的"]), (1, KeyError("text"), ["好的"]),
+    (1, fish_bot.ModelError("busy"), ["好的 🐳"]), (1, KeyError("text"), ["好的 🐳"]),
     (2, fish_bot.ModelError("busy"), [fish_bot.FAILED_LINES["retry"]["zh-Hant"]]), (2, KeyError("text"), [fish_bot.FAILED_LINES["retry"]["zh-Hant"]]),
 ])
 def test_a_failed_answer_is_tried_again_before_the_room_hears_of_it(tmp_path, failures, error, said):
@@ -14649,7 +14649,7 @@ def test_a_line_without_a_script_takes_the_one_its_writer_uses(tmp_path):
     trigger = event("大肥魚 ？", event_id="$now", sender="@alice:example")
     bot.ingest(ROOM, trigger, backfilled=False)
     bot.answer(ROOM, trigger)
-    assert sent_texts(matrix) == ["这条还没写。"]
+    assert sent_texts(matrix) == ["这条还没写。 🐳"]
 
 
 def test_the_line_with_an_issue_link_is_in_the_callers_script(tmp_path):
@@ -14657,7 +14657,7 @@ def test_the_line_with_an_issue_link_is_in_the_callers_script(tmp_path):
     store.add_event("$asked", ROOM, "@alice:example", 1_000, "加issue了吗", "m.text", backfilled=False)
     store.add_event("$first", ROOM, "@alice:example", 900, "这张书影呢", "m.text", backfilled=False)
     bot._tell(ROOM, "$asked", "由負責的夥伴搬過去～")
-    assert sent_texts(matrix) == ["由负责的伙伴搬过去～"]
+    assert sent_texts(matrix) == ["由负责的伙伴搬过去～ 🐳"]
 
 
 def test_a_reply_goes_out_when_the_tables_cannot_be_read(tmp_path, monkeypatch):
@@ -14667,7 +14667,7 @@ def test_a_reply_goes_out_when_the_tables_cannot_be_read(tmp_path, monkeypatch):
     monkeypatch.setattr(fish_bot, "chinese_scripts", broken)
     bot, matrix, _ = make_bot(tmp_path)
     bot._tell(ROOM, "$none", "這條還沒寫。")
-    assert sent_texts(matrix) == ["這條還沒寫。"]
+    assert sent_texts(matrix) == ["這條還沒寫。 🐳"]
 
 
 @pytest.mark.parametrize(("text", "missing"), [
