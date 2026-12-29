@@ -37,6 +37,12 @@ Agents post on the same account with [fish-say](https://github.com/mkpoli/fish-s
 
 A message that is no reply to such a post can still go on with it: a reply further down its thread, a picture sent soon after, or a line that points back (「根據我剛發的」) or names the same 《work》. When an agent answered that person in the room within the last half hour, 大肥魚 sends an event `io.github.mkpoli.fish_say.handover` with the IDs of the message and the post, and waits for the same reaction. If the agent then posts no answer within ten minutes, she answers after all.
 
+## Model providers (`fish-brain`)
+
+Model routing and provider plugins live in `fish_brain.py`. By default, only DeepSeek (`deepseek-flash`) is enabled and Gemini (`gemini-helium` / Hydrogen) is disabled (`enabled = false`).
+
+Configure providers, priority order, per-task overrides, and external plugins under `[brain]` in `config.toml` (top-level `[deepseek]` and `[gemini]` tables are also supported). External plugins can be loaded via `brain.plugins = ["my_pkg.plugin:register"]` or Python entry points in the `fish_brain.plugins` group.
+
 ## Deployment
 
 - `fish-bot.service` runs `/opt/fish-bot/fish_bot.py` with `/etc/fish-bot/config.toml` and `/var/lib/fish-bot/`.

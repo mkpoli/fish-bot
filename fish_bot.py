@@ -69,6 +69,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NoReturn
 
+import fish_brain
 import verse
 
 USER_AGENT = "glyph-atlas-fish-bot/1 (+https://glyphatlas.org)"
@@ -5677,10 +5678,11 @@ class Config:
 
     homeserver: str = HOMESERVER
     token_file: Path = Path("/etc/fish-bot/matrix-token")
-    gemini_key_file: Path = Path("/etc/fish-bot/gemini-key")
+    gemini_key_file: Path | None = None
     gemini_model: str = GEMINI_MODEL
     gemini_url: str = GEMINI_URL
     deepseek_key_file: Path | None = None
+    brain: fish_brain.BrainConfig = dataclasses.field(default_factory=fish_brain.BrainConfig)
     compendium_endpoint: str = ""
     compendium_token_file: Path | None = None
     library_endpoint: str = ""
@@ -5879,9 +5881,17 @@ class Config:
         token_file = path_field(matrix, "token_file", cls.token_file)
         if token_file is None:
             raise ValueError("matrix.token_file is required")
-        key_file = path_field(gemini, "api_key_file", cls.gemini_key_file)
-        if key_file is None:
-            raise ValueError("gemini.api_key_file is required")
+        brain = fish_brain.BrainConfig.from_toml(
+            raw,
+            path.parent,
+            default_deepseek_model=cls.deepseek_model,
+            default_gemini_model=cls.gemini_model,
+            default_gemini_url=cls.gemini_url,
+            default_weekly_usd=cls.weekly_usd,
+            default_deepseek_weekly_usd=cls.deepseek_weekly_usd,
+        )
+        gm_cfg = brain.providers["gemini"]
+        ds_cfg = brain.providers["deepseek"]
         github_token = path_field(github, "token_file", cls.github_token_file)
         preferred_names = path_field(github, "preferred_names", cls.preferred_names_file)
         homeserver = field(matrix, "homeserver", cls.homeserver)
@@ -5945,11 +5955,12 @@ class Config:
         return cls(
             homeserver=homeserver.rstrip("/"),
             token_file=token_file,
-            gemini_key_file=key_file,
+            gemini_key_file=gm_cfg.api_key_file,
             preferred_names_file=preferred_names,
-            gemini_model=str(field(gemini, "model", cls.gemini_model)),
-            gemini_url=str(field(gemini, "url", cls.gemini_url)),
-            deepseek_key_file=path_field(deepseek, "api_key_file", cls.deepseek_key_file),
+            gemini_model=gm_cfg.model,
+            gemini_url=str(gm_cfg.options.get("url") or cls.gemini_url),
+            deepseek_key_file=ds_cfg.api_key_file,
+            brain=brain,
             compendium_endpoint=compendium_endpoint,
             compendium_token_file=path_field(compendium, "token_file", cls.compendium_token_file),
             library_endpoint=library_endpoint,
@@ -5980,7 +5991,7 @@ class Config:
             file_receiver_token_file=path_field(
                 file_receiver_cfg, "token_file", cls.file_receiver_token_file
             ),
-            deepseek_model=str(field(deepseek, "model", cls.deepseek_model)),
+            deepseek_model=ds_cfg.model,
             github_token_file=github_token,
             github_repo=repo,
             issue_repos=issue_repos,
@@ -6013,9 +6024,9 @@ class Config:
             memory_days=max(1, min(3650, int(field(memory, "days", cls.memory_days)))),
             lookup_enabled=lookup_enabled,
             retention_days=max(1, min(3650, int(field(limits, "retention_days", cls.retention_days)))),
-            weekly_usd=_clamp(_finite(field(budget, "weekly_usd", cls.weekly_usd), cls.weekly_usd), 0.0, 140.0),
+            weekly_usd=_clamp(gm_cfg.weekly_usd if gm_cfg.weekly_usd is not None else cls.weekly_usd, 0.0, 140.0),
             deepseek_weekly_usd=_clamp(
-                _finite(field(budget, "deepseek_weekly_usd", cls.deepseek_weekly_usd), cls.deepseek_weekly_usd),
+                ds_cfg.weekly_usd if ds_cfg.weekly_usd is not None else cls.deepseek_weekly_usd,
                 0.0, 140.0,
             ),
             translate_listen=translate_listen,
@@ -10783,7 +10794,7 @@ class Purse:
         start = week_start(day)
         week_passed = (datetime.date.fromisoformat(day).weekday() + passed) / 7.0
         try:
-            return self.store.spent_on_since("visit", start) < self.weekly_usd * VISIT_SHARE * (VISIT_START + (1 - VISIT_START) * week_passed)
+            return self.store.spent_on_since(f"{self.prefix}visit", start) < self.weekly_usd * VISIT_SHARE * (VISIT_START + (1 - VISIT_START) * week_passed)
         except sqlite3.Error:
             log.exception("reading the money spent on visits")
             return False
@@ -11703,6 +11714,31 @@ class DeepSeek(Model):
                     continue
                 break
         raise ModelError(str(last or "no chat answer"))
+
+
+    def check(self) -> None:
+        parts = urllib.parse.urlsplit(self.url)
+        url = f"{parts.scheme}://{parts.netloc}/models"
+        request = urllib.request.Request(
+            url,
+            headers={"Authorization": f"Bearer {self.api_key}", "User-Agent": USER_AGENT},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                if response.status != 200:
+                    raise ModelError(f"DeepSeek answered {response.status}", status=response.status)
+                payload = json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as error:
+            raise ModelError(f"DeepSeek rejected the key or model: {error.code}", status=error.code) from None
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            raise ModelError(f"cannot reach DeepSeek: {error}") from None
+        except ValueError:
+            raise ModelError("DeepSeek returned malformed JSON") from None
+        models = payload.get("data")
+        if isinstance(models, list) and models:
+            ids = {str(item.get("id") or "") for item in models if isinstance(item, dict)}
+            if self.model not in ids:
+                raise ModelError(f"the DeepSeek key does not serve {self.model}")
 
 
 class Gemini(Model):
@@ -16612,9 +16648,11 @@ class Lookup:
                  codex_vision_effort: str = "high",
                  han2ids_url: str = "", han2ids_token: str = "", han2ids_top_k: int = 5,
                  file_receiver_url: str = "", file_receiver_token: str = "",
-                 deepseek: DeepSeek | None = None):
+                 deepseek: DeepSeek | None = None,
+                 brain: fish_brain.FishBrain | None = None):
         self.gemini = gemini
         self.deepseek = deepseek
+        self.brain = brain
         self.memory = memory
         self.compendium = compendium
         self.library = library
@@ -18107,23 +18145,25 @@ class Lookup:
             return self.community.members(room_id, text("query", limit=100, required=False))
         if name == "web_search":
             q = text("query")
-            gemini_open = hasattr(self.gemini, "breaker_open") and self.gemini.breaker_open()
-            if not gemini_open:
+            search_cands: list[tuple[str, Any]]
+            if self.brain is not None:
+                search_cands = self.brain.candidates("search", skip_open_breaker=True)
+            else:
+                search_cands = []
+                if self.gemini is not None and not (hasattr(self.gemini, "breaker_open") and self.gemini.breaker_open()):
+                    search_cands.append(("gemini", self.gemini))
+                if self.deepseek is not None and not (hasattr(self.deepseek, "breaker_open") and self.deepseek.breaker_open()):
+                    search_cands.append(("deepseek", self.deepseek))
+            for prov_name, prov_model in search_cands:
                 try:
-                    return {"results": self.gemini.search(q)}
-                except ModelError:
-                    pass
-            ds_ready = self.deepseek is not None and not (
-                hasattr(self.deepseek, "breaker_open") and self.deepseek.breaker_open()
-            )
-            if ds_ready:
-                assert self.deepseek is not None
-                try:
-                    results = self.deepseek.search(q)
+                    results = prov_model.search(q)
                     if results:
-                        return {"results": results, "source": "deepseek-search"}
-                except ModelError as ds_err:
-                    log.warning("DeepSeek web_search failed for %r: %s", q[:80], ds_err)
+                        if prov_name == "gemini":
+                            return {"results": results}
+                        return {"results": results, "source": f"{prov_name}-search"}
+                except ModelError as err:
+                    if prov_name != "gemini":
+                        log.warning("%s web_search failed for %r: %s", prov_name, q[:80], err)
             results = _free_web_search(q)
             if results:
                 return {"results": results, "source": "wikimedia-fallback"}
@@ -18185,7 +18225,15 @@ class Lookup:
                     "it is unreachable right now, skip it and do not retry"
                 )
             force_render = args.get("render") is True
-            gemini_open = hasattr(self.gemini, "breaker_open") and self.gemini.breaker_open()
+            fetch_cands = (
+                self.brain.candidates("fetch", skip_open_breaker=True)
+                if self.brain is not None
+                else (
+                    [("gemini", self.gemini)]
+                    if self.gemini is not None and not (hasattr(self.gemini, "breaker_open") and self.gemini.breaker_open())
+                    else []
+                )
+            )
             try:
                 twitter_page = None
                 with contextlib.suppress(ModelError):
@@ -18199,9 +18247,11 @@ class Lookup:
                         page = _fetch_page_text(url)
                 else:
                     page = None
-                    if not gemini_open:
+                    for _, prov_model in fetch_cands:
                         with contextlib.suppress(ModelError):
-                            page = self.gemini.fetch(url)
+                            page = prov_model.fetch(url)
+                        if page is not None:
+                            break
                     if page is None:
                         with contextlib.suppress(ModelError):
                             page = _fetch_ndl_item_detail(url)
@@ -22762,42 +22812,81 @@ def _inbox_issue_body(item: InboxItem, day: str) -> str:
     return ("\n".join(meta) + "\n\n---\n\n" + safe_message)[:MAX_BODY]
 
 
+def default_brain_registry() -> fish_brain.BrainRegistry:
+    """Register the built-in fish-brain model provider plugins (DeepSeek on by default, Gemini off)."""
+    registry = fish_brain.BrainRegistry()
+
+    def _make_deepseek(pcfg: fish_brain.ProviderConfig, ctx: dict[str, Any]) -> DeepSeek:
+        assert pcfg.api_key_file is not None
+        reader = ctx["secret_reader"]
+        return DeepSeek(reader(pcfg.api_key_file), pcfg.model or DEEPSEEK_MODEL, repo=str(ctx.get("repo", "")))
+
+    def _make_gemini(pcfg: fish_brain.ProviderConfig, ctx: dict[str, Any]) -> Gemini:
+        assert pcfg.api_key_file is not None
+        reader = ctx["secret_reader"]
+        url = str(pcfg.options.get("url") or GEMINI_URL)
+        return Gemini(reader(pcfg.api_key_file), pcfg.model or GEMINI_MODEL, url, str(ctx.get("repo", "")))
+
+    registry.register(fish_brain.BrainPlugin(
+        name="deepseek",
+        factory=_make_deepseek,
+        default_enabled=True,
+        default_model=DEEPSEEK_MODEL,
+        default_weekly_usd=2.0,
+        purse_prefix="deepseek:",
+        capabilities=fish_brain.DEEPSEEK_CAPABILITIES,
+    ))
+    registry.register(fish_brain.BrainPlugin(
+        name="gemini",
+        factory=_make_gemini,
+        default_enabled=False,
+        default_model=GEMINI_MODEL,
+        default_weekly_usd=5.25,
+        purse_prefix="",
+        capabilities=fish_brain.GEMINI_CAPABILITIES,
+    ))
+    return registry
+
+
 class Bot:
     """The account, the rooms it reads, and the loop that turns a call into a decision."""
 
-    def __init__(self, config: Config, store: Store, matrix: Matrix, gemini: Gemini,
-                 github: GitHub | None = None, state: State | None = None, deepseek: DeepSeek | None = None):
+    def __init__(self, config: Config, store: Store, matrix: Matrix, gemini: Gemini | None = None,
+                 github: GitHub | None = None, state: State | None = None, deepseek: DeepSeek | None = None,
+                 brain: fish_brain.FishBrain | None = None):
         self.config = config
         self.store = store
         self.matrix = matrix
-        self.gemini = gemini
-        self.gemini.purse = Purse(store, config.weekly_usd)
-        self.deepseek = deepseek
-        if deepseek is not None:
-            deepseek.purse = Purse(store, config.deepseek_weekly_usd, prefix="deepseek:")
         self.github = github
         self.state = state or State()
-        for model in (gemini, deepseek):
-            if model is None or not hasattr(model, "restore_breaker"):
-                continue
-            saved = self.state.load_breaker(model.name)
-            if saved is not None:
-                model.restore_breaker(
-                    until_epoch=saved.get("until") or 0.0,
-                    streak=saved.get("streak") or 0,
-                    depleted=bool(saved.get("depleted")),
-                )
-            model._on_breaker_change = (
-                lambda until, streak, depleted, n=model.name: self.state.save_breaker(
-                    n, until=until, streak=streak, depleted=depleted
-                )
+        if brain is not None:
+            self.brain = brain
+            self.brain.bind(
+                store=store,
+                state=self.state,
+                purse_cls=Purse,
+                on_call=self._note_call,
+                default_weekly_usd=config.deepseek_weekly_usd,
             )
-            model.on_call = lambda error, n=model.name: self._note_call(n, error)
+        else:
+            self.brain = fish_brain.FishBrain.from_models(
+                gemini=gemini,
+                deepseek=deepseek,
+                store=store,
+                state=self.state,
+                purse_cls=Purse,
+                weekly_usd=config.weekly_usd,
+                deepseek_weekly_usd=config.deepseek_weekly_usd,
+                on_call=self._note_call,
+            )
         self.user_id = config.user_id
         store.dianxia = frozenset(config.dianxia)
+        compendium_model = self.brain.primary_model_name or (
+            config.gemini_model if self.brain.primary_name == "gemini" else config.deepseek_model
+        )
         compendium = (Compendium(config.compendium_endpoint, store,
                                  _secret(config.compendium_token_file) if config.compendium_token_file else "",
-                                 agent=_compendium_agent(config.display_name, config.gemini_model))
+                                 agent=_compendium_agent(config.display_name, compendium_model))
                       if config.compendium_endpoint else None)
         library = None
         if config.lookup_enabled and config.library_endpoint:
@@ -22808,14 +22897,15 @@ class Bot:
         roadmap_token = _secret(config.roadmap_token_file) if config.roadmap_token_file else ""
         han_input = (HanInput(config.han_input_endpoint, _secret(config.han_input_token_file))
                      if config.han_input_token_file else None)
-        self.lookup = (Lookup(gemini, github, store, owner=config.github_repo.split("/")[0],
+        self.lookup = (Lookup(self.gemini, github, store, owner=config.github_repo.split("/")[0],
                               rooms=lambda: self.active_rooms, 
                               memory=config.memory_enabled, community=self.community, compendium=compendium,
                               matrix=matrix, roadmap_endpoint=config.roadmap_endpoint, roadmap_token=roadmap_token,
                               han_input=han_input,
                               agents_status_path=(store.path.parent / "agents.json" if getattr(store, "path", None) else None),
                               library=library,
-                              deepseek=deepseek,
+                              deepseek=self.deepseek,
+                              brain=self.brain,
                               glyph_cutter_bin=config.glyph_cutter_bin,
                               glyph_cutter_models=config.glyph_cutter_models,
                               glyph_cutter_device=config.glyph_cutter_device,
@@ -24254,7 +24344,7 @@ class Bot:
             partner = bool(talk.partner) and sender == talk.partner
             if not partner and self.store.answer_wishes(sender).get("unasked") == "no":
                 continue
-            if not partner and self.gemini.purse.short():
+            if not partner and self.brain.short(task="chat"):
                 continue
             turned = False
             try:
@@ -24334,8 +24424,7 @@ class Bot:
                 unread["due"] = min(unread["last"] + VISIT_BURST, latest)
                 continue
             self._visits = [at for at in self._visits if now - at < 3600]
-            if (not self.gemini.purse.may_visit(self._day_passed())
-                    or (hasattr(self.gemini, "breaker_open") and self.gemini.breaker_open())
+            if (not self.brain.may_visit(self._day_passed())
                     or len(self._visits) >= self.config.visits_per_hour
                     or not self._chat_allowed("", room_id)):
                 unread["due"] = now + self._gap(room_id)
@@ -24344,7 +24433,7 @@ class Bot:
             self._visits.append(now)
             del self._unread[room_id]
             try:
-                with self.gemini.purse.unasked("visit"):
+                with self.brain.unasked("visit", task="visit"):
                     act = self.turn(room_id, str(unread["first"]), task="visit")
                 done = [name for name, part in (("spoke", act.say), ("reacted", act.react), ("sticker", act.sticker))
                         if part] if act is not None else []
@@ -24372,6 +24461,26 @@ class Bot:
         soonest = min(dues)
         return int(max(0.0, min(SYNC_TIMEOUT_MS / 1000, soonest - time.monotonic())) * 1000)
 
+    @property
+    def gemini(self) -> Any:
+        return self.brain.provider("gemini")
+
+    @gemini.setter
+    def gemini(self, value: Any) -> None:
+        self.brain.set_provider("gemini", value, capabilities=fish_brain.GEMINI_CAPABILITIES)
+        if getattr(self, "lookup", None) is not None:
+            self.lookup.gemini = value
+
+    @property
+    def deepseek(self) -> Any:
+        return self.brain.provider("deepseek")
+
+    @deepseek.setter
+    def deepseek(self, value: Any) -> None:
+        self.brain.set_provider("deepseek", value, capabilities=fish_brain.DEEPSEEK_CAPABILITIES)
+        if getattr(self, "lookup", None) is not None:
+            self.lookup.deepseek = value
+
     def _note_call(self, name: str, error: ModelError | None) -> None:
         """Keep since when a model has only failed. It is stored, so a restart does not start the count again."""
         saved = self.store.setting(f"outage:{name}")
@@ -24391,7 +24500,7 @@ class Bot:
 
     def report_outages(self) -> None:
         """Log each model that has failed for too long: the fault watch passes that line on."""
-        for model in (self.gemini, self.deepseek):
+        for model in self.brain.active_models():
             name = str(getattr(model, "name", ""))
             saved = self.store.setting(f"outage:{name}") if name else ""
             if not saved:
@@ -24582,10 +24691,7 @@ class Bot:
         room_id = next((room for room in self.store.deferred_rooms() if room in self.active_rooms
                         and not self.store.setting(f"quiet:{room}")
                         and now - self._heard_in.get(room, -MEMORY_IDLE_SECONDS) >= MEMORY_IDLE_SECONDS), None)
-        has_budget = (
-            self.gemini.purse.remaining() >= CATCH_UP_FLOOR
-            or (self.deepseek is not None and self.deepseek.purse.remaining() >= CATCH_UP_FLOOR)
-        )
+        has_budget = self.brain.has_budget(CATCH_UP_FLOOR, task="chat")
         if room_id is None or not has_budget:
             return
         rows = self.store.deferred(room_id, CATCH_UP_LINES)
@@ -24706,17 +24812,25 @@ class Bot:
         log.info("remembered %s messages of %s: %s new or changed facts", len(segment), room_id, len(memory.edits))
 
     def _remember(self, *args: Any, **kwargs: Any) -> Memory:
-        """The stretch read by DeepSeek, at a tenth of the price, or by Gemini when that fails."""
-        if self.deepseek is not None:
+        """Read the stretch via the configured remember providers (DeepSeek preferred)."""
+        cands = self.brain.candidates("remember", prefer=("deepseek",), skip_open_breaker=False)
+        if not cands:
+            raise ModelError("no model available for memory")
+        last_error: Exception | None = None
+        for idx, (prov_name, model) in enumerate(cands):
             try:
-                return self.deepseek.remember(*args, **kwargs)
+                return model.remember(*args, **kwargs)
             except SpendError as error:
-                if error.status != 402:
+                if error.status != 402 or idx + 1 >= len(cands):
                     raise
-                log.warning("DeepSeek could not remember, asking Gemini: %s", error)
+                log.warning("%s could not remember, trying %s: %s", prov_name, cands[idx + 1][0], error)
+                last_error = error
             except ModelError as error:
-                log.warning("DeepSeek could not remember, asking Gemini: %s", error)
-        return self.gemini.remember(*args, **kwargs)
+                if idx + 1 >= len(cands):
+                    raise
+                log.warning("%s could not remember, trying %s: %s", prov_name, cands[idx + 1][0], error)
+                last_error = error
+        raise ModelError(str(last_error or "memory failed"))
 
     def recall(self, room_id: str, events: list[sqlite3.Row], names: dict[str, str]) -> dict[str, Any]:
         """What she remembers that bears on the last lines of a room."""
@@ -24766,13 +24880,11 @@ class Bot:
             if tried is not None and time.monotonic() - tried < 1800:
                 continue
             self._digest_tried[room_id] = time.monotonic()
-            gemini_ready = not (self.gemini.purse.short() or (hasattr(self.gemini, "breaker_open") and self.gemini.breaker_open()))
-            deepseek_ready = (
-                self.deepseek is not None
-                and not self.deepseek.purse.short()
-                and not (hasattr(self.deepseek, "breaker_open") and self.deepseek.breaker_open())
+            digest_ready = any(
+                getattr(model, "purse", None) is None or not model.purse.short()
+                for _, model in self.brain.candidates("digest", skip_open_breaker=True)
             )
-            if not gemini_ready and not deepseek_ready:
+            if not digest_ready:
                 log.info("the digest waits for money or upstream recovery")
                 return
             self.post_digest(day, room_id, language)
@@ -24800,17 +24912,21 @@ class Bot:
             self.store.mark_digested(day, room_id)
             return
         room_name, _ = self._room(room_id)
-        if self.deepseek is not None:
+        digest_cands = self.brain.candidates("digest", prefer=("deepseek",), skip_open_breaker=False)
+        if not digest_cands:
+            raise ModelError("no model available for digest")
+        digest = ""
+        for idx, (prov_name, model) in enumerate(digest_cands):
+            purse = getattr(model, "purse", None)
+            ctx = purse.unasked("digest") if purse is not None else contextlib.nullcontext()
             try:
-                with self.deepseek.purse.unasked("digest"):
-                    digest = self.deepseek.digest(language, room_name, changes, others)
+                with ctx:
+                    digest = model.digest(language, room_name, changes, others)
+                break
             except ModelError as error:
-                log.warning("DeepSeek digest unavailable, falling back to Gemini: %s", error)
-                with self.gemini.purse.unasked("digest"):
-                    digest = self.gemini.digest(language, room_name, changes, others)
-        else:
-            with self.gemini.purse.unasked("digest"):
-                digest = self.gemini.digest(language, room_name, changes, others)
+                if idx + 1 >= len(digest_cands):
+                    raise
+                log.warning("%s digest unavailable, falling back to %s: %s", prov_name, digest_cands[idx + 1][0], error)
         self._post(
             room_id,
             digest,
@@ -25029,24 +25145,21 @@ class Bot:
             return
         lang_hint = "the language of the request, or the room's language when there is none"
         note_texts = [self.store.normalize_aliases(str(row["text"])) for row in notes]
-        gemini_breaker = hasattr(self.gemini, "breaker_open") and self.gemini.breaker_open()
-        deepseek_ready = self.deepseek is not None and not (
-            hasattr(self.deepseek, "breaker_open") and self.deepseek.breaker_open()
+        recap_cands = (
+            self.brain.candidates("recap", skip_open_breaker=True)
+            or self.brain.candidates("recap", skip_open_breaker=False)
         )
-        if gemini_breaker and deepseek_ready:
-            assert self.deepseek is not None
+        if not recap_cands:
+            raise ModelError("no model available for recap")
+        text = ""
+        for idx, (prov_name, model) in enumerate(recap_cands):
             try:
-                text = self.deepseek.recap(lang_hint, material, note_texts, request)
-            except ModelError:
-                text = self.gemini.recap(lang_hint, material, note_texts, request)
-        else:
-            try:
-                text = self.gemini.recap(lang_hint, material, note_texts, request)
+                text = model.recap(lang_hint, material, note_texts, request)
+                break
             except ModelError as error:
-                if self.deepseek is None:
+                if idx + 1 >= len(recap_cands):
                     raise
-                log.warning("Gemini recap unavailable, falling back to DeepSeek: %s", error)
-                text = self.deepseek.recap(lang_hint, material, note_texts, request)
+                log.warning("%s recap unavailable, falling back to %s: %s", prov_name, recap_cands[idx + 1][0], error)
         self.store.mark_handled(reply_to, "recapped")
         key = hashlib.sha256(f"{room_id}{reply_to}".encode()).hexdigest()[:36]
         self._post(room_id, text, f"fish-c-{key}", reply_to=reply_to)
@@ -25198,7 +25311,7 @@ class Bot:
             full_prompt = f"{prompt}\n(Your chat reply just promised: {promised})"[:MAX_PROMPT] if promised else prompt
             self._after_chat_event = event_id if (replied or promised_note or bool(promised)) else ""
             try:
-                with contextlib.nullcontext() if owed else self.gemini.purse.unasked("feedback"):
+                with contextlib.nullcontext() if owed else self.brain.unasked("feedback", task="decide"):
                     # What she told the room she would pass on is settled as if it had been asked for, unless
                     # the turn itself saw nothing to record: then the room hears of it only if an issue comes of it.
                     settle = owed and wanted
@@ -25493,6 +25606,9 @@ class Bot:
         Returns a quiet Act when DeepSeek says to stay quiet, or None to proceed with Gemini."""
         if self.deepseek is None or task not in ("visit", "follow"):
             return None
+        route_task = "visit" if task == "visit" else "chat"
+        if route_task in self.brain.tasks and "deepseek" not in self.brain.tasks[route_task]:
+            return None
         try:
             gate_kw = {"replied_thread": replied_thread} if replied_thread else {}
             proceed, interest, feedback = self.deepseek.gate(
@@ -25561,7 +25677,7 @@ class Bot:
                 self.refresh(room_id, limit=CHAT_CONTEXT)
             except MatrixError as error:
                 log.warning("refreshing %s: %s", room_id, error)
-            short = self.gemini.purse.short()
+            short = self.brain.short(task="visit" if task == "visit" else "chat")
             lines = THRIFT_CONTEXT if short else VISIT_CONTEXT if task == "visit" else CHAT_CONTEXT
             events = self.store.context(room_id, now_ms() + 60_000, lines)
             trigger = next((index for index, row in enumerate(events) if row["event_id"] == event_id), None)
@@ -25919,65 +26035,59 @@ class Bot:
                 and not _mentions_me(called_line, {}, self.user_id, self.config.display_name, self.config.aliases)
             )
             quiet = {"quiet_ok": True} if addressed_other_only else {}
-            ds_extra = {**quiet, **({"gemini_depleted": True} if getattr(self.gemini, "_depleted", False) else {})}
+            gemini_depleted = bool(self.gemini is not None and getattr(self.gemini, "_depleted", False))
+            ds_extra = {**quiet, **({"gemini_depleted": True} if gemini_depleted else {})}
             used_deepseek = False
-            gemini_breaker = hasattr(self.gemini, "breaker_open") and self.gemini.breaker_open()
-            deepseek_ready = self.deepseek is not None and not (
-                hasattr(self.deepseek, "breaker_open") and self.deepseek.breaker_open()
-            )
-            if (task == "visit" or gemini_breaker) and deepseek_ready:
-                assert self.deepseek is not None
+            route_task = "visit" if task == "visit" else "chat"
+            prefer = ("deepseek",) if task == "visit" else ()
+            turn_cands = self.brain.candidates(route_task, prefer=prefer, skip_open_breaker=True)
+            if not turn_cands:
+                turn_cands = [
+                    (n, m)
+                    for n, m in self.brain.candidates(route_task, prefer=prefer, skip_open_breaker=False)
+                    if not getattr(m, "_depleted", False)
+                ]
+            if not turn_cands:
+                turn_cands = self.brain.candidates(route_task, prefer=prefer, skip_open_breaker=False)
+            if not turn_cands:
+                raise ModelError("no model available for chat turn")
+            act = None
+            last_error: ModelError | None = None
+            for idx, (prov_name, model) in enumerate(turn_cands):
+                if idx > 0 and getattr(model, "_depleted", False):
+                    log.warning("skipping fallback %s because its credits are depleted", prov_name)
+                    continue
+                is_ds = prov_name == "deepseek" or isinstance(model, DeepSeek)
+                extra_kw: dict[str, Any] = dict(ds_extra) if is_ds else {
+                    "on_step": (lambda: None) if task == "visit" else show_typing,
+                }
                 try:
-                    act = self.deepseek.act(room_name, room_topic, events, names, task=task, trigger=trigger,
-                                            bot_user_id=self.user_id, stickers=offered,
-                                            sticker_mood=mood, rooms=rooms,
-                                            memory=mem, room_facts=facts,
-                                            images=images,
-                                            lookup=self.lookup if task in ("called", "follow", "visit", "catchup") else None,
-                                            **thread_kw, **ds_extra)
-                    used_deepseek = True
+                    act = model.act(room_name, room_topic, events, names, task=task, trigger=trigger,
+                                    bot_user_id=self.user_id, stickers=offered,
+                                    sticker_mood=mood, rooms=rooms,
+                                    memory=mem, room_facts=facts,
+                                    images=images,
+                                    lookup=self.lookup if task in ("called", "follow", "visit", "catchup") else None,
+                                    **thread_kw, **extra_kw)
+                    used_deepseek = is_ds
+                    break
                 except ModelError as error:
+                    last_error = error
                     if self.lookup is not None and self.lookup.agent_has is not None and not self.lookup.saved:
                         raise self.lookup.agent_has from error
-                    if gemini_breaker and getattr(self.gemini, "_depleted", False):
-                        log.warning("DeepSeek %s failed (%s) and Gemini credits are depleted; not falling back to 402 Gemini", task, error)
-                        raise
                     if self.lookup is not None and self.lookup.saved:
                         raise
-                    log.warning("DeepSeek %s failed, falling back to Gemini: %s", task, error)
-                    act = self.gemini.act(room_name, room_topic, events, names, task=task, trigger=trigger,
-                                          bot_user_id=self.user_id, stickers=offered,
-                                          sticker_mood=mood, rooms=rooms,
-                                          memory=mem, room_facts=facts,
-                                          images=images,
-                                          lookup=self.lookup if task in ("called", "follow", "visit", "catchup") else None,
-                                          on_step=(lambda: None) if task == "visit" else show_typing, **thread_kw)
-            else:
-                try:
-                    act = self.gemini.act(room_name, room_topic, events, names, task=task, trigger=trigger,
-                                          bot_user_id=self.user_id, stickers=offered,
-                                          sticker_mood=mood, rooms=rooms,
-                                          memory=mem, room_facts=facts,
-                                          images=images,
-                                          lookup=self.lookup if task in ("called", "follow", "visit", "catchup") else None,
-                                          on_step=(lambda: None) if task == "visit" else show_typing, **thread_kw)
-                except ModelError as error:
-                    if self.lookup is not None and self.lookup.agent_has is not None and not self.lookup.saved:
-                        raise self.lookup.agent_has from error
-                    if self.deepseek is None:
+                    remaining = [
+                        n for n, m in turn_cands[idx + 1:]
+                        if not getattr(m, "_depleted", False)
+                    ]
+                    if not remaining:
                         raise
-                    if self.lookup is not None and self.lookup.saved:
-                        raise
-                    log.warning("Gemini could not answer, falling back to DeepSeek: %s", error)
-                    ds_extra = {**quiet, **({"gemini_depleted": True} if getattr(self.gemini, "_depleted", False) else {})}
-                    act = self.deepseek.act(room_name, room_topic, events, names, task=task, trigger=trigger,
-                                            bot_user_id=self.user_id, stickers=offered,
-                                            sticker_mood=mood, rooms=rooms,
-                                            memory=mem, room_facts=facts,
-                                            images=images,
-                                            lookup=self.lookup if task in ("called", "follow", "visit", "catchup") else None,
-                                            **thread_kw, **ds_extra)
-                    used_deepseek = True
+                    log.warning("%s could not answer, falling back to %s: %s", prov_name, remaining[0], error)
+                    if prov_name == "gemini" and getattr(model, "_depleted", False):
+                        ds_extra = {**quiet, "gemini_depleted": True}
+            if act is None:
+                raise last_error or ModelError("no model available for chat turn")
             cancel_working_ack()
             if job is not None:
                 if self.lookup is not None:
@@ -26305,9 +26415,7 @@ class Bot:
         if left_to_partner(str(job["name"]), str(job["task"])):
             self._leave_job(kept, job)
             return
-        if self.lookup is None or not (
-                self.gemini.purse.remaining() >= CATCH_UP_FLOOR
-                or (self.deepseek is not None and self.deepseek.purse.remaining() >= CATCH_UP_FLOOR)):
+        if self.lookup is None or not self.brain.has_budget(CATCH_UP_FLOOR, task="chat"):
             self.store.hold_jobs(now_ms() + JOB_MONEY_SECONDS * 1000)
             return
         number, tries = int(job["number"]), int(job["tries"]) + 1
@@ -27413,12 +27521,13 @@ class Bot:
         senders.extend(str(row["sender"]) for row in replied_thread)
         names = self._names(room_id, senders)
         open_issues = self.github.open_issues() if self.github else []
-        gemini_breaker = hasattr(self.gemini, "breaker_open") and self.gemini.breaker_open()
-        deepseek_ready = self.deepseek is not None and not (
-            hasattr(self.deepseek, "breaker_open") and self.deepseek.breaker_open()
+        prefer_decide = ("deepseek",) if call.mode == "noticed" else ()
+        decide_cands = (
+            self.brain.candidates("decide", prefer=prefer_decide, skip_open_breaker=True)
+            or self.brain.candidates("decide", prefer=prefer_decide, skip_open_breaker=False)
         )
-        prefer_deepseek = deepseek_ready and (call.mode == "noticed" or gemini_breaker)
-        primary, secondary = (self.deepseek, self.gemini) if prefer_deepseek else (self.gemini, self.deepseek)
+        if not decide_cands:
+            raise ModelError("no model available for issue desk")
         decide_kw: dict[str, Any] = {}
         if len(self.config.issue_repos) > 1:
             decide_kw["allowed_repos"] = self.config.issue_repos
@@ -27438,15 +27547,17 @@ class Bot:
             if keeper and not self._still_open(keeper):
                 keeper = ""
             call = dataclasses.replace(call, elsewhere=elsewhere, one_issue=keeper)
-        try:
-            decision = primary.decide(room_name, room_topic, events, names, call, open_issues, **decide_kw)
-        except ModelError as error:
-            if secondary is None:
-                raise
-            log.warning("%s issue desk unavailable, falling back to %s: %s",
-                        "DeepSeek" if prefer_deepseek else "Gemini",
-                        "Gemini" if prefer_deepseek else "DeepSeek", error)
-            decision = secondary.decide(room_name, room_topic, events, names, call, open_issues, **decide_kw)
+        decision = None
+        for idx, (prov_name, model) in enumerate(decide_cands):
+            try:
+                decision = model.decide(room_name, room_topic, events, names, call, open_issues, **decide_kw)
+                break
+            except ModelError as error:
+                if idx + 1 >= len(decide_cands):
+                    raise
+                log.warning("%s issue desk unavailable, falling back to %s: %s",
+                            prov_name, decide_cands[idx + 1][0], error)
+        assert decision is not None
         after_chat = getattr(self, "_after_chat_event", "") == event_id
         if (decision.open or decision.title or decision.comment or decision.note or decision.notes or decision.extends) and self._kept_private(
                 room_id, event_id, decision, quiet=quiet):
@@ -28234,10 +28345,11 @@ class TranslateRateLimitError(Exception):
 class TranslateService:
     """Translates chat messages on behalf of local bridges using dedicated clients and purses sharing the weekly DB ledger."""
 
-    def __init__(self, gemini: Model | None, deepseek: Model | None, *,
-                 token: str, max_per_hour: int = 0):
-        self.gemini = gemini
-        self.deepseek = deepseek
+    def __init__(self, gemini: Model | None = None, deepseek: Model | None = None, *,
+                 token: str, max_per_hour: int = 0, brain: fish_brain.FishBrain | None = None):
+        self.brain = brain
+        self.gemini = brain.provider("gemini") if brain is not None else gemini
+        self.deepseek = brain.provider("deepseek") if brain is not None else deepseek
         self.token = token
         self.max_per_hour = max(0, max_per_hour)
         self._times: list[float] = []
@@ -28278,15 +28390,18 @@ class TranslateService:
                   sender: str = "", room: str = "") -> str | None:
         if not self._take_slot():
             raise TranslateRateLimitError("translation rate limit exceeded")
-        candidates: list[Model] = []
-        if self.deepseek is not None and not (
-            hasattr(self.deepseek, "breaker_open") and self.deepseek.breaker_open()
-        ):
-            candidates.append(self.deepseek)
-        if self.gemini is not None and not (
-            hasattr(self.gemini, "breaker_open") and self.gemini.breaker_open()
-        ):
-            candidates.append(self.gemini)
+        if self.brain is not None:
+            candidates = [model for _, model in self.brain.candidates("translate", prefer=("deepseek",), skip_open_breaker=True)]
+        else:
+            candidates = []
+            if self.deepseek is not None and not (
+                hasattr(self.deepseek, "breaker_open") and self.deepseek.breaker_open()
+            ):
+                candidates.append(self.deepseek)
+            if self.gemini is not None and not (
+                hasattr(self.gemini, "breaker_open") and self.gemini.breaker_open()
+            ):
+                candidates.append(self.gemini)
         if not candidates:
             raise ModelError("no translation model available")
         last_error: Exception | None = None
@@ -28426,10 +28541,16 @@ def main(argv: list[str] | None = None) -> None:
         if config.own_key_file is not None:
             show_own_key(_secret(config.own_key_file))
         matrix = Matrix(config.homeserver, _secret(config.token_file))
-        gemini = Gemini(_secret(config.gemini_key_file), config.gemini_model, config.gemini_url,
-                        config.github_repo)
-        deepseek = (DeepSeek(_secret(config.deepseek_key_file), config.deepseek_model, repo=config.github_repo)
-                    if config.deepseek_key_file is not None else None)
+        registry = default_brain_registry()
+        brain = fish_brain.FishBrain.build(
+            config.brain,
+            registry,
+            secret_reader=_secret,
+            context={"repo": config.github_repo},
+            load_entry_points=True,
+        )
+        if not brain.active_models():
+            raise ValueError("no fish-brain provider is enabled and configured")
         compendium_token = (_secret(config.compendium_token_file)
                             if config.compendium_endpoint and config.compendium_token_file is not None else "")
         library_creds = _library_credentials(config) if config.library_endpoint else None
@@ -28437,14 +28558,14 @@ def main(argv: list[str] | None = None) -> None:
                            if config.translate_listen and config.translate_token_file is not None else "")
         unicode_data()
         chinese_scripts()
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, TypeError, ImportError) as error:
         raise SystemExit(str(error)) from None
     if args.check:
         try:
             whoami = matrix.whoami()
             if whoami != config.user_id:
                 raise SystemExit(f"the token belongs to {whoami}, not {config.user_id}")
-            gemini.check()
+            checked = brain.check()
             github = None
             if config.github_token_file and config.github_token_file.exists():
                 github = GitHub(_secret(config.github_token_file), config.github_repo)
@@ -28459,7 +28580,7 @@ def main(argv: list[str] | None = None) -> None:
                 lib_count = PhilologyLibrary(config.library_endpoint, *library_creds).check()
                 library_status = f"library: {config.library_endpoint} ({lib_count} tools)"
             print(f"homeserver: {whoami}")
-            print(f"model: {config.gemini_model}")
+            print("brain: " + ", ".join(f"{name} ({model_id})" for name, model_id in checked))
             print(f"github: {config.github_repo} (read access)" if github else "github: not configured")
             print(compendium_status)
             print(library_status)
@@ -28475,24 +28596,25 @@ def main(argv: list[str] | None = None) -> None:
         github = GitHub(_secret(config.github_token_file), config.github_repo)
     PREFERRED_NAMES.use(config.preferred_names_file)
     store.tell_names()
-    bot = Bot(config, store, matrix, gemini, github, State(args.state), deepseek)
+    state = State(args.state)
+    bot = Bot(config, store, matrix, github=github, state=state, brain=brain)
     translate_server: http.server.HTTPServer | None = None
     translate_store: Store | None = None
     try:
         if config.translate_listen:
             translate_store = Store(args.db, check_same_thread=False)
-            t_gemini = Gemini(_secret(config.gemini_key_file), config.gemini_model, config.gemini_url,
-                              config.github_repo)
-            t_gemini.purse = Purse(translate_store, config.weekly_usd)
-            t_deepseek: DeepSeek | None = None
-            if config.deepseek_key_file is not None:
-                t_deepseek = DeepSeek(_secret(config.deepseek_key_file), config.deepseek_model, repo=config.github_repo)
-                t_deepseek.purse = Purse(translate_store, config.deepseek_weekly_usd, prefix="deepseek:")
+            t_brain = fish_brain.FishBrain.build(
+                config.brain,
+                registry,
+                secret_reader=_secret,
+                context={"repo": config.github_repo},
+                store=translate_store,
+                purse_cls=Purse,
+            )
             translate_service = TranslateService(
-                t_gemini,
-                t_deepseek,
                 token=translate_token,
                 max_per_hour=config.translate_max_per_hour,
+                brain=t_brain,
             )
             try:
                 translate_server, _ = start_translate_server(config.translate_listen, translate_service)

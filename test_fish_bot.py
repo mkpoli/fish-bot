@@ -2645,10 +2645,10 @@ def test_the_unicode_tool_answers(tmp_path):
 
 
 def test_without_its_unicode_data_she_does_not_start(tmp_path, monkeypatch):
-    for name in ("matrix-token", "gemini-key"):
+    for name in ("matrix-token", "deepseek-key"):
         (tmp_path / name).write_text("secret")
     config = tmp_path / "config.toml"
-    config.write_text('[matrix]\ntoken_file = "matrix-token"\n[gemini]\napi_key_file = "gemini-key"\n')
+    config.write_text('[matrix]\ntoken_file = "matrix-token"\n[deepseek]\napi_key_file = "deepseek-key"\n')
 
     def missing():
         raise FileNotFoundError("unicode-18.0.0.json.gz")
@@ -4060,10 +4060,10 @@ def test_outside_the_service_nothing_is_sent_or_charged(tmp_path, monkeypatch, m
 def test_started_by_hand_it_stops_before_reading_a_room(tmp_path, monkeypatch):
     monkeypatch.setattr(fish_bot, "in_service", lambda: False)
     monkeypatch.setattr(fish_bot.Bot, "run", lambda self: pytest.fail("the bot ran"))
-    for name in ("matrix-token", "gemini-key"):
+    for name in ("matrix-token", "deepseek-key"):
         (tmp_path / name).write_text("secret")
     config = tmp_path / "config.toml"
-    config.write_text('[matrix]\ntoken_file = "matrix-token"\n[gemini]\napi_key_file = "gemini-key"\n')
+    config.write_text('[matrix]\ntoken_file = "matrix-token"\n[deepseek]\napi_key_file = "deepseek-key"\n')
     with pytest.raises(SystemExit, match="fish-bot.service"):
         fish_bot.main(["--config", str(config), "--db", str(tmp_path / "chat.sqlite3")])
     assert not (tmp_path / "chat.sqlite3").exists()
