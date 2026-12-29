@@ -6782,7 +6782,7 @@ def test_user_identity_database_seeds_resolves_and_updates_aliases(tmp_path):
     lookup.caller = "@qq_chris:example"
     saved = lookup.run("user_identity", {"action": "set", "canonical": "Syzygy", "github": "https://github.com/syzygyyuan", "aliases": ["Chris"]})
     assert saved["saved"]["github"] == "syzygyyuan"
-    assert "@qq_chris:example" in saved["saved"]["mxids"]
+    assert "mxids" not in saved["saved"] and "@qq_chris:example" in store.find_identity("Syzygy")["mxids"]
     assert "クリス" in saved["saved"]["aliases"] and "Chris" in saved["saved"]["aliases"]
     assert store.canonical_name("Anything", "@qq_chris:example") == "Syzygy"
 
@@ -11826,7 +11826,7 @@ def test_user_identity_set_auto_binds_caller_display_name_as_alias(tmp_path):
     saved = res["saved"]
     assert saved["canonical"] == "小了喵了咪"
     assert "𬭊𬭳𬭛𬭶" in saved["aliases"]
-    assert caller_mxid in saved["mxids"]
+    assert caller_mxid in store.find_identity("小了喵了咪")["mxids"]
     assert store.canonical_name("𬭊𬭳𬭛𬭶", caller_mxid) == "小了喵了咪"
 
 
