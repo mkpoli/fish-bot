@@ -269,9 +269,9 @@ def test_an_open_issue_or_a_silent_github_leaves_the_question_to_the_agent(room,
 
 def test_an_old_line_of_a_closed_issue_is_still_asked_about(room):
     room.lookup.github = Hub()
-    room.board({"ref": "a/b#98", "state": "running", "line": "準備中", "at": room.now - 5 * 3_600_000, "ref_state": "closed"})
+    room.board({"ref": "a/b#98", "state": "running", "line": "準備中", "at": room.now - 5 * 3_600_000, "ref_state": "open"})
     done = room.ask(ref="a/b#98")
-    assert done["github"] == "completed" and done["line"] == "準備中" and done["confirmed"] is False and len(room.asked) == 1
+    assert done["github"] == "completed" and done["ref_state"] == "closed" and done["line"] == "準備中" and done["confirmed"] is False and len(room.asked) == 1
 
 
 def test_of_two_jobs_a_closed_one_without_a_line_is_not_called_waiting(room):

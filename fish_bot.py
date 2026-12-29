@@ -12236,7 +12236,7 @@ class GitHub:
             answer = self._get("/search/commits?" + urllib.parse.urlencode({"q": q, "per_page": 8, "sort": "committer-date"}))
             return [{"repo": str((item.get("repository") or {}).get("full_name") or ""), "sha": str(item.get("sha") or "")[:10],
                      "message": str((item.get("commit") or {}).get("message") or "").split("\n")[0][:200],
-                     "date": str(((item.get("commit") or {}).get("committer") or {}).get("date") or "")[:10],
+                     "date": hub_time(((item.get("commit") or {}).get("committer") or {}).get("date"))[:10],
                      "url": str(item.get("html_url") or "")}
                     for item in _items(answer)]
         raise ValueError("kind must be code, issues, pulls or commits")
@@ -21525,7 +21525,7 @@ class Lookup:
                 return {**closed, "confirmed": True, "note": "From GitHub; no agent wrote a line about it. \"completed\" and \"merged\" mean that it is done, \"not planned\" and "
                         "\"closed without being merged\" that it was not done, with the reason in the last comments if there is one, \"duplicate\" that another issue has it, and \"closed\" alone leaves open which. Say it with the "
                         "time and the link. Closed does not show that it is live: never say live, online or sent from this."}
-            known = {**closed, **known}
+            known = {**closed, **known, "ref_state": "closed"}
         if now - int(self.progress.board().get("at", 0)) > BOARD_OFF_MS:
             self.unconfirmed = True
             return {**known, "confirmed": False, "note": "The agents cannot be reached at the moment. Say what the last line and the issue show, with the time, as not confirmed. "
