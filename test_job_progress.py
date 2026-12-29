@@ -236,7 +236,7 @@ def test_the_switch_stands_at_the_top_of_the_config(tmp_path):
 class Hub:
     def __init__(self, **item):
         self.read, self.value = [], {"title": "點校", "state": "closed", "url": "https://github.com/a/b/issues/98", "pull_request": False, "closed": "2026-12-28T00:39:25Z",
-                                     "closed_as": "completed", "comments": [{"body": "已補上三處"}], **item}
+                                     "closed_as": "completed", "comments": [{"author": "", "body": "已補上三處"}, {"author": "review[bot]", "body": "summary"}], **item}
 
     def item(self, repo, number):
         self.read.append((repo, number))
@@ -247,7 +247,8 @@ class Hub:
 
 @pytest.mark.parametrize("item, ended", [
     ({}, "completed"), ({"closed_as": "not planned"}, "not planned"), ({"closed_as": "duplicate"}, "duplicate"), ({"closed_as": ""}, "closed"),
-    ({"pull_request": True, "merged": True, "closed_as": ""}, "merged"), ({"pull_request": True, "merged": False, "closed_as": ""}, "closed without being merged")])
+    ({"pull_request": True, "merged": True, "closed_as": ""}, "merged"), ({"pull_request": True, "merged": False, "closed_as": ""}, "closed without being merged"),
+    ({"pull_request": True, "closed_as": ""}, "closed")])
 @pytest.mark.parametrize("on_board", [True, False])
 def test_a_closed_issue_without_a_line_is_told_from_github(room, item, ended, on_board):
     """29 December 2026: some forty jobs stood as waiting whose issue had long been closed."""

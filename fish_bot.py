@@ -21489,13 +21489,14 @@ class Lookup:
             return {}
         if item["state"] != "closed":
             return {}
-        ended = ("merged" if item.get("merged") else "closed without being merged") if item["pull_request"] else item["closed_as"] or "closed"
+        merged = {True: "merged", False: "closed without being merged"}
+        ended = merged.get(item.get("merged"), "closed") if item["pull_request"] else item["closed_as"] or "closed"
         try:
             at = stamp(int(datetime.datetime.fromisoformat(item["closed"]).timestamp() * 1000))
         except ValueError:
             at = ""
         return {"title": item["title"], "ref": place, "url": item["url"], "github": ended, **({"closed": at} if at else {}),
-                "last_comments": [comment["body"] for comment in item["comments"][-2:]]}
+                "last_comments": [comment["body"] for comment in item["comments"] if not comment["author"].endswith("[bot]")][-2:]}
 
     def _job_progress(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.progress is None or not self.here or not self.asked_in:
@@ -21518,7 +21519,7 @@ class Lookup:
             if not (job and job["line"]):
                 # Nobody wrote about it, and the board calls it waiting for want of a line. GitHub knows how it ended.
                 return {**closed, "confirmed": True, "note": "From GitHub; no agent wrote a line about it. \"completed\" and \"merged\" mean that it is done, \"not planned\" and "
-                        "\"closed without being merged\" that it was not done, with the reason in the last comments if there is one, \"duplicate\" that another issue has it. Say it with the "
+                        "\"closed without being merged\" that it was not done, with the reason in the last comments if there is one, \"duplicate\" that another issue has it, and \"closed\" alone leaves open which. Say it with the "
                         "time and the link. Closed does not show that it is live: never say live, online or sent from this."}
             known = {**closed, **known}
         if now - int(self.progress.board().get("at", 0)) > BOARD_OFF_MS:
