@@ -12310,6 +12310,8 @@ class GitHub:
             "body": str(issue.get("body") or "")[:3000], "pull_request": issue.get("pull_request") is not None,
             "labels": [str(label.get("name")) for label in issue.get("labels") or [] if isinstance(label, dict)],
         }
+        if result["state"] == "closed":
+            result["closed"], result["closed_as"] = str(issue.get("closed_at") or ""), str(issue.get("state_reason") or "").replace("_", " ")
         if result["pull_request"]:
             pull = self._get(f"/repos/{repo}/pulls/{number}")
             if isinstance(pull, dict):
@@ -21475,6 +21477,26 @@ class Lookup:
             result["render_url"] = f"{base}/{urllib.parse.quote(query)}"
         return result
 
+    def _closed_issue(self, place: str) -> dict[str, Any]:
+        """How an issue or a pull request ended on GitHub; empty while it is open, or when GitHub does not say."""
+        repo, _, number = place.partition("#")
+        if self.github is None or not number:
+            return {}
+        try:
+            item = self.github.item(repo, int(number))
+        except GitHubError as error:
+            log.info("how %s stands: %s", place, error)
+            return {}
+        if item["state"] != "closed":
+            return {}
+        ended = ("merged" if item.get("merged") else "closed without being merged") if item["pull_request"] else item["closed_as"] or "closed"
+        try:
+            at = stamp(int(datetime.datetime.fromisoformat(item["closed"]).timestamp() * 1000))
+        except ValueError:
+            at = ""
+        return {"title": item["title"], "ref": place, "url": item["url"], "github": ended, **({"closed": at} if at else {}),
+                "last_comments": [comment["body"] for comment in item["comments"][-2:]]}
+
     def _job_progress(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.progress is None or not self.here or not self.asked_in:
             raise ValueError("nobody can be asked from here")
@@ -21484,13 +21506,21 @@ class Lookup:
         row = self.store.db.execute("SELECT reply_to, body FROM events WHERE event_id=?", (self.asked_in,)).fetchone()
         jobs = self.progress.find(about, ref, [event for event in (self.asked_in, str(row["reply_to"] or "") if row else "") if event], self.here)
         if len(jobs) > 1:
-            return {"which": [{"title": job["title"], "ref": job["ref"], "state": job["state"]} for job in jobs], "note": "More than one job fits. Ask in one short line which is meant."}
+            return {"which": [{"title": job["title"], "ref": job["ref"], 
+                               "state": job["state"] if job["line"] or job["ref_state"] in ("", "open") else job["ref_state"]} for job in jobs], "note": "More than one job fits. Ask in one short line which is meant."}
         job, now = jobs[0] if jobs else None, now_ms()
         known = {name: job[name] for name in ("title", "state", "line", "ref", "ref_state") if job[name]} if job else {}
         if job and job["line"] and job["at"]:
             known["line_written"] = stamp(job["at"])
             if job["state"] in _JOB_ENDS or now - job["at"] < LINE_FRESH_MS:
                 return {**known, "confirmed": True, "note": "Say it in your own words with the time of the line. Merged is not live, and only \"sent\" means it is there. Promise no date."}
+        if closed := self._closed_issue((job or {}).get("ref") or ref):
+            if not (job and job["line"]):
+                # Nobody wrote about it, and the board calls it waiting for want of a line. GitHub knows how it ended.
+                return {**closed, "confirmed": True, "note": "From GitHub; no agent wrote a line about it. \"completed\" and \"merged\" mean that it is done, \"not planned\" and "
+                        "\"closed without being merged\" that it was not done, with the reason in the last comments if there is one, \"duplicate\" that another issue has it. Say it with the "
+                        "time and the link. Closed does not show that it is live: never say live, online or sent from this."}
+            known = {**closed, **known}
         if now - int(self.progress.board().get("at", 0)) > BOARD_OFF_MS:
             self.unconfirmed = True
             return {**known, "confirmed": False, "note": "The agents cannot be reached at the moment. Say what the last line and the issue show, with the time, as not confirmed. "
