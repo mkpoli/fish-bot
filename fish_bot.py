@@ -5133,6 +5133,14 @@ def stamp(milliseconds: int) -> str:
     return datetime.datetime.fromtimestamp(milliseconds / 1000, JST).strftime("%Y-%m-%d %H:%M")
 
 
+def hub_time(value: Any) -> str:
+    """A time of GitHub, which writes UTC, as the time of the rooms. A late evening there is the next day here."""
+    try:
+        return stamp(int(datetime.datetime.fromisoformat(str(value)).timestamp() * 1000))
+    except ValueError:
+        return ""
+
+
 RECENT_WRITES_HOURS = 24
 RECENT_WRITES_SHOWN = 20
 
@@ -12222,7 +12230,7 @@ class GitHub:
                 "repo": "/".join(str(item.get("repository_url") or "").split("/")[-2:]),
                 "type": "pull request" if item.get("pull_request") is not None else "issue",
                 "number": item.get("number"), "title": str(item.get("title") or "")[:200],
-                "state": str(item.get("state") or ""), "updated": str(item.get("updated_at") or "")[:10],
+                "state": str(item.get("state") or ""), "updated": hub_time(item.get("updated_at"))[:10],
                 "url": str(item.get("html_url") or "")} for item in items}.values())
         if kind == "commits":
             answer = self._get("/search/commits?" + urllib.parse.urlencode({"q": q, "per_page": 8, "sort": "committer-date"}))
@@ -12306,12 +12314,12 @@ class GitHub:
         result: dict[str, Any] = {
             "repo": repo, "number": number, "title": str(issue.get("title") or ""),
             "state": str(issue.get("state") or ""), "url": str(issue.get("html_url") or ""),
-            "author": written_by(str((issue.get("user") or {}).get("login") or ""), str(issue.get("body") or "")), "created": str(issue.get("created_at") or "")[:10],
+            "author": written_by(str((issue.get("user") or {}).get("login") or ""), str(issue.get("body") or "")), "created": hub_time(issue.get("created_at")),
             "body": str(issue.get("body") or "")[:3000], "pull_request": issue.get("pull_request") is not None,
             "labels": [str(label.get("name")) for label in issue.get("labels") or [] if isinstance(label, dict)],
         }
         if result["state"] == "closed":
-            result["closed"], result["closed_as"] = str(issue.get("closed_at") or ""), str(issue.get("state_reason") or "").replace("_", " ")
+            result["closed"], result["closed_as"] = hub_time(issue.get("closed_at")), str(issue.get("state_reason") or "").replace("_", " ")
         if result["pull_request"]:
             pull = self._get(f"/repos/{repo}/pulls/{number}")
             if isinstance(pull, dict):
@@ -12326,7 +12334,7 @@ class GitHub:
                 comments += answer if isinstance(answer, list) else []
         hidden = self._hidden_comments(repo, number) if comments else set()
         result["comments"] = [{"id": comment.get("id"), "author": written_by(str((comment.get("user") or {}).get("login") or ""), str(comment.get("body") or "")),
-                               "written": str(comment.get("created_at") or "")[:16], "body": str(comment.get("body") or "")[:600]}
+                               "written": hub_time(comment.get("created_at")), "body": str(comment.get("body") or "")[:600]}
                               for comment in [one for one in comments if isinstance(one, dict) and one.get("id") not in hidden][-5:]]
         return result
 
@@ -21491,11 +21499,7 @@ class Lookup:
             return {}
         merged = {True: "merged", False: "closed without being merged"}
         ended = merged.get(item.get("merged"), "closed") if item["pull_request"] else item["closed_as"] or "closed"
-        try:
-            at = stamp(int(datetime.datetime.fromisoformat(item["closed"]).timestamp() * 1000))
-        except ValueError:
-            at = ""
-        return {"title": item["title"], "ref": place, "url": item["url"], "github": ended, **({"closed": at} if at else {}),
+        return {"title": item["title"], "ref": place, "url": item["url"], "github": ended, **({"closed": item["closed"]} if item["closed"] else {}),
                 "last_comments": [comment["body"] for comment in item["comments"] if not comment["author"].endswith("[bot]")][-2:]}
 
     def _job_progress(self, args: dict[str, Any]) -> dict[str, Any]:
