@@ -7,12 +7,15 @@ English verse are held against their rhymes. Every fault names its rule."""
 from __future__ import annotations
 
 import collections.abc
+import contextlib
+import contextvars
 import dataclasses
 import functools
 import gzip
 import hashlib
 import itertools
 import json
+import random
 import re
 import unicodedata
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -24,12 +27,13 @@ GUANGYUN_FILE = Path(__file__).resolve().parent / "guangyun.json.gz"
 USAGE_FILE = Path(__file__).resolve().parent / "verse-usage.json.gz"
 LINES_FILE = Path(__file__).resolve().parent / "verse-lines.bin"
 HAN = "㐀-鿿豈-龎\U00020000-\U0003ffff"
-# 同用: the rhymes that a regulated poem may mix, as the 《廣韻》 notes them, by 平, 上, 去, 入.
+# 同用: the rhymes that a regulated poem may mix, as the 《廣韻》 notes them at the head of each volume (the Song print of the 四部叢刊,
+# https://zh.wikisource.org/wiki/廣韻_(四部叢刊本)), by 平, 上, 去, 入.
 TOGETHER = (
     "東|冬鍾|江|支脂之|微|魚|虞模|齊|佳皆|灰咍|真諄臻|文欣|元魂痕|寒桓|刪山|先仙|蕭宵|肴|豪|歌戈|麻|陽唐|庚耕清|青|蒸登|尤侯幽|侵|覃談|鹽添|咸銜|嚴凡",
     "董|腫|講|紙旨止|尾|語|麌姥|薺|蟹駭|賄海|軫準|吻隱|阮混很|旱緩|潸產|銑獮|篠小|巧|晧|哿果|馬|養蕩|梗耿靜|迥|拯等|有厚黝|寑|感敢|琰忝|豏檻|儼范",
-    "送|宋用|絳|寘至志|未|御|遇暮|霽祭|泰|卦怪夬|隊代|廢|震稕|問焮|願慁恨|翰換|諫襇|霰線|嘯笑|效|号|箇過|禡|漾宕|映諍勁|徑|證嶝|宥候幼|沁|勘闞|豔㮇|陷鑑|釅梵",
-    "屋|沃燭|覺|質術櫛|物迄|月沒|曷末|黠鎋|屑薛|藥鐸|陌麥昔|錫|職德|緝|合盍|葉怗|洽狎|業乏")
+    "送|宋用|絳|寘至志|未|御|遇暮|霽祭|泰|卦怪夬|隊代|廢|震稕|問|焮|願慁恨|翰換|諫襇|霰線|嘯笑|效|号|箇過|禡|漾宕|映諍勁|徑|證嶝|宥候幼|沁|勘闞|豔㮇|陷鑑|釅梵",
+    "屋|沃燭|覺|質術櫛|物|迄|月沒|曷末|黠鎋|屑薛|藥鐸|陌麥昔|錫|職德|緝|合盍|葉怗|洽狎|業乏")
 # What old verse mixes: neighbours of the same end of the syllable, 上 with 去.
 WIDE = (
     "東冬鍾江|支脂之微齊佳皆灰咍|魚虞模|真諄臻文欣元魂痕寒桓刪山先仙|蕭宵肴豪|歌戈麻|陽唐江|庚耕清青蒸登|尤侯幽|侵|覃談鹽添咸銜嚴凡",
@@ -106,10 +110,27 @@ def _usage() -> dict[str, dict]:
         return {"forms": {}, "shares": {}}
 
 
+# The reading that a character has in the verse at hand, by its 反切.
+_MEANT: contextvars.ContextVar[Mapping[str, str]] = contextvars.ContextVar("meant", default={})
+
+
+@contextlib.contextmanager
+def meaning(chosen: Mapping[str, str]) -> Iterator[None]:
+    """Inside, a character has only the reading that is chosen for it."""
+    token = _MEANT.set({**_MEANT.get(), **chosen})
+    try:
+        yield
+    finally:
+        _MEANT.reset(token)
+
+
 def readings(char: str, *, strict: bool = False) -> tuple[Reading, ...]:
     """The readings of a character, also of one that the book writes otherwise. A strict look leaves out what Tang verse hardly uses."""
+    meant = _MEANT.get().get(char)
     char = char if char in book() else _usage()["forms"].get(char, "")
     known = _book_readings(char)
+    if meant:
+        return tuple(one for one in known if one.fanqie == meant)
     share = _usage()["shares"].get(char)
     if strict and share is not None and not 0.1 < share < 0.9:
         return tuple(one for one in known if one.sound == ("p" if share >= 0.9 else "z"))
@@ -454,8 +475,57 @@ def gathered(text: str, sources: str, *, strict: bool = True) -> Verdict:
     return dataclasses.replace(found, form="集句", faults=tuple(faults))
 
 
-def check(form: str, text: str, reading: str = "", *, strict: bool = True) -> Verdict:
-    """The verdict on new verse in one of FORMS. Chinese text has to be in traditional characters."""
+def _glosses(char: str) -> dict[str, tuple[str, str, str]]:
+    """The readings of a character by 反切: sound, rhyme and gloss."""
+    char = char if char in book() else _usage()["forms"].get(char, "")
+    found = {fanqie: ("平" if place.endswith("平") else "仄", rhyme, gloss) for rhyme, fanqie, place, _, gloss in reversed(book().get(char, []))}
+    if char in JIYUN:
+        sound, rhyme, fanqie = JIYUN[char]
+        found[fanqie] = SIGNS[sound], rhyme, "《集韻》"
+    return found
+
+
+def chosen_readings(text: str) -> dict[str, str]:
+    """「重 直容切，看 苦寒切」 as {character: 反切}."""
+    return dict(re.findall(rf"([{HAN}])\s*[:：=＝]?\s*([{HAN}]{{2}})(?:切|(?![{HAN}]))", text))
+
+
+def _undecided(form: str, text: str, reading: str, strict: bool) -> list[Fault]:
+    """The characters whose reading decides whether the verse passes, when nobody said which reading is meant."""
+    faults = []
+    for char in dict.fromkeys("".join(lines_of(text))):
+        kinds: dict[tuple[str, str], str] = {}
+        for one in readings(char, strict=strict):
+            kinds.setdefault((one.sound, one.rhyme), one.fanqie)
+        if len(kinds) < 2 or char in _MEANT.get():
+            continue
+
+        def passes(fanqie: str) -> bool:
+            with meaning({char: fanqie}):
+                return _check(form, text, reading, strict=strict).good
+
+        if not all(map(passes, kinds.values())):
+            shown = "；".join(f"{fanqie}切，{sound}，{rhyme}韻：{gloss or '（無釋義）'}" for fanqie, (sound, rhyme, gloss) in _glosses(char).items())
+            faults.append(Fault("讀音", f"「{char}」要說明是哪一讀：{shown}"))
+    return faults
+
+
+def check(form: str, text: str, reading: str = "", *, strict: bool = True, meant: str = "") -> Verdict:
+    """The verdict on new verse in one of FORMS. Chinese text has to be in traditional characters. `meant` names the readings that the
+    sense asks for, 「重 直容切」; verse that hangs on the reading of a character passes only with it."""
+    chosen = {char: fanqie for char, fanqie in chosen_readings(meant).items() if char in text}
+    wrong = tuple(Fault("讀音", f"《廣韻》「{char}」沒有{fanqie}切，有{'、'.join(f'{one}切' for one in _glosses(char)) or '此字也沒有'}")
+                  for char, fanqie in chosen.items() if fanqie not in _glosses(char))
+    if wrong:
+        return Verdict(form, wrong)
+    with meaning(chosen):
+        found = _check(form, text, reading, strict=strict)
+        if found.good and re.sub(r"^[五七]言(?=[絕律古])", "", form) in ("絕句", "律詩", "對句", "古詩", "集句") and (open_ones := _undecided(form, text, reading, strict)):
+            return dataclasses.replace(found, faults=tuple(open_ones))
+    return found
+
+
+def _check(form: str, text: str, reading: str, *, strict: bool) -> Verdict:
     form = re.sub(r"^[五七]言(?=[絕律古])", "", form)
     if form in ("絕句", "律詩"):
         found = regulated(text, strict=strict)
@@ -485,6 +555,24 @@ def check(form: str, text: str, reading: str = "", *, strict: bool = True) -> Ve
 SIGNS = {"p": "平", "z": "仄"}
 
 
+def _wanted(kind: str, length: int) -> str:
+    """How a line of a kind sounds; 中 is either sound."""
+    tail = TAILS[kind]
+    return ("" if length == 5 else "中" + ("仄" if tail[1] == "p" else "平")) + "".join(
+        "中" if at == 0 and kind != "pp" or at == 2 and kind in ("zp", "pz") else SIGNS[sound] for at, sound in enumerate(tail))
+
+
+def offer(seed: str) -> dict[str, object]:
+    """What helps before a 絕句 is written: words of three rhymes, and how the lines sound. Another seed gives other rhymes."""
+    lot = random.Random(seed)
+    fitting = {number: [char for char in rhyme[:36] if any(one.sound == "p" and int(number) in NARROW_OF.get(one.rhyme, ()) for one in readings(char, strict=True))]
+               for number, rhyme in _usage().get("rhymes", {}).items()}
+    words = {number: chars for number, chars in fitting.items() if len(chars) >= 24}
+    length, order = lot.choice((5, 7)), lot.choice((("zp", "pp", "pz", "zz"), ("pz", "zz", "zp", "pp")))
+    return {"rhymes": {TOGETHER[0].split("|")[int(number)] + "韻": "".join(lot.sample(words[number], 18)) for number in lot.sample(sorted(words), min(3, len(words)))},
+            "lines": [_wanted(kind, length) for kind in order], "中": "either sound"}
+
+
 def advice(form: str, text: str) -> dict[str, object]:
     """What helps to mend a 絕句, 律詩 or 對句: how each line sounds, what it should sound like, and common words of the rhyme."""
     lines = lines_of(text)
@@ -493,9 +581,7 @@ def advice(form: str, text: str) -> dict[str, object]:
     kinds = pattern(lines)[2]
     shown = []
     for line, kind in zip(lines, kinds):
-        tail = TAILS[kind]
-        want = ("" if len(line) == 5 else "中" + ("仄" if tail[1] == "p" else "平")) + "".join(
-            "中" if at == 0 and kind != "pp" or at == 2 and kind in ("zp", "pz") else SIGNS[sound] for at, sound in enumerate(tail))
+        want = _wanted(kind, len(line))
         heard = "".join("／".join(sorted(SIGNS[sound] for sound in sounds(char, strict=True))) or "？" for char in line)
         shown.append({"line": line, "sounds": heard, "wanted": want})
     ends = [line[-1] for line in lines[1::2]]

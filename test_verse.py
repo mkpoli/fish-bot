@@ -15,6 +15,7 @@ from test_fish_bot import ROOM, act as plain_act, event, make_bot
 TANG = json.loads((Path(__file__).parent / "tang-poems-test.json").read_text(encoding="utf-8"))
 MEMBER = "@reader:example"
 GOOD = "殘頁青燈照舊文\n千年墨色尚如雲\n今宵共辨蟲痕字\n一筆初明已夜分"
+MEANT = "尚 時亮切，分 府文切"
 
 
 def test_tang_poems_pass_and_the_rest_name_their_rule():
@@ -55,7 +56,7 @@ def test_a_line_of_the_tang_is_not_hers():
 
 
 def test_a_poem_knows_its_rhymes():
-    assert verse.check("絕句", GOOD).rhymes == (("雲", "文", "王分"), ("分", "文", "府文"))
+    assert verse.check("絕句", GOOD, meant=MEANT).rhymes == (("雲", "文", "王分"), ("分", "文", "府文"))
 
 
 @pytest.mark.parametrize("form, text, reading, good", [
@@ -76,7 +77,43 @@ def test_a_poem_knows_its_rhymes():
     ("English", "The page is old, the ink is bright,\na whale has read it half the night.", "", True),
 ])
 def test_other_forms(form, text, reading, good):
-    assert verse.check(form, text, reading).good is good
+    meant = "重 直容切，中 陟弓切" if form == "古詩" else ""
+    assert verse.check(form, text, reading, meant=meant).good is good
+
+
+@pytest.mark.parametrize("text, meant, rules", [
+    (GOOD, "", ["讀音", "讀音"]), (GOOD, MEANT, []), (GOOD, "尚：時亮，分＝府文", []), (GOOD, "尚 時亮切，分 扶問切", ["平仄", "出韻"]), (GOOD, "尚 市羊切，分 府文切", ["三平尾"]),
+    (GOOD, "尚 德紅切", ["讀音"]), (GOOD.replace("夜分", "夜深"), "", ["出韻"]),
+])
+def test_a_character_counts_with_the_reading_that_the_sense_asks_for(text, meant, rules):
+    assert [fault.rule for fault in verse.check("絕句", text, meant=meant).faults] == rules
+
+
+def test_an_open_reading_shows_what_the_book_says():
+    fault = verse.check("對句", "飯飽便從燈下睡\n詩成偏有米香催").faults[0]
+    assert "「從」" in fault.where and "疾容切，平，鍾韻：就也" in fault.where and "疾用切，仄" in fault.where
+    assert verse.check("對句", "飯飽便從燈下睡\n詩成偏有米香催", meant="從 疾容切").good
+    assert not verse.readings("從")[0].fanqie == "" and len(verse.readings("從")) > 1  # Nothing stays chosen.
+
+
+def test_known_tang_poems_pass_with_their_readings_and_spoiled_ones_do_not(monkeypatch):
+    """New verse must be as good as this; what is known of these poems is left out of the check."""
+    monkeypatch.setattr(verse, "known_line", lambda line: False)
+    spring = "國破山河在\n城春草木深\n感時花濺淚\n恨別鳥驚心\n烽火連三月\n家書抵萬金\n白頭搔更短\n渾欲不勝簪"
+    meant = "勝 識蒸切，更 古孟切，濺 子賤切，簪 側吟切，三 蘇甘切，不 分勿切"
+    assert verse.check("律詩", spring, meant=meant).good
+    assert "平仄" in {fault.rule for fault in verse.check("律詩", spring, meant=meant.replace("識蒸", "詩證")).faults}
+    for old, new, rule in (("深", "青", "出韻"), ("烽火", "烽煙", "平仄")):
+        assert rule in {fault.rule for fault in verse.check("律詩", spring.replace(old, new, 1), meant=meant).faults}
+
+
+def test_what_is_offered_before_writing_fits_the_check():
+    offered = [verse.offer(str(seed)) for seed in range(40)]
+    assert len({tuple(one["rhymes"]) for one in offered}) > 30
+    for one in offered:
+        for words in one["rhymes"].values():
+            assert verse._rhymes(words[:9], "p", verse.NARROW_OF, True), words
+        assert one["lines"][1][-1] == one["lines"][3][-1] == "平"
 
 
 def act(*say, **more):
@@ -93,7 +130,7 @@ def no_rhyme_note(monkeypatch):
 
 
 def answer(tmp_path, line, poem, wishes=None, say="某某老師，那部書掛上了", name="$call"):
-    bot, matrix, store = make_bot(tmp_path, act=act(say, poem=poem, poem_form="絕句" if poem else ""))
+    bot, matrix, store = make_bot(tmp_path, act=act(say, poem=poem, poem_form="絕句" if poem else "", poem_meant=MEANT))
     for whom, kept in (wishes or {}).items():
         store.wish_answers(whom, kept, said_by=whom)
     trigger = event(line, event_id=name)
