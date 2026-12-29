@@ -22694,6 +22694,8 @@ class Bot:
         self._held: dict[str, Held] = {}
         self._relayed: dict[str, tuple[str, Held]] = {}
         self._relay_told: dict[tuple[str, str], float] = {}
+        # The last message of a person that she answered in words, and when that answer was ready.
+        self._answered: dict[tuple[str, str], tuple[str, int]] = {}
         # When a person last asked that a line of theirs be left alone, by room.
         self._skip_asked: dict[tuple[str, str], int] = {}
         self._handed: dict[str, Handover] = {}
@@ -23085,6 +23087,10 @@ class Bot:
             return
         sender = event.get("sender")
         sender = sender if isinstance(sender, str) else ""
+        if self._called_meanwhile(room_id, event, call, sender):
+            self.store.mark_handled(event_id, "joined")
+            log.info("%s called while the answer was being written", event_id)
+            return
         if call.mode in ("forget", "remember") and sender:
             # The request takes effect however late or busy; only the answer is subject to limits.
             if call.mode == "forget":
@@ -23122,6 +23128,22 @@ class Bot:
             self._record_chat(sender, room_id)
         if call.mode != "chat" or not self._hold(room_id, event, call, sender):
             self._take(room_id, event, call, sender)
+
+    def _called_meanwhile(self, room_id: str, event: dict[str, Any], call: Call, sender: str) -> bool:
+        """Whether a message is her name alone, sent right behind a message she was answering at that moment.
+        That answer is the one it asks for."""
+        event_id, ready = self._answered.get((room_id, sender), ("", 0))
+        ts = event.get("origin_server_ts")
+        if (not event_id or call.mode != "chat" or re.search(r"\w", call.prompt) or event["content"].get("msgtype") != "m.text"
+                or reply_target(event) not in (None, event_id) or not isinstance(ts, int) or ts >= ready):
+            return False
+        before = self.store.db.execute("SELECT event_id FROM events WHERE room_id=? AND sender=? AND event_id<>? AND ts<=? ORDER BY ts DESC, rowid DESC LIMIT 1",
+                                       (room_id, sender, event["event_id"], ts)).fetchone()
+        if before is None or before["event_id"] != event_id:
+            return False
+        # A second call behind this one is settled as well.
+        self._answered[room_id, sender] = (str(event["event_id"]), ready)
+        return True
 
     def receipt(self, room_id: str, event: dict[str, Any]) -> None:
         """An agent has a reply that was waiting: say once that it was passed on, and leave it there."""
@@ -24060,6 +24082,8 @@ class Bot:
                          "answered" if spoke else "stayed quiet")
                 if spoke:
                     self._record_chat(sender, room_id)
+                if act is not None and act.say:
+                    self._answered[room_id, sender] = (event_id, now_ms())
                 current = self._talks.get(room_id)
                 if current is not None and current is not talk:
                     current.turns = talk.turns + 1
@@ -24957,6 +24981,8 @@ class Bot:
             return
         act = self.turn(room_id, event_id, task="called", reply_to=event_id)
         self.store.mark_handled(event_id, "chatted")
+        if act is not None and act.say:
+            self._answered[room_id, sender] = (event_id, now_ms())
         handled_direct = self._direct_write_handled(act)
         if act is not None and act.jobs is not None:
             # The desk gets the request once its jobs are settled.

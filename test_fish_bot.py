@@ -14986,3 +14986,35 @@ def test_the_log_names_what_was_searched_and_read(tmp_path, monkeypatch, caplog)
         lookup.run("search_chat", {"query": "private words"})
     assert [record.getMessage() for record in caplog.records if record.getMessage().startswith("lookup")] == [
         "lookup web_search: 《遼金元姓譜》 納蘭", "lookup read_page: https://example.org/a?page=3&access_token=…#x", "lookup search_chat"]
+
+
+@pytest.mark.parametrize("body, earlier, between, turns", [
+    ("魚", 10, False, 2), ("大肥魚！", 10, False, 2),
+    # Written after her answer, with a question of its own, or behind something she has not answered: a turn of its own.
+    ("魚", -10, False, 3), ("魚，那韓小忙呢", 10, False, 3), ("魚", 10, True, 3)])
+def test_her_name_alone_behind_a_question_she_is_answering_is_no_second_question(tmp_path, monkeypatch, body, earlier, between, turns):
+    """29 December 2026, 09:02 to 09:05: a question, 「魚」 thirty seconds later, one answer to each."""
+    bot, _, store, clock = talking(tmp_path, monkeypatch)
+    hear(bot, clock, "我是說賈常業字典裡還沒編碼的", "$question", ts=fish_bot.now_ms() - 60_000)
+    assert [turn[0] for turn in bot.gemini.turns] == ["called", "follow"]
+    if between:
+        bot.ingest(ROOM, event("還有一件事", event_id="$between", ts=fish_bot.now_ms() - 20_000), backfilled=False)
+    hear(bot, clock, body, "$name", ts=fish_bot.now_ms() - earlier * 1000, after=10.0)
+    clock["now"] += 10
+    bot.tick()
+    assert len(bot.gemini.turns) == turns
+    assert (store.outcome("$name")[0] == "joined") == (turns == 2)
+
+
+def test_her_name_alone_behind_a_direct_question_or_after_silence(tmp_path, monkeypatch):
+    bot, _, store, clock = talking(tmp_path, monkeypatch)
+    # The answer to the first question took a minute.
+    bot._answered = {key: (event_id, ready + 60_000) for key, (event_id, ready) in bot._answered.items()}
+    hear(bot, clock, "魚", "$name")
+    hear(bot, clock, "魚！", "$twice")
+    assert store.outcome("$name")[0] == store.outcome("$twice")[0] == "joined" and len(bot.gemini.turns) == 1
+    bot.gemini.act_value = QUIET
+    hear(bot, clock, "未編碼的有多少", "$quiet")
+    bot.gemini.act_value = act("三個")
+    hear(bot, clock, "魚", "$again", after=10.0)
+    assert [turn[0] for turn in bot.gemini.turns] == ["called", "follow", "called"]
