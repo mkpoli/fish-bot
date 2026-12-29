@@ -26811,8 +26811,8 @@ class Bot:
             pause = typing_seconds(line) * (0.8 + 0.4 * self._random()) * self._pace
             due += max(0.0, pause - typed)
             typed = 0.0
-            entry: dict[str, Any] = {"due": due, "content": content, "key": f"fish-s{number}-{key}", "type": "m.room.message", "task": eff_task,
-                                     "forms": forms if number == longest else 0, "answering": event_id}
+            entry: dict[str, Any] = {"due": due, "content": content, "key": f"fish-s{number}-{key}", "type": "m.room.message", "task": task,
+                                     "forms": forms if number == longest else 0, "answering": event_id, "personal": personal}
             if number == 0 and joined_say:
                 entry["say_summary"] = joined_say
             if self._awaiting.get(room_id) == event_id:
@@ -26939,7 +26939,7 @@ class Bot:
             return content, plain, []
         try:
             row = self.store.db.execute("SELECT sender, body FROM events WHERE event_id=?", (str(item.get("answering") or ""),)).fetchone()
-            personal_task = item.get("task") in ("called", "follow", "catchup")
+            personal_task = item.get("task") in ("called", "follow", "catchup") and item.get("personal", True)
             wishes = self.store.answer_wishes(str(row["sender"])) if (row is not None and personal_task) else {}
             if wishes.get("variants") == "none" or (wishes.get("script") != "mixed" and wishes.get("variants") != "many" and self._plain_reader_near(room_id)):
                 # Said while the line waited, or revoked before retry.
