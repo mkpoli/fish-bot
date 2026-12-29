@@ -23503,12 +23503,13 @@ class Bot:
 
     def _only_new(self, room_id: str, event_id: str, act: Act, trigger: int | None, person: str, said: str) -> Act:
         """A second answer to a person only when it says something new. It is left out behind a call that brings no words of its own,
-        and behind any other when it is nearly the same."""
+        and behind any other when it is the same word for word."""
         told, brings = self._told_just_now(room_id, person), event_id in self._brings
         if not told or not act.say or act.issue or act.feedback or act.pr or act.jobs or self._direct_write_handled() or getattr(self.lookup, "pending_images", None):
             return act
-        alike = says_the_same(told, "\n".join(act.say))
-        if not alike or _ONCE_MORE_RE.search(_own_lines(said)) or not (brings or alike >= 0.8 or not re.search(r"\w", _name_left_out(said, self.config.aliases))):
+        now = "\n".join(act.say)
+        silent = brings or not re.search(r"\w", _name_left_out(said, self.config.aliases))
+        if _ONCE_MORE_RE.search(_own_lines(said)) or not (says_the_same(told, now) if silent else told == now and not _ASKS_SOMETHING_RE.search(_own_lines(said))):
             return act
         log.info("a second answer in %s that says the same is left out", room_id)
         return dataclasses.replace(act, say=(), sticker="", poem="", react_to=trigger, react=act.react or "🐳")
@@ -25191,6 +25192,7 @@ class Bot:
         try:
             self._chat(room_id, event_id, call, sender)
         finally:
+            self._brings.discard(event_id)
             self._settle_held(room_id)
 
     def _chat(self, room_id: str, event_id: str, call: Call, sender: str) -> None:
@@ -26143,7 +26145,8 @@ class Bot:
             if reader and task in ("called", "follow", "catchup"):
                 act = self._only_new(room_id, event_id, act, trigger, reader, said_to)
                 if act.say:
-                    self._told[room_id, reader] = (now_ms(), "\n".join(act.say))
+                    self._told = {who: told for who, told in self._told.items() if now_ms() - told[0] <= TOLD_MS}
+                    self._told[room_id, reader] = (now_ms(), "\n".join(act.say)[:MAX_REPLY])
             if any(says_cannot_comment(line) for line in act.say) and trigger is not None and trigger < len(events) and self.github is not None:
                 log.info("a reply in %s goes out without the word that she cannot write on GitHub", room_id)
                 left = tuple(filter(None, map(without_cannot_comment, act.say)))

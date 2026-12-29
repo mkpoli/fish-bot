@@ -91,6 +91,17 @@ def test_two_people_in_turn_each_get_their_answer(bot):
     assert call_again(bot, SECOND) == []
 
 
+@pytest.mark.parametrize("told, asked, now", [
+    ("明天的会议改到10:00，在3号会议室，请准时参加。", "鱼，几点开会？", "明天的会议改到14:00，在3号会议室，请准时参加。"),
+    ("查到了两条：《玉篇》的书影昨天已经上传到网站上了，《广韵》的还在整理。", "鱼，哪个昨天上了？", "《玉篇》的书影昨天已经上传到网站上了。"),
+    ("刚才查过了，这份古籍的书影目前已经上传到网站。", "鱼，到底传上去了吗？", "刚才查过了，这份古籍的书影目前还没上传到网站。")])
+def test_a_question_never_goes_without_its_answer(bot, told, asked, now):
+    bot.gemini.act_value = act(told)
+    hear(bot, bot.clock, "鱼，说说看", "$first", ts=fish_bot.now_ms() - 30_000, after=10.0)
+    bot.clock["now"] += 60
+    assert call_again(bot, now, body=asked) == [now]
+
+
 def test_who_asks_to_hear_it_again_hears_it(bot):
     first_answer(bot)
     bot.clock["now"] += 60
