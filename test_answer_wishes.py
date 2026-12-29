@@ -109,3 +109,79 @@ def test_the_note_without_a_book_and_in_other_languages():
 def test_the_annals_come_first_for_that_book():
     passages = fish_bot.style_passages({"manner": "《元史》"})["passages"]
     assert passages[0].startswith("丁卯，詔") and any(passage.startswith("是歲，") for passage in passages)
+
+
+def test_extensions_wish_allows_ext_b_only_for_that_person(tmp_path, monkeypatch):
+    # Fake lively_forms table containing ONLY an Extension B form (U+20000+) for a common character.
+    ext_b = "\U0002008A"  # CJK Extension B ideograph
+    assert not fish_bot.on_every_phone(ext_b)
+    monkeypatch.setattr(
+        fish_bot,
+        "lively_forms",
+        lambda: {"看": [(ext_b, 3, ("《康熙字典》古文",), True)]},
+    )
+    sample = "今天我們來看看這個詞在古書裡的寫法，一共收了十幾條記錄。"
+
+    # Default (allow_extensions=False): Extension B form is strictly filtered out.
+    plain_text, plain_chosen = fish_bot.lively(sample, seed="s1")
+    assert plain_text == sample and plain_chosen == []
+
+    # With allow_extensions=True: Extension B form is allowed.
+    ext_text, ext_chosen = fish_bot.lively(sample, seed="s1", allow_extensions=True)
+    assert ext_b in ext_text and len(ext_chosen) == 1 and ext_chosen[0].form == ext_b
+
+    # End-to-end isolation across A (渚: mixed + many + extensions=yes), B (Roysama: zh-Hans + none), C (default).
+    C = "@charlie:example"
+    plain_reply = "今天我們來看看這條古書記錄，繁简異體都有記載，一共收了十幾條。"
+    bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=act(plain_reply))
+    store.wish_answers(A, {"script": "mixed", "variants": "many", "extensions": "yes", "manner": "《元史》"}, said_by=A)
+    store.wish_answers(B, {"script": "zh-Hans", "variants": "none"}, said_by=B)
+
+    talk_to(bot, "大肥魚，這條怎麼讀", "$a1", sender=A)
+    talk_to(bot, "大肥鱼，这条怎么读", "$b1", sender=B)
+    talk_to(bot, "大肥魚，這條怎麼讀", "$c1", sender=C)
+
+    # Check _forms_allowed caps: A gets FORMS_WHEN_MANY (5), B gets 0, C gets 0 (B is a plain reader near), chime gets 0.
+    assert bot._forms_allowed("$a1", act(plain_reply), "called") == fish_bot.FORMS_WHEN_MANY
+    assert bot._forms_allowed("$b1", act(plain_reply), "called") == 0
+    assert bot._forms_allowed("$c1", act(plain_reply), "called") == 0
+    assert bot._forms_allowed("$a1", act(plain_reply), "chime") == 0
+
+    sent = sent_texts(matrix)
+    # A keeps mixed script AND receives injected Extension B+ form.
+    assert "繁简異體" in sent[0] and ext_b in sent[0]
+    # B gets Simplified Chinese with ZERO Extension B+ forms.
+    assert "繁简异体" in sent[1] and ext_b not in sent[1]
+    # C gets Traditional Chinese with ZERO Extension B+ forms and never gets A's manner note.
+    assert "繁簡異體" in sent[2] and ext_b not in sent[2] and "應" not in sent[2]
+
+    # General room visit / welcome / multi-caller catchup on A's message must NOT inherit A's personal wishes.
+    row_a = store.db.execute("SELECT * FROM events WHERE event_id=?", ("$a1",)).fetchone()
+    assert bot._wishes(row_a, "visit") == {}
+    assert bot._wishes(row_a, "welcome") == {}
+    assert bot._in_writers_script(ROOM, "$a1", ["繁简異體"], task="visit") == ["繁簡異體"]
+
+    # Revoking extensions/variants invalidates cached _with_forms picks on retry.
+    store.db.execute("DELETE FROM lively_posts")
+    item = {"content": {"msgtype": "m.text", "body": sample}, "forms": 5, "answering": "$a1", "key": "retry1", "task": "called"}
+    first_content, _, _ = bot._with_forms(ROOM, item)
+    assert ext_b in first_content["body"]
+    store.wish_answers(A, {"extensions": "no", "variants": "none"}, said_by=A)
+    second_content, _, _ = bot._with_forms(ROOM, item)
+    assert ext_b not in second_content["body"]
+
+
+def test_extensions_wish_via_tool_and_reply_faults_respects_manner(lookup):
+    kept = lookup.run("answer_wish", {"action": "save", "script": "mixed", "variants": "many", "extensions": "yes", "manner": "《元史》"})
+    assert kept["wishes"]["extensions"] == "yes"
+    assert lookup.caller_wishes["manner"] == "《元史》"
+    assert "error" not in kept
+    bad = lookup.run("answer_wish", {"action": "save", "extensions": "maybe"})
+    assert "error" in bad and "extensions must be one of" in bad["error"]
+
+    # reply_faults must not scold a reply in the caller's requested manner, while still flagging unrequested acts.
+    act_manner = act("且聽下回分解，此事甚妙。")
+    assert not any("storyteller" in f for f in fish_bot.reply_faults(act_manner, lookup, request="這個字怎麼讀"))
+    lookup.caller_wishes = {}
+    assert any("storyteller" in f for f in fish_bot.reply_faults(act_manner, lookup, request="這個字怎麼讀"))
+
