@@ -231,3 +231,49 @@ def test_the_switch_stands_at_the_top_of_the_config(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text("job_progress = true\n" + rest, encoding="utf-8")
     assert fish_bot.Config.load(path).job_progress is True
+
+
+class Hub:
+    def __init__(self, **item):
+        self.read, self.value = [], {"title": "點校", "state": "closed", "url": "https://github.com/a/b/issues/98", "pull_request": False, "closed": "2026-12-28T00:39:25Z",
+                                     "closed_as": "completed", "comments": [{"author": "", "body": "已補上三處"}, {"author": "review[bot]", "body": "summary"}], **item}
+
+    def item(self, repo, number):
+        self.read.append((repo, number))
+        if self.value["title"] == "":
+            raise fish_bot.GitHubError("503")
+        return self.value
+
+
+@pytest.mark.parametrize("item, ended", [
+    ({}, "completed"), ({"closed_as": "not planned"}, "not planned"), ({"closed_as": "duplicate"}, "duplicate"), ({"closed_as": ""}, "closed"),
+    ({"pull_request": True, "merged": True, "closed_as": ""}, "merged"), ({"pull_request": True, "merged": False, "closed_as": ""}, "closed without being merged"),
+    ({"pull_request": True, "closed_as": ""}, "closed")])
+@pytest.mark.parametrize("on_board", [True, False])
+def test_a_closed_issue_without_a_line_is_told_from_github(room, item, ended, on_board):
+    """29 December 2026: some forty jobs stood as waiting whose issue had long been closed."""
+    room.lookup.github = Hub(**item)
+    room.board(*[{"ref": "a/b#98", "state": "waiting", "ref_state": "closed"}] * on_board)
+    done = room.ask(ref="a/b#98")
+    assert done["github"] == ended and done["confirmed"] is True and "state" not in done and "never say live" in done["note"]
+    assert done["last_comments"] == ["已補上三處"] and done["closed"] == fish_bot.stamp(1_798_418_365_000)
+    assert room.asked == [] and room.lookup.github.read == [("a/b", 98)] and not room.lookup.unconfirmed
+
+
+@pytest.mark.parametrize("item", [{"state": "open"}, {"title": ""}])
+def test_an_open_issue_or_a_silent_github_leaves_the_question_to_the_agent(room, item):
+    room.lookup.github = Hub(**item)
+    room.board({"ref": "a/b#98", "state": "waiting", "ref_state": "open"})
+    assert room.ask(ref="a/b#98")["confirmed"] is False and len(room.asked) == 1
+
+
+def test_an_old_line_of_a_closed_issue_is_still_asked_about(room):
+    room.lookup.github = Hub()
+    room.board({"ref": "a/b#98", "state": "running", "line": "準備中", "at": room.now - 5 * 3_600_000, "ref_state": "closed"})
+    done = room.ask(ref="a/b#98")
+    assert done["github"] == "completed" and done["line"] == "準備中" and done["confirmed"] is False and len(room.asked) == 1
+
+
+def test_of_two_jobs_a_closed_one_without_a_line_is_not_called_waiting(room):
+    room.board({"ref": "a/b#1", "state": "waiting", "ref_state": "closed"}, {"ref": "a/b#2", "state": "waiting", "ref_state": "open"})
+    assert {job["ref"]: job["state"] for job in room.ask()["which"]} == {"a/b#1": "closed", "a/b#2": "waiting"}
