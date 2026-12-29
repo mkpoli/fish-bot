@@ -9,6 +9,7 @@ TITLE = "Record copyright claim for L2/26-216 and IRG N3010R"
 
 
 @pytest.mark.parametrize("line", [
+    "我的那件作品有版权，请撤下", "我的问题是这批图版权归我，请撤下", "我的情況是這批圖版權屬於我",
     CLAIM, "这篇文档是我写的，请注明版权", "請把我的名字從頁面上刪掉", "不要公开我的真名", "the copyright of that document is mine",
     "please remove my name from the page", "この画像の著作権は私のものです",
     "请注明我的名字", "Please show my name as the author", "私の名前を削除してください", "제 이름을 삭제해 주세요", "请不要再使用我的照片", "请给我署名", "Xin xóa tên của tôi",
@@ -18,6 +19,7 @@ def test_wishes_about_ones_own_work_or_name(line):
 
 
 @pytest.mark.parametrize("line", [
+    "上一次你伙伴claude用版权拦我的情况还历历在目", "我的問題是版權期滿怎麼算", "這本書的版權歸我國的出版社", "当时用版权拒绝我的理由是什么",
     "鱼，把表里的 Eisoch 改成 Eiso Chan", "来源写错了，应该是《康熙字典》同文书局本", "這本書的版權頁寫著1936年", "我的意思是这本书没有版权了，可以用",
     "这个字的出处不对，我查的是另一版", "我发的图是公版，没有版权", "把我的名單加進路線圖", "《我的版权》这本书加进路线图", "署名少了一个人，应补上原书编者",
     "the credit of this form is wrong, it is from another book", "鱼，我写错了版权信息，作者应当是Alice", "In my opinion the copyright credit should name Alice, not Bob",
