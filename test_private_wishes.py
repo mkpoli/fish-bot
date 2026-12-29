@@ -18,6 +18,7 @@ def test_wishes_about_ones_own_work_or_name(line):
 
 
 @pytest.mark.parametrize("line", [
+    "上一次你伙伴claude用版权拦我的情况还历历在目", "我的問題是版權期滿怎麼算", "当时用版权拒绝我的理由是什么",
     "鱼，把表里的 Eisoch 改成 Eiso Chan", "来源写错了，应该是《康熙字典》同文书局本", "這本書的版權頁寫著1936年", "我的意思是这本书没有版权了，可以用",
     "这个字的出处不对，我查的是另一版", "我发的图是公版，没有版权", "把我的名單加進路線圖", "《我的版权》这本书加进路线图", "署名少了一个人，应补上原书编者",
     "the credit of this form is wrong, it is from another book", "鱼，我写错了版权信息，作者应当是Alice", "In my opinion the copyright credit should name Alice, not Bob",
