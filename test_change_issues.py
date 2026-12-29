@@ -211,10 +211,18 @@ def test_a_rewritten_comment_takes_the_place_of_the_old_one(room, given):
 @pytest.mark.parametrize("args, why", [
     ({"append": f"{fish_bot.COMMENT_OPENING}\n\n{NEW}"}, "whole new text"),
     ({"replace": [{"old": "- Her own check was wrong.", "new": f"{fish_bot.COMMENT_OPENING}\n\n{NEW}"}]}, "whole new text"),
+    ({"text": f"{NEW}\n\n{fish_bot.COMMENT_OPENING}\n\n{NEW}"}, "whole new text"),
     ({"text": NEW, "append": "more"}, "without replace and append")])
-def test_a_second_comment_does_not_go_under_the_first(room, args, why):
-    room.text = OLD + FOOT
+@pytest.mark.parametrize("old", [OLD, "An old note.\n\n- Her own check was wrong.", f"{OLD.replace('own check', 'check')}\n\n{OLD}"])
+def test_a_second_comment_does_not_go_under_the_first(room, old, args, why):
+    room.text = old + FOOT
     assert why in room.change("edit_comment", comment=77, **args)["error"] and room.changes == []
+
+
+def test_a_doubled_comment_can_be_put_right(room):
+    room.text, room.replies = f"{OLD}\n\n{OLD}{FOOT}", [{}]
+    assert room.change("edit_comment", comment=77, text=NEW)["ok"] is True
+    assert room.changes[0]["body"].count(fish_bot.COMMENT_OPENING) == 1
 
 
 def test_the_text_of_an_issue_is_not_replaced_as_a_whole(room):

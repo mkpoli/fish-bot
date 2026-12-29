@@ -18433,12 +18433,13 @@ class Lookup:
                     if not more:
                         raise ValueError("not changed: nothing is left of append without its link, which carries a key")
                     text = text if text.endswith(f"\n\n{more}") else f"{text}\n\n{more}"
+                twice = COMMENT_OPENING in new_text.removeprefix(COMMENT_OPENING) or not new_text and text.count(COMMENT_OPENING) > before.count(COMMENT_OPENING)
                 if new_text:
                     text = self.elsewhere.public(self.here, self.asked_in, new_text.removeprefix(COMMENT_OPENING)).strip()
                     if text and before.startswith(COMMENT_OPENING):
                         text = f"{COMMENT_OPENING}\n\n{text}"
-                if text.count(COMMENT_OPENING) > max(1, before.count(COMMENT_OPENING)):
-                    raise ValueError("not changed: a whole comment would stand under the old one. Give the whole new text as text, without the line that says who wrote it")
+                if twice:
+                    raise ValueError("not changed: a whole comment would stand under another text. For edit_comment give the whole new text as text, without the line that says who wrote it")
                 if not text.strip() or len(text) > MAX_BODY:
                     raise ValueError("not changed: the text would be empty or too long")
                 if text != before:
