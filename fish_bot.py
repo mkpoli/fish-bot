@@ -3195,14 +3195,16 @@ class Looks:
     def __init__(self, matrix: Any, user_id: str) -> None:
         self.matrix, self.user_id, self.off_until = matrix, user_id, 0.0
 
-    def look(self, room_id: str, event_id: str, url: str, *, picture: bool = False) -> dict[str, Any]:
-        """The page's fields, with the picture itself as `png` when one was asked for. One page is read at a time; the
+    def look(self, room_id: str, event_id: str, url: str, *, picture: bool = False, tables: str = "") -> dict[str, Any]:
+        """The page's fields, with the picture itself as `png` when one was asked for. With `tables`, a language, the picture is
+        one sheet of all tables of the page in that language, and `tables` of the answer says how many. One page is read at a time; the
         computer says how many are `ahead`, and says again that it is looking when the turn of this one has come."""
         look_id = hashlib.sha256(json.dumps([event_id, url, picture, now_ms(), time.perf_counter_ns()]).encode()).hexdigest()[:40]
         started = time.monotonic()
         if started < self.off_until:
             raise ModelError("the computer that reads pages is off")
-        content = {"event_id": event_id, "look_id": look_id, "url": url, **({"picture": True} if picture else {})}
+        content = {"event_id": event_id, "look_id": look_id, "url": url, **({"picture": True} if picture or tables else {}), **({"tables": True, "lang": tables} if tables else {})}
+        picture = picture or bool(tables)
         try:
             self.matrix.send(room_id, content, f"fish-lk-{look_id}", LOOK_TYPE)
         except MatrixError as error:
@@ -16767,7 +16769,8 @@ class Lookup:
                    **{wish: {"type": "string", "description": f"{told}; empty string to take it back"} for wish, told in ANSWER_WISHES.items()}},
                   ["action"]),
             _tool("render_diagram", "Render a Mermaid diagram (flowchart, dictionary pedigree/字書系譜, timeline, "
-                  "sequenceDiagram, stateDiagram-v2) as a PNG image and post it directly to the chat.",
+                  "sequenceDiagram, stateDiagram-v2) as a PNG image and post it directly to the chat. Never for a table or a rhyme chart (聲韻圖): "
+                  "one that stands on a page of ours comes from screenshot_page with tables.",
                   {
                       "mermaid": {"type": "string", "description": "Valid Mermaid diagram source (quote CJK/punctuation node labels like A[\"重刊詳校篇海\"]; use readable text labels instead of bare IDC characters)"},
                       "title": {"type": "string", "description": "Optional short title for the diagram filename"},
@@ -16830,6 +16833,8 @@ class Lookup:
                 "The image is uploaded and sent automatically after your reply. Never use this on rare.glyphatlas.org "
                 "record pages (use show_rare_evidence instead; third-party screenshot browsers hit Cloudflare verification).",
                 {"url": {"type": "string", "description": "full https:// URL to screenshot (e.g. https://glyphatlas.org/zh-Hans/ranking)"},
+                 "tables": {"type": "boolean", "description": "true for the tables of one of our pages: all of them whole and readable on one sheet, however long the page is. "
+                                                              "For every wish to see a table, a rhyme chart or a list of such a page in the chat"},
                  "full_page": {"type": "boolean", "description": "true to capture the full scrollable page instead of the viewport"},
                  "dark": {"type": "boolean", "description": "true to capture in dark mode"}},
                 ["url"],
@@ -18269,6 +18274,7 @@ class Lookup:
                 text("url", limit=500),
                 full_page=args.get("full_page") is True,
                 dark=args.get("dark") is True,
+                tables=args.get("tables") is True,
             )
         if name == "file_taboo_picture":
             args = {key: value for key, value in args.items() if value is not None}
@@ -21062,7 +21068,7 @@ class Lookup:
             ),
         }
 
-    def _screenshot_page(self, url: str, *, full_page: bool = False, dark: bool = False) -> dict[str, Any]:
+    def _screenshot_page(self, url: str, *, full_page: bool = False, dark: bool = False, tables: bool = False) -> dict[str, Any]:
         if not self.allow_screenshot:
             raise ValueError("screenshots are only available on direct calls")
         if self.library is not None and self.library.matches_host(url):
@@ -21087,8 +21093,18 @@ class Lookup:
             self._screenshots = [at for at in self._screenshots if now - at < 3600]
             if len(self._screenshots) >= SCREENSHOT_PER_HOUR:
                 return {"error": "screenshot hourly limit reached; try again later"}
-        raw = b""
-        if own_page(url) and not full_page and not dark and self.looks is not None and self.here and self.asked_in:
+        raw, sheets = b"", 0
+        full_page = full_page and not tables
+        if tables:
+            if not own_page(url) or self.looks is None or not self.here or not self.asked_in:
+                return {"error": "tables come only from open pages of our own sites; take the picture without tables"}
+            try:
+                seen = self.looks.look(self.here, self.asked_in, url.strip(), tables=self.language(self.here, self.asked_in))
+            except ModelError as error:
+                return {"error": f"the picture was not taken this time ({error})", "note": OWN_PAGE_UNREAD_NOTE}
+            raw, sheets = seen["png"], int(seen.get("tables") or 0)
+            content_type, (width, height) = "image/png", _image_dimensions(raw) or (1280, 1600)
+        elif own_page(url) and not full_page and not dark and self.looks is not None and self.here and self.asked_in:
             try:
                 raw = self.looks.look(self.here, self.asked_in, url.strip(), picture=True)["png"]
             except ModelError as error:
@@ -21097,6 +21113,13 @@ class Lookup:
         if not raw:
             raw, content_type, width, height = _capture_screenshot(url, full_page=full_page, dark=dark)
         note = "Screenshot queued and will be posted automatically with your reply."
+        if sheets:
+            note = f"One sheet with all {sheets} tables of the page is queued and posted with your reply. Say in one or two lines what it shows, with the link and the source the page names."
+            if not seen.get("whole"):
+                note += " The page was slow and may not have been ready: say that something may be missing, and do not call the sheet complete."
+        elif tables:
+            note = ("The page has no table, or its tables are too large for one readable sheet. The picture shows only the top of the page and is posted with your reply. "
+                    "Say so, and give an address with a filter when the page has one.")
         if full_page and not _screenshot_fits_chat(raw, width, height):
             raw, content_type, width, height = _capture_screenshot(url, full_page=False, dark=dark)
             note = (

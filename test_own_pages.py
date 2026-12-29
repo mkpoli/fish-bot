@@ -245,6 +245,33 @@ def test_a_picture_of_our_page_is_taken_here(lookup, monkeypatch):
     assert lookup._screenshot_page(LINK)["ok"] and lookup.pending_images[0][0] == PNG
 
 
+GUKJA = "https://han.mkpo.li/gukja"
+
+
+@pytest.mark.parametrize("tables, said", [(4, "all 4 tables"), (0, "only the top of the page")])
+def test_the_tables_of_a_page_come_as_one_sheet(lookup, monkeypatch, tables, said):
+    """fish-bot#173: 「能够依然根据现有数据做成图表的形式在聊天中给出吗，朝鲜国字声韵图」 got a tree of boxes."""
+    room = Room({"state": "looking"}, done(url="mxc://example/p", page=GUKJA, tables=tables))
+    lookup.allow_screenshot, lookup.looks, lookup.language = True, fish_bot.Looks(room, USER), lambda room_id, event_id: "zh-Hans"
+    monkeypatch.setattr(fish_bot, "_capture_screenshot", lambda *_, **__: pytest.fail("the outside service was asked"))
+    shown = lookup.run("screenshot_page", {"url": GUKJA, "tables": True, "full_page": True})
+    assert shown["ok"] and said in shown["note"] and lookup.pending_images[0][0] == PNG
+    asked = {key: value for key, value in room.asked[0][0].items() if key not in ("event_id", "look_id")}
+    assert asked == {"url": GUKJA, "picture": True, "tables": True, "lang": "zh-Hans"}
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_a_sheet_of_a_slow_page_is_not_called_complete(lookup, whole):
+    lookup.allow_screenshot, lookup.looks = True, fish_bot.Looks(Room(done(url="mxc://example/p", tables=4, whole=whole)), USER)
+    assert ("do not call the sheet complete" in lookup.run("screenshot_page", {"url": GUKJA, "tables": True})["note"]) is not whole
+
+
+@pytest.mark.parametrize("url, looks", [("https://github.com/mkpoli/fish-bot", True), (GUKJA, False)])
+def test_tables_need_a_page_of_ours_and_its_reader(lookup, url, looks):
+    lookup.allow_screenshot, lookup.looks = True, fish_bot.Looks(Room(), USER) if looks else None
+    assert "without tables" in lookup.run("screenshot_page", {"url": url, "tables": True})["error"] and not lookup.pending_images
+
+
 def test_the_answer_of_that_day_is_sent_back():
     class Tools:
         asked = f"byal laaux feiz，yawj caz {LINK} gij lawz mbouj dwg ryakuji？"
