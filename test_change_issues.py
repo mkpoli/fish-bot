@@ -194,3 +194,49 @@ def test_only_for_who_calls_her(room):
     assert not any(tool["name"] == "change_issue" for tool in room.lookup.specs())
     room.lookup.allow_roadmap_submit = True
     assert any(tool["name"] == "change_issue" for tool in room.lookup.specs())
+
+
+OLD = f"{fish_bot.COMMENT_OPENING}\n\n- Rare forms in Traditional replies.\n- Her own check was wrong."
+NEW = "**Cause.** A manner one member asked for was used for others.\n\n- Rare forms in Traditional replies."
+
+
+@pytest.mark.parametrize("given", [NEW, f"{fish_bot.COMMENT_OPENING}\n\n{NEW}"])
+def test_a_rewritten_comment_takes_the_place_of_the_old_one(room, given):
+    """fish-bot#142, 29 December 2026: the old comment and the new one stood under each other, both with their opening."""
+    room.text, room.replies = OLD + FOOT, [{}]
+    assert room.change("edit_comment", comment=77, text=given)["ok"] is True
+    assert room.changes[0]["body"] == f"{fish_bot.COMMENT_OPENING}\n\n{NEW}"
+
+
+@pytest.mark.parametrize("args, why", [
+    ({"append": f"{fish_bot.COMMENT_OPENING}\n\n{NEW}"}, "whole new text"),
+    ({"replace": [{"old": "- Her own check was wrong.", "new": f"{fish_bot.COMMENT_OPENING}\n\n{NEW}"}]}, "whole new text"),
+    ({"text": f"{NEW}\n\n{fish_bot.COMMENT_OPENING}\n\n{NEW}"}, "whole new text"),
+    ({"text": NEW, "append": "more"}, "without replace and append")])
+@pytest.mark.parametrize("old", [OLD, "An old note.\n\n- Her own check was wrong.", f"{OLD.replace('own check', 'check')}\n\n{OLD}"])
+def test_a_second_comment_does_not_go_under_the_first(room, old, args, why):
+    room.text = old + FOOT
+    assert why in room.change("edit_comment", comment=77, **args)["error"] and room.changes == []
+
+
+def test_a_doubled_comment_can_be_put_right(room):
+    room.text, room.replies = f"{OLD}\n\n{OLD}{FOOT}", [{}]
+    assert room.change("edit_comment", comment=77, text=NEW)["ok"] is True
+    assert room.changes[0]["body"].count(fish_bot.COMMENT_OPENING) == 1
+
+
+def test_the_text_of_an_issue_is_not_replaced_as_a_whole(room):
+    assert "edit_comment only" in room.change("edit", text=NEW)["error"] and room.changes == []
+
+
+@pytest.mark.parametrize("state, comments", [("done", 0), ("refused", 1)])
+def test_a_message_whose_text_was_changed_gets_no_comment_beside_it(room, state, comments):
+    """17 seconds after the edit the same two points went there as a comment too. A refused edit leaves the comment."""
+    room.text, room.replies = OLD + FOOT, [{"state": state, "why": "locked"} if state == "refused" else {}]
+    room.change("edit_comment", comment=77, text=NEW)
+    before = len(room.matrix.events)
+    room.bot._notes_on(ROOM, "$ask", ((PLACE, "The same two points."),), {})
+    asked = [content for _, kind, content in room.matrix.events[before:] if kind == fish_bot.ISSUE_TYPE]
+    assert len(asked) == comments
+    room.bot._notes_on(ROOM, "$ask", (("mkpoli/han-input#1", "Another issue."),), {})
+    assert len([1 for _, kind, _ in room.matrix.events[before:] if kind == fish_bot.ISSUE_TYPE]) == comments + 1

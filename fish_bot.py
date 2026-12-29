@@ -8485,6 +8485,11 @@ class Store:
         self.db.execute(f"UPDATE issue_changes SET {', '.join(f'{name}=?' for name in values)} WHERE change_id=?", (*values.values(), change_id))
         self.db.commit()
 
+    def rewrote(self, event_id: str, place: str) -> bool:
+        """Whether a text of hers on an issue was changed for a message, or is about to be."""
+        return any("body" in json.loads(row["wanted"]) for row in self.db.execute(
+            "SELECT wanted FROM issue_changes WHERE event_id=? AND place=? COLLATE NOCASE AND state<>'refused'", (event_id, place)))
+
     def changes_untold(self) -> list[sqlite3.Row]:
         """The changes whose end the room has not heard."""
         return self.db.execute("SELECT * FROM issue_changes WHERE told=0 ORDER BY created_at, rowid").fetchall()
@@ -16989,7 +16994,8 @@ class Lookup:
                 "Change an issue that stands already, in any repository of ours: its title, its text or its labels, close it, open it again, or change a "
                 "comment that you wrote. Do it when a member asks for it or corrects what you wrote there, and give the link of the result. "
                 "Read it with github_item first. Texts of others stay as they are: add to them with a comment (the note of your answer). To change a text, "
-                "give each piece as it stands with what goes in its place, or what is to be added at the end. Name no member in it. Close an issue only when "
+                "give each piece as it stands with what goes in its place, or what is to be added at the end. A comment that is to be better as a whole gets its whole new text, "
+                "so that nothing stands there twice; then write no note on the same issue. Name no member in it. Close an issue only when "
                 "a member says that it is settled or double, or when you see on the live page that it is done.",
                 {"repo": {"type": "string", "description": "owner/name"}, "number": {"type": "integer"},
                  "action": {"type": "string", "enum": list(CHANGE_ACTS)},
@@ -16998,7 +17004,8 @@ class Lookup:
                  "replace": {"type": "array", "description": "pieces of the text to change", "items": {
                      "type": "object", "properties": {"old": {"type": "string", "description": "copied exactly; it must stand there once"}, "new": {"type": "string"}},
                      "required": ["old", "new"]}},
-                 "append": {"type": "string", "description": "what is added at the end of the text"},
+                 "append": {"type": "string", "description": "what is new and is added at the end of the text; nothing that stands there already"},
+                 "text": {"type": "string", "description": "for edit_comment: the whole new text in place of the old one, without the line that says who wrote it"},
                  "add_labels": {"type": "array", "items": {"type": "string"}}, "remove_labels": {"type": "array", "items": {"type": "string"}},
                  "reason": {"type": "string", "enum": ["completed", "not_planned"], "description": "for close"}},
                 ["repo", "number", "action"],
@@ -18404,11 +18411,13 @@ class Lookup:
         if act == "close":
             wanted["reason"] = "not_planned" if args.get("reason") == "not_planned" else "completed"
         elif act != "reopen":
-            pieces, more = args.get("replace") or [], str(args.get("append") or "").strip()
+            pieces, more, new_text = args.get("replace") or [], str(args.get("append") or "").strip(), str(args.get("text") or "").strip()
+            if new_text and (act != "edit_comment" or pieces or more):
+                raise ValueError("text is for edit_comment only and takes the place of the whole comment: give it without replace and append")
             if any(not isinstance(piece, dict) or not isinstance(piece.get("old"), str) or not piece["old"].strip()
                                                    or not isinstance(piece.get("new"), str) for piece in pieces):
                 raise ValueError("replace is a list of {old, new}")
-            if pieces or more:
+            if pieces or more or new_text:
                 try:
                     whole, link = self.github.text_of(repo, number, comment)
                 except GitHubError as error:
@@ -18426,6 +18435,13 @@ class Lookup:
                     if not more:
                         raise ValueError("not changed: nothing is left of append without its link, which carries a key")
                     text = text if text.endswith(f"\n\n{more}") else f"{text}\n\n{more}"
+                twice = COMMENT_OPENING in new_text.removeprefix(COMMENT_OPENING) or not new_text and text.count(COMMENT_OPENING) > before.count(COMMENT_OPENING)
+                if new_text:
+                    text = self.elsewhere.public(self.here, self.asked_in, new_text.removeprefix(COMMENT_OPENING)).strip()
+                    if text and before.startswith(COMMENT_OPENING):
+                        text = f"{COMMENT_OPENING}\n\n{text}"
+                if twice:
+                    raise ValueError("not changed: a whole comment would stand under another text. For edit_comment give the whole new text as text, without the line that says who wrote it")
                 if not text.strip() or len(text) > MAX_BODY:
                     raise ValueError("not changed: the text would be empty or too long")
                 if text != before:
@@ -18443,7 +18459,7 @@ class Lookup:
                     if names := [str(name).strip() for name in args.get(key) or [] if str(name).strip()]:
                         wanted[key] = names
             if not wanted or act == "edit_comment" and "body" not in wanted:
-                raise ValueError("say what to change: title, replace, append or labels")
+                raise ValueError("say what to change: title, replace, append, text or labels")
         return self._changed(place, self.changes.ask(change_id, self.here, self.asked_in, place, act, wanted))
 
     def _changed(self, place: str, row: sqlite3.Row) -> dict[str, Any]:
@@ -26813,6 +26829,11 @@ class Bot:
 
     def _notes_on(self, room_id: str, event_id: str, notes: Sequence[tuple[str, str]], names: dict[str, str]) -> bool:
         """Have a comment written on each place, and tell the room of all of them in one post."""
+        # What a message wanted written stands in the text that was changed for it. A comment beside it would say it twice.
+        notes = [(place, text) for place, text in notes if not self.store.rewrote(event_id, place)]
+        if not notes:
+            self.store.mark_handled(event_id, "commented")
+            return True
         room_name, _ = self._room(room_id)
         lang, rows = self._language(room_id, event_id), []
         for place, text in notes:
@@ -26829,8 +26850,11 @@ class Bot:
 
     def _comment_here(self, room_id: str, event_id: str, number: int, text: str, names: dict[str, str]) -> str:
         """Write on an issue of her own repository and give the link. When GitHub refuses, the text is kept and written
-        later, the room hears so, and nothing is returned."""
+        later, the room hears so, and nothing is returned; nor is anything when her text there was changed for the same message."""
         assert self.github is not None
+        if self.store.rewrote(event_id, f"{self.github.repo}#{number}"):
+            self.store.mark_handled(event_id, "commented")
+            return ""
         room_name, _ = self._room(room_id)
         try:
             return self.github.comment_issue(number, comment_body(text, room_id, room_name, local_day(now_ms())))
