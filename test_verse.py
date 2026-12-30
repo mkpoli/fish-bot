@@ -318,3 +318,67 @@ def test_orphan_sources_without_poem_lines_are_sent_back_and_dropped(tmp_path):
         bot3.ingest(ROOM, trigger3, backfilled=False)
         bot3.answer(ROOM, trigger3)
         assert sent(matrix3) == [f"{negated} 🐳"]
+
+
+def test_wen_and_xin_are_separate_in_guangyun_narrow_groups():
+    """Jingde 《廣韻》 keeps 文|欣, 吻|隱, 問|焮, 物|迄 distinct in regulated verse while adjacent in NEIGHBORS."""
+    for a, b in (("文", "欣"), ("吻", "隱"), ("問", "焮"), ("物", "迄")):
+        assert verse.NARROW_OF[a] != verse.NARROW_OF[b]
+        assert b in verse.NEIGHBORS[a] and a in verse.NEIGHBORS[b]
+    # Regulated verse mixing 雲(文) and 勤(欣) in even lines fails 出韻.
+    mixed = "殘頁青燈照舊文\n千年墨色尚如雲\n今宵共辨蟲痕字\n一筆初明已夜勤"
+    assert "出韻" in {f.rule for f in verse.regulated(mixed, strict=False).faults}
+
+
+def test_star_neighborhood_rejects_two_hop_false_positives_and_keeps_real_poems():
+    # Report #2 & #3: 真×先 and 支×咍 must NOT rhyme (no transitive two-hop chaining).
+    assert not verse.old("春風吹野草，萬里見行人。明月照高樓，孤雲入遠天。", strict=False).good
+    assert not verse.old("春風吹綠柳，細雨濕花枝。不見故人至，空聞歸雁來。", strict=False).good
+    # Regulated first-line borrowing must also reject distant rhymes (真借先).
+    bad_first = "殘頁青燈照遠天\n千年墨色尚如人\n今宵共辨蟲痕字\n一筆初明已夜新"
+    assert any(f.rule == "出韻" and "首句" in f.where for f in verse.regulated(bad_first, strict=False).faults)
+    # Report #4: 蘇軾〈題西林壁〉 首句借鄰韻 (鍾借東).
+    xilin = verse.regulated("橫看成嶺側成峰，遠近高低各不同。不識廬山真面目，只緣身在此山中。", strict=False)
+    assert xilin.good and "首句借鄰韻" in xilin.notes
+    # Report #5: 曹丕〈燕歌行〉前六句 — 柏梁體 (句句韻) outputs all 6 rhyme words.
+    yange = verse.old("秋風蕭瑟天氣涼，草木搖落露為霜。群燕辭歸雁南翔，念君客遊思斷腸。慊慊思歸戀故鄉，君何淹留寄他方。", strict=False)
+    assert yange.good and "句句韻" in yange.notes and [c for c, _, _ in yange.rhymes] == ["涼", "霜", "翔", "腸", "鄉", "方"]
+    # Report #6: 白居易〈長恨歌〉片段 — 換韻 + 上去通押 (宥/有).
+    changhen = verse.old("歸來池苑皆依舊，太液芙蓉未央柳。芙蓉如面柳如眉，對此如何不淚垂。", strict=False)
+    assert changhen.good and "換韻1次" in changhen.notes and any("上去通押" in n for n in changhen.notes)
+    # Report #7: 文天祥〈集杜詩·社稷第一〉 (業×葉).
+    jidu = verse.old("南極連銅柱，煌煌太宗業。始謀誰其間，風雨秋一葉。", strict=False)
+    assert jidu.good
+    # Report #8: 〈行行重行行〉 (漢魏換韻: 支脂之 → 阮).
+    xingxing = verse.old("行行重行行，與君生別離。相去萬餘里，各在天一涯。思君令人老，歲月忽已晚。棄捐勿復道，努力加餐飯。", strict=False)
+    assert xingxing.good and "換韻1次" in xingxing.notes
+    # Selected-center consistency in star-neighborhood: returned readings must include the chosen center.
+    star = verse._near_rhymes(["㑛", "㕰"], None, False)
+    assert star is not None and any(r.rhyme == "燭" for r in star[0])
+    # Cross-tone mixing (入×去: 木[屋]×字[志], unrelated 上×去: 紙[紙]×飯[願]) must fail.
+    assert not verse.old("春風吹古樹，細雨打枯木。不見故人歸，空餘牆上字。", strict=False).good
+    assert not verse.old("春風吹古樹，細雨濕新紙。不見故人歸，空餘桌上飯。", strict=False).good
+
+
+def test_jiyun_tang_readings_and_strict_polyphones():
+    # Report #1: 杜甫〈江畔獨步尋花〉其三 (花/涯 via 涯[麻]).
+    dufu = verse.regulated("江深竹靜兩三家，多事紅花映白花。報答春光知有處，應須美酒送生涯。", strict=False)
+    assert dufu.good and any("涯" in n for n in dufu.notes)
+    # First-line 涯[麻] also gets JIYUN attribution.
+    first_ya = verse.regulated("江深竹靜到天涯，多事紅花映白家。報答春光知有處，應須美酒送流霞。", strict=False)
+    assert first_ya.good and any("涯" in n for n in first_ya.notes)
+    # 漫[桓/寒桓] and 歎[寒] rhyme with 寒/桓平聲 in old verse.
+    assert verse.old("秋風吹野水，萬里水漫漫。對酒歌長夜，臨風發一歎。", strict=False).good
+    # 中, 難, 望 keep both 平 and 仄 readings under strict=True.
+    for char in ("中", "難", "望"):
+        assert verse.sounds(char, strict=True) == {"p", "z"}, char
+    assert verse._rhymes(["鄉", "望"], "p", verse.NARROW_OF, True)
+    # _usage_rhymes cache isolation under meaning() + label alignment in offer() and advice().
+    verse._usage_rhymes.cache_clear()
+    with verse.meaning({"中": "陟仲"}):
+        pools = verse._usage_rhymes()
+    assert "中" in pools[next(iter(verse.NARROW_OF["東"]))]
+    adv = verse.advice("絕句", GOOD)
+    assert "文韻" in adv["words_that_rhyme"] and "雲" in adv["words_that_rhyme"]["文韻"]
+    assert "勤" not in adv["words_that_rhyme"]["文韻"]
+
