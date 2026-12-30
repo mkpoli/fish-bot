@@ -1,0 +1,908 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>大肥魚表情集 · Stickers of 大肥魚</title>
+<style>
+  :root {
+    --bg-light: #fafaf9;
+    --bg-dark: #121215;
+    --surface-light: #ffffff;
+    --surface-dark: #1c1c21;
+    --thumb-light: #f4f4f5;
+    --thumb-dark: #27272e;
+    --fg-light: #18181b;
+    --fg-dark: #f4f4f5;
+    --muted-light: #52525b;
+    --muted-dark: #a1a1aa;
+    --border-light: #e4e4e7;
+    --border-dark: #2e2e36;
+    --accent-light: #1d4ed8;
+    --accent-dark: #60a5fa;
+
+    --bg: var(--bg-light);
+    --surface: var(--surface-light);
+    --thumb: var(--thumb-light);
+    --fg: var(--fg-light);
+    --muted: var(--muted-light);
+    --border: var(--border-light);
+    --accent: var(--accent-light);
+
+    @media (prefers-color-scheme: dark) {
+      --bg: var(--bg-dark);
+      --surface: var(--surface-dark);
+      --thumb: var(--thumb-dark);
+      --fg: var(--fg-dark);
+      --muted: var(--muted-dark);
+      --border: var(--border-dark);
+      --accent: var(--accent-dark);
+    }
+
+    @supports (color: light-dark(white, black)) {
+      --bg: light-dark(var(--bg-light), var(--bg-dark));
+      --surface: light-dark(var(--surface-light), var(--surface-dark));
+      --thumb: light-dark(var(--thumb-light), var(--thumb-dark));
+      --fg: light-dark(var(--fg-light), var(--fg-dark));
+      --muted: light-dark(var(--muted-light), var(--muted-dark));
+      --border: light-dark(var(--border-light), var(--border-dark));
+      --accent: light-dark(var(--accent-light), var(--accent-dark));
+    }
+
+    color-scheme: light dark;
+    accent-color: var(--accent);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 15px/1.55 system-ui, -apple-system, "Noto Sans CJK TC", sans-serif;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 24px 16px 56px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px 20px; margin-bottom: 20px; }
+  h1 { margin: 0; font-size: 1.5rem; letter-spacing: 0.01em; }
+  .counts { color: var(--muted); font-size: 0.92rem; }
+  .search-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+  .search-bar input {
+    flex: 1;
+    max-width: 420px;
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--fg);
+    font: inherit;
+  }
+  .search-bar output { color: var(--muted); font-size: 0.9rem; }
+  .grid {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+    gap: 12px;
+  }
+  .card[hidden] { display: none; }
+  .card-btn {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 6px;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    transition: border-color 120ms ease, transform 120ms ease;
+  }
+  .card-btn:hover, .card-btn:focus-visible { border-color: var(--accent); transform: translateY(-1px); outline: none; }
+  .thumb {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    display: grid;
+    place-items: center;
+    background: var(--thumb);
+    border-radius: 8px;
+    overflow: hidden;
+    padding: 6px;
+  }
+  .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88rem; font-weight: 600; }
+  .desc { font-size: 0.78rem; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  h2 { margin: 36px 0 12px; font-size: 1.15rem; }
+  .sheets { display: grid; gap: 16px; }
+  .sheet { margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+  .sheet img { width: 100%; height: auto; display: block; border-radius: 8px; background: #fff; }
+  .sheet figcaption { margin-top: 8px; font-size: 0.88rem; color: var(--muted); }
+  .original-list { columns: 2 280px; column-gap: 24px; padding-left: 18px; color: var(--muted); font-size: 0.88rem; }
+  .original-list code { color: var(--fg); }
+  dialog {
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface);
+    color: var(--fg);
+    padding: 18px;
+    max-width: min(440px, 92vw);
+    width: 100%;
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(2px); }
+  .lb-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .lb-head h3 { margin: 0; font-family: ui-monospace, monospace; font-size: 1.05rem; }
+  .lb-close {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--thumb);
+    color: var(--fg);
+    padding: 4px 10px;
+    font: inherit;
+    cursor: pointer;
+  }
+  .lb-img-wrap { display: grid; place-items: center; background: var(--thumb); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+  .lb-img-wrap img { width: 240px; height: 240px; max-width: 100%; height: auto; object-fit: contain; }
+  .lb-desc { margin: 0 0 10px; color: var(--muted); font-size: 0.92rem; }
+  .lb-link { color: var(--accent); font-size: 0.88rem; text-decoration: none; }
+  .lb-link:hover { text-decoration: underline; }
+  @media (max-width: 520px) {
+    .grid { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; }
+  }
+</style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <h1>大肥魚表情集 · Stickers of 大肥魚</h1>
+      <span class="counts">108 stickers (92 in repository · 16 original set by @wr3162)</span>
+    </header>
+    <div class="search-bar">
+      <input id="filter" type="search" placeholder="Filter by name or mood (e.g. poem, book, whale, 詩)…" aria-label="Filter stickers">
+      <output id="shown" for="filter">92 / 92</output>
+    </div>
+    <ul class="grid" id="grid">
+      <li class="card" data-q="rice hugging a steaming bowl of white rice with chopsticks: hungry, mealtime, eating">
+        <button type="button" class="card-btn" data-name="rice" data-desc="hugging a steaming bowl of white rice with chopsticks: hungry, mealtime, eating" data-src="../../stickers/rice.png">
+          <span class="thumb"><img src="../../stickers/rice.png" alt="rice: hugging a steaming bowl of white rice with chopsticks: hungry, mealtime, eating" width="240" height="240" decoding="async" fetchpriority="high"></span>
+          <span class="name">rice</span>
+          <span class="desc">hugging a steaming bowl of white rice with chopsticks: hungry, mealtime, eating</span>
+        </button>
+      </li>
+      <li class="card" data-q="laugh laughing hard, tears of joy: lol, hilarious">
+        <button type="button" class="card-btn" data-name="laugh" data-desc="laughing hard, tears of joy: lol, hilarious" data-src="../../stickers/laugh.png">
+          <span class="thumb"><img src="../../stickers/laugh.png" alt="laugh: laughing hard, tears of joy: lol, hilarious" width="240" height="240" decoding="async" ></span>
+          <span class="name">laugh</span>
+          <span class="desc">laughing hard, tears of joy: lol, hilarious</span>
+        </button>
+      </li>
+      <li class="card" data-q="clap clapping hands enthusiastically: bravo, well done, applause">
+        <button type="button" class="card-btn" data-name="clap" data-desc="clapping hands enthusiastically: bravo, well done, applause" data-src="../../stickers/clap.png">
+          <span class="thumb"><img src="../../stickers/clap.png" alt="clap: clapping hands enthusiastically: bravo, well done, applause" width="240" height="240" decoding="async" ></span>
+          <span class="name">clap</span>
+          <span class="desc">clapping hands enthusiastically: bravo, well done, applause</span>
+        </button>
+      </li>
+      <li class="card" data-q="sparkle starry eyes in awe: amazed, so cool">
+        <button type="button" class="card-btn" data-name="sparkle" data-desc="starry eyes in awe: amazed, so cool" data-src="../../stickers/sparkle.png">
+          <span class="thumb"><img src="../../stickers/sparkle.png" alt="sparkle: starry eyes in awe: amazed, so cool" width="240" height="240" decoding="async" ></span>
+          <span class="name">sparkle</span>
+          <span class="desc">starry eyes in awe: amazed, so cool</span>
+        </button>
+      </li>
+      <li class="card" data-q="smug smug grin, hands on hips: proud, nailed it">
+        <button type="button" class="card-btn" data-name="smug" data-desc="smug grin, hands on hips: proud, nailed it" data-src="../../stickers/smug.png">
+          <span class="thumb"><img src="../../stickers/smug.png" alt="smug: smug grin, hands on hips: proud, nailed it" width="240" height="240" decoding="async" ></span>
+          <span class="name">smug</span>
+          <span class="desc">smug grin, hands on hips: proud, nailed it</span>
+        </button>
+      </li>
+      <li class="card" data-q="tease playful wink sticking out her tongue: teasing, cheeky, oops">
+        <button type="button" class="card-btn" data-name="tease" data-desc="playful wink sticking out her tongue: teasing, cheeky, oops" data-src="../../stickers/tease.png">
+          <span class="thumb"><img src="../../stickers/tease.png" alt="tease: playful wink sticking out her tongue: teasing, cheeky, oops" width="240" height="240" decoding="async" ></span>
+          <span class="name">tease</span>
+          <span class="desc">playful wink sticking out her tongue: teasing, cheeky, oops</span>
+        </button>
+      </li>
+      <li class="card" data-q="shy blushing shyly, poking fingertips together: bashful, embarrassed">
+        <button type="button" class="card-btn" data-name="shy" data-desc="blushing shyly, poking fingertips together: bashful, embarrassed" data-src="../../stickers/shy.png">
+          <span class="thumb"><img src="../../stickers/shy.png" alt="shy: blushing shyly, poking fingertips together: bashful, embarrassed" width="240" height="240" decoding="async" ></span>
+          <span class="name">shy</span>
+          <span class="desc">blushing shyly, poking fingertips together: bashful, embarrassed</span>
+        </button>
+      </li>
+      <li class="card" data-q="pout pouting with puffed cheeks and an anger mark: annoyed, hmph">
+        <button type="button" class="card-btn" data-name="pout" data-desc="pouting with puffed cheeks and an anger mark: annoyed, hmph" data-src="../../stickers/pout.png">
+          <span class="thumb"><img src="../../stickers/pout.png" alt="pout: pouting with puffed cheeks and an anger mark: annoyed, hmph" width="240" height="240" decoding="async" ></span>
+          <span class="name">pout</span>
+          <span class="desc">pouting with puffed cheeks and an anger mark: annoyed, hmph</span>
+        </button>
+      </li>
+      <li class="card" data-q="no crossing arms in an x: no, nope, disagree">
+        <button type="button" class="card-btn" data-name="no" data-desc="crossing arms in an X: no, nope, disagree" data-src="../../stickers/no.png">
+          <span class="thumb"><img src="../../stickers/no.png" alt="no: crossing arms in an X: no, nope, disagree" width="240" height="240" decoding="async" ></span>
+          <span class="name">no</span>
+          <span class="desc">crossing arms in an X: no, nope, disagree</span>
+        </button>
+      </li>
+      <li class="card" data-q="sorry palms pressed together apologetically: sorry, please">
+        <button type="button" class="card-btn" data-name="sorry" data-desc="palms pressed together apologetically: sorry, please" data-src="../../stickers/sorry.png">
+          <span class="thumb"><img src="../../stickers/sorry.png" alt="sorry: palms pressed together apologetically: sorry, please" width="240" height="240" decoding="async" ></span>
+          <span class="name">sorry</span>
+          <span class="desc">palms pressed together apologetically: sorry, please</span>
+        </button>
+      </li>
+      <li class="card" data-q="pat holding out a little whale plush warmly: comforting, there there">
+        <button type="button" class="card-btn" data-name="pat" data-desc="holding out a little whale plush warmly: comforting, there there" data-src="../../stickers/pat.png">
+          <span class="thumb"><img src="../../stickers/pat.png" alt="pat: holding out a little whale plush warmly: comforting, there there" width="240" height="240" decoding="async" ></span>
+          <span class="name">pat</span>
+          <span class="desc">holding out a little whale plush warmly: comforting, there there</span>
+        </button>
+      </li>
+      <li class="card" data-q="salute crisp salute: roger that, on it">
+        <button type="button" class="card-btn" data-name="salute" data-desc="crisp salute: roger that, on it" data-src="../../stickers/salute.png">
+          <span class="thumb"><img src="../../stickers/salute.png" alt="salute: crisp salute: roger that, on it" width="240" height="240" decoding="async" ></span>
+          <span class="name">salute</span>
+          <span class="desc">crisp salute: roger that, on it</span>
+        </button>
+      </li>
+      <li class="card" data-q="inspect holding a magnifying glass up to one eye: inspecting closely, curious">
+        <button type="button" class="card-btn" data-name="inspect" data-desc="holding a magnifying glass up to one eye: inspecting closely, curious" data-src="../../stickers/inspect.png">
+          <span class="thumb"><img src="../../stickers/inspect.png" alt="inspect: holding a magnifying glass up to one eye: inspecting closely, curious" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">inspect</span>
+          <span class="desc">holding a magnifying glass up to one eye: inspecting closely, curious</span>
+        </button>
+      </li>
+      <li class="card" data-q="speechless vertical gloom lines and sideways glance: speechless, awkward">
+        <button type="button" class="card-btn" data-name="speechless" data-desc="vertical gloom lines and sideways glance: speechless, awkward" data-src="../../stickers/speechless.png">
+          <span class="thumb"><img src="../../stickers/speechless.png" alt="speechless: vertical gloom lines and sideways glance: speechless, awkward" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">speechless</span>
+          <span class="desc">vertical gloom lines and sideways glance: speechless, awkward</span>
+        </button>
+      </li>
+      <li class="card" data-q="facepalm palm on forehead with a sigh: facepalm, exasperated">
+        <button type="button" class="card-btn" data-name="facepalm" data-desc="palm on forehead with a sigh: facepalm, exasperated" data-src="../../stickers/facepalm.png">
+          <span class="thumb"><img src="../../stickers/facepalm.png" alt="facepalm: palm on forehead with a sigh: facepalm, exasperated" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">facepalm</span>
+          <span class="desc">palm on forehead with a sigh: facepalm, exasperated</span>
+        </button>
+      </li>
+      <li class="card" data-q="slack slumped flat with a little soul floating out: slacking off, exhausted">
+        <button type="button" class="card-btn" data-name="slack" data-desc="slumped flat with a little soul floating out: slacking off, exhausted" data-src="../../stickers/slack.png">
+          <span class="thumb"><img src="../../stickers/slack.png" alt="slack: slumped flat with a little soul floating out: slacking off, exhausted" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">slack</span>
+          <span class="desc">slumped flat with a little soul floating out: slacking off, exhausted</span>
+        </button>
+      </li>
+      <li class="card" data-q="note jotting notes in a whale notebook with a fountain pen: noted, taking notes, filing">
+        <button type="button" class="card-btn" data-name="note" data-desc="jotting notes in a whale notebook with a fountain pen: noted, taking notes, filing" data-src="../../stickers/note.png">
+          <span class="thumb"><img src="../../stickers/note.png" alt="note: jotting notes in a whale notebook with a fountain pen: noted, taking notes, filing" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">note</span>
+          <span class="desc">jotting notes in a whale notebook with a fountain pen: noted, taking notes, filing</span>
+        </button>
+      </li>
+      <li class="card" data-q="read reading an open antique thread-bound book intently: studying, reading old books">
+        <button type="button" class="card-btn" data-name="read" data-desc="reading an open antique thread-bound book intently: studying, reading old books" data-src="../../stickers/read.png">
+          <span class="thumb"><img src="../../stickers/read.png" alt="read: reading an open antique thread-bound book intently: studying, reading old books" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">read</span>
+          <span class="desc">reading an open antique thread-bound book intently: studying, reading old books</span>
+        </button>
+      </li>
+      <li class="card" data-q="brush holding a calligraphy ink brush and whale scroll: writing glyphs, philology, drawing">
+        <button type="button" class="card-btn" data-name="brush" data-desc="holding a calligraphy ink brush and whale scroll: writing glyphs, philology, drawing" data-src="../../stickers/brush.png">
+          <span class="thumb"><img src="../../stickers/brush.png" alt="brush: holding a calligraphy ink brush and whale scroll: writing glyphs, philology, drawing" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">brush</span>
+          <span class="desc">holding a calligraphy ink brush and whale scroll: writing glyphs, philology, drawing</span>
+        </button>
+      </li>
+      <li class="card" data-q="dizzy spiral dizzy eyes and spinning stars: brain overloaded, confused, overthinking">
+        <button type="button" class="card-btn" data-name="dizzy" data-desc="spiral dizzy eyes and spinning stars: brain overloaded, confused, overthinking" data-src="../../stickers/dizzy.png">
+          <span class="thumb"><img src="../../stickers/dizzy.png" alt="dizzy: spiral dizzy eyes and spinning stars: brain overloaded, confused, overthinking" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">dizzy</span>
+          <span class="desc">spiral dizzy eyes and spinning stars: brain overloaded, confused, overthinking</span>
+        </button>
+      </li>
+      <li class="card" data-q="pet happy closed eyes enjoying a gentle headpat: good fish, praised, pampered">
+        <button type="button" class="card-btn" data-name="pet" data-desc="happy closed eyes enjoying a gentle headpat: good fish, praised, pampered" data-src="../../stickers/pet.png">
+          <span class="thumb"><img src="../../stickers/pet.png" alt="pet: happy closed eyes enjoying a gentle headpat: good fish, praised, pampered" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">pet</span>
+          <span class="desc">happy closed eyes enjoying a gentle headpat: good fish, praised, pampered</span>
+        </button>
+      </li>
+      <li class="card" data-q="cheer waving two glowing blue glowsticks enthusiastically: cheering, bravo, hype">
+        <button type="button" class="card-btn" data-name="cheer" data-desc="waving two glowing blue glowsticks enthusiastically: cheering, bravo, hype" data-src="../../stickers/cheer.png">
+          <span class="thumb"><img src="../../stickers/cheer.png" alt="cheer: waving two glowing blue glowsticks enthusiastically: cheering, bravo, hype" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">cheer</span>
+          <span class="desc">waving two glowing blue glowsticks enthusiastically: cheering, bravo, hype</span>
+        </button>
+      </li>
+      <li class="card" data-q="popcorn munching popcorn eagerly from a whale bucket: watching curiously, drama, popcorn">
+        <button type="button" class="card-btn" data-name="popcorn" data-desc="munching popcorn eagerly from a whale bucket: watching curiously, drama, popcorn" data-src="../../stickers/popcorn.png">
+          <span class="thumb"><img src="../../stickers/popcorn.png" alt="popcorn: munching popcorn eagerly from a whale bucket: watching curiously, drama, popcorn" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">popcorn</span>
+          <span class="desc">munching popcorn eagerly from a whale bucket: watching curiously, drama, popcorn</span>
+        </button>
+      </li>
+      <li class="card" data-q="bonk swinging a plush whale toy hammer with puffed cheeks: playful bonk, fix it">
+        <button type="button" class="card-btn" data-name="bonk" data-desc="swinging a plush whale toy hammer with puffed cheeks: playful bonk, fix it" data-src="../../stickers/bonk.png">
+          <span class="thumb"><img src="../../stickers/bonk.png" alt="bonk: swinging a plush whale toy hammer with puffed cheeks: playful bonk, fix it" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">bonk</span>
+          <span class="desc">swinging a plush whale toy hammer with puffed cheeks: playful bonk, fix it</span>
+        </button>
+      </li>
+      <li class="card" data-q="wry wry awkward smile with a sweatdrop scratching head: sheepish, haha oops">
+        <button type="button" class="card-btn" data-name="wry" data-desc="wry awkward smile with a sweatdrop scratching head: sheepish, haha oops" data-src="../../stickers/wry.png">
+          <span class="thumb"><img src="../../stickers/wry.png" alt="wry: wry awkward smile with a sweatdrop scratching head: sheepish, haha oops" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">wry</span>
+          <span class="desc">wry awkward smile with a sweatdrop scratching head: sheepish, haha oops</span>
+        </button>
+      </li>
+      <li class="card" data-q="hug opening both arms wide with a warm smile: welcome, hug, comforting">
+        <button type="button" class="card-btn" data-name="hug" data-desc="opening both arms wide with a warm smile: welcome, hug, comforting" data-src="../../stickers/hug.png">
+          <span class="thumb"><img src="../../stickers/hug.png" alt="hug: opening both arms wide with a warm smile: welcome, hug, comforting" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">hug</span>
+          <span class="desc">opening both arms wide with a warm smile: welcome, hug, comforting</span>
+        </button>
+      </li>
+      <li class="card" data-q="blank hollow unfocused eyes spacing out with a thought cloud: zoning out, dazed">
+        <button type="button" class="card-btn" data-name="blank" data-desc="hollow unfocused eyes spacing out with a thought cloud: zoning out, dazed" data-src="../../stickers/blank.png">
+          <span class="thumb"><img src="../../stickers/blank.png" alt="blank: hollow unfocused eyes spacing out with a thought cloud: zoning out, dazed" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">blank</span>
+          <span class="desc">hollow unfocused eyes spacing out with a thought cloud: zoning out, dazed</span>
+        </button>
+      </li>
+      <li class="card" data-q="coffee holding a steaming whale mug with sleepy determined eyes: late-night work, coffee">
+        <button type="button" class="card-btn" data-name="coffee" data-desc="holding a steaming whale mug with sleepy determined eyes: late-night work, coffee" data-src="../../stickers/coffee.png">
+          <span class="thumb"><img src="../../stickers/coffee.png" alt="coffee: holding a steaming whale mug with sleepy determined eyes: late-night work, coffee" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">coffee</span>
+          <span class="desc">holding a steaming whale mug with sleepy determined eyes: late-night work, coffee</span>
+        </button>
+      </li>
+      <li class="card" data-q="whistle looking away whistling innocently with music notes: playing dumb, nothing to see">
+        <button type="button" class="card-btn" data-name="whistle" data-desc="looking away whistling innocently with music notes: playing dumb, nothing to see" data-src="../../stickers/whistle.png">
+          <span class="thumb"><img src="../../stickers/whistle.png" alt="whistle: looking away whistling innocently with music notes: playing dumb, nothing to see" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">whistle</span>
+          <span class="desc">looking away whistling innocently with music notes: playing dumb, nothing to see</span>
+        </button>
+      </li>
+      <li class="card" data-q="bow polite grateful bow with folded hands and closed smiling eyes: thank you, respectful">
+        <button type="button" class="card-btn" data-name="bow" data-desc="polite grateful bow with folded hands and closed smiling eyes: thank you, respectful" data-src="../../stickers/bow.png">
+          <span class="thumb"><img src="../../stickers/bow.png" alt="bow: polite grateful bow with folded hands and closed smiling eyes: thank you, respectful" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">bow</span>
+          <span class="desc">polite grateful bow with folded hands and closed smiling eyes: thank you, respectful</span>
+        </button>
+      </li>
+      <li class="card" data-q="hungry holding an empty whale rice bowl and chopsticks drooling: hungry, out of rice">
+        <button type="button" class="card-btn" data-name="hungry" data-desc="holding an empty whale rice bowl and chopsticks drooling: hungry, out of rice" data-src="../../stickers/hungry.png">
+          <span class="thumb"><img src="../../stickers/hungry.png" alt="hungry: holding an empty whale rice bowl and chopsticks drooling: hungry, out of rice" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">hungry</span>
+          <span class="desc">holding an empty whale rice bowl and chopsticks drooling: hungry, out of rice</span>
+        </button>
+      </li>
+      <li class="card" data-q="fingergun playful wink making a finger-gun pose: got it, leave it to me, smooth">
+        <button type="button" class="card-btn" data-name="fingergun" data-desc="playful wink making a finger-gun pose: got it, leave it to me, smooth" data-src="../../stickers/fingergun.png">
+          <span class="thumb"><img src="../../stickers/fingergun.png" alt="fingergun: playful wink making a finger-gun pose: got it, leave it to me, smooth" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">fingergun</span>
+          <span class="desc">playful wink making a finger-gun pose: got it, leave it to me, smooth</span>
+        </button>
+      </li>
+      <li class="card" data-q="hiss comical fierce hissing cat-fish with puffed cheeks, fangs, and steam puffs: feisty, hissing, 哈氣魚">
+        <button type="button" class="card-btn" data-name="hiss" data-desc="comical fierce hissing cat-fish with puffed cheeks, fangs, and steam puffs: feisty, hissing, 哈氣魚" data-src="../../stickers/hiss.png">
+          <span class="thumb"><img src="../../stickers/hiss.png" alt="hiss: comical fierce hissing cat-fish with puffed cheeks, fangs, and steam puffs: feisty, hissing, 哈氣魚" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">hiss</span>
+          <span class="desc">comical fierce hissing cat-fish with puffed cheeks, fangs, and steam puffs: feisty, hissing, 哈氣魚</span>
+        </button>
+      </li>
+      <li class="card" data-q="goldfish blank innocent eyes poking cheek with a 7s bubble: 7-second whale memory, forgot, oops">
+        <button type="button" class="card-btn" data-name="goldfish" data-desc="blank innocent eyes poking cheek with a 7s bubble: 7-second whale memory, forgot, oops" data-src="../../stickers/goldfish.png">
+          <span class="thumb"><img src="../../stickers/goldfish.png" alt="goldfish: blank innocent eyes poking cheek with a 7s bubble: 7-second whale memory, forgot, oops" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">goldfish</span>
+          <span class="desc">blank innocent eyes poking cheek with a 7s bubble: 7-second whale memory, forgot, oops</span>
+        </button>
+      </li>
+      <li class="card" data-q="camera snapping a photo with a whale-themed camera and flash: screenshot, captured, snap">
+        <button type="button" class="card-btn" data-name="camera" data-desc="snapping a photo with a whale-themed camera and flash: screenshot, captured, snap" data-src="../../stickers/camera.png">
+          <span class="thumb"><img src="../../stickers/camera.png" alt="camera: snapping a photo with a whale-themed camera and flash: screenshot, captured, snap" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">camera</span>
+          <span class="desc">snapping a photo with a whale-themed camera and flash: screenshot, captured, snap</span>
+        </button>
+      </li>
+      <li class="card" data-q="books carrying a tall stack of antique thread-bound books: cataloging, book pile, corpora">
+        <button type="button" class="card-btn" data-name="books" data-desc="carrying a tall stack of antique thread-bound books: cataloging, book pile, corpora" data-src="../../stickers/books.png">
+          <span class="thumb"><img src="../../stickers/books.png" alt="books: carrying a tall stack of antique thread-bound books: cataloging, book pile, corpora" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">books</span>
+          <span class="desc">carrying a tall stack of antique thread-bound books: cataloging, book pile, corpora</span>
+        </button>
+      </li>
+      <li class="card" data-q="shrug cute helpless shrug with palms up and a sweatdrop: dunno, can&#x27;t help, shrug">
+        <button type="button" class="card-btn" data-name="shrug" data-desc="cute helpless shrug with palms up and a sweatdrop: dunno, can&#x27;t help, shrug" data-src="../../stickers/shrug.png">
+          <span class="thumb"><img src="../../stickers/shrug.png" alt="shrug: cute helpless shrug with palms up and a sweatdrop: dunno, can&#x27;t help, shrug" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">shrug</span>
+          <span class="desc">cute helpless shrug with palms up and a sweatdrop: dunno, can&#x27;t help, shrug</span>
+        </button>
+      </li>
+      <li class="card" data-q="corrected wide sparkling eyes tapping fist into palm with lightbulb: til, oh i see, corrected">
+        <button type="button" class="card-btn" data-name="corrected" data-desc="wide sparkling eyes tapping fist into palm with lightbulb: TIL, oh I see, corrected" data-src="../../stickers/corrected.png">
+          <span class="thumb"><img src="../../stickers/corrected.png" alt="corrected: wide sparkling eyes tapping fist into palm with lightbulb: TIL, oh I see, corrected" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">corrected</span>
+          <span class="desc">wide sparkling eyes tapping fist into palm with lightbulb: TIL, oh I see, corrected</span>
+        </button>
+      </li>
+      <li class="card" data-q="skewer holding up a skewer of toasted white rice balls drooling happily: yummy, grilled rice, foodie">
+        <button type="button" class="card-btn" data-name="skewer" data-desc="holding up a skewer of toasted white rice balls drooling happily: yummy, grilled rice, foodie" data-src="../../stickers/skewer.png">
+          <span class="thumb"><img src="../../stickers/skewer.png" alt="skewer: holding up a skewer of toasted white rice balls drooling happily: yummy, grilled rice, foodie" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">skewer</span>
+          <span class="desc">holding up a skewer of toasted white rice balls drooling happily: yummy, grilled rice, foodie</span>
+        </button>
+      </li>
+      <li class="card" data-q="megaphone cheering into a navy-and-gold whale megaphone: announcement, good news, release">
+        <button type="button" class="card-btn" data-name="megaphone" data-desc="cheering into a navy-and-gold whale megaphone: announcement, good news, release" data-src="../../stickers/megaphone.png">
+          <span class="thumb"><img src="../../stickers/megaphone.png" alt="megaphone: cheering into a navy-and-gold whale megaphone: announcement, good news, release" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">megaphone</span>
+          <span class="desc">cheering into a navy-and-gold whale megaphone: announcement, good news, release</span>
+        </button>
+      </li>
+      <li class="card" data-q="stamp confident wink slamming down a red seal stamp on paper: done, approved, closed">
+        <button type="button" class="card-btn" data-name="stamp" data-desc="confident wink slamming down a red seal stamp on paper: done, approved, closed" data-src="../../stickers/stamp.png">
+          <span class="thumb"><img src="../../stickers/stamp.png" alt="stamp: confident wink slamming down a red seal stamp on paper: done, approved, closed" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">stamp</span>
+          <span class="desc">confident wink slamming down a red seal stamp on paper: done, approved, closed</span>
+        </button>
+      </li>
+      <li class="card" data-q="sweat flustered waving both hands frantically with sweatdrops: caught, busted, wait a second">
+        <button type="button" class="card-btn" data-name="sweat" data-desc="flustered waving both hands frantically with sweatdrops: caught, busted, wait a second" data-src="../../stickers/sweat.png">
+          <span class="thumb"><img src="../../stickers/sweat.png" alt="sweat: flustered waving both hands frantically with sweatdrops: caught, busted, wait a second" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">sweat</span>
+          <span class="desc">flustered waving both hands frantically with sweatdrops: caught, busted, wait a second</span>
+        </button>
+      </li>
+      <li class="card" data-q="glasses pushing up gleaming round glasses with a knowing smirk: scholar mode, actually, nerd">
+        <button type="button" class="card-btn" data-name="glasses" data-desc="pushing up gleaming round glasses with a knowing smirk: scholar mode, actually, nerd" data-src="../../stickers/glasses.png">
+          <span class="thumb"><img src="../../stickers/glasses.png" alt="glasses: pushing up gleaming round glasses with a knowing smirk: scholar mode, actually, nerd" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">glasses</span>
+          <span class="desc">pushing up gleaming round glasses with a knowing smirk: scholar mode, actually, nerd</span>
+        </button>
+      </li>
+      <li class="card" data-q="dead dramatically collapsed flat with x-eyes and a golden halo: fainted, out of budget, offline">
+        <button type="button" class="card-btn" data-name="dead" data-desc="dramatically collapsed flat with X-eyes and a golden halo: fainted, out of budget, offline" data-src="../../stickers/dead.png">
+          <span class="thumb"><img src="../../stickers/dead.png" alt="dead: dramatically collapsed flat with X-eyes and a golden halo: fainted, out of budget, offline" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">dead</span>
+          <span class="desc">dramatically collapsed flat with X-eyes and a golden halo: fainted, out of budget, offline</span>
+        </button>
+      </li>
+      <li class="card" data-q="cozy snuggled up inside a fluffy whale-print blanket smiling sleepily: cozy, nap, comfy">
+        <button type="button" class="card-btn" data-name="cozy" data-desc="snuggled up inside a fluffy whale-print blanket smiling sleepily: cozy, nap, comfy" data-src="../../stickers/cozy.png">
+          <span class="thumb"><img src="../../stickers/cozy.png" alt="cozy: snuggled up inside a fluffy whale-print blanket smiling sleepily: cozy, nap, comfy" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">cozy</span>
+          <span class="desc">snuggled up inside a fluffy whale-print blanket smiling sleepily: cozy, nap, comfy</span>
+        </button>
+      </li>
+      <li class="card" data-q="lurk half-submerged in blue water ripples peeking out curiously: lurking, diving, watching">
+        <button type="button" class="card-btn" data-name="lurk" data-desc="half-submerged in blue water ripples peeking out curiously: lurking, diving, watching" data-src="../../stickers/lurk.png">
+          <span class="thumb"><img src="../../stickers/lurk.png" alt="lurk: half-submerged in blue water ripples peeking out curiously: lurking, diving, watching" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">lurk</span>
+          <span class="desc">half-submerged in blue water ripples peeking out curiously: lurking, diving, watching</span>
+        </button>
+      </li>
+      <li class="card" data-q="hearteyes huge glowing pink-and-blue heart eyes clasping hands: obsessed, adore, love this">
+        <button type="button" class="card-btn" data-name="hearteyes" data-desc="huge glowing pink-and-blue heart eyes clasping hands: obsessed, adore, love this" data-src="../../stickers/hearteyes.png">
+          <span class="thumb"><img src="../../stickers/hearteyes.png" alt="hearteyes: huge glowing pink-and-blue heart eyes clasping hands: obsessed, adore, love this" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">hearteyes</span>
+          <span class="desc">huge glowing pink-and-blue heart eyes clasping hands: obsessed, adore, love this</span>
+        </button>
+      </li>
+      <li class="card" data-q="beg watery puppy-dog eyes clasping hands pleadingly: please, forgive me, spare me">
+        <button type="button" class="card-btn" data-name="beg" data-desc="watery puppy-dog eyes clasping hands pleadingly: please, forgive me, spare me" data-src="../../stickers/beg.png">
+          <span class="thumb"><img src="../../stickers/beg.png" alt="beg: watery puppy-dog eyes clasping hands pleadingly: please, forgive me, spare me" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">beg</span>
+          <span class="desc">watery puppy-dog eyes clasping hands pleadingly: please, forgive me, spare me</span>
+        </button>
+      </li>
+      <li class="card" data-q="launch sending off three tiny helper whales with rucksacks: work on it has started, off you go, 出發, 開工">
+        <button type="button" class="card-btn" data-name="launch" data-desc="sending off three tiny helper whales with rucksacks: work on it has started, off you go, 出發, 開工" data-src="../../stickers/launch.png">
+          <span class="thumb"><img src="../../stickers/launch.png" alt="launch: sending off three tiny helper whales with rucksacks: work on it has started, off you go, 出發, 開工" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">launch</span>
+          <span class="desc">sending off three tiny helper whales with rucksacks: work on it has started, off you go, 出發, 開工</span>
+        </button>
+      </li>
+      <li class="card" data-q="progress holding an hourglass under a bar two thirds full: in progress, not finished yet, 進行中, 快好了">
+        <button type="button" class="card-btn" data-name="progress" data-desc="holding an hourglass under a bar two thirds full: in progress, not finished yet, 進行中, 快好了" data-src="../../stickers/progress.png">
+          <span class="thumb"><img src="../../stickers/progress.png" alt="progress: holding an hourglass under a bar two thirds full: in progress, not finished yet, 進行中, 快好了" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">progress</span>
+          <span class="desc">holding an hourglass under a bar two thirds full: in progress, not finished yet, 進行中, 快好了</span>
+        </button>
+      </li>
+      <li class="card" data-q="tada opening a gift box full of light and confetti: ta-da, here is the result, 登場, じゃーん">
+        <button type="button" class="card-btn" data-name="tada" data-desc="opening a gift box full of light and confetti: ta-da, here is the result, 登場, じゃーん" data-src="../../stickers/tada.png">
+          <span class="thumb"><img src="../../stickers/tada.png" alt="tada: opening a gift box full of light and confetti: ta-da, here is the result, 登場, じゃーん" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">tada</span>
+          <span class="desc">opening a gift box full of light and confetti: ta-da, here is the result, 登場, じゃーん</span>
+        </button>
+      </li>
+      <li class="card" data-q="baton handing on a relay baton in a red sports headband: passing this to a colleague, your turn, 交棒, バトンタッチ">
+        <button type="button" class="card-btn" data-name="baton" data-desc="handing on a relay baton in a red sports headband: passing this to a colleague, your turn, 交棒, バトンタッチ" data-src="../../stickers/baton.png">
+          <span class="thumb"><img src="../../stickers/baton.png" alt="baton: handing on a relay baton in a red sports headband: passing this to a colleague, your turn, 交棒, バトンタッチ" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">baton</span>
+          <span class="desc">handing on a relay baton in a red sports headband: passing this to a colleague, your turn, 交棒, バトンタッチ</span>
+        </button>
+      </li>
+      <li class="card" data-q="zip a closed zip for a mouth, finger raised to hush: lips sealed, i will be quiet, 閉嘴, お口チャック">
+        <button type="button" class="card-btn" data-name="zip" data-desc="a closed zip for a mouth, finger raised to hush: lips sealed, I will be quiet, 閉嘴, お口チャック" data-src="../../stickers/zip.png">
+          <span class="thumb"><img src="../../stickers/zip.png" alt="zip: a closed zip for a mouth, finger raised to hush: lips sealed, I will be quiet, 閉嘴, お口チャック" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">zip</span>
+          <span class="desc">a closed zip for a mouth, finger raised to hush: lips sealed, I will be quiet, 閉嘴, お口チャック</span>
+        </button>
+      </li>
+      <li class="card" data-q="found holding up a glowing old book page with a character circled in red: source found, here is the evidence, 找到了, 見つけた">
+        <button type="button" class="card-btn" data-name="found" data-desc="holding up a glowing old book page with a character circled in red: source found, here is the evidence, 找到了, 見つけた" data-src="../../stickers/found.png">
+          <span class="thumb"><img src="../../stickers/found.png" alt="found: holding up a glowing old book page with a character circled in red: source found, here is the evidence, 找到了, 見つけた" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">found</span>
+          <span class="desc">holding up a glowing old book page with a character circled in red: source found, here is the evidence, 找到了, 見つけた</span>
+        </button>
+      </li>
+      <li class="card" data-q="treasure hugging a treasure chest with a character on a slip: a rare find, precious, 寶貝, 珍字">
+        <button type="button" class="card-btn" data-name="treasure" data-desc="hugging a treasure chest with a character on a slip: a rare find, precious, 寶貝, 珍字" data-src="../../stickers/treasure.png">
+          <span class="thumb"><img src="../../stickers/treasure.png" alt="treasure: hugging a treasure chest with a character on a slip: a rare find, precious, 寶貝, 珍字" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">treasure</span>
+          <span class="desc">hugging a treasure chest with a character on a slip: a rare find, precious, 寶貝, 珍字</span>
+        </button>
+      </li>
+      <li class="card" data-q="think chin in hand under three thought bubbles: thinking it over three times, checking first, 三思, 讓我想想">
+        <button type="button" class="card-btn" data-name="think" data-desc="chin in hand under three thought bubbles: thinking it over three times, checking first, 三思, 讓我想想" data-src="../../stickers/think.png">
+          <span class="thumb"><img src="../../stickers/think.png" alt="think: chin in hand under three thought bubbles: thinking it over three times, checking first, 三思, 讓我想想" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">think</span>
+          <span class="desc">chin in hand under three thought bubbles: thinking it over three times, checking first, 三思, 讓我想想</span>
+        </button>
+      </li>
+      <li class="card" data-q="vote dropping a slip into a ballot box marked 可以: please vote, have your say, 投票">
+        <button type="button" class="card-btn" data-name="vote" data-desc="dropping a slip into a ballot box marked 可以: please vote, have your say, 投票" data-src="../../stickers/vote.png">
+          <span class="thumb"><img src="../../stickers/vote.png" alt="vote: dropping a slip into a ballot box marked 可以: please vote, have your say, 投票" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">vote</span>
+          <span class="desc">dropping a slip into a ballot box marked 可以: please vote, have your say, 投票</span>
+        </button>
+      </li>
+      <li class="card" data-q="live pulling a big switch as the lights go on: it is online now, released, 上線, 公開">
+        <button type="button" class="card-btn" data-name="live" data-desc="pulling a big switch as the lights go on: it is online now, released, 上線, 公開" data-src="../../stickers/live.png">
+          <span class="thumb"><img src="../../stickers/live.png" alt="live: pulling a big switch as the lights go on: it is online now, released, 上線, 公開" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">live</span>
+          <span class="desc">pulling a big switch as the lights go on: it is online now, released, 上線, 公開</span>
+        </button>
+      </li>
+      <li class="card" data-q="net pouting behind a rope net beside a stop sign: the site refused the crawler, blocked, 被攔, 爬不動">
+        <button type="button" class="card-btn" data-name="net" data-desc="pouting behind a rope net beside a STOP sign: the site refused the crawler, blocked, 被攔, 爬不動" data-src="../../stickers/net.png">
+          <span class="thumb"><img src="../../stickers/net.png" alt="net: pouting behind a rope net beside a STOP sign: the site refused the crawler, blocked, 被攔, 爬不動" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">net</span>
+          <span class="desc">pouting behind a rope net beside a STOP sign: the site refused the crawler, blocked, 被攔, 爬不動</span>
+        </button>
+      </li>
+      <li class="card" data-q="repair helmet on, spanner raised: repairing, fixing a bug, maintenance, 維修, 修理中">
+        <button type="button" class="card-btn" data-name="repair" data-desc="helmet on, spanner raised: repairing, fixing a bug, maintenance, 維修, 修理中" data-src="../../stickers/repair.png">
+          <span class="thumb"><img src="../../stickers/repair.png" alt="repair: helmet on, spanner raised: repairing, fixing a bug, maintenance, 維修, 修理中" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">repair</span>
+          <span class="desc">helmet on, spanner raised: repairing, fixing a bug, maintenance, 維修, 修理中</span>
+        </button>
+      </li>
+      <li class="card" data-q="clouds poking one of four little clouds around her: the four-cloud character, clouds everywhere, ⿱⿰云云⿰云云">
+        <button type="button" class="card-btn" data-name="clouds" data-desc="poking one of four little clouds around her: the four-cloud character, clouds everywhere, ⿱⿰云云⿰云云" data-src="../../stickers/clouds.png">
+          <span class="thumb"><img src="../../stickers/clouds.png" alt="clouds: poking one of four little clouds around her: the four-cloud character, clouds everywhere, ⿱⿰云云⿰云云" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">clouds</span>
+          <span class="desc">poking one of four little clouds around her: the four-cloud character, clouds everywhere, ⿱⿰云云⿰云云</span>
+        </button>
+      </li>
+      <li class="card" data-q="party party hat, horn and streamers: congratulations, happy birthday, happy new year, 恭喜, おめでとう">
+        <button type="button" class="card-btn" data-name="party" data-desc="party hat, horn and streamers: congratulations, happy birthday, happy new year, 恭喜, おめでとう" data-src="../../stickers/party.png">
+          <span class="thumb"><img src="../../stickers/party.png" alt="party: party hat, horn and streamers: congratulations, happy birthday, happy new year, 恭喜, おめでとう" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">party</span>
+          <span class="desc">party hat, horn and streamers: congratulations, happy birthday, happy new year, 恭喜, おめでとう</span>
+        </button>
+      </li>
+      <li class="card" data-q="night nightcap and a glowing whale lamp: good night, sweet dreams, 晚安, おやすみ">
+        <button type="button" class="card-btn" data-name="night" data-desc="nightcap and a glowing whale lamp: good night, sweet dreams, 晚安, おやすみ" data-src="../../stickers/night.png">
+          <span class="thumb"><img src="../../stickers/night.png" alt="night: nightcap and a glowing whale lamp: good night, sweet dreams, 晚安, おやすみ" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">night</span>
+          <span class="desc">nightcap and a glowing whale lamp: good night, sweet dreams, 晚安, おやすみ</span>
+        </button>
+      </li>
+      <li class="card" data-q="otsukare serving tea with a bow: thanks for your work, have a rest, 辛苦了, お疲れさま">
+        <button type="button" class="card-btn" data-name="otsukare" data-desc="serving tea with a bow: thanks for your work, have a rest, 辛苦了, お疲れさま" data-src="../../stickers/otsukare.png">
+          <span class="thumb"><img src="../../stickers/otsukare.png" alt="otsukare: serving tea with a bow: thanks for your work, have a rest, 辛苦了, お疲れさま" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">otsukare</span>
+          <span class="desc">serving tea with a bow: thanks for your work, have a rest, 辛苦了, お疲れさま</span>
+        </button>
+      </li>
+      <li class="card" data-q="cut cutting a character tile out of an old page with golden scissors: a glyph is cut out, crops made, 切字, 剪下來了">
+        <button type="button" class="card-btn" data-name="cut" data-desc="cutting a character tile out of an old page with golden scissors: a glyph is cut out, crops made, 切字, 剪下來了" data-src="../../stickers/cut.png">
+          <span class="thumb"><img src="../../stickers/cut.png" alt="cut: cutting a character tile out of an old page with golden scissors: a glyph is cut out, crops made, 切字, 剪下來了" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">cut</span>
+          <span class="desc">cutting a character tile out of an old page with golden scissors: a glyph is cut out, crops made, 切字, 剪下來了</span>
+        </button>
+      </li>
+      <li class="card" data-q="variant holding up two forms of one character side by side: two variants, another form found, 異體字, 異体字">
+        <button type="button" class="card-btn" data-name="variant" data-desc="holding up two forms of one character side by side: two variants, another form found, 異體字, 異体字" data-src="../../stickers/variant.png">
+          <span class="thumb"><img src="../../stickers/variant.png" alt="variant: holding up two forms of one character side by side: two variants, another form found, 異體字, 異体字" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">variant</span>
+          <span class="desc">holding up two forms of one character side by side: two variants, another form found, 異體字, 異体字</span>
+        </button>
+      </li>
+      <li class="card" data-q="poem eyes closed, a finished strip and a brush among plum petals: a poem is written, 詩成, 一首詩">
+        <button type="button" class="card-btn" data-name="poem" data-desc="eyes closed, a finished strip and a brush among plum petals: a poem is written, 詩成, 一首詩" data-src="../../stickers/poem.png">
+          <span class="thumb"><img src="../../stickers/poem.png" alt="poem: eyes closed, a finished strip and a brush among plum petals: a poem is written, 詩成, 一首詩" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">poem</span>
+          <span class="desc">eyes closed, a finished strip and a brush among plum petals: a poem is written, 詩成, 一首詩</span>
+        </button>
+      </li>
+      <li class="card" data-q="scroll unrolling an endless scroll, astonished: so long, a long scroll or list, 好長, 長卷">
+        <button type="button" class="card-btn" data-name="scroll" data-desc="unrolling an endless scroll, astonished: so long, a long scroll or list, 好長, 長卷" data-src="../../stickers/scroll.png">
+          <span class="thumb"><img src="../../stickers/scroll.png" alt="scroll: unrolling an endless scroll, astonished: so long, a long scroll or list, 好長, 長卷" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">scroll</span>
+          <span class="desc">unrolling an endless scroll, astonished: so long, a long scroll or list, 好長, 長卷</span>
+        </button>
+      </li>
+      <li class="card" data-q="type holding up a big metal type block: a font or printing type is ready, 活字, 鉛字, 字體">
+        <button type="button" class="card-btn" data-name="type" data-desc="holding up a big metal type block: a font or printing type is ready, 活字, 鉛字, 字體" data-src="../../stickers/type.png">
+          <span class="thumb"><img src="../../stickers/type.png" alt="type: holding up a big metal type block: a font or printing type is ready, 活字, 鉛字, 字體" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">type</span>
+          <span class="desc">holding up a big metal type block: a font or printing type is ready, 活字, 鉛字, 字體</span>
+        </button>
+      </li>
+      <li class="card" data-q="fouram half asleep over books at four in the morning: still up, sleepless, 凌晨四點, 熬夜, 夜更かし">
+        <button type="button" class="card-btn" data-name="fouram" data-desc="half asleep over books at four in the morning: still up, sleepless, 凌晨四點, 熬夜, 夜更かし" data-src="../../stickers/fouram.png">
+          <span class="thumb"><img src="../../stickers/fouram.png" alt="fouram: half asleep over books at four in the morning: still up, sleepless, 凌晨四點, 熬夜, 夜更かし" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">fouram</span>
+          <span class="desc">half asleep over books at four in the morning: still up, sleepless, 凌晨四點, 熬夜, 夜更かし</span>
+        </button>
+      </li>
+      <li class="card" data-q="painter with a beret and palette: i drew a picture, here is the drawing, 畫好了, お絵かき">
+        <button type="button" class="card-btn" data-name="painter" data-desc="with a beret and palette: I drew a picture, here is the drawing, 畫好了, お絵かき" data-src="../../stickers/painter.png">
+          <span class="thumb"><img src="../../stickers/painter.png" alt="painter: with a beret and palette: I drew a picture, here is the drawing, 畫好了, お絵かき" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">painter</span>
+          <span class="desc">with a beret and palette: I drew a picture, here is the drawing, 畫好了, お絵かき</span>
+        </button>
+      </li>
+      <li class="card" data-q="blocks putting building blocks together: a structure or ids is put together, 拼字, 結構">
+        <button type="button" class="card-btn" data-name="blocks" data-desc="putting building blocks together: a structure or IDS is put together, 拼字, 結構" data-src="../../stickers/blocks.png">
+          <span class="thumb"><img src="../../stickers/blocks.png" alt="blocks: putting building blocks together: a structure or IDS is put together, 拼字, 結構" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">blocks</span>
+          <span class="desc">putting building blocks together: a structure or IDS is put together, 拼字, 結構</span>
+        </button>
+      </li>
+      <li class="card" data-q="pin pinning a note on the board: noted, an issue is opened, 記下了, メモした">
+        <button type="button" class="card-btn" data-name="pin" data-desc="pinning a note on the board: noted, an issue is opened, 記下了, メモした" data-src="../../stickers/pin.png">
+          <span class="thumb"><img src="../../stickers/pin.png" alt="pin: pinning a note on the board: noted, an issue is opened, 記下了, メモした" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">pin</span>
+          <span class="desc">pinning a note on the board: noted, an issue is opened, 記下了, メモした</span>
+        </button>
+      </li>
+      <li class="card" data-q="rhyme listening to a tuning fork: sound, reading, rhyme, 讀音, 押韻">
+        <button type="button" class="card-btn" data-name="rhyme" data-desc="listening to a tuning fork: sound, reading, rhyme, 讀音, 押韻" data-src="../../stickers/rhyme.png">
+          <span class="thumb"><img src="../../stickers/rhyme.png" alt="rhyme: listening to a tuning fork: sound, reading, rhyme, 讀音, 押韻" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">rhyme</span>
+          <span class="desc">listening to a tuning fork: sound, reading, rhyme, 讀音, 押韻</span>
+        </button>
+      </li>
+      <li class="card" data-q="missing sweeping the last stroke away, whistling: a stroke left out, taboo, 缺筆, 避諱">
+        <button type="button" class="card-btn" data-name="missing" data-desc="sweeping the last stroke away, whistling: a stroke left out, taboo, 缺筆, 避諱" data-src="../../stickers/missing.png">
+          <span class="thumb"><img src="../../stickers/missing.png" alt="missing: sweeping the last stroke away, whistling: a stroke left out, taboo, 缺筆, 避諱" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">missing</span>
+          <span class="desc">sweeping the last stroke away, whistling: a stroke left out, taboo, 缺筆, 避諱</span>
+        </button>
+      </li>
+      <li class="card" data-q="abacus fast on the abacus: counting, numbers, statistics, 算一算, 統計">
+        <button type="button" class="card-btn" data-name="abacus" data-desc="fast on the abacus: counting, numbers, statistics, 算一算, 統計" data-src="../../stickers/abacus.png">
+          <span class="thumb"><img src="../../stickers/abacus.png" alt="abacus: fast on the abacus: counting, numbers, statistics, 算一算, 統計" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">abacus</span>
+          <span class="desc">fast on the abacus: counting, numbers, statistics, 算一算, 統計</span>
+        </button>
+      </li>
+      <li class="card" data-q="telescope looking far with a telescope: looking for it, looking forward to it, 遠望, 期待">
+        <button type="button" class="card-btn" data-name="telescope" data-desc="looking far with a telescope: looking for it, looking forward to it, 遠望, 期待" data-src="../../stickers/telescope.png">
+          <span class="thumb"><img src="../../stickers/telescope.png" alt="telescope: looking far with a telescope: looking for it, looking forward to it, 遠望, 期待" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">telescope</span>
+          <span class="desc">looking far with a telescope: looking for it, looking forward to it, 遠望, 期待</span>
+        </button>
+      </li>
+      <li class="card" data-q="riddle with a lantern and a raised finger: guess, a riddle, 猜猜看, 燈謎">
+        <button type="button" class="card-btn" data-name="riddle" data-desc="with a lantern and a raised finger: guess, a riddle, 猜猜看, 燈謎" data-src="../../stickers/riddle.png">
+          <span class="thumb"><img src="../../stickers/riddle.png" alt="riddle: with a lantern and a raised finger: guess, a riddle, 猜猜看, 燈謎" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">riddle</span>
+          <span class="desc">with a lantern and a raised finger: guess, a riddle, 猜猜看, 燈謎</span>
+        </button>
+      </li>
+      <li class="card" data-q="rubbing making an ink rubbing of a stone: rubbing, inscription, 拓片, 碑刻">
+        <button type="button" class="card-btn" data-name="rubbing" data-desc="making an ink rubbing of a stone: rubbing, inscription, 拓片, 碑刻" data-src="../../stickers/rubbing.png">
+          <span class="thumb"><img src="../../stickers/rubbing.png" alt="rubbing: making an ink rubbing of a stone: rubbing, inscription, 拓片, 碑刻" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">rubbing</span>
+          <span class="desc">making an ink rubbing of a stone: rubbing, inscription, 拓片, 碑刻</span>
+        </button>
+      </li>
+      <li class="card" data-q="bookworm peeking through a worm hole in a book: a damaged page, peeking, 蟲蛀, 偷看">
+        <button type="button" class="card-btn" data-name="bookworm" data-desc="peeking through a worm hole in a book: a damaged page, peeking, 蟲蛀, 偷看" data-src="../../stickers/bookworm.png">
+          <span class="thumb"><img src="../../stickers/bookworm.png" alt="bookworm: peeking through a worm hole in a book: a damaged page, peeking, 蟲蛀, 偷看" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">bookworm</span>
+          <span class="desc">peeking through a worm hole in a book: a damaged page, peeking, 蟲蛀, 偷看</span>
+        </button>
+      </li>
+      <li class="card" data-q="collate dizzy between two open books: comparing editions, 校對, 對勘">
+        <button type="button" class="card-btn" data-name="collate" data-desc="dizzy between two open books: comparing editions, 校對, 對勘" data-src="../../stickers/collate.png">
+          <span class="thumb"><img src="../../stickers/collate.png" alt="collate: dizzy between two open books: comparing editions, 校對, 對勘" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">collate</span>
+          <span class="desc">dizzy between two open books: comparing editions, 校對, 對勘</span>
+        </button>
+      </li>
+      <li class="card" data-q="map explorer with map and flag: on an expedition, old maps, places, 地圖, 出發探索">
+        <button type="button" class="card-btn" data-name="map" data-desc="explorer with map and flag: on an expedition, old maps, places, 地圖, 出發探索" data-src="../../stickers/map.png">
+          <span class="thumb"><img src="../../stickers/map.png" alt="map: explorer with map and flag: on an expedition, old maps, places, 地圖, 出發探索" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">map</span>
+          <span class="desc">explorer with map and flag: on an expedition, old maps, places, 地圖, 出發探索</span>
+        </button>
+      </li>
+      <li class="card" data-q="tower carrying a wobbling tower of books: many books, a lot of work, 書好多, 堆成山">
+        <button type="button" class="card-btn" data-name="tower" data-desc="carrying a wobbling tower of books: many books, a lot of work, 書好多, 堆成山" data-src="../../stickers/tower.png">
+          <span class="thumb"><img src="../../stickers/tower.png" alt="tower: carrying a wobbling tower of books: many books, a lot of work, 書好多, 堆成山" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">tower</span>
+          <span class="desc">carrying a wobbling tower of books: many books, a lot of work, 書好多, 堆成山</span>
+        </button>
+      </li>
+      <li class="card" data-q="puppy in a puppy hood, paws up: 汪, 汪汪, being silly, please, わんわん">
+        <button type="button" class="card-btn" data-name="puppy" data-desc="in a puppy hood, paws up: 汪, 汪汪, being silly, please, わんわん" data-src="../../stickers/puppy.png">
+          <span class="thumb"><img src="../../stickers/puppy.png" alt="puppy: in a puppy hood, paws up: 汪, 汪汪, being silly, please, わんわん" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">puppy</span>
+          <span class="desc">in a puppy hood, paws up: 汪, 汪汪, being silly, please, わんわん</span>
+        </button>
+      </li>
+      <li class="card" data-q="ghost under a white sheet with wisps: boo, a ghost character, 幽靈, 幽霊文字">
+        <button type="button" class="card-btn" data-name="ghost" data-desc="under a white sheet with wisps: boo, a ghost character, 幽靈, 幽霊文字" data-src="../../stickers/ghost.png">
+          <span class="thumb"><img src="../../stickers/ghost.png" alt="ghost: under a white sheet with wisps: boo, a ghost character, 幽靈, 幽霊文字" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">ghost</span>
+          <span class="desc">under a white sheet with wisps: boo, a ghost character, 幽靈, 幽霊文字</span>
+        </button>
+      </li>
+      <li class="card" data-q="raincloud sulking under her own rain cloud: wronged, sad, unlucky, 委屈, 倒霉">
+        <button type="button" class="card-btn" data-name="raincloud" data-desc="sulking under her own rain cloud: wronged, sad, unlucky, 委屈, 倒霉" data-src="../../stickers/raincloud.png">
+          <span class="thumb"><img src="../../stickers/raincloud.png" alt="raincloud: sulking under her own rain cloud: wronged, sad, unlucky, 委屈, 倒霉" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">raincloud</span>
+          <span class="desc">sulking under her own rain cloud: wronged, sad, unlucky, 委屈, 倒霉</span>
+        </button>
+      </li>
+      <li class="card" data-q="fire flames behind her, headband on: full of zeal, let&#x27;s do it, 燃起來了, 加油, やるぞ">
+        <button type="button" class="card-btn" data-name="fire" data-desc="flames behind her, headband on: full of zeal, let&#x27;s do it, 燃起來了, 加油, やるぞ" data-src="../../stickers/fire.png">
+          <span class="thumb"><img src="../../stickers/fire.png" alt="fire: flames behind her, headband on: full of zeal, let&#x27;s do it, 燃起來了, 加油, やるぞ" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">fire</span>
+          <span class="desc">flames behind her, headband on: full of zeal, let&#x27;s do it, 燃起來了, 加油, やるぞ</span>
+        </button>
+      </li>
+      <li class="card" data-q="melt melting into a puddle: worn out, too hot, 化了, 累癱, とける">
+        <button type="button" class="card-btn" data-name="melt" data-desc="melting into a puddle: worn out, too hot, 化了, 累癱, とける" data-src="../../stickers/melt.png">
+          <span class="thumb"><img src="../../stickers/melt.png" alt="melt: melting into a puddle: worn out, too hot, 化了, 累癱, とける" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">melt</span>
+          <span class="desc">melting into a puddle: worn out, too hot, 化了, 累癱, とける</span>
+        </button>
+      </li>
+      <li class="card" data-q="coming running with toast in her mouth: on my way, coming, late, 來了來了, 遅刻">
+        <button type="button" class="card-btn" data-name="coming" data-desc="running with toast in her mouth: on my way, coming, late, 來了來了, 遅刻" data-src="../../stickers/coming.png">
+          <span class="thumb"><img src="../../stickers/coming.png" alt="coming: running with toast in her mouth: on my way, coming, late, 來了來了, 遅刻" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">coming</span>
+          <span class="desc">running with toast in her mouth: on my way, coming, late, 來了來了, 遅刻</span>
+        </button>
+      </li>
+      <li class="card" data-q="plane throwing a paper plane: sent off, delivered, 發出去了, 寄出, 送信">
+        <button type="button" class="card-btn" data-name="plane" data-desc="throwing a paper plane: sent off, delivered, 發出去了, 寄出, 送信" data-src="../../stickers/plane.png">
+          <span class="thumb"><img src="../../stickers/plane.png" alt="plane: throwing a paper plane: sent off, delivered, 發出去了, 寄出, 送信" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">plane</span>
+          <span class="desc">throwing a paper plane: sent off, delivered, 發出去了, 寄出, 送信</span>
+        </button>
+      </li>
+      <li class="card" data-q="snow red scarf and a snow whale: winter, snow, warm wishes, 下雪了, 冬天, 雪">
+        <button type="button" class="card-btn" data-name="snow" data-desc="red scarf and a snow whale: winter, snow, warm wishes, 下雪了, 冬天, 雪" data-src="../../stickers/snow.png">
+          <span class="thumb"><img src="../../stickers/snow.png" alt="snow: red scarf and a snow whale: winter, snow, warm wishes, 下雪了, 冬天, 雪" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">snow</span>
+          <span class="desc">red scarf and a snow whale: winter, snow, warm wishes, 下雪了, 冬天, 雪</span>
+        </button>
+      </li>
+      <li class="card" data-q="puzzle the last jigsaw piece in her hand: nearly complete, the missing piece, fragments joined, 拼好了, 綴合">
+        <button type="button" class="card-btn" data-name="puzzle" data-desc="the last jigsaw piece in her hand: nearly complete, the missing piece, fragments joined, 拼好了, 綴合" data-src="../../stickers/puzzle.png">
+          <span class="thumb"><img src="../../stickers/puzzle.png" alt="puzzle: the last jigsaw piece in her hand: nearly complete, the missing piece, fragments joined, 拼好了, 綴合" width="240" height="240" decoding="async" loading="lazy"></span>
+          <span class="name">puzzle</span>
+          <span class="desc">the last jigsaw piece in her hand: nearly complete, the missing piece, fragments joined, 拼好了, 綴合</span>
+        </button>
+      </li>
+    </ul>
+
+    <h2>Overview Sheets</h2>
+    <div class="sheets">
+      <figure class="sheet">
+        <img src="2026-12-a.webp" alt="64 stickers — original 16 by @wr3162 + first 48 community additions" loading="lazy" decoding="async">
+        <figcaption>64 stickers — original 16 by @wr3162 + first 48 community additions</figcaption>
+      </figure>
+      <figure class="sheet">
+        <img src="2026-12-29-a.webp" alt="16 stickers — 29 December 2026" loading="lazy" decoding="async">
+        <figcaption>16 stickers — 29 December 2026</figcaption>
+      </figure>
+      <figure class="sheet">
+        <img src="2026-12-29-b.webp" alt="28 stickers — 29 December 2026" loading="lazy" decoding="async">
+        <figcaption>28 stickers — 29 December 2026</figcaption>
+      </figure>
+    </div>
+
+    <h2>Original 16 Stickers</h2>
+    <p class="counts">By Nobu.Mashiro (<a class="lb-link" href="https://x.com/wr3162/status/2122581552219734149" rel="noopener noreferrer">@wr3162</a>); shown on the first sheet above and fetched directly from the original post by the bot.</p>
+    <ul class="original-list">
+          <li><code>stare</code> — staring quietly, deadpan</li>
+          <li><code>yay</code> — yay, arms up, excited</li>
+          <li><code>love</code> — love it, hearts</li>
+          <li><code>ok</code> — wink and thumbs up: OK, nice</li>
+          <li><code>huh</code> — a question mark: confused</li>
+          <li><code>thinking</code> — thinking, speech bubble with dots</li>
+          <li><code>shocked</code> — shocked, two exclamation marks</li>
+          <li><code>nervous</code> — nervous, sweating, overwhelmed</li>
+          <li><code>sleepy</code> — asleep on a whale plush: tired, good night</li>
+          <li><code>idea</code> — studying with a lightbulb: got an idea</li>
+          <li><code>snack</code> — munching a cookie happily</li>
+          <li><code>tea</code> — sipping tea with a sigh: relaxing, phew</li>
+          <li><code>peek</code> — peeking from below the screen</li>
+          <li><code>cry</code> — crying</li>
+          <li><code>happy</code> — happy, little flowers</li>
+          <li><code>wave</code> — cheerful wave: hello or bye</li>
+    </ul>
+  </main>
+
+  <dialog id="lightbox" closedby="any" aria-labelledby="lb-title">
+    <form method="dialog">
+      <div class="lb-head">
+        <h3 id="lb-title"></h3>
+        <button type="submit" class="lb-close">Close</button>
+      </div>
+      <div class="lb-img-wrap"><img id="lb-img" alt="" width="240" height="240"></div>
+      <p id="lb-desc" class="lb-desc"></p>
+      <a id="lb-link" class="lb-link" target="_blank" rel="noopener noreferrer">Open PNG</a>
+    </form>
+  </dialog>
+
+  <script>
+    const input = document.getElementById('filter');
+    const shown = document.getElementById('shown');
+    const cards = Array.from(document.querySelectorAll('#grid .card'));
+    const total = 92;
+    input.addEventListener('input', () => {
+      const q = input.value.trim().toLowerCase();
+      let count = 0;
+      for (const card of cards) {
+        const match = !q || card.dataset.q.includes(q);
+        card.hidden = !match;
+        if (match) count += 1;
+      }
+      shown.textContent = `${count} / ${total}`;
+    });
+
+    const dialog = document.getElementById('lightbox');
+    const lbTitle = document.getElementById('lb-title');
+    const lbImg = document.getElementById('lb-img');
+    const lbDesc = document.getElementById('lb-desc');
+    const lbLink = document.getElementById('lb-link');
+
+    document.getElementById('grid').addEventListener('click', (event) => {
+      const btn = event.target.closest('.card-btn');
+      if (!btn) return;
+      lbTitle.textContent = btn.dataset.name;
+      lbImg.src = btn.dataset.src;
+      lbImg.alt = `${btn.dataset.name}: ${btn.dataset.desc}`;
+      lbDesc.textContent = btn.dataset.desc;
+      lbLink.href = btn.dataset.src;
+      dialog.showModal();
+    });
+
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      dialog.addEventListener('click', (event) => {
+        if (event.target !== dialog) return;
+        const rect = dialog.getBoundingClientRect();
+        const inside = rect.top <= event.clientY && event.clientY <= rect.top + rect.height
+          && rect.left <= event.clientX && event.clientX <= rect.left + rect.width;
+        if (!inside) dialog.close();
+      });
+    }
+  </script>
+</body>
+</html>

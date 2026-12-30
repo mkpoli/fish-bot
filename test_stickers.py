@@ -228,3 +228,17 @@ def test_every_sheet_is_listed_and_she_knows_the_place():
     assert all(f"({one.name})" in page for one in folder.glob("*.webp"))
     assert sum(int(line.split("|")[2]) for line in page.splitlines() if ".webp](" in line and line.startswith("|")) == len(fish_bot.STICKERS)
     assert "docs/stickers" in Path(fish_bot.__file__).read_text(encoding="utf-8")
+
+
+def test_sticker_gallery_page_matches_generator():
+    import make_sticker_page
+    from pathlib import Path
+
+    html_file = Path(fish_bot.__file__).parent / "docs" / "stickers" / "index.html"
+    content = html_file.read_text(encoding="utf-8")
+    assert content == make_sticker_page.render()
+    for sticker in fish_bot.STICKERS:
+        if not sticker.media:
+            assert f'../../stickers/{sticker.name}.png' in content
+        else:
+            assert f'<code>{sticker.name}</code>' in content
