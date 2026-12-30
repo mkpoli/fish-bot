@@ -27,19 +27,65 @@ GUANGYUN_FILE = Path(__file__).resolve().parent / "guangyun.json.gz"
 USAGE_FILE = Path(__file__).resolve().parent / "verse-usage.json.gz"
 LINES_FILE = Path(__file__).resolve().parent / "verse-lines.bin"
 HAN = "㐀-鿿豈-龎\U00020000-\U0003ffff"
-# 同用: the rhymes that a regulated poem may mix, as the 《廣韻》 notes them at the head of each volume (the Song print of the 四部叢刊,
-# https://zh.wikisource.org/wiki/廣韻_(四部叢刊本)), by 平, 上, 去, 入.
+# 同用: the rhymes that a regulated poem may mix, following the Jingde 《廣韻》 (1008) / Dai Zhen & Duan Yucai four-tone
+# alignment (文|欣, 吻|隱, 問|焮, 物|迄 all separate; 琰忝/豏檻/儼范 and 豔㮇/陷鑑/釅梵 aligned with 平/入), by 平, 上, 去, 入.
 TOGETHER = (
-    "東|冬鍾|江|支脂之|微|魚|虞模|齊|佳皆|灰咍|真諄臻|文欣|元魂痕|寒桓|刪山|先仙|蕭宵|肴|豪|歌戈|麻|陽唐|庚耕清|青|蒸登|尤侯幽|侵|覃談|鹽添|咸銜|嚴凡",
-    "董|腫|講|紙旨止|尾|語|麌姥|薺|蟹駭|賄海|軫準|吻隱|阮混很|旱緩|潸產|銑獮|篠小|巧|晧|哿果|馬|養蕩|梗耿靜|迥|拯等|有厚黝|寑|感敢|琰忝|豏檻|儼范",
+    "東|冬鍾|江|支脂之|微|魚|虞模|齊|佳皆|灰咍|真諄臻|文|欣|元魂痕|寒桓|刪山|先仙|蕭宵|肴|豪|歌戈|麻|陽唐|庚耕清|青|蒸登|尤侯幽|侵|覃談|鹽添|咸銜|嚴凡",
+    "董|腫|講|紙旨止|尾|語|麌姥|薺|蟹駭|賄海|軫準|吻|隱|阮混很|旱緩|潸產|銑獮|篠小|巧|晧|哿果|馬|養蕩|梗耿靜|迥|拯等|有厚黝|寑|感敢|琰忝|豏檻|儼范",
     "送|宋用|絳|寘至志|未|御|遇暮|霽祭|泰|卦怪夬|隊代|廢|震稕|問|焮|願慁恨|翰換|諫襇|霰線|嘯笑|效|号|箇過|禡|漾宕|映諍勁|徑|證嶝|宥候幼|沁|勘闞|豔㮇|陷鑑|釅梵",
     "屋|沃燭|覺|質術櫛|物|迄|月沒|曷末|黠鎋|屑薛|藥鐸|陌麥昔|錫|職德|緝|合盍|葉怗|洽狎|業乏")
-# What old verse mixes: neighbours of the same end of the syllable, 上 with 去.
-WIDE = (
-    "東冬鍾江|支脂之微齊佳皆灰咍|魚虞模|真諄臻文欣元魂痕寒桓刪山先仙|蕭宵肴豪|歌戈麻|陽唐江|庚耕清青蒸登|尤侯幽|侵|覃談鹽添咸銜嚴凡",
-    "董腫講送宋用絳|紙旨止尾薺蟹駭賄海寘至志未霽祭泰卦怪夬隊代廢|語麌姥御遇暮|軫準吻隱阮混很旱緩潸產銑獮震稕問焮願慁恨翰換諫襇霰線|篠小巧晧嘯笑效号|哿果馬箇過禡"
-    "|養蕩漾宕講絳|梗耿靜迥拯等映諍勁徑證嶝|有厚黝宥候幼|寑沁|感敢琰忝豏檻儼范勘闞豔㮇陷鑑釅梵",
-    "屋沃燭覺|質術櫛物迄月沒曷末黠鎋屑薛|藥鐸覺|陌麥昔錫職德|緝|合盍葉怗洽狎業乏")
+# Same-tone star-neighborhood edges (近鄰圖) for old verse and regulated first-line borrowing: each rhyme is adjacent to
+# its own 同用 group plus these direct phonetic neighbors (no transitive chaining across two hops).
+_NEIGHBOR_EDGES: tuple[tuple[str, str], ...] = (
+    # 平聲
+    ("東", "冬鍾"), ("冬鍾", "江"), ("江", "陽唐"),
+    ("支脂之", "微"), ("支脂之", "齊"), ("微", "齊"), ("佳皆", "灰咍"), ("佳皆", "齊"), ("齊", "灰咍"), ("佳皆", "麻"),
+    ("魚", "虞模"),
+    ("真諄臻", "文"), ("真諄臻", "欣"), ("文", "欣"), ("真諄臻", "魂痕"), ("文", "魂痕"),
+    ("元", "魂痕"), ("元", "先仙"), ("元", "寒桓"), ("寒桓", "刪山"), ("寒桓", "先仙"), ("刪山", "先仙"),
+    ("蕭宵", "豪"), ("蕭宵", "肴"), ("肴", "豪"),
+    ("歌戈", "麻"),
+    ("庚耕清", "青"),
+    ("覃談", "咸銜"), ("鹽添", "咸銜"), ("鹽添", "嚴凡"), ("咸銜", "嚴凡"),
+    # 上聲
+    ("董", "腫"), ("腫", "講"), ("講", "養蕩"),
+    ("紙旨止", "尾"), ("紙旨止", "薺"), ("尾", "薺"), ("蟹駭", "賄海"), ("蟹駭", "薺"), ("薺", "賄海"), ("蟹駭", "馬"),
+    ("語", "麌姥"),
+    ("軫準", "吻"), ("軫準", "隱"), ("吻", "隱"), ("軫準", "混很"), ("吻", "混很"),
+    ("阮", "混很"), ("阮", "銑獮"), ("阮", "旱緩"), ("旱緩", "潸產"), ("旱緩", "銑獮"), ("潸產", "銑獮"),
+    ("篠小", "晧"), ("篠小", "巧"), ("巧", "晧"),
+    ("哿果", "馬"),
+    ("梗耿靜", "迥"),
+    ("感敢", "豏檻"), ("琰忝", "豏檻"), ("琰忝", "儼范"), ("豏檻", "儼范"),
+    # 去聲 (泰/廢 bridge 隊代, 卦怪夬, 霽祭; 廢 also bridges 未)
+    ("送", "宋用"), ("宋用", "絳"), ("絳", "漾宕"),
+    ("寘至志", "未"), ("寘至志", "霽祭"), ("未", "霽祭"), ("卦怪夬", "隊代"), ("卦怪夬", "霽祭"), ("霽祭", "隊代"), ("卦怪夬", "禡"),
+    ("泰", "隊代"), ("泰", "卦怪夬"), ("泰", "霽祭"), ("廢", "隊代"), ("廢", "卦怪夬"), ("廢", "霽祭"), ("廢", "未"),
+    ("御", "遇暮"),
+    ("震稕", "問"), ("震稕", "焮"), ("問", "焮"), ("震稕", "慁恨"), ("問", "慁恨"),
+    ("願", "慁恨"), ("願", "霰線"), ("願", "翰換"), ("翰換", "諫襇"), ("翰換", "霰線"), ("諫襇", "霰線"),
+    ("嘯笑", "号"), ("嘯笑", "效"), ("效", "号"),
+    ("箇過", "禡"),
+    ("映諍勁", "徑"),
+    ("勘闞", "陷鑑"), ("豔㮇", "陷鑑"), ("豔㮇", "釅梵"), ("陷鑑", "釅梵"),
+    # 入聲 (adds 陌麥昔↔職德, 錫↔職德, 月↔物)
+    ("屋", "沃燭"), ("沃燭", "覺"), ("覺", "藥鐸"),
+    ("質術櫛", "物"), ("質術櫛", "迄"), ("物", "迄"), ("質術櫛", "沒"), ("物", "沒"),
+    ("月", "沒"), ("月", "物"), ("月", "屑薛"), ("月", "曷末"), ("曷末", "黠鎋"), ("曷末", "屑薛"), ("黠鎋", "屑薛"),
+    ("陌麥昔", "錫"), ("陌麥昔", "職德"), ("錫", "職德"),
+    ("合盍", "洽狎"), ("葉怗", "洽狎"), ("葉怗", "業乏"), ("洽狎", "業乏"),
+)
+# Limited same-rhyme-series 上去通押 pairs for old verse (never mixing 平 or 入).
+_SHANG_QU_PAIRS: tuple[tuple[str, str], ...] = (
+    ("董", "送"), ("腫", "宋用"), ("講", "絳"),
+    ("紙旨止", "寘至志"), ("尾", "未"), ("語", "御"), ("麌姥", "遇暮"), ("語麌姥", "御遇暮"),
+    ("薺", "霽祭"), ("蟹駭", "卦怪夬"), ("賄海", "隊代"),
+    ("軫準", "震稕"), ("吻", "問"), ("隱", "焮"), ("阮混很", "願慁恨"),
+    ("旱緩", "翰換"), ("潸產", "諫襇"), ("銑獮", "霰線"),
+    ("篠小", "嘯笑"), ("巧", "效"), ("晧", "号"), ("哿果", "箇過"), ("馬", "禡"),
+    ("養蕩", "漾宕"), ("梗耿靜", "映諍勁"), ("迥", "徑"), ("拯等", "證嶝"),
+    ("有厚黝", "宥候幼"), ("寑", "沁"), ("感敢", "勘闞"), ("琰忝", "豔㮇"), ("豏檻", "陷鑑"), ("儼范", "釅梵"),
+)
 
 
 def _groups(kinds: Iterable[str]) -> dict[str, frozenset[int]]:
@@ -50,15 +96,38 @@ def _groups(kinds: Iterable[str]) -> dict[str, frozenset[int]]:
     return {rhyme: frozenset(numbers) for rhyme, numbers in found.items()}
 
 
-NARROW_OF, WIDE_OF = _groups(TOGETHER), _groups(WIDE)
+def _build_neighbors(base_groups: Iterable[str], edges: Iterable[tuple[str, str]]) -> dict[str, frozenset[str]]:
+    adj: dict[str, set[str]] = {}
+    for kind in base_groups:
+        for group in kind.split("|"):
+            for rhyme in group:
+                adj.setdefault(rhyme, set()).update(group)
+    for left, right in edges:
+        for a in left:
+            adj.setdefault(a, set()).update(right)
+        for b in right:
+            adj.setdefault(b, set()).update(left)
+    return {rhyme: frozenset(peers) for rhyme, peers in adj.items()}
+
+
+NARROW_OF = _groups(TOGETHER)
+NEIGHBORS = _build_neighbors(TOGETHER, _NEIGHBOR_EDGES)
+SHANG_QU_NEIGHBORS = _build_neighbors((), _SHANG_QU_PAIRS)
 # The two characters of a line that count (二四六分明), and how the last five sound, for each kind of line: 平 is "p", 仄 is "z".
 TAILS = {"zp": "zzppz", "pp": "ppzzp", "pz": "pppzz", "zz": "zzzpp"}
 # A line begins (second character) with one sound and ends with one: what each kind is called.
 KINDS = {("z", "z"): "zp", ("p", "p"): "pp", ("p", "z"): "pz", ("z", "p"): "zz"}
 
 
-# Readings that Tang verse uses and the 《廣韻》 lacks, from the 《集韻》 as the 《康熙字典》 quotes it.
-JIYUN = {"忘": ("p", "陽", "武方")}
+# Readings that Tang verse uses and the 《廣韻》 lacks (from 《集韻》 / 《廣韻》 cross-references).
+JIYUN: dict[str, tuple[str, str, str]] = {
+    "忘": ("p", "陽", "武方"),
+    "涯": ("p", "麻", "牛加"),
+    "漫": ("p", "桓", "謨官"),
+    "歎": ("p", "寒", "他干"),
+}
+# Polyphonic characters whose minority tone is a common distinct sense (中 陟仲切, 難 奴案切, 望 武方切) and must stay under strict=True.
+KEEP_BOTH_TONES: frozenset[str] = frozenset({"中", "難", "望"})
 
 
 @dataclasses.dataclass(frozen=True)
@@ -132,7 +201,7 @@ def readings(char: str, *, strict: bool = False) -> tuple[Reading, ...]:
     if meant:
         return tuple(one for one in known if one.fanqie == meant)
     share = _usage()["shares"].get(char)
-    if strict and share is not None and not 0.1 < share < 0.9:
+    if strict and char not in KEEP_BOTH_TONES and share is not None and not 0.1 < share < 0.9:
         return tuple(one for one in known if one.sound == ("p" if share >= 0.9 else "z"))
     return known
 
@@ -212,6 +281,43 @@ def _rhymes(chars: Sequence[str], sound: str | None, groups: Mapping[str, frozen
     return [tuple(next(one for one in options if number in groups.get(one.rhyme, ())) for options in each) for number in sorted(common)]
 
 
+def _near_rhymes(chars: Sequence[str], sound: str | None, strict: bool, *, allow_shang_qu: bool = False) -> tuple[tuple[Reading, ...], bool] | None:
+    """Match characters within a same-tone star-neighborhood (center must be present among the characters' own rhymes).
+    Returns (readings, used_shang_qu) or None."""
+    exact = _rhymes(chars, sound, NARROW_OF, strict)
+    if exact:
+        return exact[0], False
+    each = [[one for one in readings(char, strict=strict) if sound is None or one.sound == sound] for char in chars]
+    if not each or not all(each):
+        return None
+    centers = sorted({one.rhyme for options in each for one in options})
+    for center in centers:
+        allowed = NEIGHBORS.get(center, frozenset((center,)))
+        if all(any(one.rhyme in allowed for one in options) for options in each):
+            picked = tuple(
+                next((one for one in options if one.rhyme == center), None)
+                or next(one for one in options if one.rhyme in allowed)
+                for options in each
+            )
+            return picked, False
+    if allow_shang_qu:
+        for center in centers:
+            allowed = NEIGHBORS.get(center, frozenset((center,))) | SHANG_QU_NEIGHBORS.get(center, frozenset())
+            if allowed and all(any(one.rhyme in allowed for one in options) for options in each):
+                picked = tuple(
+                    next((one for one in options if one.rhyme == center), None)
+                    or next(one for one in options if one.rhyme in allowed)
+                    for options in each
+                )
+                return picked, True
+    return None
+
+
+def _jiyun_notes(chars: Sequence[str], picked: Sequence[Reading]) -> list[str]:
+    used = [char for char, one in zip(chars, picked) if char in JIYUN and (one.sound, one.rhyme, one.fanqie) == JIYUN[char]]
+    return [f"據《集韻》補讀（{'、'.join(dict.fromkeys(used))}）"] if used else []
+
+
 def pattern(lines: Sequence[str], *, strict: bool = True) -> tuple[list[Fault], list[str], list[str]]:
     """The tone pattern that a poem is nearest to: what breaks it, what is unusual and allowed, and the kind of every line."""
     best: tuple[list[Fault], list[str], list[str]] | None = None
@@ -249,13 +355,26 @@ def regulated(text: str, *, strict: bool = True) -> Verdict:
         faults = joint
     ends = [line[-1] for line in lines[1::2]]
     ways = _rhymes(ends, "p", NARROW_OF, strict)
+    first_picked: Reading | None = None
     if not ways:
         faults.append(Fault("出韻", f"「{'、'.join(ends)}」不在同用之韻" if all(readings(end, strict=strict) for end in ends) else f"「{'、'.join(ends)}」"))
-    elif first_rhymes and not _rhymes([lines[0][-1], *ends], "p", NARROW_OF, strict):
-        if _rhymes([lines[0][-1], *ends], "p", WIDE_OF, strict):
-            notes.append("首句借鄰韻")
+    elif first_rhymes:
+        with_first = _rhymes([lines[0][-1], *ends], "p", NARROW_OF, strict)
+        if with_first:
+            first_picked = with_first[0][0]
         else:
-            faults.append(Fault("出韻", f"首句「{lines[0][-1]}」"))
+            even_rhymes = {one.rhyme for way in ways for one in way}
+            first_opts = [one for one in readings(lines[0][-1], strict=strict) if one.sound == "p"]
+            borrowed = next((one for one in first_opts if any(one.rhyme in NEIGHBORS.get(r, frozenset()) for r in even_rhymes)), None)
+            if borrowed is not None:
+                first_picked = borrowed
+                notes.append("首句借鄰韻")
+            else:
+                faults.append(Fault("出韻", f"首句「{lines[0][-1]}」"))
+    if ways:
+        noted_chars = [*([lines[0][-1]] if first_picked is not None else []), *ends]
+        noted_readings = [*([first_picked] if first_picked is not None else []), *ways[0]]
+        notes.extend(_jiyun_notes(noted_chars, noted_readings))
     used = [*([lines[0][-1]] if first_rhymes else []), *ends]
     if len(set(used)) < len(used):
         faults.append(Fault("重韻", f"「{'、'.join(used)}」"))
@@ -275,16 +394,24 @@ def _joints(lines: Sequence[str], strict: bool) -> list[Fault]:
     return faults + [Fault("失粘", f"「{lines[at]}」與「{lines[at + 1]}」") for at in range(1, len(lines) - 1, 2) if opening[at] != opening[at + 1]]
 
 
-def _turns(units: Sequence[Sequence[str]], strict: bool) -> tuple[int, tuple[tuple[str, Reading], ...]] | None:
+def _turns(units: Sequence[Sequence[str]], strict: bool) -> tuple[int, int, tuple[tuple[str, Reading], ...], tuple[str, ...]] | None:
     """The fewest rhymes that carry the whole poem. A unit is the ends of the lines of one sentence: two units or more rhyme by their
     last, and one unit stands alone when its last two lines rhyme with each other."""
-    reach: list[tuple[int, tuple[tuple[str, Reading], ...]] | None] = [(0, ()), *[None] * len(units)]
+    reach: list[tuple[int, int, tuple[tuple[str, Reading], ...], tuple[str, ...]] | None] = [(0, 0, (), ()), *[None] * len(units)]
     for end in range(1, len(units) + 1):
         for begin in range(end):
             before, now = reach[begin], reach[end]
             chars = [unit[-1] for unit in units[begin:end]] if end - begin > 1 else list(units[begin][-2:])
-            if before and len(chars) > 1 and (now is None or before[0] + 1 < now[0]) and (ways := _rhymes(chars, None, WIDE_OF, strict)):
-                reach[end] = before[0] + 1, before[1] + tuple(zip(chars, ways[0]))
+            if before is None or len(chars) <= 1:
+                continue
+            matched = _near_rhymes(chars, None, strict, allow_shang_qu=True)
+            if not matched:
+                continue
+            picked, used_sq = matched
+            cand_key = (before[0] + 1, before[1] + int(used_sq))
+            if now is None or cand_key < (now[0], now[1]):
+                sq_note = (f"上去通押（{'／'.join(dict.fromkeys(one.rhyme for one in picked))}）",) if used_sq else ()
+                reach[end] = (*cand_key, before[2] + tuple(zip(chars, picked)), before[3] + sq_note)
     return reach[-1]
 
 
@@ -298,18 +425,31 @@ def old(text: str, *, strict: bool = True) -> Verdict:
     if len(lines) < 4 or not ways:
         return Verdict("", (Fault("體式", "四句以上，兩韻以上"),))
     form = "古絕" if len(lines) == 4 and {len(line) for line in lines} in ({5}, {7}) else "古詩"
+    # 柏梁體 (句句韻): every line ends in the same star-neighborhood rhyme (without duplicate rhyme words in short poems).
+    all_ends = [line[-1] for line in lines]
+    if len(lines) >= 4 and (bairiang := _near_rhymes(all_ends, None, strict, allow_shang_qu=False)):
+        picked, _ = bairiang
+        again = {c for c in all_ends if all_ends.count(c) > 1} if len(lines) <= 8 else {a for a, b in itertools.pairwise(all_ends) if a == b}
+        if not again:
+            notes = ["句句韻", *_jiyun_notes(all_ends, picked)]
+            return Verdict(form, (), tuple(notes), tuple((c, one.rhyme, one.fanqie) for c, one in zip(all_ends, picked)))
     ends = [unit[-1] for unit in ways[-1]]
     found = [whole for units in ways if (whole := _turns(units, strict))]
     if not found:
         if missing := [end for end in ends if not readings(end, strict=strict)]:
             return Verdict(form, (Fault("無音", f"「{'、'.join(missing)}」不見於《廣韻》"),))
         return Verdict(form, (Fault("出韻", f"「{'、'.join(ends)}」"),))
-    turns, rhymes = min(found, key=lambda whole: whole[0])
+    turns, _, rhymes, sq_notes = min(found, key=lambda whole: (whole[0], whole[1]))
     # A long poem may come back to a rhyme word, a short one or two neighbours may not.
     words = [char for char, _ in rhymes]
     again = {char for char in words if words.count(char) > 1} if len(lines) <= 8 else {one for one, other in itertools.pairwise(words) if one == other}
     faults = [Fault("重韻", f"「{char}」") for char in sorted(again)]
-    return Verdict(form, tuple(faults), (f"換韻{turns - 1}次",) if turns > 1 else (), tuple((char, one.rhyme, one.fanqie) for char, one in rhymes))
+    notes: list[str] = []
+    if turns > 1:
+        notes.append(f"換韻{turns - 1}次")
+    notes.extend(dict.fromkeys(sq_notes))
+    notes.extend(_jiyun_notes(words, [one for _, one in rhymes]))
+    return Verdict(form, tuple(faults), tuple(notes), tuple((char, one.rhyme, one.fanqie) for char, one in rhymes))
 
 
 NUMBERS = set("二三四五六七八九十百千萬兩")
@@ -567,14 +707,32 @@ def _wanted(kind: str, length: int) -> str:
         "中" if at == 0 and kind != "pp" or at == 2 and kind in ("zp", "pz") else SIGNS[sound] for at, sound in enumerate(tail))
 
 
+@functools.lru_cache(maxsize=1)
+def _usage_rhymes() -> dict[int, str]:
+    """Map verse-usage.json.gz rhyme word pools to current TOGETHER[0] group indices by reading membership."""
+    mapped: dict[int, list[str]] = {}
+    token = _MEANT.set({})
+    try:
+        for pool in _usage().get("rhymes", {}).values():
+            for char in pool:
+                for one in readings(char, strict=True):
+                    if one.sound == "p":
+                        for group_id in NARROW_OF.get(one.rhyme, ()):
+                            bucket = mapped.setdefault(group_id, [])
+                            if char not in bucket:
+                                bucket.append(char)
+    finally:
+        _MEANT.reset(token)
+    return {group_id: "".join(chars) for group_id, chars in mapped.items()}
+
+
 def offer(seed: str) -> dict[str, object]:
     """What helps before a 絕句 is written: words of three rhymes, and how the lines sound. Another seed gives other rhymes."""
     lot = random.Random(seed)
-    fitting = {number: [char for char in rhyme[:36] if any(one.sound == "p" and int(number) in NARROW_OF.get(one.rhyme, ()) for one in readings(char, strict=True))]
-               for number, rhyme in _usage().get("rhymes", {}).items()}
+    fitting = {number: list(rhyme[:36]) for number, rhyme in _usage_rhymes().items()}
     words = {number: chars for number, chars in fitting.items() if len(chars) >= 24}
     length, order = lot.choice((5, 7)), lot.choice((("zp", "pp", "pz", "zz"), ("pz", "zz", "zp", "pp")))
-    return {"rhymes": {TOGETHER[0].split("|")[int(number)] + "韻": "".join(lot.sample(words[number], 18)) for number in lot.sample(sorted(words), min(3, len(words)))},
+    return {"rhymes": {TOGETHER[0].split("|")[number] + "韻": "".join(lot.sample(words[number], 18)) for number in lot.sample(sorted(words), min(3, len(words)))},
             "lines": [_wanted(kind, length) for kind in order], "中": "either sound"}
 
 
@@ -591,6 +749,6 @@ def advice(form: str, text: str) -> dict[str, object]:
         shown.append({"line": line, "sounds": heard, "wanted": want})
     ends = [line[-1] for line in lines[1::2]]
     groups = sorted({number for end in ends for one in readings(end, strict=True) if one.sound == "p" for number in NARROW_OF.get(one.rhyme, ())})
-    words = _usage().get("rhymes", {})
-    return {"lines": shown, "中": "either sound", "words_that_rhyme": {end: words[str(number)] for number in groups[:3] if str(number) in words
+    words = _usage_rhymes()
+    return {"lines": shown, "中": "either sound", "words_that_rhyme": {end: words[number] for number in groups[:3] if number in words
                                                                         for end in [TOGETHER[0].split("|")[number] + "韻"]}}
