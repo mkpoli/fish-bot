@@ -113,7 +113,7 @@ def test_claims_no_missing_scan_that_nobody_looked_for_or_that_is_there():
 def test_an_edition_changed_or_removed_later_is_told_as_it_is_now():
     first, better = edited("甲", "清刊本", "甲館", "https://a.example/1"), edited("甲", "清刊本（八冊）", "甲館", "https://a.example/1", op="patch", match="清刊本")
     assert report(done("甲", first, better)).count("清刊本") == 1
-    gone = fish_bot._saved_entry("delete_roadmap_submission", {"id": "https://a.example/2"}, {"ok": True})
+    gone = fish_bot._saved_entry("edit_roadmap_entry", {"target_type": "edition", "op": "delete", "edition_id": "https://a.example/2"}, {"ok": True, "deleted": True, "id": "https://a.example/2"})
     told = report(done("甲", submitted("甲", "明刊本", "", "https://a.example/2"), gone, edited("甲", "宋刊本", "乙館", "https://a.example/3")))
     assert "明刊本" not in told and "宋刊本，乙館 https://a.example/3" in told
 
@@ -129,11 +129,21 @@ def test_lists_saved_by_the_version_before_are_still_reported():
 
 
 def test_what_was_there_already_is_named_too(room, monkeypatch):  # noqa: F811
-    there = [{"title": "博雅音", "edition": "清抄本", "holder": "中國國家圖書館", "href": "https://example.org/scan"},
-             {"title": "博雅音", "edition": "(版本待定)"}, {"title": "廣博雅音", "edition": "他本", "href": "https://example.org/other"}]
+    catalog = {
+        "dynamic": True,
+        "stages": [{"key": "dictionaries", "works": [
+            {"id": "w:1", "title": "博雅音", "editions": [
+                {"id": "e:1", "work_id": "w:1", "edition": "清抄本", "holder": "中國國家圖書館", "href": "https://example.org/scan"},
+                {"id": "e:2", "work_id": "w:1", "edition": "(版本待定)"},
+            ]},
+            {"id": "w:2", "title": "廣博雅音", "editions": [
+                {"id": "e:3", "work_id": "w:2", "edition": "他本", "href": "https://example.org/other"},
+            ]},
+        ]}],
+        "accounts": {},
+    }
     lookup = room(([], said("好"))).bot.lookup
-    monkeypatch.setattr(lookup, "_roadmap_entries", lambda: there)
-    monkeypatch.setattr(lookup, "_cached_site_json", lambda *_, **__: {"items": [], "overrides": []})
+    monkeypatch.setattr(lookup, "_cached_site_json", lambda *_, **__: catalog)
     told = report(done("博雅音", *lookup.roadmap_editions("博雅音"), state="exists"))
     assert "1. 博雅音：本来就有，清抄本，中國國家圖書館 https://example.org/scan" in told and "他本" not in told
 
@@ -141,8 +151,16 @@ def test_what_was_there_already_is_named_too(room, monkeypatch):  # noqa: F811
 def test_an_item_there_already_is_told_with_its_edition_at_the_end_of_a_list(room, monkeypatch):  # noqa: F811
     here = room(([], fish_bot.dataclasses.replace(listed("甲"), jobs=(fish_bot.Job("甲", TASK),))), (["甲"], said(job_state="exists")))
     here.shelf.append({"title": "甲"})
-    monkeypatch.setattr(here.bot.lookup, "_roadmap_entries", lambda: [{"title": "甲", "edition": "清抄本", "holder": "甲館", "href": "https://example.org/scan"}])
-    monkeypatch.setattr(here.bot.lookup, "_cached_site_json", lambda *_, **__: {})
+    catalog = {
+        "dynamic": True,
+        "stages": [{"key": "dictionaries", "works": [
+            {"id": "w:1", "title": "甲", "editions": [
+                {"id": "e:1", "work_id": "w:1", "edition": "清抄本", "holder": "甲館", "href": "https://example.org/scan"},
+            ]},
+        ]}],
+        "accounts": {},
+    }
+    monkeypatch.setattr(here.bot.lookup, "_cached_site_json", lambda *_, **__: catalog)
     here.call()
     here.go_on(2)
     assert here.states() == ["exists"] and "甲：本来就有，清抄本" in here.said[-1] and "https://example.org/scan" in here.said[-1]
@@ -212,5 +230,9 @@ def test_part_of_an_address_and_several_editions_at_once():
 def test_a_corrected_submission_still_says_what_its_link_covers():
     args = {"title": "甲", "edition": "清刊本（三冊）", "url": "https://a.example/1"}
     first = fish_bot._saved_entry("submit_roadmap_iiif", args, {"ok": True, "item": {"id": "x", **args}, "volumes": {"linked": 1}})
-    second = fish_bot._saved_entry("update_roadmap_submission", {"id": "x", "holder": "甲館"}, {"ok": True, "item": {"id": "x", **args, "source_url": args["url"], "holder": "甲館"}})
+    second = fish_bot._saved_entry(
+        "edit_roadmap_entry",
+        {"target_type": "edition", "op": "patch", "edition_id": "x", "patch": {"holder": "甲館"}},
+        {"ok": True, "edition": {"id": "x", "edition": args["edition"], "href": args["url"], "holder": "甲館"}},
+    )
     assert report(done("甲", first, second)).splitlines()[1] == "1. 甲：清刊本（三冊），甲館，链接只到第一册 https://a.example/1"
