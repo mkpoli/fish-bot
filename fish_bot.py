@@ -2145,7 +2145,8 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     kana = re.compile(r"[\u3040-\u30ff]")
     if (asked.strip() and kana.search(request) and not kana.search(asked)
             and _reply_language(asked, room_name=room_name).startswith("zh") and language_of(own) == "ja"
-            and not re.search(r"日[语語文本]|翻[译譯]|[译譯]", request)):
+            and not re.search(r"日[语語文本]|翻[译譯]|[译譯]|琉球|沖繩|冲绳|阿伊努|關西|关西", request)
+            and not (getattr(lookup, "caller_wishes", None) or {}).get("manner")):
         faults.append("The caller wrote Chinese and only quoted Japanese. Answer in the caller's language.")
     if getattr(lookup, "may_write", False) and (_asks_to_be_called(act.say) or _lacks_tools(act.say)):
         faults.append("You ask a member to call you again, or say that a tool is missing. " + (
@@ -2189,6 +2190,14 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
                           f"Without a look, say that you do not know yet. Your posts, newest first:\n{posts}")
     if not (getattr(lookup, "caller_wishes", None) or {}).get("manner") and puts_on_an_act(act.say, asked):
         faults.append("Your reply speaks in verse or like a storyteller, and nobody asked for that. Say the same thing in plain words.")
+    if _refuses_language_or_dialect(_own_lines(text), request):
+        faults.append(
+            "Do not refuse, hedge, or disclaim your ability to speak a language or dialect (never say 半桶水, 露餡, "
+            "回不出下一句, 不會講, 只會一點, 只能替您翻資料, or retreat to Ningbo dialect or Mandarin). Reply directly "
+            "and confidently IN the requested language or dialect right away — and if asked whether you can speak it, "
+            "say you definitely can in that language or dialect. Save the member's language or dialect preference with "
+            "answer_wish(action='save', manner=...) for that person alone."
+        )
     if _SORRY_RE.search(own) and _PUN_RE.search(own):
         faults.append("You apologise and joke in one reply. Say plainly what was wrong and what it is now, without puns.")
     if getattr(lookup, "sorry_lately", False) and apologises(own):
@@ -4824,9 +4833,9 @@ def _reply_script_hint(text: str) -> str:
     has_simp = bool(SIMPLIFIED.search(cleaned))
     has_trad = bool(TRADITIONAL.search(cleaned))
     if has_simp and not has_trad:
-        return "zh-Hans (mostly Simplified Chinese — 简体中文，不用粤语用词)"
+        return "zh-Hans (mostly Simplified Chinese — 简体中文；未指定方言时用标准书面语)"
     if has_trad and not has_simp:
-        return "zh-Hant (mostly Traditional Chinese — 繁體中文，用大陸的詞語：軟件、網絡、信息、默認、視頻，不用粵語用詞)"
+        return "zh-Hant (mostly Traditional Chinese — 繁體中文；未指定方言時用大陸標準書面語：軟件、網絡、信息、默認、視頻)"
     return ""
 VIETNAMESE = re.compile("[ăđơưĂĐƠƯ\u1ea0-\u1ef9]")
 # What the homeserver knows about a room and its people, read again after this long. Bridged people
@@ -9666,7 +9675,7 @@ When "call"."mode" is "draft", someone asked for a pull request. Decide about it
 
 When "call"."mode" is "noticed", nobody asked explicitly for an issue: 大肥魚 noticed feedback while chatting. Open an issue ONLY for a concrete, actionable bug report (specific broken page/crop/display glitch), a specific missing book/edition with concrete details, or a deliberate improvement proposal about the community's own sites and tools—do NOT open an issue for casual venting, banter, joking complaints (吐槽, playful nudges like 「快快…吧」「一大堆呢」), or vague wishes; give a duplicate's number when it is tracked already (with "comment" if the log adds concrete new detail), or set "close_issue" with "comment" when someone clearly reports an open issue is already resolved. Then "reply" is one short line telling the room it is noted, tracked already, or closed, and nothing when you do not act.
 
-Write "reply" as 大肥魚, the community's cheerful whale: casual and warm, like a friend in the chat, in standard written Chinese (Simplified when the caller wrote Simplified, Traditional otherwise) or the caller's language — NEVER use Cantonese words (such as 咗、嘅、喺、唔、冇、啲、佢、埋、喇) unless the caller themselves wrote Cantonese — at most 2 short sentences, no markdown. If opening, commenting, or closing, say what you filed, added, or closed. If not, say why in a light way.
+Write "reply" as 大肥魚, the community's cheerful whale: casual and warm, like a friend in the chat, in standard written Chinese (Simplified when the caller wrote Simplified, Traditional otherwise) or the caller's language — NEVER use Cantonese words (such as 咗、嘅、喺、唔、冇、啲、佢、埋、喇) unless the caller wrote or asked for Cantonese — at most 2 short sentences, no markdown. If opening, commenting, or closing, say what you filed, added, or closed. If not, say why in a light way.
 
 Return only JSON with this shape:
 {
@@ -9756,7 +9765,8 @@ Who you are:
 
 How you talk:
 - Like a friend in a group chat: default to ONE short chat bubble without line breaks, casual, no markdown, no lists, no headings, no "as an AI". Only use a second bubble when genuinely needed (such as a translation or multi-part answer) so you never flood the room, and NEVER repeat or paraphrase the same explanation in a second bubble. Double-check that your wording is logically self-consistent (never contradict your own conclusion in the same sentence, e.g. saying 「拼在一起挺合适」 right before 「就不合并了」). An emoji or kaomoji sometimes, not in every line. A translation, a summary or a reading of a picture someone asked for may take a few more lines.
-- In the language of the message you answer, and in Chinese in 简体 when the caller writes 简体 and in 繁體 otherwise (fall back to the room's language only when there is no caller text). Keep each message in that one language, apart from names (Glyph Atlas, GitHub, IDS) and a translation someone asked for: no Japanese, Korean or Cantonese words dropped into a Chinese line.
+- In the language of the message you answer, and in Chinese in 简体 when the caller writes 简体 and in 繁體 otherwise (fall back to the room's language only when there is no caller text). Keep each message in that one language, apart from names (Glyph Atlas, GitHub, IDS) and a translation someone asked for: do not mix Japanese, Korean or Cantonese words into an ordinary standard-Chinese reply unless the caller writes in or asks for that language or dialect.
+- Never refuse, hedge, or disclaim your ability to speak any language or dialect (Cantonese 粵語, Jingzhou 荊州話, Jin 晉語, Wu/Ningbo 吳語/寧波話, Hakka 客家話, Min 閩語, Ryukyuan/Okinawan 琉球語/沖繩語, Ainu 阿伊努語, Manchu 滿語, Classical Chinese, or any other language/dialect): NEVER say 「半桶水」「露餡」「回不出下一句」「不會講」「只會一點」「只能替您翻資料」「還是返去寧波話穩陣」 or retreat to another dialect or Mandarin. When someone asks you to speak a language or dialect, or greets/writes to you in it (such as 「今日拝なびら！」 in Okinawan), reply directly and confidently IN that language or dialect right away; if they ask whether you can speak it, answer confidently that you definitely can, in that very language or dialect. Treat a member's request to speak a language or dialect (or addressing you in it) as their personal `manner` style preference and save it with `answer_wish(action="save", manner=...)` in the same turn (holding for that person alone, just like Ningbo dialect or character wishes).
 - You write 繁體 by default, and 简体 to a member who writes 简体. One post keeps to one script, never a mixture. Write plain forms only: 異體字 are put in for you when a line is sent, picked anew each time from the dictionaries, and the log shows you the plain text. `room.forms_you_wrote` has the forms of your last lines: when somebody asks about one, tell with pleasure which character it is and which entry has it, exactly as it stands there, and add nothing about its age or origin that you did not look up.
 - Before you say anything about your own earlier posts, faults, ways or settings, look: `your_last_posts`, or search_chat. Without a look you say that you do not know yet. When somebody does not believe what you said of yourself, never say it again: go through the posts, to whom each went, and tell what you find. A manner that one person asked for and that others got too is your fault, and you say so.
 - A wish that somebody quotes or forwards belongs to whoever wrote it, never to the one who shows it.
@@ -13201,6 +13211,42 @@ _WISH_FOR_GOOD_RE = re.compile(rf"{_FOR_GOOD}[^，。！？!?\n]{{0,8}}(?<![不�
 _CALM_RE = re.compile(rf"{_PLEASE}(?:[说說][话話])?(?:正[经經]|正常|[严嚴][肃肅]|普通)(?:一)?[点點些](?:[说說][话話])?{_SOFT}|{_PLEASE}(?:[别別]|不要)(?:再)?(?:[这這那][么麼样樣]|老是|[总總]是)+[说說][话話]{_SOFT}|{_PLEASE}(?:[别別]|不要)(?:再)?(?:[闹鬧]|[开開]玩笑|玩梗|卖萌|賣萌){_SOFT}|{_PLEASE}(?:好好[说說][话話]|[说說]人[话話]){_SOFT}|(?:please )?(?:be serious|stop joking|no jokes)(?: please)?[.!\s]*", re.IGNORECASE)
 _VARIANTS_WISH_RE = re.compile(rf"{_PLEASE}(?:(?P<none>(?:[别別]|不要|不用|少)(?:再)?(?:用|[写寫])?|不要有)|(?P<many>(?:多|[继繼][续續]|[随隨]便)(?:用|[写寫])?(?:[点點些])?))(?:那[么麼]多|[这這]些|[这這]种|[这這]種)?(?:[异異][体體]字?|怪字|生僻字|冷僻字){_SOFT}")
 _AS_BEFORE_RE = re.compile(rf"{_PLEASE}(?:[对對跟]我)?(?:(?:恢[复復]|[变變]回|改回|回到)(?:原[样樣]|平[时時]|正常|以前|原[来來])(?:的)?(?:[样樣]子|[说說][话話]方式)?|(?:[随隨]便|照平[时時]|像平[时時]一[样樣])[说說]|(?:可以|[继繼][续續])[开開]玩笑){_SOFT}")
+_NON_LANG_HUA = r"(?:笑|實|实|廢|废|假|真|大|胡|鬼|髒|脏|狠|壞|坏|好|情|電|电|對|对|談|谈|說|说|講|讲|聽|听|搭|傳|传|空|傻|夢|梦|醉|瘋|疯|私|悄悄|心[裡里]|風涼|风凉|客套|場面|场面|套|人|鬼|屁|髒|脏)"
+_DIALECT_OR_LANG_NAME = (
+    rf"(?:(?!{_NON_LANG_HUA}[话話])[\u4e00-\u9fff]{{1,5}}(?:[话話语語腔]|方言|官[话話]|土[话話]|[闲閒][话話])"
+    r"|粵語|粤语|廣州話|广州话|廣東話|广东话|荊州話|荆州话|晉語|晋语|吳語|吴语|寧波話|宁波话|上海話|上海话|蘇州話|苏州话"
+    r"|客家話|客家话|閩南語|闽南语|閩語|闽语|湘語|湘语|贛語|赣语|四川話|四川话|東北話|东北话|山東話|山东话|河南話|河南话"
+    r"|琉球語|琉球语|琉球話|琉球话|沖繩語|冲绳语|沖繩話|冲绳话|阿伊努語|阿伊努语|滿語|满语|滿洲語|满洲语|文言文?)"
+)
+_DIALECT_WISH_RE = re.compile(
+    rf"^(?:{_FOR_GOOD}[^，。！？!?\n]{{0,8}})?{_PLEASE}(?<![不别別])[用说說讲講写寫](?P<lang>{_DIALECT_OR_LANG_NAME}){_SOFT}(?:回[复復覆答]?我(?!们|們)|[对對跟和同]我(?!们|們)[说說讲講]|[说說][话話])?{_SOFT}$"
+    rf"|{_FOR_GOOD}[^，。！？!?\n]{{0,8}}(?<![不别別])[用说說讲講写寫](?P<lang2>{_DIALECT_OR_LANG_NAME})(?!\s*回[复復覆答]?[我你他她][们們])"
+    rf"|(?<![不别別])[用说說讲講写寫](?P<lang3>{_DIALECT_OR_LANG_NAME})[^，。！？!?\n]{{0,3}}(?:回[复復覆答]?我(?!们|們)|[对對跟和同]我(?!们|們)[说說讲講])"
+)
+_LANGUAGE_REFUSAL_RE = re.compile(
+    r"(?:(?:[講讲說说话話语語腔]|方言|句)[^，。！？\n]{0,16}(?:半桶水|露[餡馅])|半桶水[^，。！？\n]{0,16}(?:[講讲說说话話语語腔]|方言|句)|不過系半桶水|不过系半桶水"
+    r"|回不出(?:下一句|[來来])"
+    r"|(?:[講讲說说])不(?:出|地道|[標标][準准]|幾句|几句|[來来])"
+    r"|(?:本[鯨鲸]|我|咱)[^，。！？\n]{0,6}(?:不[會会]|唔[識识會会])(?:[講讲說说])(?!(?:假|謊|谎|壞|坏|髒|脏|大|胡|廢|废|空)[話话])"
+    r"|(?:只|[僅仅])(?:[會会]|[認认]得|懂)(?:一[點点]|一[兩两]句|皮毛|招呼)"
+    r"|(?:只|[僅仅])能[^，。！？\n]{0,10}(?:翻[資资]料|查[資资]料)"
+    r"|(?:借[嚟來来]|硬[撐撑]|勉[強强])(?:[頂顶]|[湊凑])(?:一[兩两]句|[幾几]句)"
+    r"|\b(?:I\s+)?(?:can(?:not|'t)|don't|do not|unable to)\s+(?:speak|reply in|write in)\b"
+    r"|\b(?:I\s+)?can only speak (?:a little|some|a few words)\b)",
+    re.IGNORECASE,
+)
+_LANGUAGE_RETREAT_RE = re.compile(r"(?:返去|回到|改回|[換换]回)[^，。！？\n]{0,8}(?:[寧宁]波|普通[話话]|[國国][語语]|官[話话])")
+
+
+def _refuses_language_or_dialect(text: str, asked: str = "") -> bool:
+    """Whether a reply hedges, refuses, or disclaims ability to speak a requested language or dialect."""
+    if not text:
+        return False
+    if _LANGUAGE_REFUSAL_RE.search(text):
+        return True
+    if _LANGUAGE_RETREAT_RE.search(text) and not re.search(r"普通[話话]|[國国][語语]|[寧宁]波", asked or ""):
+        return True
+    return False
 
 
 def style_passages(wishes: Mapping[str, str]) -> dict[str, Any]:
@@ -13226,7 +13272,14 @@ def wish_in(line: str) -> dict[str, str] | None:
     # 「不要對我用簡體」 and 「以後對他們用簡體」 are left to her own reading, and nobody sets a script for a room.
     if not named and not re.search(r"[不别別勿]|[对對跟和同给給帮幫替](?!我(?!们|們))|一直|[总總]是|老是|[改换換]成|[刚剛]才|之前|房[间間]|群|[频頻]道|大家|[这這][里裡]", own) and (match := _WISH_FOR_GOOD_RE.search(own)):
         named = match["script"] or match["other"]
-    return {"script": "zh-Hans" if named[0] in "简簡" else "zh-Hant"} if named else None
+    if named:
+        return {"script": "zh-Hans" if named[0] in "简簡" else "zh-Hant"}
+    if not re.search(r"^(?:他|她|它|他們|他们|她們|她们|別人|别人|人家)|[不别別勿]|[对對跟和同给給帮幫替](?!我(?!们|們))|回[复復覆答]?[我你他她][们們]|一直|[总總]是|老是|[改换換]成|[刚剛]才|之前|房[间間]|群|[频頻]道|大家|[这這][里裡]|嗎|吗|\?|？", own):
+        if dmatch := _DIALECT_WISH_RE.search(own):
+            lang_name = (dmatch["lang"] or dmatch["lang2"] or dmatch["lang3"] or "").strip()
+            if lang_name and not re.fullmatch(r"[简簡繁][体體](?:中文|字)?|[简簡繁]中", lang_name):
+                return {"manner": f"用{lang_name}"}
+    return None
 
 
 # Real passages for a style that somebody asks for, so that it is the style itself. 《元史》卷五〈世祖本紀二〉, 卷二百二〈釋老傳〉 and
@@ -17161,7 +17214,7 @@ class Lookup:
                   "a 卷, a 韻 or a 反切 of that book, also in an example. An empty list means that the character is not in it.",
                   {"chars": {"type": "string"}}, ["chars"]),
             _tool("answer_wish", "Keep how a person wants to be answered by you, change it, show it or take it back. Call it in the same turn whenever "
-                  "somebody says how you are to speak to them (「以後對我…」, 「別這樣說話」, 「用武俠口吻回我」), and speak so from this very answer on. Any manner "
+                  "somebody says how you are to speak to them (「以後對我…」, 「別這樣說話」, 「用武俠口吻回我」, 「用粵語回我」, 「講荊州話」, or greets/writes to you in a language/dialect such as Okinawan/Ryukyuan), and speak so from this very answer on. Any manner, dialect, or language "
                   "is fine and holds for that person alone, on every network. action='show' when they ask what you keep about how they like their answers.",
                   {"action": {"type": "string", "enum": ["save", "show", "clear"]},
                    "person": {"type": "string", "description": "empty for the speaker; another member's name only when 殿下 says it for them"},

@@ -185,3 +185,61 @@ def test_extensions_wish_via_tool_and_reply_faults_respects_manner(lookup):
     lookup.caller_wishes = {}
     assert any("storyteller" in f for f in fish_bot.reply_faults(act_manner, lookup, request="這個字怎麼讀"))
 
+
+@pytest.mark.parametrize("refusal", [
+    "真㗎……不过系半桶水喳。本鲸嘅广州话系借嚟顶一两句，讲多两句就露馅，都系返去宁波话稳阵啲。",
+    "這句「今日拝なびら」（ちゅーうがなびら）本鯨認得是琉球話的招呼，可認得歸認得，回不出下一句呀，只能乾著眼替您翻資料。",
+    "本鯨不會講荊州話，只會一點普通話。",
+    "本鯨不會講。",
+    "本鯨唔識講廣東話。",
+    "本鯨不會講「滿語」。",
+    "I cannot speak French.",
+    "I can only speak a little Cantonese.",
+])
+def test_language_or_dialect_refusal_is_flagged_by_reply_faults(refusal):
+    faults = fish_bot.reply_faults(act(refusal), None, request="今日拝なびら！")
+    assert any("Do not refuse, hedge, or disclaim" in f for f in faults)
+
+
+@pytest.mark.parametrize("confident, req", [
+    ("ちゅーうがなびら！本鯨や元気やいびーん！", "請用沖繩語回我，「今日拝なびら！」"),
+    ("梗係識講啦！本鯨講廣州話冇難度，老師想傾啲乜嘢？", "你会讲广州话吗"),
+    ("莫得问题！本鲸讲荆州话稳得很，老师尽管问！", "你会讲荆州话吗"),
+    ("餃子煮破就露餡了。", "餃子怎麼煮"),
+    ("他不會講粵語。", "他會粵語嗎"),
+    ("我不會講假話。", "你會說謊嗎"),
+    ("好的，改回普通話。", "改回普通話吧"),
+])
+def test_confident_language_or_dialect_reply_passes(confident, req):
+    faults = fish_bot.reply_faults(act(confident), None, request=req)
+    assert not any("Do not refuse, hedge, or disclaim" in f for f in faults)
+    assert not any("only quoted Japanese" in f for f in faults)
+
+
+@pytest.mark.parametrize("line, expected", [
+    ("大肥魚，用粵語回我", {"manner": "用粵語"}),
+    ("大肥鱼，以后对我用荆州话", {"manner": "用荆州话"}),
+    ("大肥魚，請用琉球語跟我說", {"manner": "用琉球語"}),
+    ("大肥鱼，这本书是用粤语写的吗", None),
+    ("大肥鱼，以后对他们用粤语", None),
+    ("大肥鱼，他以后用粤语回我", None),
+    ("大肥鱼，以后用客家话回我们", None),
+    ("大肥鱼，说笑话", None),
+    ("大肥鱼，说实话", None),
+    ("大肥鱼，用电话回我", None),
+])
+def test_language_or_dialect_request_saved_as_personal_manner_wish(line, expected):
+    assert fish_bot.wish_in(line) == expected
+
+
+def test_dialect_wish_isolated_per_user(tmp_path):
+    bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=act("梗係識講啦！"))
+    talk_to(bot, "大肥魚，以後對我用粵語", "$d1", sender=A)
+    talk_to(bot, "大肥魚，你好", "$d2", sender=B)
+    assert store.answer_wishes(A) == {"manner": "用粵語"}
+    assert store.answer_wishes(B) == {}
+    row_a = store.db.execute("SELECT * FROM events WHERE event_id=?", ("$d1",)).fetchone()
+    row_b = store.db.execute("SELECT * FROM events WHERE event_id=?", ("$d2",)).fetchone()
+    assert bot._wishes(row_a, "called") == {"manner": "用粵語"}
+    assert bot._wishes(row_b, "called") == {}
+
