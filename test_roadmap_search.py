@@ -288,3 +288,38 @@ def test_roadmap_search_flags_incomplete_when_live_submissions_fail_or_malformed
     assert res["community_proposals_total"] is None
     assert "no silent truncation" not in res["note"]
     assert "do not claim" in res["note"].lower()
+
+
+def test_large_published_matches_do_not_starve_roadmap_pagination(tmp_path, monkeypatch):
+    huge_books = [
+        {"id": f"book-{i}", "title": f"中華再造善本長書名_{i}_" + "甲" * 600, "page_count": 100, "box_count": 500, "dating": "宋刻本"}
+        for i in range(15)
+    ]
+    submissions = [
+        {"id": f"sub-{i}", "title": f"再造書{i}", "edition": "宋刻本", "source_url": f"https://example.org/ZHSY{i:06d}.pdf"}
+        for i in range(40)
+    ]
+
+    def fake_json(url, **_):
+        if "/atlas/collection/status" in url:
+            return {"phase": "idle", "total": 0, "completed": 0, "pending": 0, "pages": 0, "additions": []}
+        if "/api/roadmap/submissions" in url:
+            return {"items": submissions, "overrides": []}
+        if "/atlas/books" in url:
+            return {"total": 15, "books": huge_books}
+        raise AssertionError(url)
+
+    lookup = _make_lookup(tmp_path)
+    monkeypatch.setattr(fish_bot, "_site_json", fake_json)
+    monkeypatch.setattr(lookup, "_roadmap_entries", lambda: [])
+
+    first = lookup.run("site_state", {"site": "glyphatlas", "kind": "roadmap", "query": "ZHSY"})
+    total_parts = int(first.get("parts") or 1)
+    assert total_parts <= 4
+    assert len(json.dumps(first, ensure_ascii=False)) <= fish_bot.MAX_TOOL_RESULT
+    seen = list(first.get("community_matches") or [])
+    for p in range(2, total_parts + 1):
+        nxt = lookup.run("site_state", {"site": "glyphatlas", "kind": "roadmap", "query": "ZHSY", "part": p})
+        assert len(json.dumps(nxt, ensure_ascii=False)) <= fish_bot.MAX_TOOL_RESULT
+        seen.extend(nxt.get("community_matches") or [])
+    assert len(seen) == 40

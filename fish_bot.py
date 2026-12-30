@@ -14932,16 +14932,29 @@ def _paginate_roadmap_matches(
     tagged = [("curated", row) for row in curated_rows] + [("community", row) for row in community_rows]
     # Reserve space for pagination metadata keys + note.
     page_budget = max(1200, budget - 320)
-    base_len = len(json.dumps(base_out, ensure_ascii=False))
+    first_base = dict(base_out)
+    # Keep page 1 base metadata well under half the budget so a large published_matches list never starves matches.
+    if isinstance(first_base.get("published_matches"), list) and len(json.dumps(first_base, ensure_ascii=False)) > page_budget // 2:
+        trimmed = list(first_base["published_matches"])
+        while trimmed and len(json.dumps({**first_base, "published_matches": trimmed}, ensure_ascii=False)) > page_budget // 2:
+            trimmed.pop()
+        if trimmed:
+            first_base["published_matches"] = trimmed
+        else:
+            first_base.pop("published_matches", None)
+    slim_base = {k: v for k, v in first_base.items() if k not in ("collection", "published_matches")}
+    first_base_len = len(json.dumps(first_base, ensure_ascii=False))
+    slim_base_len = len(json.dumps(slim_base, ensure_ascii=False))
+
     pages: list[tuple[list[dict[str, Any]], list[dict[str, Any]]]] = []
     cur_c: list[dict[str, Any]] = []
     cur_p: list[dict[str, Any]] = []
-    used = base_len + 48
+    used = first_base_len + 48
     for bucket, row in tagged:
         row_len = len(json.dumps(row, ensure_ascii=False)) + 2
         if (cur_c or cur_p) and used + row_len > page_budget:
             pages.append((cur_c, cur_p))
-            cur_c, cur_p, used = [], [], base_len + 48
+            cur_c, cur_p, used = [], [], slim_base_len + 48
         if bucket == "curated":
             cur_c.append(row)
         else:
@@ -14953,7 +14966,7 @@ def _paginate_roadmap_matches(
     total_parts = len(pages)
     idx = max(1, min(part, total_parts))
     page_c, page_p = pages[idx - 1]
-    out = dict(base_out)
+    out = dict(first_base if idx == 1 else slim_base)
     out["curated_matches"] = page_c
     if page_p:
         out["community_matches"] = page_p
@@ -22152,13 +22165,18 @@ class Lookup:
                     out_rm["matched_count"] = len(c_hits) + len(p_hits)
                     out_rm["curated_matches_total"] = len(c_hits)
                     out_rm["community_matches_total"] = len(p_hits)
-                    qs = urllib.parse.urlencode({"q": query, "limit": 15})
+                    qs = urllib.parse.urlencode({"q": query, "limit": 8})
                     with contextlib.suppress(ModelError, ValueError, OSError):
                         bdata = self._cached_site_json(f"{base}/atlas/books?{qs}")
                         out_rm["published_matches"] = [
-                            {"id": b.get("id"), "title": b.get("title"), "pages": b.get("page_count"),
-                             "crops": b.get("box_count"), "dating": b.get("dating")}
-                            for b in (bdata.get("books") or [])[:15]
+                            _compact_roadmap_row({
+                                "id": b.get("id"),
+                                "title": str(b.get("title") or "")[:80],
+                                "pages": b.get("page_count"),
+                                "crops": b.get("box_count"),
+                                "dating": str(b.get("dating") or "")[:30],
+                            })
+                            for b in (bdata.get("books") or [])[:8] if isinstance(b, dict)
                         ]
                     curated_compact = [_compact_roadmap_row(e, drop=("changed_by", "narrowed")) for e in c_hits]
                     community_compact = [_compact_roadmap_row(p) for p in p_hits]
