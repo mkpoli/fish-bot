@@ -91,13 +91,12 @@ def test_the_afternoon_of_27_december(table):
     table.member("大笨鱼告诉我虚假信息", "$false", to="$added", sender=ROY, after=36)
     assert table.passed[-1] == ("$false", "$keeper")
     table.take("$false")
-    said = list(table.said)
-    assert len(said) == 1 and said[0] in fish_bot.RELAY_LINES.values()
+    assert table.said == []
     for number, (body, to) in enumerate((("魚", ""), ("我說的虛假消息不是這一句", ""), ("魚 你這左右搖擺我一臉懵逼", "$keeper"))):
         table.member(body, f"$m{number}", to=to, sender=ROY)
         assert table.passed[-1] == (f"$m{number}", "$keeper")
         table.take(f"$m{number}")
-    assert called(table.bot) == [] and table.said == said
+    assert called(table.bot) == [] and table.said == []
 
 
 def test_without_a_receipt_she_answers_once_and_leaves_it(table):

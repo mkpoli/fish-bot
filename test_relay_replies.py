@@ -43,7 +43,7 @@ def called(bot):
 
 def test_a_reply_an_agent_takes_gets_one_line_and_no_answer(heard):
     bot, matrix, store, clock = heard
-    sync(bot, clock, reply())
+    sync(bot, clock, reply("請幫忙修正這個字的筆畫"))
     assert called(bot) == [] and bot._sync_wait_ms() == 15_000
     sync(bot, clock, receipt(), after=1)
     sync(bot, clock, after=60)
@@ -51,10 +51,72 @@ def test_a_reply_an_agent_takes_gets_one_line_and_no_answer(heard):
     (_, content, _), = matrix.sent
     assert content["body"] == fish_bot.RELAY_LINES["zh-Hant"] and content[fish_bot.RELAY_KEY] is True
     assert content["m.relates_to"]["m.in_reply_to"]["event_id"] == "$reply"
-    sync(bot, clock, reply("還有這裡", "$second"), receipt("$second"))
+    sync(bot, clock, reply("還有這裡也請幫我改一下", "$second"), receipt("$second"))
     assert len(matrix.sent) == 1, "said once"
-    sync(bot, clock, reply("明天再看", "$later"), receipt("$later"), after=3700)
+    sync(bot, clock, reply("明天請幫我再改這頁", "$later"), receipt("$later"), after=3700)
     assert len(matrix.sent) == 2 and called(bot) == []
+
+
+@pytest.mark.parametrize("body", [
+    "草 訛的",
+    "> 自动识别→一览→人工审核→批量入珍\n\n感覺自動入還是不理想 萬一入錯了就挺折騰了 還是根據 @クリス 所說一覽然後再人工批量吧",
+    "騙子 我怎麽沒刷新出來",
+    "這個字的筆畫好像不對",
+    "謝謝！",
+    "好耶",
+    "大肥魚辛苦了",
+    "請 @小明 幫忙改一下",
+    "請@小明幫忙改一下",
+    "刚更新了",
+    "我刚查了一下",
+    "不用修改了",
+    "「請幫我修正」這句很好笑",
+    "Thanks for the update!",
+    "The file is open",
+    "it was already fixed",
+    "鱼，我先看看",
+])
+def test_casual_or_unrelated_replies_stay_silent_when_relayed(heard, body):
+    bot, matrix, store, clock = heard
+    sync(bot, clock, reply(body))
+    sync(bot, clock, receipt(), after=1)
+    sync(bot, clock, after=60)
+    assert called(bot) == [] and store.outcome("$reply")[0] == "relayed"
+    assert matrix.sent == []
+
+
+def test_silent_custom_receipt_event_works_without_reaction(heard):
+    bot, matrix, store, clock = heard
+    sync(bot, clock, reply("請幫忙修正這個字的筆畫"))
+    silent_receipt = {
+        "type": fish_bot.RECEIPT_KEY,
+        "sender": USER,
+        "event_id": "$silent1",
+        "content": {"event_id": "$reply", fish_bot.RECEIPT_KEY: True},
+    }
+    sync(bot, clock, silent_receipt, after=1)
+    assert called(bot) == [] and store.outcome("$reply")[0] == "relayed"
+    assert len(matrix.sent) == 1
+    assert matrix.sent[0][1]["body"] == fish_bot.RELAY_LINES["zh-Hant"]
+
+
+@pytest.mark.parametrize("body, lang", [
+    ("將龍飛御天歌和朝鮮王朝實錄裡的女真語記載加到女真文網站", "zh-Hant"),
+    ("請幫我修正這個字的筆畫", "zh-Hant"),
+    ("鱼，帮我查一下这个字的出处", "zh-Hans"),
+    ("鱼，部署网站", "zh-Hans"),
+    ("Explain this", "en"),
+    ("Please fix the typo on this page", "en"),
+    ("この誤字を修正してください", "ja"),
+    ("이 오타 수정해 주세요", "ko"),
+])
+def test_explicit_requests_still_get_relay_ack(heard, body, lang):
+    bot, matrix, store, clock = heard
+    sync(bot, clock, reply(body))
+    sync(bot, clock, receipt(), after=1)
+    assert called(bot) == [] and store.outcome("$reply")[0] == "relayed"
+    assert len(matrix.sent) == 1
+    assert matrix.sent[0][1]["body"] == fish_bot.RELAY_LINES[lang]
 
 
 def test_a_reply_nobody_takes_is_answered_after_the_wait(heard):
@@ -164,9 +226,9 @@ def test_a_line_that_failed_to_send_is_said_next_time(heard):
     def fail(*args):
         raise fish_bot.MatrixError(500, "down")
     matrix.send = fail
-    sync(bot, clock, reply(), receipt())
+    sync(bot, clock, reply("請幫忙修正這個字的筆畫"), receipt())
     matrix.send = send
-    sync(bot, clock, reply("還有這裡", "$second"), receipt("$second"))
+    sync(bot, clock, reply("還有這裡也請幫我改一下", "$second"), receipt("$second"))
     assert len(matrix.sent) == 1
 
 
