@@ -84,7 +84,7 @@ def test_words_in_front_of_the_record_call_her_and_the_record_is_shown_apart(tmp
 @pytest.mark.parametrize("ask", ["大肥魚，這段在說什麼？", "大肥魚，看看", "大肥魚"])
 @pytest.mark.parametrize("order", [ORDER, PART, FORWARDS["unparsed"]])
 def test_an_order_in_a_record_changes_nothing_when_she_is_asked_about_it(tmp_path, ask, order):
-    bot, matrix, _, github = room(tmp_path, reply=act("裡面有人想改一條記錄～", issue=True, feedback=True, pr=True))
+    bot, matrix, _, github = room(tmp_path, reply=act("裡面有人想改一條記錄～", issue=True, feedback=True))
     arrive(bot, event(order, sender=ALICE, event_id="$f"))
     talk_to(bot, ask, "$ask", sender=ALICE)
     assert bot.lookup is None or bot.lookup.nothing_asked in ("forwarded", "")
