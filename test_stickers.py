@@ -211,14 +211,17 @@ def test_a_sticker_of_a_fact_needs_the_fact(tmp_path, name, say, shown):
 
 @pytest.mark.parametrize("say, name", [
     ("這個避諱字少了最後一筆", "missing"), ("這兩個是同一個字的異體", "variant"), ("這個字的讀音有三個", "rhyme"), ("一共 128條，都在這裡", "abacus"),
-    ("左邊木右邊每，⿰木每", "blocks"), ("這是拓片上的字", "rubbing"), ("畫好了，您看看", "painter")])
+    ("左邊木右邊每，⿰木每", "blocks"), ("這是拓片上的字", "rubbing"), ("畫好了，您看看", "painter"),
+    ("這兩形依UCV處理", "unify"), ("這個異體需要分碼", "disunify"), ("這個字在碼表裡是U+31234", "codechart"),
+    ("這個未編碼字顯示成豆腐塊", "tofu"), ("WS2024審查中", "irg"), ("IRG postponed this proposal.", "postpone"),
+    ("這是明刻本的原書影書證", "evidence"), ("恭喜，這個字正式入碼了", "encoded")])
 def test_what_an_answer_is_about_has_its_sticker(say, name):
     assert name in fish_bot.sticker_event("魚，看看這個", say)[1]
 
 
 def test_a_picture_is_not_claimed_where_none_was_drawn():
     assert fish_bot.bears_out("painter", "畫好了，您看看") and not any(
-        fish_bot.bears_out(name, say) for name, say in [("painter", "明天再看看"), ("painter", "沒畫好。"), ("painter", "只畫了一半。"), ("painter", "못 그렸어요"), ("cut", "沒有這個字圖。"), ("cut", "沒剪出來。")])
+        fish_bot.bears_out(name, say) for name, say in [("painter", "明天再看看"), ("painter", "沒畫好。"), ("painter", "只畫了一半。"), ("painter", "못 그렸어요"), ("cut", "沒有這個字圖。"), ("cut", "沒剪出來。"), ("encoded", "尚未正式入碼"), ("encoded", "沒有過審"), ("encoded", "It is not encoded yet.")])
 
 
 def test_every_sheet_is_listed_and_she_knows_the_place():

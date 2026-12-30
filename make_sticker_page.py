@@ -17,6 +17,7 @@ SHEETS = (
     ("2026-12-a.webp", "64 stickers — original 16 by @wr3162 + first 48 community additions"),
     ("2026-12-29-a.webp", "16 stickers — 29 December 2026"),
     ("2026-12-29-b.webp", "28 stickers — 29 December 2026"),
+    ("2026-12-30-a.webp", "8 stickers — Unicode & IRG set (30 December 2026)"),
 )
 
 
