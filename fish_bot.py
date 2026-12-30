@@ -2681,13 +2681,6 @@ TELL_LINES = {
 TELL_REPLIES_POLL_MS = 30_000
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Refuse redirects so a scoped bearer token never leaves the configured hub URL."""
-
-    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
-        return None
-
-
 def _fetch_tell_replies(url: str, token: str, after_id: int) -> list[dict[str, Any]]:
     """Fetch replies to 大肥魚's private messages from the hub's scoped `/fish/replies` route."""
     sep = "&" if "?" in url else "?"
@@ -2696,7 +2689,7 @@ def _fetch_tell_replies(url: str, token: str, after_id: int) -> list[dict[str, A
         target,
         headers={"authorization": f"Bearer {token}", "user-agent": "fish-bot"},
     )
-    with urllib.request.build_opener(_NoRedirect).open(req, timeout=15) as resp:
+    with _opener(_NoRedirect).open(req, timeout=15) as resp:
         data = json.loads(resp.read(2_000_000))
     raw = data.get("replies") if isinstance(data, dict) else None
     return [row for row in raw if isinstance(row, dict)] if isinstance(raw, list) else []
