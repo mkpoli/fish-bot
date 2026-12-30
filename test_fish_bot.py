@@ -13556,6 +13556,7 @@ def test_a_compendium_write_nests_the_quotes_of_its_own_prose_only(tmp_path, mon
     said = "他說「「街」的俗字」"
     lookup.run("rare_add_record", {"related": [{"character": "街", "basis": said}],
                                    "sightings": [{"place": said, "title": said, "aliases": [said],
+                                                  "pictures": [{"url": "https://example.org/p.png"}],
                                                   "vias": [{"quote": said}], "quotes": [{"text": said}]}]})
     written = json.loads(store.db.execute("SELECT arguments FROM compendium_writes").fetchone()[0])
     assert written["related"][0]["basis"] == written["sightings"][0]["place"] == "他說「『街』的俗字」"
