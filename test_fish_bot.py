@@ -15017,3 +15017,44 @@ def test_pictures_reply_to_bot_skips_bot_sticker_and_recovers_parent_companion_i
     assert indices == [img1_idx], f"Expected [{img1_idx}], got {indices} (bot sticker={botstk_idx})"
 
 
+def test_pictures_explicit_ancestor_beats_adjacent_and_forward_skips_other_reply(tmp_path):
+    """Codex review regressions: (1) explicit reply_to ancestor image beats an adjacent image;
+    (2) forward companion scan skips images explicitly replying to another conversation."""
+    matrix = FakeMatrix()
+    matrix.pictures = {
+        "mxc://example/ancestor": PNG,
+        "mxc://example/adj": PNG,
+        "mxc://example/other_reply": PNG,
+        "mxc://example/companion": PNG,
+    }
+    bot, _, store = make_bot(tmp_path, matrix=matrix)
+    t0 = fish_bot.now_ms() - 120_000
+    bot.ingest(ROOM, picture("$anc", sender="@alice:example", url="mxc://example/ancestor", ts=t0), backfilled=False)
+    q1 = event("看这张图", event_id="$q1", sender="@alice:example", ts=t0 + 10_000)
+    q1["content"]["m.relates_to"] = {"m.in_reply_to": {"event_id": "$anc"}}
+    bot.ingest(ROOM, q1, backfilled=False)
+    bot.ingest(ROOM, picture("$adj", sender="@alice:example", url="mxc://example/adj", ts=t0 + 10_500), backfilled=False)
+    bot_reply = event("收到", event_id="$bot1", sender=USER, ts=t0 + 20_000)
+    bot_reply["content"]["m.relates_to"] = {"m.in_reply_to": {"event_id": "$q1"}}
+    bot.ingest(ROOM, bot_reply, backfilled=False)
+    q2 = event("再看看", event_id="$q2", sender="@alice:example", ts=t0 + 30_000)
+    q2["content"]["m.relates_to"] = {"m.in_reply_to": {"event_id": "$bot1"}}
+    bot.ingest(ROOM, q2, backfilled=False)
+    rows = store.context(ROOM, fish_bot.now_ms() + 1000, 20)
+    anc_idx = next(i for i, r in enumerate(rows) if r["event_id"] == "$anc")
+    q2_idx = next(i for i, r in enumerate(rows) if r["event_id"] == "$q2")
+    assert [i for i, _ in bot.pictures(rows, 1, stop_at_bot=False, reply_to="$bot1", trigger=q2_idx)] == [anc_idx]
+
+    # Forward companion scan must ignore images replying to another thread
+    bot.ingest(ROOM, event("问个新问题", event_id="$q3", sender="@bob:example", ts=t0 + 40_000), backfilled=False)
+    other = picture("$other", sender="@bob:example", url="mxc://example/other_reply", ts=t0 + 40_100)
+    other["content"]["m.relates_to"] = {"m.in_reply_to": {"event_id": "$anc"}}
+    bot.ingest(ROOM, other, backfilled=False)
+    bot.ingest(ROOM, picture("$comp", sender="@bob:example", url="mxc://example/companion", ts=t0 + 40_400), backfilled=False)
+    rows2 = store.context(ROOM, fish_bot.now_ms() + 1000, 20)
+    q3_idx = next(i for i, r in enumerate(rows2) if r["event_id"] == "$q3")
+    comp_idx = next(i for i, r in enumerate(rows2) if r["event_id"] == "$comp")
+    assert [i for i, _ in bot.pictures(rows2, 1, stop_at_bot=True, trigger=q3_idx)] == [comp_idx]
+
+
+
