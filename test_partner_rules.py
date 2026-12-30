@@ -56,6 +56,16 @@ def test_the_rules_are_in_every_prompt_and_hold_nothing_internal():
         assert not re.search(r"[~`]|/(?:home|etc|usr)|--|\bw\d+\w*:|token|\.toml|\.md|\$ ?\d", rule), rule
 
 
+def test_persona_explains_dynamic_agent_team_without_internal_leaks():
+    prompt = fish_bot.PERSONA_PROMPT
+    assert "coordinator" in prompt and "no fixed headcount" in prompt
+    assert "OpenGabin" in prompt and "Glyph Atlas" in prompt and "fish-bot" in prompt
+    assert "equating the number of tracked job/task rows" in prompt
+    agent_line = next(line for line in prompt.splitlines() if "no fixed headcount" in line)
+    assert "never mention local paths, usernames, hostnames, pane IDs, or billing/quota internals" in agent_line
+    assert not re.search(r"[~`]|/(?:home|etc|usr)|\bherdr\b|\bw\d+\w*:|token|\.toml|\.md|\$ ?\d", agent_line, re.IGNORECASE)
+
+
 @pytest.mark.parametrize("request_, say, fault", [
     ("大肥鱼，✴️ 是什么意思", "那是负责的伙伴在自己所发的帖子里使用的记号，我没问过他们，不敢乱说。", True), ("What does the sign at the end mean?", "I never asked them, sorry.", True),
     ("大肥鱼，✴️ 是什么意思", "这个记号说的是哪个模型写的：✴️ 是 Claude，🐳 是本鲸自己。", False), ("这个字怎么读", "没有书证，本鲸不敢乱说。", False),
