@@ -14938,6 +14938,9 @@ def test_glyphotheca_is_community_space_not_han_input_site():
         "漢字檢索網站名叫「集字淵藪」：https://han.mkpo.li",
         "集字渊薮的避讳字表已更新",
         "集字淵藪新增《清化觀風》喃字對照（/thanh-hoa）",
+        "集字淵藪訓讀頁不是空的，已補48條",
+        "集字淵藪（han.mkpo.li）只是新增四頁",
+        "Glyphotheca is our community. Han Input is called Glyphotheca.",
     ]
     for line in bad_replies:
         faults = fish_bot.reply_faults(act(line), None)
