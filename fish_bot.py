@@ -2671,13 +2671,28 @@ TELL_LATE_MS = 3_600_000
 TELL_BYTES = 45_000
 TELL_PAUSES = (1.0, 1.0, 1.0, 2.0, 2.0, 3.0)
 TELL_LINES = {
-    "zh-Hans": {"told": "刚才说在路上的那件事，已经私信告诉殿下了～ 🐳", "late": "要告诉殿下的那件事还没送到，会自己接着送，送到了再跟您说～"},
-    "zh-Hant": {"told": "剛才說在路上的那件事，已經私信告訴殿下了～ 🐳", "late": "要告訴殿下的那件事還沒送到，會自己接著送，送到了再跟您說～"},
-    "ja": {"told": "さっきの件、殿下にちゃんと届いたよ～ 🐳", "late": "殿下への伝言はまだ届いてないの。自動でまた送るから、届いたら知らせるね～"},
-    "ko": {"told": "아까 그 일, 전하(殿下)께 개인 메시지로 전했어요~ 🐳", "late": "전하(殿下)께 드릴 말씀이 아직 도착하지 않았어요. 자동으로 다시 보내고, 도착하면 알려 드릴게요~"},
-    "vi": {"told": "Việc lúc nãy mình đã nhắn riêng cho 殿下 (Điện hạ) rồi nha~ 🐳", "late": "Tin nhắn cho 殿下 (Điện hạ) vẫn chưa tới. Nó sẽ tự gửi lại, tới rồi mình báo nha~"},
-    "en": {"told": "The matter from before has reached 殿下 by private message~ 🐳", "late": "The message to 殿下 has not arrived yet. It is sent again by itself, and I'll tell you when it is there~"},
+    "zh-Hans": {"told": "刚才说在路上的那件事，已经私信告诉殿下了～ 🐳", "late": "要告诉殿下的那件事还没送到，会自己接着送，送到了再跟您说～", "reply": "殿下回复："},
+    "zh-Hant": {"told": "剛才說在路上的那件事，已經私信告訴殿下了～ 🐳", "late": "要告訴殿下的那件事還沒送到，會自己接著送，送到了再跟您說～", "reply": "殿下回覆："},
+    "ja": {"told": "さっきの件、殿下にちゃんと届いたよ～ 🐳", "late": "殿下への伝言はまだ届いてないの。自動でまた送るから、届いたら知らせるね～", "reply": "殿下からの返信："},
+    "ko": {"told": "아까 그 일, 전하(殿下)께 개인 메시지로 전했어요~ 🐳", "late": "전하(殿下)께 드릴 말씀이 아직 도착하지 않았어요. 자동으로 다시 보내고, 도착하면 알려 드릴게요~", "reply": "전하(殿下)의 답장:"},
+    "vi": {"told": "Việc lúc nãy mình đã nhắn riêng cho 殿下 (Điện hạ) rồi nha~ 🐳", "late": "Tin nhắn cho 殿下 (Điện hạ) vẫn chưa tới. Nó sẽ tự gửi lại, tới rồi mình báo nha~", "reply": "殿下 (Điện hạ) trả lời:"},
+    "en": {"told": "The matter from before has reached 殿下 by private message~ 🐳", "late": "The message to 殿下 has not arrived yet. It is sent again by itself, and I'll tell you when it is there~", "reply": "Reply from 殿下:"},
 }
+TELL_REPLIES_POLL_MS = 30_000
+
+
+def _fetch_tell_replies(url: str, token: str, after_id: int) -> list[dict[str, Any]]:
+    """Fetch replies to 大肥魚's private messages from the hub's scoped `/fish/replies` route."""
+    sep = "&" if "?" in url else "?"
+    target = f"{url}{sep}after={max(0, int(after_id))}&limit=20"
+    req = urllib.request.Request(
+        target,
+        headers={"authorization": f"Bearer {token}", "user-agent": "fish-bot"},
+    )
+    with _opener(_NoRedirect).open(req, timeout=15) as resp:
+        data = json.loads(resp.read(2_000_000))
+    raw = data.get("replies") if isinstance(data, dict) else None
+    return [row for row in raw if isinstance(row, dict)] if isinstance(raw, list) else []
 _TELL_HOSTS_RE = re.compile(r"https://(?:matrix\.to|github\.com|(?:[\w-]+\.)*(?:glyphatlas\.org|mkpo\.li))(?:[/?#]\S*)?", re.ASCII)
 _TELLS = r"(?:告[訴诉]|[轉转]告|[轉转][給给]|[轉转][達达]|[傳传][達达]|[稟禀][報报]|私信|[說说]|[發发](?:了?[消訊讯信私]?[息信]?)?[給给]|[報报]告|通知|[回匯汇][報报])"
 # 「已經告訴殿下了」 says that it has arrived.
@@ -2699,8 +2714,21 @@ class Tells:
     """What members want 殿下 to know. The receiver is fixed on the maintainer's computer, which holds the key: neither
     the key nor an address is known here."""
 
-    def __init__(self, store: Store, matrix: Any, user_id: str) -> None:
+    def __init__(
+        self,
+        store: Store,
+        matrix: Any,
+        user_id: str,
+        *,
+        replies_url: str = "",
+        replies_token_file: Path | None = None,
+        fetch_replies: Callable[[str, str, int], list[dict[str, Any]]] | None = None,
+    ) -> None:
         self.store, self.matrix, self.user_id = store, matrix, user_id
+        self.replies_url = replies_url.strip()
+        self.replies_token_file = replies_token_file
+        self._fetch_replies = fetch_replies or _fetch_tell_replies
+        self._last_reply_poll_ms = 0
 
     def _clean(self, text: Any, length: int) -> str:
         return _one_line(without_account_ids(_KEYED_LINK_RE.sub("", str(text or ""))), length)
@@ -2796,12 +2824,64 @@ class Tells:
                 log.info("private message %s has arrived, version %d", tell_id, version)
                 self.store.set_setting("tell_due", "1")
 
+    def poll_replies(self, *, force: bool = False) -> int:
+        """Poll the hub's scoped `/fish/replies` route for 殿下's replies to 大肥魚's private messages."""
+        if not self.replies_url or self.replies_token_file is None:
+            return 0
+        now = now_ms()
+        if not force and now - self._last_reply_poll_ms < TELL_REPLIES_POLL_MS:
+            return 0
+        self._last_reply_poll_ms = now
+        token = _read_token_file(self.replies_token_file)
+        if not token:
+            return 0
+        cursor = int(self.store.setting("tell_replies_cursor") or 0)
+        try:
+            rows = self._fetch_replies(self.replies_url, token, cursor)
+        except (OSError, ValueError, urllib.error.URLError) as error:
+            log.warning("polling private replies failed: %s", error)
+            return 0
+        added = 0
+        highest = cursor
+        for row in rows:
+            hub_id = row.get("id")
+            tell_id = row.get("tell_id")
+            text = row.get("text")
+            at = row.get("at")
+            if type(hub_id) is not int or hub_id <= 0:
+                continue
+            if hub_id > highest:
+                highest = hub_id
+            if not isinstance(tell_id, str) or not tell_id.strip():
+                continue
+            if not isinstance(text, str) or not text.strip():
+                continue
+            at_sec = at if type(at) is int and at >= 0 else now // 1000
+            if self.store.record_tell_reply(hub_id, tell_id.strip(), text.strip(), at_sec):
+                added += 1
+        if highest > cursor:
+            self.store.set_setting("tell_replies_cursor", str(highest))
+        return added
+
 
 class Elsewhere:
     """The issues of the other repositories. They are asked for by an event, and the number comes back in another one."""
 
-    def __init__(self, store: Store, matrix: Any, user_id: str) -> None:
+    def __init__(
+        self,
+        store: Store,
+        matrix: Any,
+        user_id: str,
+        *,
+        replies_url: str = "",
+        replies_token_file: Path | None = None,
+        fetch_replies: Callable[[str, str, int], list[dict[str, Any]]] | None = None,
+    ) -> None:
         self.store, self.matrix, self.user_id = store, matrix, user_id
+        self.replies_url = replies_url.strip()
+        self.replies_token_file = replies_token_file
+        self._fetch_replies = fetch_replies or _fetch_tell_replies
+        self._last_reply_poll_ms = 0
 
     def _members(self, room_id: str) -> list[str]:
         """Every name of the people of a room, as they write it and as the bot calls them."""
@@ -2958,8 +3038,21 @@ class Changes:
     """Changes of issues that stand already. They are asked for by an event, like the issues of other repositories, and the
     answer comes in another one. The same change has the same number, so asking twice does it once."""
 
-    def __init__(self, store: Store, matrix: Any, user_id: str) -> None:
+    def __init__(
+        self,
+        store: Store,
+        matrix: Any,
+        user_id: str,
+        *,
+        replies_url: str = "",
+        replies_token_file: Path | None = None,
+        fetch_replies: Callable[[str, str, int], list[dict[str, Any]]] | None = None,
+    ) -> None:
         self.store, self.matrix, self.user_id = store, matrix, user_id
+        self.replies_url = replies_url.strip()
+        self.replies_token_file = replies_token_file
+        self._fetch_replies = fetch_replies or _fetch_tell_replies
+        self._last_reply_poll_ms = 0
 
     @staticmethod
     def number(event_id: str, request: dict[str, Any]) -> str:
@@ -3052,8 +3145,21 @@ class Progress:
     """How far a job of the agents is. The board stands in the account's own data; an old line is asked about by an event,
     which carries no word of the member, and the answer comes in another one."""
 
-    def __init__(self, store: Store, matrix: Any, user_id: str) -> None:
+    def __init__(
+        self,
+        store: Store,
+        matrix: Any,
+        user_id: str,
+        *,
+        replies_url: str = "",
+        replies_token_file: Path | None = None,
+        fetch_replies: Callable[[str, str, int], list[dict[str, Any]]] | None = None,
+    ) -> None:
         self.store, self.matrix, self.user_id = store, matrix, user_id
+        self.replies_url = replies_url.strip()
+        self.replies_token_file = replies_token_file
+        self._fetch_replies = fetch_replies or _fetch_tell_replies
+        self._last_reply_poll_ms = 0
         # Whether a room is one of the community's, so that what began there may be told in another.
         self.shared: Callable[[str], bool] = lambda room_id: False
 
@@ -5938,6 +6044,8 @@ class Config:
     read_own_pages: bool = False
     own_key_file: Path | None = None
     tell_dianxia: bool = False
+    tell_replies_url: str = ""
+    tell_replies_token_file: Path | None = None
     job_progress: bool = False
     deepseek_model: str = DEEPSEEK_MODEL
     github_token_file: Path | None = Path("/etc/fish-bot/github-token")
@@ -6054,6 +6162,14 @@ class Config:
         tell_dianxia = raw.get("tell_dianxia", cls.tell_dianxia)
         if not isinstance(tell_dianxia, bool):
             raise TypeError("tell_dianxia must be true or false")
+        tell_replies_cfg = raw.get("tell_replies") or {}
+        if not isinstance(tell_replies_cfg, dict):
+            raise TypeError("tell_replies must be a table")
+        tell_replies_url = str(tell_replies_cfg.get("url", cls.tell_replies_url)).strip()
+        if tell_replies_url:
+            tr_parts = urllib.parse.urlsplit(tell_replies_url)
+            if tr_parts.scheme != "https" or not tr_parts.hostname or tr_parts.username is not None or tr_parts.password is not None:
+                raise ValueError("tell_replies.url must be an https URL without credentials")
         job_progress = raw.get("job_progress", cls.job_progress)
         if not isinstance(job_progress, bool):
             raise TypeError("job_progress must be true or false")
@@ -6206,6 +6322,8 @@ class Config:
             read_own_pages=read_own_pages,
             own_key_file=path_field(raw, "own_key_file", cls.own_key_file),
             tell_dianxia=tell_dianxia,
+            tell_replies_url=tell_replies_url,
+            tell_replies_token_file=path_field(tell_replies_cfg, "token_file", cls.tell_replies_token_file),
             job_progress=job_progress,
             codex_vision_url=codex_vision_url,
             codex_vision_token_file=path_field(codex_vision, "token_file", cls.codex_vision_token_file),
@@ -7438,6 +7556,8 @@ class Store:
                         "ref_state TEXT NOT NULL, job_state TEXT NOT NULL, line TEXT NOT NULL, line_at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT '', said TEXT NOT NULL DEFAULT '', asked_at INTEGER NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS tell_asks(event_id TEXT PRIMARY KEY, tell_id TEXT NOT NULL, version INTEGER NOT NULL, room_id TEXT NOT NULL, sender TEXT NOT NULL, "
                         "lang TEXT NOT NULL, said TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS tell_routes(tell_id TEXT PRIMARY KEY, room_id TEXT NOT NULL, event_id TEXT NOT NULL, lang TEXT NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS tell_replies(hub_id INTEGER PRIMARY KEY, tell_id TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, posted_at INTEGER NOT NULL DEFAULT 0)")
         self.db.execute("CREATE TABLE IF NOT EXISTS names_borne(user_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(user_id, name))")
         columns = {row["name"] for row in self.db.execute("PRAGMA table_info(events)")}
         for column in ("media", "reply_to"):
@@ -7951,6 +8071,7 @@ class Store:
         self.db.execute("INSERT INTO tells(id, event_id, room_id, room, sender, who, what, wanted, links, created_at, changed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                         (tell_id, event_id, room_id, room, sender, who, what, wanted, json.dumps(links), now, now))
         self.db.execute("INSERT INTO tell_asks(event_id, tell_id, version, room_id, sender, lang, created_at) VALUES(?,?,1,?,?,?,?)", (event_id, tell_id, room_id, sender, lang, now))
+        self.db.execute("INSERT OR REPLACE INTO tell_routes(tell_id, room_id, event_id, lang) VALUES(?,?,?,?)", (tell_id, room_id, event_id, lang))
         self.db.commit()
 
     def join_tell(self, tell_id: str, event_id: str, room_id: str, sender: str, who: str, notes: list[str], links: list[str], lang: str) -> None:
@@ -8000,6 +8121,40 @@ class Store:
         done = self.db.execute("UPDATE tells SET sent_version=? WHERE id=? AND sent_version<? AND version>=?", (version, tell_id, version, version)).rowcount
         self.db.commit()
         return done > 0
+
+    def tell_by_id(self, tell_id: str) -> sqlite3.Row | None:
+        """Look up a tell matter and its reply language (falling back to durable tell_routes after 7-day pruning)."""
+        row = self.db.execute(
+            "SELECT t.id AS tell_id, t.room_id, t.event_id, "
+            "COALESCE((SELECT a.lang FROM tell_asks a WHERE a.tell_id=t.id ORDER BY a.created_at DESC LIMIT 1), 'zh-Hant') AS lang "
+            "FROM tells t WHERE t.id=?",
+            (tell_id,),
+        ).fetchone()
+        if row is not None:
+            return row
+        return self.db.execute(
+            "SELECT tell_id, room_id, event_id, lang FROM tell_routes WHERE tell_id=?",
+            (tell_id,),
+        ).fetchone()
+
+    def record_tell_reply(self, hub_id: int, tell_id: str, text: str, at: int) -> bool:
+        """Store a newly received reply from 殿下; returns True if new."""
+        done = self.db.execute(
+            "INSERT OR IGNORE INTO tell_replies(hub_id, tell_id, text, at) VALUES(?,?,?,?)",
+            (hub_id, tell_id, text, at),
+        ).rowcount
+        self.db.commit()
+        return done > 0
+
+    def tell_replies_pending(self) -> list[sqlite3.Row]:
+        """Replies from 殿下 that have not yet been posted back into their Matrix rooms."""
+        return self.db.execute(
+            "SELECT * FROM tell_replies WHERE posted_at=0 ORDER BY hub_id ASC"
+        ).fetchall()
+
+    def mark_tell_reply_posted(self, hub_id: int) -> None:
+        self.db.execute("UPDATE tell_replies SET posted_at=? WHERE hub_id=?", (now_ms(), hub_id))
+        self.db.commit()
 
     def drop_tells(self, where: str, *values: Any) -> None:
         """Delete matters for 殿下 and what waits on them. The list is written anew afterwards."""
@@ -23286,7 +23441,17 @@ class Bot:
             self.lookup.bot_user_id = config.user_id
             self.lookup.language = self._language
             self.lookup.looks = Looks(matrix, config.user_id) if config.read_own_pages else None
-            self.lookup.tells = Tells(self.store, matrix, config.user_id) if config.tell_dianxia else None
+            self.lookup.tells = (
+                Tells(
+                    self.store,
+                    matrix,
+                    config.user_id,
+                    replies_url=config.tell_replies_url,
+                    replies_token_file=config.tell_replies_token_file,
+                )
+                if config.tell_dianxia
+                else None
+            )
             self.lookup.progress = Progress(self.store, matrix, config.user_id) if config.job_progress else None
             if self.lookup.progress is not None:
                 self.lookup.progress.shared = lambda room_id: room_id in self.active_rooms
@@ -28420,6 +28585,29 @@ class Bot:
                 log.warning("saying what reached 殿下 in %s: %s", room_id, error)
                 continue
             self.store.set_tell_said(event_id, state)
+        self.tells.poll_replies()
+        for reply in self.store.tell_replies_pending():
+            hub_id = int(reply["hub_id"])
+            tell = self.store.tell_by_id(str(reply["tell_id"]))
+            if tell is None:
+                self.store.mark_tell_reply_posted(hub_id)
+                continue
+            room_id, event_id = str(tell["room_id"]), str(tell["event_id"])
+            if room_id not in self.active_rooms or self._outbox.get(room_id) or not agents_may_answer(now):
+                continue
+            lines = TELL_LINES.get(str(tell["lang"])) or TELL_LINES["en"]
+            body = f"{lines['reply']}\n{str(reply['text']).strip()}"
+            parts = _split_for_sign(body)
+            try:
+                for idx, part in enumerate(parts):
+                    content: dict[str, Any] = {"msgtype": "m.text", "body": with_own_sign(part)}
+                    if idx == 0 and event_id:
+                        content["m.relates_to"] = {"m.in_reply_to": {"event_id": event_id}}
+                    self.matrix.send(room_id, content, f"fish-tell-reply-{hub_id}-{idx}")
+            except MatrixError as error:
+                log.warning("relaying 殿下's reply %d in %s: %s", hub_id, room_id, error)
+                continue
+            self.store.mark_tell_reply_posted(hub_id)
 
     def tell_changes(self) -> None:
         """Give the links of the changes that could not be made at once, and ask again for those nobody answered."""

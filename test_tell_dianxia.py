@@ -244,3 +244,93 @@ def test_a_new_wish_is_not_covered_by_an_old_message(room, line, bad):
     room.lookup.told_dianxia, room.lookup.told_before = "", True
     faults = fish_bot.reply_faults(act("已經告訴殿下了"), room.lookup, request=line)
     assert any("nothing was sent" in fault for fault in faults) is bad
+
+
+def test_tell_replies_config_requires_https_and_loads_token_file(tmp_path):
+    token_file = tmp_path / "fish-replies-token"
+    token_file.write_text("scoped-secret\n", encoding="utf-8")
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text(
+        f'tell_dianxia = true\n[tell_replies]\nurl = "https://wh.mkpo.li/fish/replies"\ntoken_file = "{token_file}"\n',
+        encoding="utf-8",
+    )
+    cfg = fish_bot.Config.load(cfg_path)
+    assert cfg.tell_dianxia is True
+    assert cfg.tell_replies_url == "https://wh.mkpo.li/fish/replies"
+    assert cfg.tell_replies_token_file == token_file
+
+    bad_path = tmp_path / "bad.toml"
+    bad_path.write_text('[tell_replies]\nurl = "http://wh.mkpo.li/fish/replies"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="https URL"):
+        fish_bot.Config.load(bad_path)
+
+
+def test_dianxia_private_reply_is_polled_and_relayed_once_to_room(room, tmp_path):
+    token_file = tmp_path / "tell-replies-token"
+    token_file.write_text("scoped-only-token\n", encoding="utf-8")
+    done = room.tell(line="魚，請跟殿下說一下首頁第二段容易誤會")
+    tell_id = done["id"]
+
+    calls: list[tuple[str, str, int]] = []
+    batches = [
+        [
+            {"id": 7, "tell_id": tell_id, "text": "好的，我今晚改掉第二段。", "at": 1_798_500_050},
+            {"id": 8, "tell_id": "unknown-tell-id", "text": "ignored", "at": 1_798_500_051},
+        ],
+        [],
+    ]
+
+    def fake_fetch(url: str, token: str, after: int) -> list[dict]:
+        calls.append((url, token, after))
+        return batches.pop(0) if batches else []
+
+    room.tells.replies_url = "https://wh.mkpo.li/fish/replies"
+    room.tells.replies_token_file = token_file
+    room.tells._fetch_replies = fake_fetch
+
+    room.bot.tell_arrivals()
+    assert calls == [("https://wh.mkpo.li/fish/replies", "scoped-only-token", 0)]
+    assert sent_texts(room.matrix) == ["殿下回覆：\n好的，我今晚改掉第二段。 🐳"]
+    assert room.store.setting("tell_replies_cursor") == "8"
+
+    # Polling again within 30s is rate-limited; after 30s it polls with cursor=8 and never double-posts.
+    room.bot.tell_arrivals()
+    assert len(calls) == 1
+    room.now += fish_bot.TELL_REPLIES_POLL_MS
+    room.bot.tell_arrivals()
+    assert calls[-1] == ("https://wh.mkpo.li/fish/replies", "scoped-only-token", 8)
+    assert len(sent_texts(room.matrix)) == 1
+
+
+def test_tell_replies_network_error_does_not_advance_cursor(room, tmp_path):
+    token_file = tmp_path / "tell-replies-token"
+    token_file.write_text("scoped-only-token\n", encoding="utf-8")
+    room.tells.replies_url = "https://wh.mkpo.li/fish/replies"
+    room.tells.replies_token_file = token_file
+
+    def fail_fetch(_url: str, _token: str, _after: int) -> list[dict]:
+        raise OSError("hub unreachable")
+
+    room.tells._fetch_replies = fail_fetch
+    assert room.tells.poll_replies(force=True) == 0
+    assert room.store.setting("tell_replies_cursor") == ""
+
+
+def test_tell_reply_survives_7day_tell_pruning_and_empty_row_does_not_stall_cursor(room, tmp_path):
+    token_file = tmp_path / "tell-replies-token"
+    token_file.write_text("scoped-only-token\n", encoding="utf-8")
+    done = room.tell(line="魚，請跟殿下說一下")
+    tell_id = done["id"]
+    # Simulate 7-day pruning removing the delivered row from `tells`.
+    room.store.drop_tells("id=?", tell_id)
+    assert room.store.tell_by_id(tell_id) is not None
+
+    room.tells.replies_url = "https://wh.mkpo.li/fish/replies"
+    room.tells.replies_token_file = token_file
+    room.tells._fetch_replies = lambda _u, _t, _a: [
+        {"id": 10, "tell_id": tell_id, "text": "   ", "at": 1_798_500_050},
+        {"id": 11, "tell_id": tell_id, "text": "收到，晚點處理。", "at": 1_798_500_051},
+    ]
+    room.bot.tell_arrivals()
+    assert room.store.setting("tell_replies_cursor") == "11"
+    assert sent_texts(room.matrix) == ["殿下回覆：\n收到，晚點處理。 🐳"]
