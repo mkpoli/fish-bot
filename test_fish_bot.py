@@ -4899,7 +4899,7 @@ def test_a_request_stays_open_until_something_is_saved(tmp_path, monkeypatch):
     lines = [(MEMBER, "大肥鱼，把这张图片加入到珍字的⿰飠旋的证据中", ""), (USER, "本鯨沒看到圖。", ""), (MEMBER, "[image] a.jpg", ""), (MEMBER, "大肥鱼，是这张图", "")]
     bot, _ = asked_bot(tmp_path, monkeypatch, lines)
     assert bot.lookup.nothing_asked == ""
-    assert "result" in bot.lookup.run("rare_add_sighting", {"record": "R+2028"})
+    assert "result" in bot.lookup.run("rare_add_sighting", {"record": "R+2028", "pictures": [{"url": "https://example.org/2.jpg"}]})
     bot.turn(ROOM, "$e3", task="called")
     assert bot.lookup.nothing_asked == "unclear"
 
@@ -13556,6 +13556,7 @@ def test_a_compendium_write_nests_the_quotes_of_its_own_prose_only(tmp_path, mon
     said = "他說「「街」的俗字」"
     lookup.run("rare_add_record", {"related": [{"character": "街", "basis": said}],
                                    "sightings": [{"place": said, "title": said, "aliases": [said],
+                                                  "pictures": [{"url": "https://example.org/p.png"}],
                                                   "vias": [{"quote": said}], "quotes": [{"text": said}]}]})
     written = json.loads(store.db.execute("SELECT arguments FROM compendium_writes").fetchone()[0])
     assert written["related"][0]["basis"] == written["sightings"][0]["place"] == "他說「『街』的俗字」"
