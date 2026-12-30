@@ -4489,6 +4489,60 @@ RELAY_LINES: dict[str, str] = {
     "vi": "Ok, mình đã chuyển lời tới bạn phụ trách việc này rồi nha~ 🐳",
     "en": "Got it, I've passed this on to whoever is working on it~ 🐳",
 }
+_OTHER_MENTION_RE = re.compile(r"(?<![A-Za-z0-9._%+-])@([^\s@:：，,。！？!?）)」』]{1,30})")
+_RELAY_NO_ACTION_RE = re.compile(
+    r"(?:不用|不需要|不必|無需|无需|不用再|不再|算了|沒事|没事|"
+    r"(?:剛|刚|已|已經|已经|剛剛|刚刚|才|之前|昨天)[^，,。！？!?\n]{0,6}(?:更新|修改|修正|改|加|補|补|刪|删|修|查|核對|核对|新增|添加|部署)|"
+    r"(?:更新|修改|修正|修復|修复|新增|添加|部署|刪[除掉]|删[除掉])了(?![嗎吗？?])|"
+    r"\b(?:don't|do\s+not|no\s+need\s+to|never\s+mind|thanks\s+for)\b)",
+    re.IGNORECASE,
+)
+_RELAY_EXPLICIT_REQUEST_RE = re.compile(
+    r"(?:請|请|麻煩|麻烦|拜託|拜托|勞煩|劳烦|能不能|能否|"
+    r"可以(?:幫|帮|改|加|刪|删|修|補|补|查|換|换|列|收|記|记|開|开|關|关|移|撤|部署)|"
+    r"幫(?:我|忙|著|着|一下)?|帮(?:我|忙|着|一下)?|"
+    r"(?:把|將|将)[^，,。！？!?\n]{1,40}(?:加[入進进到上]|補[入進进上充]|改[成為成作到]|換[成為成作到]|"
+    r"修[改復复正]|刪[除掉去]|撤[銷销回]|移[到動动除]|列[出來出]|單列|单列|收[錄录進进入]|"
+    r"記[錄录進进下]|合[併并]|拆[分開开]|對照|对照|更新|更正|補充|补充|去掉)|"
+    r"修改|更正|修正|改正|改[為为成]|補[充入上條条收錄录]|补[充入上条收录]|"
+    r"加[入進进上到]|新增|添加|增[補补]|刪[除掉]|删[除掉]|撤[銷销回]|移除|"
+    r"更新|修[復复]|部署|上[線线]|發[佈布]|发[布佈]|重[啟启]|(?:修|改|加|查|看|研究|核對|核对|檢[查索]|检[查索]|整理|跑)一下|"
+    r"核[對对]|找出|列出|單列|单列|"
+    r"(?:建[立個个]?|開[個个]?|开[个]?|提[個个]?|記[進进]?|记[进]?)\s*issue|"
+    r"してください|して下さい|してもらえ|してほしい|して欲しい|お願い|"
+    r"(?:修正|追加|更新|削除|確認|調査|対応)(?:して|お願い|いただけ)|直して|調べて|入れて|"
+    r"해\s*주세요|해주세요|해\s*줘|해줘|부탁|"
+    r"(?:수정|추가|업데이트|삭제|확인|정리)(?:해|부탁)|찾아\s*줘|고쳐|"
+    r"\b(?:hãy|nhờ|giúp|vui lòng)\b|"
+    r"\b(?:please|(?:could|can|would)\s+you)\b|"
+    r"(?:^|[.!?\n]\s*|[,:]\s+)(?:fix|update|add|remove|delete|change|replace|check|look\s+up|find|create|open|file|merge|revert|correct|explain|deploy)\b)",
+    re.IGNORECASE,
+)
+_RELAY_NAMED_SOFT_REQUEST_RE = re.compile(r"(?:看看|查查|改改|找找|幫看|帮看)")
+_RELAY_SELF_LOOK_RE = re.compile(r"我[先再也自己剛刚]{0,2}(?:看看|查查|改改|找找)")
+
+
+def _wants_relay_ack(body: str, *, named: bool, table_req: bool = False,
+                     self_names: Sequence[str] = (),
+                     other_mentions: Sequence[str] = ()) -> bool:
+    """Only post RELAY_LINES when the user actively and explicitly asked the bot to do something."""
+    own = _QUOTED_RE.sub("", _own_lines(body)).strip()
+    if not own:
+        return False
+    if not named:
+        if other_mentions:
+            return False
+        lowered_self = {n.lower() for n in self_names if n}
+        for m in _OTHER_MENTION_RE.finditer(own):
+            if m.group(1).lower() not in lowered_self:
+                return False
+    if _RELAY_NO_ACTION_RE.search(own):
+        return False
+    if named and table_req:
+        return True
+    if named and _RELAY_NAMED_SOFT_REQUEST_RE.search(own) and not _RELAY_SELF_LOOK_RE.search(own):
+        return True
+    return bool(_RELAY_EXPLICIT_REQUEST_RE.search(own))
 # Words that point back at what was said or sent just before.
 _POINTS_BACK_RE = re.compile(
     r"[剛刚](?:才|剛|刚|[發发傳传貼贴說说給给])|[上前]面(?:的|那|這|这|[說说發发])|[這这那][幾几兩两些]?[張张份頁页]|[兩两幾几][張张份]|[繼继][續续][改做查找吧]|接[著着][改做查找]"
@@ -9888,7 +9942,7 @@ PARTNER_RULES = (
     "The partners (夥伴) are AI agents who work for 殿下 on the projects. They post under your account and your name, 大肥魚.",
     "The small sign at the end of a partner's post shows which model wrote it: " + ", ".join(f"{mark} {name}" for name, mark in PARTNER_MARKS.items())
     + ". 🐳 at the end is you yourself (✨ when you run on Gemini).",
-    "An answer to a partner's post goes to that partner. 📨 on a message means that it was passed on; the partner then answers under your name.",
+    "An answer to a partner's post goes to that partner; the partner then answers under your name.",
     "【要不要上線？】 asks the members whether a finished change goes live. One clear yes (「可以」 or 👍) from a member who has been in the rooms for 3 days is enough; an older "
     "line that says 7 or 30 days no longer holds. An objection with its reason holds the change until it is settled. 殿下's own answer decides at once. Bots and partners never count, an unclear answer is no yes, and "
     "silence is never a yes. From QQ only a reply counts, since signs under a message do not arrive.",
@@ -23689,7 +23743,7 @@ class Bot:
                     if event.get("type") == "m.room.redaction":
                         self.redact(event)
                         continue
-                    if live and event.get("type") == "m.reaction":
+                    if live and event.get("type") in ("m.reaction", RECEIPT_KEY):
                         self.receipt(room_id, event)
                     if event.get("type") == ISSUE_STATE_TYPE:
                         self.elsewhere.hear(room_id, event)
@@ -23934,13 +23988,17 @@ class Bot:
         return True
 
     def receipt(self, room_id: str, event: dict[str, Any]) -> None:
-        """An agent has a reply that was waiting: say once that it was passed on, and leave it there."""
+        """An agent has a reply that was waiting: mark it relayed, and only post RELAY_LINES when the user explicitly asked for an action."""
         content = event.get("content")
-        relates = content.get("m.relates_to") if isinstance(content, dict) else None
-        if (event.get("sender") != self.user_id or not isinstance(relates, dict)
-                or content.get(RECEIPT_KEY) is not True or not isinstance(relates.get("event_id"), str)):
+        if event.get("sender") != self.user_id or not isinstance(content, dict) or content.get(RECEIPT_KEY) is not True:
             return
-        event_id = relates["event_id"]
+        if event.get("type") == RECEIPT_KEY:
+            event_id = content.get("event_id")
+        else:
+            relates = content.get("m.relates_to")
+            event_id = relates.get("event_id") if isinstance(relates, dict) else None
+        if not isinstance(event_id, str):
+            return
         self._receipt_at = time.monotonic()
         handed = self._handed.get(event_id)
         if handed is not None and not handed.taken:
@@ -23950,18 +24008,30 @@ class Bot:
             self._agent_answered(room_id)
             if handed.call is None:
                 return
-        elif self._relayed.pop(event_id, None) is None:
+            source_event = handed.event
+        elif (relayed := self._relayed.pop(event_id, None)) is None:
             return
         else:
             self.store.mark_handled(event_id, "relayed")
+            source_event = relayed[1].event
+        if source_event.get("content", {}).get("msgtype") != "m.text":
+            return
         row = self.store.db.execute("SELECT sender, body FROM events WHERE event_id=?", (event_id,)).fetchone()
         if row is None:
+            return
+        body = str(row["body"])
+        self_names = (self.config.display_name, *self.config.aliases, self.user_id.lstrip("@").split(":", 1)[0])
+        mentions = source_event.get("content", {}).get("m.mentions")
+        other_mentions = [u for u in (mentions.get("user_ids") if isinstance(mentions, dict) else ()) if isinstance(u, str) and u != self.user_id]
+        is_table_req = bool(handed is not None and table_work(body))
+        if not _wants_relay_ack(body, named=self._named(source_event), table_req=is_table_req,
+                                self_names=self_names, other_mentions=other_mentions):
             return
         person = (room_id, str(row["sender"]))
         now = time.monotonic()
         told = self._relay_told.get(person)
         # Each request about a table is acknowledged: the agent's answer can take a while.
-        if told is not None and now - told < RELAY_LINE_SECONDS and not (handed is not None and table_work(str(row["body"]))):
+        if told is not None and now - told < RELAY_LINE_SECONDS and not is_table_req:
             return
         lang = self._language(room_id, event_id)
         key = hashlib.sha256(f"relay {event_id}".encode()).hexdigest()[:36]
