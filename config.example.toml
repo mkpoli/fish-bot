@@ -47,6 +47,12 @@ endpoint = "https://rare.glyphatlas.org/mcp"
 # endpoint = "https://han.mkpo.li"
 # token_file = "/etc/fish-bot/han-input-token"
 
+# [tell_replies]
+# Scoped route on the owner's message-hub returning ONLY replies to 大肥魚's private messages.
+# The token file holds the dedicated FISH_REPLIES_TOKEN that opens nothing else on the hub.
+# url = "https://wh.mkpo.li/fish/replies"
+# token_file = "/etc/fish-bot/tell-replies-token"
+
 [github]
 # A fine-grained token with Issues read/write on this repository only, and Metadata read-only.
 token_file = "/etc/fish-bot/github-token"
