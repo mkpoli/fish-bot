@@ -27158,14 +27158,28 @@ class Bot:
             )
             candidates: list[tuple[int, sqlite3.Row]] = []
             if ref_idx is not None:
-                candidates.append((ref_idx, events[ref_idx]))
-                ref_sender = str(events[ref_idx]["sender"])
-                ref_ts = int(_column(events[ref_idx], "ts") or 0)
-                for adj in (ref_idx - 1, ref_idx + 1):
-                    if 0 <= adj < len(events) and str(events[adj]["sender"]) == ref_sender:
-                        adj_ts = int(_column(events[adj], "ts") or 0)
-                        if not ref_ts or not adj_ts or abs(adj_ts - ref_ts) <= 120_000:
-                            candidates.append((adj, events[adj]))
+                ref_indices: list[int] = [ref_idx]
+                parent_id = str(_column(events[ref_idx], "reply_to") or "")
+                if parent_id:
+                    parent_idx = next(
+                        (i for i, row in enumerate(events) if str(_column(row, "event_id") or "") == parent_id),
+                        None,
+                    )
+                    if parent_idx is not None and parent_idx != ref_idx:
+                        ref_indices.append(parent_idx)
+                for r_idx in ref_indices:
+                    r_row = events[r_idx]
+                    r_sender = str(r_row["sender"])
+                    r_ts = int(_column(r_row, "ts") or 0)
+                    if not (r_sender == self.user_id and _column(r_row, "msgtype") == "m.sticker"):
+                        candidates.append((r_idx, r_row))
+                    for adj in (r_idx + 1, r_idx - 1):
+                        if 0 <= adj < len(events) and str(events[adj]["sender"]) == r_sender:
+                            if r_sender == self.user_id and _column(events[adj], "msgtype") == "m.sticker":
+                                continue
+                            adj_ts = int(_column(events[adj], "ts") or 0)
+                            if not r_ts or not adj_ts or abs(adj_ts - r_ts) <= 120_000:
+                                candidates.append((adj, events[adj]))
             elif trigger is not None and self.store is not None:
                 stored = self.store.db.execute("SELECT * FROM events WHERE event_id=?", (reply_to,)).fetchone()
                 if stored is not None:
@@ -27188,9 +27202,10 @@ class Bot:
                         break
         elif stop_at_bot and trigger is not None and 0 <= trigger < len(events) and count > 0:
             trig_ts = int(_column(events[trigger], "ts") or 0)
-            # Walk past unrelated chatter and a bot reply to someone else: the caller's
-            # own recent pictures still belong to the question they are asking now.
-            for idx in range(trigger, -1, -1):
+            # Bridges (e.g. QQ) often deliver a text+image post as m.text followed by m.image
+            # hundreds of milliseconds later; collect those companion images after trigger first
+            # so older images/stickers or a later bot ack never crowd them out.
+            for idx in range(trigger + 1, len(events)):
                 if len(found) >= count:
                     break
                 row = events[idx]
@@ -27202,12 +27217,41 @@ class Bot:
                 if sender != trig_sender:
                     continue
                 row_ts = int(_column(row, "ts") or 0)
-                if trig_ts and row_ts and trig_ts - row_ts > IMAGE_ATTACH_SECONDS * 1000:
+                if trig_ts and row_ts and row_ts - trig_ts > IMAGE_ATTACH_SECONDS * 1000:
                     break
+                if _column(row, "msgtype") == "m.sticker":
+                    continue
                 url = self._picture_for_row(row, fetches_left)
                 if url:
                     found.append((idx, url))
                     seen_indices.add(idx)
+            # Walk past unrelated chatter and a bot reply to someone else: the caller's
+            # own recent pictures still belong to the question they are asking now.
+            # Prefer real images over stickers so repeated stickers do not crowd out screenshots.
+            for want_stickers in (False, True):
+                for idx in range(trigger, -1, -1):
+                    if len(found) >= count:
+                        break
+                    if idx in seen_indices:
+                        continue
+                    row = events[idx]
+                    sender = str(row["sender"])
+                    if sender == self.user_id:
+                        if _column(row, "reply_sender") == trig_sender:
+                            break
+                        continue
+                    if sender != trig_sender:
+                        continue
+                    row_ts = int(_column(row, "ts") or 0)
+                    if trig_ts and row_ts and trig_ts - row_ts > IMAGE_ATTACH_SECONDS * 1000:
+                        break
+                    is_sticker = _column(row, "msgtype") == "m.sticker"
+                    if is_sticker != want_stickers:
+                        continue
+                    url = self._picture_for_row(row, fetches_left)
+                    if url:
+                        found.append((idx, url))
+                        seen_indices.add(idx)
 
         for index in range(len(events) - 1, max(-1, len(events) - 1 - lines), -1):
             if len(found) >= count:
