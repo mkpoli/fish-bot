@@ -14921,3 +14921,39 @@ def test_her_name_alone_behind_a_direct_question_or_after_silence(tmp_path, monk
     bot.gemini.act_value = act("三個")
     hear(bot, clock, "魚", "$again", after=10.0)
     assert [turn[0] for turn in bot.gemini.turns] == ["called", "follow", "called"]
+
+
+def test_glyphotheca_is_community_space_not_han_input_site():
+    assert "集字淵藪｜Glyphotheca" in fish_bot.PERSONA_CORE
+    assert "EXCLUSIVELY the name of the community group/space" in fish_bot.PERSONA_CORE
+    assert "漢字苑 = 汉字苑 = 字苑 = 字苑網 = Han Input = han-input = han.mkpo.li" in fish_bot.PERSONA_CORE
+
+    bad_replies = [
+        "已將48條訓讀條目補入集字淵藪訓讀頁：https://han.mkpo.li/hun",
+        "集字淵藪（han.mkpo.li）連上四個新專頁",
+        "Glyphotheca (han.mkpo.li) launched four new pages",
+        "Our community uses [Glyphotheca](https://han.mkpo.li/hun).",
+        "Han Input is called Glyphotheca.",
+        "集字淵藪是漢字檢索網站。",
+        "漢字檢索網站名叫「集字淵藪」：https://han.mkpo.li",
+        "集字渊薮的避讳字表已更新",
+        "集字淵藪新增《清化觀風》喃字對照（/thanh-hoa）",
+    ]
+    for line in bad_replies:
+        faults = fish_bot.reply_faults(act(line), None)
+        assert any("集字淵藪｜Glyphotheca" in f for f in faults), f"Expected fault for: {line}"
+
+    good_replies = [
+        "已將48條訓讀條目補入漢字苑（han.mkpo.li）訓讀頁：https://han.mkpo.li/hun",
+        "字苑網訓讀頁已上線：https://han.mkpo.li/hun",
+        "歡迎來到集字淵藪｜Glyphotheca 交流群！",
+        "集字淵藪的訓讀討論很熱烈。",
+        "集字淵藪的工具由群友維護。",
+        "Do not call han.mkpo.li Glyphotheca.",
+        "集字淵藪是本社群大群的名稱，https://han.mkpo.li/hun 應稱作漢字苑（字苑）訓讀頁。",
+        "Glyphotheca is our community space; Han Input lives at https://han.mkpo.li.",
+    ]
+    for line in good_replies:
+        faults = fish_bot.reply_faults(act(line), None)
+        assert not any("集字淵藪｜Glyphotheca" in f for f in faults), f"Unexpected fault for: {line}"
+

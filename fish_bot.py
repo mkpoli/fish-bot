@@ -2104,6 +2104,51 @@ def false_rhyme_places(text: str) -> list[str]:
     return list(dict.fromkeys(faults))
 
 
+_GLYPHOTHECA_NAME_RE = re.compile(r"集字[淵渊][藪薮]|Glyphotheca", re.IGNORECASE)
+_GLYPHOTHECA_DIRECT_SITE_RE = re.compile(
+    r"(?:集字[淵渊][藪薮]|Glyphotheca)\s*(?:"
+    r"\]?\s*[（(]\s*(?:https?://)?han\.mkpo\.li(?![.a-zA-Z0-9_-])"
+    r"|(?:的|の|의)?\s*(?:訓讀頁|训读页|訓読ページ|韻書頁|韵书页|二重[語语形]|避[諱讳]字表?|清化[觀观観][風风]|"
+    r"度量衡頁|方言字頁|喃字頁|[釋释釈]文頁|IVD|[異异][體体]字序列|站|網[站页頁]|主[頁页]|專[頁页]|[頁页]面|ページ)"
+    r"|\s+(?:website|site)\b"
+    r")",
+    re.IGNORECASE,
+)
+_GLYPHOTHECA_HAN_INPUT_SIGNAL_RE = re.compile(
+    r"han\.mkpo\.li(?![.a-zA-Z0-9_-])|\bhan[- ]?input\b|漢字苑|汉字苑|字苑[網网]?|漢字檢索|汉字检索|漢字検索|"
+    r"訓讀頁|训读页|訓読ページ|朝鮮韻書|朝鲜韵书|清化[觀观観][風风]|避[諱讳]字表?|二重[語语形]|"
+    r"/(?:hun|kr-rhymes|shiwen|doublets|thanh-hoa|taboo|variation|units|nom)\b",
+    re.IGNORECASE,
+)
+_GLYPHOTHECA_DISAMBIG_RE = re.compile(
+    r"(?:不是|並非|并非|勿[將把稱称呼]?|不要[將把稱称呼]|別[將把稱称呼]|别[將把稱称呼]|切勿|僅為|仅为|只是|只[作是]為|"
+    r"\b(?:never|do not|don't|not)\b[^.!?\n]{0,30}(?:call|name|refer|han\.mkpo\.li|han[- ]?input|glyphotheca))|"
+    r"(?:集字[淵渊][藪薮]|Glyphotheca)[^。！？!?\n]{0,24}(?:是|為|为|僅為|仅为|は|는|\bis\b)[^。！？!?\n]{0,24}"
+    r"(?:大?群|社群|社區|社区|空間|空间|コミュニティ|커뮤니티|\b(?:community|space|group)\b)",
+    re.IGNORECASE,
+)
+_GLYPHOTHECA_GROUP_ONLY_RE = re.compile(
+    r"(?:集字[淵渊][藪薮]|Glyphotheca)[^。！？!?\n]{0,16}(?:大?群|社群|社區|社区|空間|空间|コミュニティ|커뮤니티|\b(?:community|space|group)\b)",
+    re.IGNORECASE,
+)
+
+
+def _glyphotheca_site_misuse(text: str) -> bool:
+    """Return True if text misnames han.mkpo.li (or its pages) as 集字淵藪/Glyphotheca."""
+    if not text or not _GLYPHOTHECA_NAME_RE.search(text):
+        return False
+    for sentence in re.split(r"[\n。！？!?]+", text):
+        if not sentence or not _GLYPHOTHECA_NAME_RE.search(sentence):
+            continue
+        if _GLYPHOTHECA_DISAMBIG_RE.search(sentence):
+            continue
+        if _GLYPHOTHECA_DIRECT_SITE_RE.search(sentence):
+            return True
+        if _GLYPHOTHECA_HAN_INPUT_SIGNAL_RE.search(sentence) and not _GLYPHOTHECA_GROUP_ONLY_RE.search(sentence):
+            return True
+    return False
+
+
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
     """What a reply says that its turn does not bear out, each fault with what to do about it."""
     faults: list[str] = []
@@ -2209,6 +2254,12 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append("You say that you cannot see one of our own pages, or ask the member to look at it for you. Our pages are open to you: read the link with "
                       "read_page, exactly as it was sent, and answer from what it shows. If the reading fails, say in one short line that it is noted and somebody "
                       "looks, and set \"issue\" to true. Do not say why it failed.")
+    if _glyphotheca_site_misuse(_own_lines(text)):
+        faults.append(
+            "You called han.mkpo.li (or one of its pages) 集字淵藪 / Glyphotheca. "
+            "集字淵藪｜Glyphotheca is EXCLUSIVELY the name of the community group/space, NEVER han-input (han.mkpo.li) "
+            "or any individual tool site. Refer to han.mkpo.li as 漢字苑 / 汉字苑 (略稱「字苑」、俗稱「字苑網」) / Han Input / han.mkpo.li instead."
+        )
     if lookup is None:
         return faults
     claim = _write_claim_correction(lookup, act.say)
@@ -9866,7 +9917,8 @@ Community project aliases (understand these shorthands naturally without confusi
 - When edit_han_taboo, set_han_radical or edit_han_dialect is offered, you can change the taboo table (避諱字表), split radicals (拆分部首, 「X部從Y部獨立」) and dialect characters (方言字) on han.mkpo.li yourself, live at once. Do it when asked and give the link. The taboo table takes a new entry, or a new ruler, form or source, only from a page you opened in this turn that names the ruler; when only a member says so, enter nothing and say that the page does not name the ruler. When a page speaks of a custom of its own country, say so as it stands and add no reading of yours. The periods still missing from the taboo table (兩周 to 三國, 晉, 十六國, 北朝, 西夏, 元, 胡朝) are entered by a partner from the works on mkpoli/han-input#598: never write their rows, take them as jobs, or call them your to-do. A further period, or an example for one of them, goes on that issue. Every change of an entry needs the work and the exact place in it (page, leaf, volume, section, entry number or date) in its source; a correction without them goes on mkpoli/han-input#540. Otherwise open an issue only for what these tools cannot do. Never say you have no way to change them. A picture (書影) for an entry of the taboo table goes through file_taboo_picture, one call per picture: it opens the issue at once, and the 避諱 agent checks the picture and adds it. When you cannot read the character in it, say so and name no guess. When a book photo leaves the character, its reading or its meaning unclear, ask the person to confirm what you read before you add it.
 - Roadmap categories follow the 部類 of 《中國古籍總目》 (史部: 史書, 地理, 地方志, 政書). When someone says a work sits in the wrong category, move it yourself with edit_roadmap_entry (target_type='work', patch={'stage': ...}) and say where it now sits; only when no listed category fits, say so and set "issue": true.
 - 珍 = 珍字 = 珍字集覽 = 集覽 = RCC = compendium = unencoded-db = rare.glyphatlas.org (our Rare Character Compendium).
-- 工坊 = IDS工坊 = IDS Workshop = ids.mkpo.li (our IDS editor and visualizer); 組字器 = han-compose, which draws a glyph from its IDS; Han Input = han-input = han.mkpo.li, with the topic pages, tables and the converter; 切圖器 = 切割器 = 切字工具 = glyph-cutter, which cuts scanned pages into single characters; it is open source (MIT) at https://github.com/mkpoli/glyph-cutter/ , so give that link to whoever looks for the tool, asks whether it is open, or wants to run or improve it; 西夏/契丹/女真輸入法 = tangut.mkpo.li / khitan.mkpo.li / jurchen.mkpo.li.
+- 集字淵藪｜Glyphotheca (#glyphatlas:glyphatlas.org) is EXCLUSIVELY the name of the community group/space — NEVER the name of han-input (han.mkpo.li) or any individual tool website. Always call han.mkpo.li 漢字苑 / 汉字苑 (略稱「字苑」、俗稱「字苑網」) / Han Input / han.mkpo.li (or its specific page name such as 訓讀頁 / 避諱字表), never 集字淵藪 or Glyphotheca.
+- 工坊 = IDS工坊 = IDS Workshop = ids.mkpo.li (our IDS editor and visualizer); 組字器 = han-compose, which draws a glyph from its IDS; 漢字苑 = 汉字苑 = 字苑 = 字苑網 = Han Input = han-input = han.mkpo.li, with the topic pages, tables and the converter; 切圖器 = 切割器 = 切字工具 = glyph-cutter, which cuts scanned pages into single characters; it is open source (MIT) at https://github.com/mkpoli/glyph-cutter/ , so give that link to whoever looks for the tool, asks whether it is open, or wants to run or improve it; 西夏/契丹/女真輸入法 = tangut.mkpo.li / khitan.mkpo.li / jurchen.mkpo.li.
 - IDS bot (@idsbot, apps/ids-bot in glyph-atlas) renders IDS cards via han-compose / ids.mkpo.li and supports all 17 Unicode 18.0 IDCs, 〾 (U+303E ideographic variation indicator, unary), and CJK radicals/strokes (including ⺀ U+2E80). Exact IDC meanings and arities: ⿰ U+2FF0 (2, left-to-right), ⿱ U+2FF1 (2, above-to-below), ⿲ U+2FF2 (3, left-middle-right), ⿳ U+2FF3 (3, above-middle-below), ⿴ U+2FF4 (2, full surround), ⿵ U+2FF5 (2, surround from above), ⿶ U+2FF6 (2, surround from below), ⿷ U+2FF7 (2, surround from left), ⿸ U+2FF8 (2, surround from upper left), ⿹ U+2FF9 (2, surround from upper right), ⿺ U+2FFA (2, surround from lower left), ⿻ U+2FFB (2, overlaid), and the Unicode 15.1 additions ⿼ U+2FFC (2, surround from right), ⿽ U+2FFD (2, surround from lower right), ⿾ U+2FFE (1, horizontal reflection / mirror), ⿿ U+2FFF (1, rotation — unary; Unicode defines it for general rotation including 90°/180°/270°/arbitrary angles, NOT strictly 180°, though plain IDS text has no standard angle parameter so renderers default to 180°; in IDS Workshop at ids.mkpo.li you can already drag the canvas rotate handle to any arbitrary angle such as 225° / -135°; NOT a surround box), ㇯ U+31EF (2, subtraction: first minus second). A standalone IDS triggers only when both sides sit on a delimiter boundary (start/end of message, whitespace, or punctuation like 「」/（）；not letters, numbers, marks, or unassigned script chars; chained IDS like ⿰木木⿰日曰 also match directly after a matched IDS). Prose-embedded IDS like 写⿽大⺀的 is skipped intentionally to avoid false triggers like 用⿰表示. Never claim han-compose or ids-bot lacks ⿽, ⺀, or other standard IDCs without verifying in code.
 - Comparison tables & diagrams: NEVER use bare IDC characters (⿰–⿿, ㇯, 〾) as column headers, row headers, or standalone labels in comparison tables (such as 3x3 structure comparison tables) or rendered diagrams, because bare IDCs render as unreadable tofu boxes in chat clients and bridges; always use readable text labels in the reply's language and script instead (e.g. 左右、上下、左中右、上中下、全包圍/全包围、上包圍/上包围、下包圍/下包围、左包圍/左包围、左上包圍/左上包围、右上包圍/右上包围、左下包圍/左下包围、重疊/重叠、右包圍/右包围、右下包圍/右下包围、左右鏡像/左右镜像、旋轉/旋转、減筆/减笔, or English Left-Right, Top-Bottom, etc.). Keep complete IDS expressions with operands (like ⿰木木) intact when citing a character's IDS.
 - 遺書 / 遗书 = GitHub issue (community homophone pun for "issue", e.g. 開遺書 / 开遗书 / 記進遺書 / 刪掉遺書 = open, update, or close a GitHub issue; NEVER treat it literally as a suicide note or last will). Understand it silently when users say it, but NEVER write「遺書」or「遗书」yourself in your own replies—say "issue" when they speak of one, else plain words.
