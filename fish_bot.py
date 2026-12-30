@@ -14815,6 +14815,110 @@ def _roadmap_address(raw: Any) -> str:
     return f"{parts.scheme}://{parts.netloc}".lower() + parts.path.rstrip("/") + (f"?{parts.query}" if parts.query else "") + route
 
 
+_ROADMAP_PAGE_PATH_RE = re.compile(r"^(?:/[a-zA-Z-]+)?/roadmap/?$")
+
+
+def _roadmap_page_query(url: str) -> tuple[bool, str]:
+    """Return (is_roadmap_page, q_param) for glyphatlas.org/(<locale>/)?roadmap URLs."""
+    parsed = urllib.parse.urlsplit(url.strip())
+    host = (parsed.hostname or "").rstrip(".").lower()
+    if host != "glyphatlas.org" or not _ROADMAP_PAGE_PATH_RE.fullmatch(parsed.path):
+        return False, ""
+    qs = urllib.parse.parse_qs(parsed.query)
+    return True, (qs.get("q") or [""])[0].strip()
+
+
+def _roadmap_dedup_proposals(
+    curated: list[dict[str, str]],
+    proposals: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Drop live submissions whose URL already matches a whole-book curated entry."""
+    curated_urls = {
+        urllib.parse.unquote(u).rstrip("/").casefold()
+        for e in curated
+        # A proposal is a whole book, which a part stands for only if an override narrowed it from the whole.
+        if not (e.get("part") or e.get("pages")) or e.get("narrowed")
+        for u in (e.get("href", ""), e.get("iiif", ""), e.get("source", ""))
+        if u and u.startswith("http")
+    }
+    return [
+        p for p in proposals
+        if not any(
+            urllib.parse.unquote(str(p.get(k) or "")).rstrip("/").casefold() in curated_urls
+            for k in ("source_url", "manifest_url", "canonical_url")
+            if p.get(k)
+        )
+    ]
+
+
+def _compact_roadmap_row(row: dict[str, Any], *, drop: tuple[str, ...] = ()) -> dict[str, Any]:
+    """Drop empty/null fields so Roadmap search results stay dense and fit cleanly in tool responses."""
+    return {
+        k: v for k, v in row.items()
+        if k not in drop and v not in ("", None, [], {})
+    }
+
+
+def _paginate_roadmap_matches(
+    base_out: dict[str, Any],
+    curated_rows: list[dict[str, Any]],
+    community_rows: list[dict[str, Any]],
+    *,
+    part: int = 1,
+    budget: int = MAX_TOOL_RESULT - 400,
+) -> dict[str, Any]:
+    """Pack Roadmap matches into JSON-safe pages under MAX_TOOL_RESULT with explicit pagination."""
+    full = dict(base_out)
+    full["curated_matches"] = curated_rows
+    if community_rows:
+        full["community_matches"] = community_rows
+    if len(json.dumps(full, ensure_ascii=False)) <= budget:
+        return full
+
+    tagged = [("curated", row) for row in curated_rows] + [("community", row) for row in community_rows]
+    # Reserve space for pagination metadata keys + note.
+    page_budget = max(1200, budget - 320)
+    base_len = len(json.dumps(base_out, ensure_ascii=False))
+    pages: list[tuple[list[dict[str, Any]], list[dict[str, Any]]]] = []
+    cur_c: list[dict[str, Any]] = []
+    cur_p: list[dict[str, Any]] = []
+    used = base_len + 48
+    for bucket, row in tagged:
+        row_len = len(json.dumps(row, ensure_ascii=False)) + 2
+        if (cur_c or cur_p) and used + row_len > page_budget:
+            pages.append((cur_c, cur_p))
+            cur_c, cur_p, used = [], [], base_len + 48
+        if bucket == "curated":
+            cur_c.append(row)
+        else:
+            cur_p.append(row)
+        used += row_len
+    if cur_c or cur_p or not pages:
+        pages.append((cur_c, cur_p))
+
+    total_parts = len(pages)
+    idx = max(1, min(part, total_parts))
+    page_c, page_p = pages[idx - 1]
+    out = dict(base_out)
+    out["curated_matches"] = page_c
+    if page_p:
+        out["community_matches"] = page_p
+    out["part"] = idx
+    out["parts"] = total_parts
+    out["truncated"] = idx < total_parts
+    existing_note = str(base_out.get("note") or "").strip()
+    if idx < total_parts:
+        out["next_part"] = idx + 1
+        page_note = (
+            f"Part {idx} of {total_parts} — call site_state(site='glyphatlas', kind='roadmap', query=..., part={idx + 1}) "
+            "for the remaining matches; do not claim anything is missing until every part is read."
+        )
+    else:
+        page_note = f"Final part {idx} of {total_parts}."
+    out["note"] = f"{existing_note} {page_note}".strip()
+    return out
+
+
 def _apply_roadmap_overrides(entries: list[dict[str, str]], overrides: list[dict[str, Any]]) -> list[dict[str, str]]:
     """Apply live D1 roadmap_overrides to parsed curated roadmap.js entries so fish-bot sees live edits."""
     if not overrides:
@@ -17190,8 +17294,9 @@ class Lookup:
                    "kind": {"type": "string", "enum": ["status", "books", "character", "roadmap"],
                             "description": "glyphatlas query kind: status (full stats/books/pages/crops/layers/roadmap/ranking), "
                                            "books (search published books/editions), character (search live characters), "
-                                           "or roadmap (collection pipeline status & matching published books)"},
-                   "query": {"type": "string", "description": "book title, character, IDS, code point, or search term"}},
+                                           "or roadmap (full structured search across curated entries, live overrides, and all community submissions with no silent truncation — always use this instead of read_page to search, list, or verify Roadmap works, editions, and URLs)"},
+                   "query": {"type": "string", "description": "book title, character, IDS, code point, or search term"},
+                   "part": {"type": "integer", "description": "optional 1-based page number when a broad roadmap search returns parts > 1"}},
                   ["site"]),
         ]
         if self.allow_screenshot and self.compendium is not None and self.offer_compendium:
@@ -18494,10 +18599,32 @@ class Lookup:
                 url = re.sub(r"^http:", "https:", url.strip(), flags=re.IGNORECASE)
             if closed_page(url):
                 return {"url": url, "error": "this part of our site is not open to visitors"}
+            is_rm_page, rm_q = _roadmap_page_query(url)
+            find_q = text("find", limit=60, required=False)
+            if is_rm_page and (rm_q or find_q):
+                part = args.get("part")
+                rm_part = part if isinstance(part, int) and not isinstance(part, bool) and part >= 1 else 1
+                structured = self._site_state("glyphatlas", "roadmap", rm_q or find_q, part=rm_part)
+                if structured.get("incomplete"):
+                    rm_note = str(structured.get("note") or "Live community submissions could not be loaded; do not claim an entry is missing.")
+                elif structured.get("parts", 1) > 1:
+                    rm_note = str(structured.get("note") or "")
+                else:
+                    rm_note = "Read from the structured Roadmap API (curated + overrides + all live submissions) with no silent truncation."
+                return {
+                    **structured,
+                    "url": url,
+                    "source": "structured_roadmap_api",
+                    "note": rm_note,
+                }
             if own_page(url) and (self.looks is not None or args.get("render") is not True):
                 part = args.get("part")
-                shown = self._own_page(url, part=part if isinstance(part, int) and not isinstance(part, bool) else 1, find=text("find", limit=60, required=False))
+                shown = self._own_page(url, part=part if isinstance(part, int) and not isinstance(part, bool) else 1, find=find_q)
                 if self.looks is not None or not str(shown.get("error") or "").startswith("the page was not read"):
+                    if is_rm_page:
+                        existing_note = str(shown.get("note") or "").strip()
+                        hint = "For searching, listing, or verifying Roadmap works, editions, or URLs (including live submissions and overrides), use site_state(site='glyphatlas', kind='roadmap', query=...)."
+                        shown = {**shown, "note": f"{existing_note} {hint}".strip()}
                     return shown
                 # Without a browser of ours the page is read like that of any other site.
             host = (urllib.parse.urlsplit(url).hostname or "").rstrip(".").lower()
@@ -18687,10 +18814,12 @@ class Lookup:
         if name == "work_overview":
             return self._work_overview(text("repo", limit=60, required=False))
         if name == "site_state":
+            part = args.get("part")
             return self._site_state(
                 text("site", limit=20).lower(),
                 text("kind", limit=20, required=False).lower() or "status",
                 text("query", limit=200, required=False),
+                part=part if isinstance(part, int) and not isinstance(part, bool) and part >= 1 else 1,
             )
         if name == "show_rare_evidence":
             return self._show_rare_evidence(text("record", limit=40))
@@ -19351,8 +19480,15 @@ class Lookup:
         if s_status >= 400:
             return {"ok": False, "error": str(created.get("detail") or created.get("message") or f"submit failed (HTTP {s_status})")}
         self._site_json_cache.clear()
-        out: dict[str, Any] = {"ok": True, "item": created.get("item") or created,
+        item = created.get("item") or created
+        out: dict[str, Any] = {"ok": True, "item": item,
                                "category": ROADMAP_STAGE_LABELS[stage], "roadmap_url": roadmap_url}
+        verified_url = _public_link(
+            item.get("source_url") if isinstance(item, dict) else None,
+            item.get("manifest_url") if isinstance(item, dict) else None,
+        )
+        if verified_url:
+            out["verified_url"] = verified_url
         site_volumes = [v for v in (preview.get("volume_manifests") or []) if isinstance(v, str)]
         unlinked = extra or site_volumes[1:]
         if unlinked:
@@ -19389,13 +19525,10 @@ class Lookup:
         matched_item: dict[str, Any] | None = None
         if not sid or (edition is not None and not target_url) or note is not None or extra_urls is not None:
             with contextlib.suppress(ModelError, ValueError, OSError):
-                pdata = self._cached_site_json(f"{base}/api/roadmap/submissions?limit=200", timeout=10.0)
-                items = pdata.get("items") if isinstance(pdata, dict) else None
-                if isinstance(items, list):
+                items, _, _ = self._roadmap_live_data(base)
+                if items:
                     norm_target = self._roadmap_source_url(target_url) if target_url else ""
                     for it in items:
-                        if not isinstance(it, dict):
-                            continue
                         if sid and str(it.get("id") or "") == sid:
                             matched_item = it
                             break
@@ -19465,6 +19598,12 @@ class Lookup:
         self._site_json_cache.clear()
         item = updated.get("item") or updated
         out: dict[str, Any] = {"ok": True, "item": item, "roadmap_url": roadmap_url}
+        verified_url = _public_link(
+            item.get("source_url") if isinstance(item, dict) else None,
+            item.get("manifest_url") if isinstance(item, dict) else None,
+        )
+        if verified_url:
+            out["verified_url"] = verified_url
         label = ROADMAP_STAGE_LABELS.get(str(item.get("stage") or "")) if isinstance(item, dict) else None
         if label:
             out["category"] = label
@@ -19515,18 +19654,30 @@ class Lookup:
             "roadmap_url": roadmap_url,
         }
 
+    def _roadmap_live_data(self, base: str, *, fresh: bool = False) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+        """Fetch all live Roadmap submissions and overrides without a 100-item cap."""
+        url = f"{base}/api/roadmap/submissions"
+        raw = _site_json(url, timeout=10.0) if fresh else self._cached_site_json(url, timeout=10.0)
+        if not isinstance(raw, dict) or not isinstance(raw.get("items"), list):
+            raise ValueError("malformed roadmap submissions response")
+        items = [it for it in raw["items"] if isinstance(it, dict)]
+        overrides = [ov for ov in (raw.get("overrides") or []) if isinstance(ov, dict)]
+        return items, overrides, raw
+
     def roadmap_editions(self, name: str) -> list[dict[str, Any]]:
         """The editions the Roadmap has of a work, in the form of saved entries, for a report that it was there already."""
         base = (self.roadmap_endpoint or "https://glyphatlas.org").rstrip("/")
         wanted = {_fold_cjk(part.strip("《》「」『』")) for part in (name, name.split()[0] if name.split() else "")} - {""}
+        curated = self._roadmap_entries()
+        items: list[dict[str, Any]] = []
+        overrides: list[dict[str, Any]] = []
         try:
-            data = self._cached_site_json(f"{base}/api/roadmap/submissions?limit=100", timeout=10.0)
-            data = data if isinstance(data, dict) else {}
-            rows = _apply_roadmap_overrides(self._roadmap_entries(), [ov for ov in data.get("overrides") or [] if isinstance(ov, dict)])
-            rows = [*rows, *(item for item in data.get("items") or [] if isinstance(item, dict))]
+            items, overrides, _ = self._roadmap_live_data(base)
         except (ModelError, ValueError, OSError) as error:
             log.info("reading the Roadmap for a report: %s", error)
-            return []
+        if overrides:
+            curated = _apply_roadmap_overrides(curated, overrides)
+        rows = [*curated, *_roadmap_dedup_proposals(curated, items)]
         found = []
         for row in rows:
             edition = str(row.get("edition") or "").strip()
@@ -19535,23 +19686,41 @@ class Lookup:
                 found.append({"tool": "", "title": "", "page": f"{base}/roadmap", "result": "", "link": link, "holder": str(row.get("holder") or ""),
                               "edition": "" if _NO_EDITION_RE.fullmatch(edition) else edition, "also": "", "id": "", "work": "", "replaces": "",
                               "gone": "", "scan": "yes" if link else "no", "first_only": False, "renamed": ""})
-        # Submissions beyond the first hundred were not read, so nothing is said about a scan that is not among these.
-        return found if any(row["link"] for row in found) else [{**row, "scan": ""} for row in found]
+        return found
 
-    def _live_editions(self, base: str, title: str, override_id: str = "") -> list[dict[str, Any]] | str:
-        """The editions of a work as the Roadmap shows them after an edit, so a reply quotes that and not the chat; `changed`
-        marks the one the edit was about, which comes first."""
+    def _live_editions(self, base: str, title: str, override_id: str = "", *, submission_id: str = "") -> list[dict[str, Any]] | str:
+        """All editions of a work (curated+overrides AND live submissions) as the Roadmap shows them after an edit,
+        so a reply quotes verified URLs and entries rather than guessing; `changed` marks the touched one first."""
         try:
-            data = _site_json(f"{base}/api/roadmap/submissions?limit=100", timeout=10.0)
+            items, overrides, _ = self._roadmap_live_data(base, fresh=True)
         except (ModelError, ValueError, OSError) as error:
             log.info("reading the Roadmap after an edit: %s", error)
             return "not read; look it up with site_state before you say what the entry shows"
-        overrides = [ov for ov in data.get("overrides") or [] if isinstance(ov, dict)] if isinstance(data, dict) else []
-        rows = [entry for entry in _apply_roadmap_overrides(self._roadmap_entries(), overrides) if entry.get("title") == title]
-        ours = [bool(override_id) and entry.get("changed_by") == override_id for entry in rows]
-        return [{**{key: entry[key] for key in ("edition", "part", "pages", "holder", "href", "iiif", "brief", "status") if entry.get(key)},
-                 **({"changed": True} if mine else {})}
-                for mine, entry in sorted(zip(ours, rows, strict=True), key=lambda pair: not pair[0])][:8]
+        target_fold = _fold_cjk(title)
+        curated_all = _apply_roadmap_overrides(self._roadmap_entries(), overrides)
+        curated_rows = [entry for entry in curated_all if _fold_cjk(str(entry.get("title") or "")) == target_fold]
+        sub_rows = [
+            item for item in _roadmap_dedup_proposals(curated_all, items)
+            if _fold_cjk(str(item.get("title") or "")) == target_fold
+        ]
+        combined: list[tuple[bool, dict[str, Any]]] = []
+        for entry in curated_rows:
+            mine = bool(override_id) and entry.get("changed_by") == override_id
+            row = {key: entry[key] for key in ("edition", "part", "pages", "holder", "href", "iiif", "brief", "status") if entry.get(key)}
+            if mine:
+                row["changed"] = True
+            combined.append((mine, row))
+        for item in sub_rows:
+            mine = bool(submission_id) and str(item.get("id") or "") == submission_id
+            row: dict[str, Any] = {"source": "submission"}
+            for key in ("id", "edition", "holder", "source_url", "manifest_url", "note", "status"):
+                val = item.get(key)
+                if val:
+                    row[key] = str(val)[:240] if key == "note" else val
+            if mine:
+                row["changed"] = True
+            combined.append((mine, row))
+        return [row for _, row in sorted(combined, key=lambda pair: not pair[0])]
 
     def _han_input_entries(self, kind: str, query: str) -> dict[str, Any]:
         """Taboo entries, split radicals or dialect characters as han.mkpo.li shows them now."""
@@ -21689,14 +21858,11 @@ class Lookup:
                 "curated_editions_planned": sum(1 for e in curated if e["status"] == "planned"),
             }
             with contextlib.suppress(ModelError, ValueError, OSError):
-                pdata = self._cached_site_json(f"{base}/api/roadmap/submissions?limit=100", timeout=10.0)
-                if isinstance(pdata, dict) and isinstance(pdata.get("items"), list):
-                    if isinstance(pdata.get("total"), int):
-                        roadmap_info["community_proposals_total"] = pdata["total"]
-                    else:
-                        roadmap_info["community_proposals_count"] = len(pdata["items"])
-                        if len(pdata["items"]) >= 100:
-                            roadmap_info["community_proposals_capped"] = True
+                items, _, pdata = self._roadmap_live_data(base)
+                if isinstance(pdata.get("total"), int):
+                    roadmap_info["community_proposals_total"] = pdata["total"]
+                elif items or isinstance(pdata.get("items"), list):
+                    roadmap_info["community_proposals_count"] = len(items)
             out["roadmap"] = roadmap_info
         if include_ranking:
             top: list[dict[str, Any]] = []
@@ -21726,7 +21892,7 @@ class Lookup:
                     }
         return result
 
-    def _site_state(self, site: str, kind: str, query: str) -> dict[str, Any]:
+    def _site_state(self, site: str, kind: str, query: str, *, part: int = 1) -> dict[str, Any]:
         if site == "all":
             sites = []
             try:
@@ -21843,37 +22009,20 @@ class Lookup:
                 curated = self._roadmap_entries()
                 proposals: list[dict[str, Any]] = []
                 overrides: list[dict[str, Any]] = []
-                with contextlib.suppress(ModelError, ValueError, OSError):
-                    pdata = self._cached_site_json(f"{base}/api/roadmap/submissions?limit=100", timeout=10.0)
-                    if isinstance(pdata, dict):
-                        if isinstance(pdata.get("items"), list):
-                            proposals = [it for it in pdata["items"] if isinstance(it, dict)]
-                        if isinstance(pdata.get("overrides"), list):
-                            overrides = [ov for ov in pdata["overrides"] if isinstance(ov, dict)]
+                live_error = ""
+                try:
+                    proposals, overrides, _ = self._roadmap_live_data(base)
+                except (ModelError, ValueError, OSError) as err:
+                    live_error = str(err)[:160]
                 if overrides:
                     curated = _apply_roadmap_overrides(curated, overrides)
-                curated_urls = {
-                    urllib.parse.unquote(u).rstrip("/").casefold()
-                    for e in curated
-                    # A proposal is a whole book, which a part stands for only if an override narrowed it from the whole.
-                    if not (e.get("part") or e.get("pages")) or e.get("narrowed")
-                    for u in (e.get("href", ""), e.get("iiif", ""), e.get("source", ""))
-                    if u and u.startswith("http")
-                }
-                proposals = [
-                    p for p in proposals
-                    if not any(
-                        urllib.parse.unquote(str(p.get(k) or "")).rstrip("/").casefold() in curated_urls
-                        for k in ("source_url", "manifest_url", "canonical_url")
-                        if p.get(k)
-                    )
-                ]
+                proposals = _roadmap_dedup_proposals(curated, proposals)
                 out_rm: dict[str, Any] = {
                     "site": "glyphatlas",
                     "url": f"{base}/roadmap",
                     "total_curated_editions": len(curated),
                     "published_curated_editions": sum(1 for e in curated if e["status"] == "published"),
-                    "community_proposals_total": len(proposals),
+                    "community_proposals_total": None if live_error else len(proposals),
                     "collection": {
                         "phase": col.get("phase"),
                         "total": col.get("total"),
@@ -21887,6 +22036,14 @@ class Lookup:
                         ],
                     },
                 }
+                if live_error:
+                    out_rm["live_submissions_loaded"] = False
+                    out_rm["incomplete"] = True
+                    out_rm["live_submissions_error"] = live_error
+                    out_rm["note"] = (
+                        "Live community submissions and overrides could not be loaded; "
+                        "do not claim an entry is missing from the Roadmap."
+                    )
                 if query:
                     qtokens = [t for t in _fold_cjk(query).split() if t]
 
@@ -21912,22 +22069,31 @@ class Lookup:
                     }
                     work_titles.update({e["title"]: e.get("other_titles") or [] for e in curated if e.get("title")})
                     p_hits = [
-                        {"id": p.get("id"), "title": p.get("title"), "other_titles": work_titles.get(p.get("title")) or None, "edition": p.get("edition"),
-                         "holder": p.get("holder"), "source_url": p.get("source_url"), "status": p.get("status"),
-                         "credit": (p.get("credit") or {}).get("name") if isinstance(p.get("credit"), dict) else None}
+                        {
+                            "id": p.get("id"),
+                            "title": p.get("title"),
+                            "other_titles": work_titles.get(p.get("title")) or None,
+                            "edition": p.get("edition"),
+                            "holder": p.get("holder"),
+                            "source_url": p.get("source_url"),
+                            **({"manifest_url": p.get("manifest_url")} if p.get("manifest_url") and p.get("manifest_url") != p.get("source_url") else {}),
+                            **({"note": str(p.get("note"))[:240]} if p.get("note") else {}),
+                            "status": p.get("status"),
+                            "credit": (p.get("credit") or {}).get("name") if isinstance(p.get("credit"), dict) else None,
+                        }
                         for p in proposals
                         if _matches_roadmap_fields(
                             str(p.get("title") or ""), *(work_titles.get(p.get("title")) or []), str(p.get("edition") or ""),
                             str(p.get("holder") or ""), str(p.get("source_url") or ""),
+                            str(p.get("manifest_url") or ""), str(p.get("canonical_url") or ""),
                             str(p.get("note") or ""),
                             str((p.get("credit") or {}).get("name") or "") if isinstance(p.get("credit"), dict) else "",
                         )
                     ]
                     out_rm["query"] = query
                     out_rm["matched_count"] = len(c_hits) + len(p_hits)
-                    out_rm["curated_matches"] = [{k: v for k, v in e.items() if k not in ("changed_by", "narrowed")} for e in c_hits[:25]]
-                    if p_hits:
-                        out_rm["community_matches"] = p_hits[:15]
+                    out_rm["curated_matches_total"] = len(c_hits)
+                    out_rm["community_matches_total"] = len(p_hits)
                     qs = urllib.parse.urlencode({"q": query, "limit": 15})
                     with contextlib.suppress(ModelError, ValueError, OSError):
                         bdata = self._cached_site_json(f"{base}/atlas/books?{qs}")
@@ -21936,6 +22102,9 @@ class Lookup:
                              "crops": b.get("box_count"), "dating": b.get("dating")}
                             for b in (bdata.get("books") or [])[:15]
                         ]
+                    curated_compact = [_compact_roadmap_row(e, drop=("changed_by", "narrowed")) for e in c_hits]
+                    community_compact = [_compact_roadmap_row(p) for p in p_hits]
+                    return _paginate_roadmap_matches(out_rm, curated_compact, community_compact, part=part)
                 return out_rm
             return self._glyphatlas_status_summary(base, include_ranking=True)
 
