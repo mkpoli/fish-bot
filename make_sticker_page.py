@@ -2,6 +2,7 @@
 """Generate docs/stickers/index.html from fish_bot.STICKERS and docs/stickers/*.webp."""
 from __future__ import annotations
 
+import argparse
 import html
 import json
 from pathlib import Path
@@ -19,15 +20,16 @@ SHEETS = (
 )
 
 
-def render() -> str:
+def render(*, img_prefix: str = "../../stickers/") -> str:
     local = [s for s in fish_bot.STICKERS if not s.media]
     external = [s for s in fish_bot.STICKERS if s.media]
+    prefix = img_prefix.rstrip("/") + "/"
 
     cards: list[str] = []
     for idx, s in enumerate(local):
         name = html.escape(s.name)
         desc = html.escape(s.meaning)
-        src = f"../../stickers/{name}.png"
+        src = html.escape(f"{prefix}{s.name}.png", quote=True)
         # First sticker gets high fetch priority; below-the-fold stickers use lazy loading alone.
         img_attrs = 'fetchpriority="high"' if idx == 0 else ('loading="lazy"' if idx >= 12 else "")
         search_val = html.escape(f"{s.name} {s.meaning}".casefold())
@@ -301,7 +303,12 @@ def render() -> str:
 
 
 def main() -> None:
-    OUT_FILE.write_text(render(), encoding="utf-8")
+    parser = argparse.ArgumentParser(description="Generate the 大肥魚 sticker gallery HTML page.")
+    parser.add_argument("--out", type=Path, default=OUT_FILE, help="Output HTML path")
+    parser.add_argument("--img-prefix", default="../../stickers/", help="URL prefix for sticker PNGs")
+    args = parser.parse_args()
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(render(img_prefix=args.img_prefix), encoding="utf-8")
 
 
 if __name__ == "__main__":
