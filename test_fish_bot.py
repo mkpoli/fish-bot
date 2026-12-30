@@ -871,6 +871,8 @@ def test_pr_request_files_normal_issue_without_draft_pr_label_and_keeps_readonly
     assert {"github_search", "github_read", "github_item", "site_state", "read_page", "work_overview"} <= tool_names
     assert not any("draft" in name or name == "fish_pr" for name in tool_names)
     assert "do NOT claim you will open a draft PR yourself" in fish_bot.PERSONA_PROMPT
+    assert fish_bot.promises_handover(("I'll note the code fix as an issue.",))
+    assert not fish_bot.promises_handover(("Should I note the code fix as an issue?",))
 
 
 def test_config_ignores_legacy_draft_pr_keys(tmp_path):

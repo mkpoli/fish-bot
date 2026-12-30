@@ -760,7 +760,8 @@ _HANDOVER_RE = re.compile(
     r"|(?:[挂掛补補记記写寫贴貼]|加)(?:[到进進上在入]|好|[给給])[^，。！？\n]{0,10}#\d{2,}"
     r"|[补補记記挂掛贴貼](?:[到进進]|在)\s*\d{3,5}\s*[里裡](?!面)"
     r"|(?<![类類条條些種种]\s)(?<![类類条條些種种])issue\s?(?:只能先|[这這]就)[^，。！？\n]{0,4}[开開][在到]"
-    r"|\b(?:filed|opened|logged|reported)\b[^.!?\n]{0,30}\b(?:issue|maintainers?)\b",
+    r"|\b(?:filed|opened|logged|reported)\b[^.!?\n]{0,30}\b(?:issue|maintainers?)\b"
+    r"|\b(?:i['’]ll|i will)\s+(?:note|file|open|log)\b[^.!?\n]{0,40}\bissue\b",
     re.IGNORECASE)
 # The same said of the agents who work on the sites: 「這張表請負責 #46 的夥伴來更新」, 「本鯨先整理給他」.
 _AGENTS = r"(?:[夥伙]伴|(?<![A-Za-z0-9_])agents?(?![A-Za-z0-9_-]))"
@@ -27854,7 +27855,7 @@ class Bot:
         if self.github is not None and not call.linked and trigger is not None and _ASKS_NOTE_RE.search(_LINK_RE.sub(" ", said := _own_lines(str(trigger["body"])))):
             elsewhere = tuple({**dict(self._spoken_of(said)), **dict(elsewhere)}.items())
         keeper = left or self._one_issue(room_id, event_id)[0]
-        if keeper and not self._still_open(keeper):
+        if keeper and (self.github is None or not self._still_open(keeper)):
             keeper = ""
         call = dataclasses.replace(call, elsewhere=elsewhere, one_issue=keeper)
         decision = None
