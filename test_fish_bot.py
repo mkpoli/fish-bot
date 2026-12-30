@@ -4899,7 +4899,7 @@ def test_a_request_stays_open_until_something_is_saved(tmp_path, monkeypatch):
     lines = [(MEMBER, "大肥鱼，把这张图片加入到珍字的⿰飠旋的证据中", ""), (USER, "本鯨沒看到圖。", ""), (MEMBER, "[image] a.jpg", ""), (MEMBER, "大肥鱼，是这张图", "")]
     bot, _ = asked_bot(tmp_path, monkeypatch, lines)
     assert bot.lookup.nothing_asked == ""
-    assert "result" in bot.lookup.run("rare_add_sighting", {"record": "R+2028"})
+    assert "result" in bot.lookup.run("rare_add_sighting", {"record": "R+2028", "pictures": [{"url": "https://example.org/2.jpg"}]})
     bot.turn(ROOM, "$e3", task="called")
     assert bot.lookup.nothing_asked == "unclear"
 

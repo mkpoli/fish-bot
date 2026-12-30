@@ -4044,7 +4044,10 @@ _NO_SCAN_DISCLAIMER_RE = re.compile(
     re.IGNORECASE,
 )
 _COMPARE_BOOKS_ASK_RE = re.compile(r"比[較较對对]|[對对]比|各本|不同版本|\bcompare\b", re.IGNORECASE)
-_IGNORED_BOOK_TITLES = frozenset({"珍字集览", "字形大图谱", "文献学书库", "中国古籍总目"})
+_IGNORED_BOOK_TITLES = frozenset({
+    "珍字集览", "字形大图谱", "文献学书库", "中国古籍总目",
+    "简化字总表", "通用规范汉字表", "第一批异体字整理表", "汉字简化方案",
+})
 
 
 def _has_book_image_queued(lookup: Any) -> bool:
