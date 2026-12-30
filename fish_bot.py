@@ -6546,6 +6546,22 @@ STICKERS = (
             "631bee5589f95b72d9acc6a327eb433974b4306df00047a206b1c74aea4bfb97"),
     Sticker("puzzle", "the last jigsaw piece in her hand: nearly complete, the missing piece, fragments joined, 拼好了, 綴合", "",
             "96a1e9396963ba3a2759c566b0e03d44008465fde7cc11db0021e4b5ca1e9203"),
+    Sticker("unify", "bringing two character cards together with sparkles: unify, UCV, 同形認同, 統一, 认同", "",
+            "973c966279b4b1f1e363b0f530b1c0edea59c2eeefa9423cc322e0823b0fc06a"),
+    Sticker("disunify", "pushing two character cards apart with puffed cheeks: disunify, separate encoding, 分碼, 不認同, 拆分", "",
+            "3391ca15987a166a5d0e3cd37ab3934ce12992580d162f9cc4ef87ce5974eb62"),
+    Sticker("codechart", "pointing at a U+ code chart: Unicode code chart, code point, 碼表, 碼位, 編碼", "",
+            "498ee5444de195640d4c1b4c39e8fd10eb9707464e0a454a08acdc5afdea6d48"),
+    Sticker("tofu", "holding a blank tofu box with a question mark: missing glyph, tofu, unencoded, 缺字, 豆腐塊, 未編碼", "",
+            "946a100e4a8caba5e44e0b9655ea12b2aac081960adde2f0a72ee2bbab91e47e"),
+    Sticker("irg", "in glasses with a gavel at an IRG desk: IRG review, meeting, committee, 審議, 會議, 討論", "",
+            "c1de545a31934ceed86d1dafbdcff29ad25dc08dced2370afe6ae49c64489855"),
+    Sticker("postpone", "holding an hourglass with a wry smile: postponed, pending, wait for next cycle, 延後, 推遲, 待議", "",
+            "358e92ef2069547c9822f3e0ad5d24db2fe1293e8abc6353769b793bd79fe922"),
+    Sticker("evidence", "holding an open woodblock book with a red box: documentary evidence, attestation, 書證, 原書影, 舉證", "",
+            "7525446d479e04e54d57fc03c0d6b8db31e3e87a2728bef25e4fa8dec4055ab0"),
+    Sticker("encoded", "holding a shiny U+ badge with confetti: encoded, accepted into Unicode, 入碼, 正式編碼, 過審", "",
+            "c2d1a635ae437e933a0010eee360e0c84cdbd554e51324d9b6889541e26cf4da"),
 )
 STICKER_SIZE = 240
 # The last stickers she sent in a room rest there: her next turns are offered the others, so a lively
@@ -6581,7 +6597,15 @@ STICKER_EVENTS: tuple[tuple[str, str, re.Pattern[str], tuple[str, ...]], ...] = 
         ("drawn", "say", r"(?<![沒没未不])[畫画](?:好|出[來来]|完)了|描けた|(?<!못 )그렸어요", ("painter", "brush")),
         ("verse", "say", r"[詩诗詞词]成|一首[詩诗]|押[韻韵]|平仄|俳句", ("poem", "rhyme")),
         ("structure", "say", r"[⿰-⿿]|拼[字成]|[結结][構构]|部件|左[^，。]{1,3}右", ("blocks", "puzzle")),
+        ("disunify", "say", r"分[碼码]|不[認认]同|不[統统]一|分[開开][編编][碼码]|\bdisunif(?:y|ied|ication)\b", ("disunify",)),
+        ("unify", "say", r"(?<![不未])(?:[統统]一|[認认]同)|(?<![A-Za-z])UCV(?![A-Za-z])|\bunif(?:y|ied|ication)\b", ("unify",)),
         ("variants", "say", r"[異异][體体]|[寫写]作|another form", ("variant", "glasses")),
+        ("tofu", "say", r"豆腐[塊块]|缺字|未[編编][碼码]|白框|方框|\btofu\b|\bunencoded\b", ("tofu",)),
+        ("postpone", "say", r"延[後后]|推[遲迟]|待[議议]|暫[緩缓]|擱置|搁置|\bpostponed?\b", ("postpone",)),
+        ("encoded", "say", r"(?<!沒有正式)(?<!没有正式)(?<!尚未正式)(?<!沒正式)(?<!没正式)(?<!未正式)(?<!沒有)(?<!没有)(?<!尚未)(?<![沒没未不])(?:入[碼码]|已[經经]?[編编][碼码]|[過过][審审])|(?<![A-Za-z])Ext(?:ension)?\.?\s*[A-Z](?![A-Za-z])|(?<!not )(?<!n't )(?<!n’t )\bencoded\b", ("encoded", "codechart")),
+        ("codechart", "say", r"[碼码][表位]|U\+[0-9A-F]{4,6}|(?<![A-Za-z])Unicode(?![A-Za-z])|[擴扩]展[區区]|\bcode ?(?:chart|point)\b", ("codechart",)),
+        ("irg", "say", r"(?<![A-Za-z])IRG(?![A-Za-z])|(?<![A-Za-z0-9])WS20\d{2}(?![0-9])|[審审][議议]|工作[組组]", ("irg",)),
+        ("evidence", "say", r"[書书][證证]|原[書书]影|[舉举][證证]|影印[頁页本]|\bevidence\b", ("evidence",)),
         ("sound", "say", r"[讀读]音|反切|[聲声]母|[韻韵]母|[韻韵]部|平[聲声]|入[聲声]|拼音|pronunciation", ("rhyme", "read")),
         ("inscription", "say", r"拓[片本]|碑|墓[誌志]|石刻|金文|甲骨", ("rubbing", "inspect")),
         ("type", "say", r"活字|[鉛铅]字|字[體体](?:文件|[檔档])?|字型|フォント|\bfonts?\b", ("type",)),
@@ -6595,8 +6619,8 @@ STICKER_EVENTS: tuple[tuple[str, str, re.Pattern[str], tuple[str, ...]], ...] = 
         ("agreed", "say", r"^(?:好[的嘞呀啊]|可以|行[，呀啊]|[沒没][問问][題题]|能[，呀啊做]|當然|当然|はい|네|\bsure\b)", ("ok", "fingergun", "salute")),
     ))
 # Stickers that state a fact, and what her line has to say for them.
-STICKERS_OF_FACT = {"found": "source found", "live": "live", "painter": "drawn", "cut": "cut out"}
-STICKERS_OF_DEEDS = ("live", "launch", "baton", "repair")
+STICKERS_OF_FACT = {"found": "source found", "live": "live", "painter": "drawn", "cut": "cut out", "encoded": "encoded"}
+STICKERS_OF_DEEDS = ("live", "launch", "baton", "repair", "encoded")
 _NOT_YET_RE = re.compile(r"[還还][沒没未]|尚未|未(?:能|[開开]|上)|[沒没]有?(?:[開开上修交轉转])|[等待].{0,12}(?:後|后|再|[時时])|明[天日早]|[稍之今等][後后會会]|[將将]|まだ|明日|아직|내일|chưa|sẽ|[’']ll\b|\bwill\b|\btomorrow\b|n[’']t\b|\bnot\b|\bonce\b|\bwhen it\b", re.IGNORECASE)
 # What goes out with the waiting line while she looks something up.
 WAIT_STICKERS = ("salute", "inspect", "read", "books", "thinking", "glasses", "coffee", "camera")
