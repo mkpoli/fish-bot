@@ -14960,3 +14960,101 @@ def test_glyphotheca_is_community_space_not_han_input_site():
         faults = fish_bot.reply_faults(act(line), None)
         assert not any("集字淵藪｜Glyphotheca" in f for f in faults), f"Unexpected fault for: {line}"
 
+
+def test_pictures_keeps_companion_image_sent_after_text_even_with_prior_stickers_and_bot_ack(tmp_path):
+    """Failure 178 Turn 1: QQ/bridge sends m.text then m.image ~400ms later; prior stickers/images
+    and a subsequent bot ack must not crowd out or block the companion image after trigger."""
+    matrix = FakeMatrix()
+    matrix.pictures = {
+        "mxc://example/old1": PNG,
+        "mxc://example/stk1": PNG,
+        "mxc://example/old2": PNG,
+        "mxc://example/stk2": PNG,
+        "mxc://example/new": PNG,
+    }
+    bot, _, store = make_bot(tmp_path, matrix=matrix)
+    t0 = fish_bot.now_ms() - 120_000
+    bot.ingest(ROOM, picture("$stk1", sender="@qq:example", url="mxc://example/stk1", sticker=True, ts=t0), backfilled=False)
+    bot.ingest(ROOM, picture("$old1", sender="@qq:example", url="mxc://example/old1", ts=t0 + 1000), backfilled=False)
+    bot.ingest(ROOM, picture("$stk2", sender="@qq:example", url="mxc://example/stk2", sticker=True, ts=t0 + 2000), backfilled=False)
+    bot.ingest(ROOM, picture("$old2", sender="@qq:example", url="mxc://example/old2", ts=t0 + 3000), backfilled=False)
+    bot.ingest(ROOM, event("鱼，为什么俩不同机构出现在一起了", event_id="$trig", sender="@qq:example", ts=t0 + 60_000), backfilled=False)
+    bot.ingest(ROOM, picture("$new", sender="@qq:example", url="mxc://example/new", ts=t0 + 60_400), backfilled=False)
+    bot.ingest(ROOM, event("收到，大肥鱼去查一下，马上回来～ 🐳", event_id="$ack", sender=USER, ts=t0 + 80_000), backfilled=False)
+    rows = store.context(ROOM, fish_bot.now_ms() + 1000, 20)
+    trig_idx = next(i for i, r in enumerate(rows) if r["event_id"] == "$trig")
+    new_idx = next(i for i, r in enumerate(rows) if r["event_id"] == "$new")
+    pics = bot.pictures(rows, fish_bot.IMAGES_CALLED, stop_at_bot=True, trigger=trig_idx)
+    indices = [idx for idx, _ in pics]
+    assert new_idx in indices, f"Expected companion image idx {new_idx} in {indices}"
+
+
+def test_pictures_reply_to_bot_skips_bot_sticker_and_recovers_parent_companion_image(tmp_path):
+    """Failure 178 Turn 2: replying to a bot message (followed by a bot sticker) must not attach
+    the bot's sticker as the replied-to image, and should recover the parent turn's companion image."""
+    matrix = FakeMatrix()
+    matrix.pictures = {
+        "mxc://example/target": PNG,
+        "mxc://example/botstk": PNG,
+    }
+    bot, _, store = make_bot(tmp_path, matrix=matrix)
+    t0 = fish_bot.now_ms() - 120_000
+    bot.ingest(ROOM, event("鱼，为什么俩不同机构出现在一起了", event_id="$q1", sender="@qq:example", ts=t0), backfilled=False)
+    bot.ingest(ROOM, picture("$img1", sender="@qq:example", url="mxc://example/target", ts=t0 + 400), backfilled=False)
+    bot_reply = event("您那张图看不了", event_id="$bot1", sender=USER, ts=t0 + 30_000)
+    bot_reply["content"]["m.relates_to"] = {"m.in_reply_to": {"event_id": "$q1"}}
+    bot.ingest(ROOM, bot_reply, backfilled=False)
+    bot.ingest(ROOM, picture("$botstk", sender=USER, url="mxc://example/botstk", sticker=True, ts=t0 + 30_200), backfilled=False)
+    q2 = event("IRG Taboo Ideographs Unicode Consortium", event_id="$q2", sender="@qq:example", ts=t0 + 90_000)
+    q2["content"]["m.relates_to"] = {"m.in_reply_to": {"event_id": "$bot1"}}
+    bot.ingest(ROOM, q2, backfilled=False)
+    rows = store.context(ROOM, fish_bot.now_ms() + 1000, 20)
+    q2_idx = next(i for i, r in enumerate(rows) if r["event_id"] == "$q2")
+    img1_idx = next(i for i, r in enumerate(rows) if r["event_id"] == "$img1")
+    botstk_idx = next(i for i, r in enumerate(rows) if r["event_id"] == "$botstk")
+    pics = bot.pictures(rows, 1, stop_at_bot=False, reply_to="$bot1", trigger=q2_idx)
+    indices = [idx for idx, _ in pics]
+    assert indices == [img1_idx], f"Expected [{img1_idx}], got {indices} (bot sticker={botstk_idx})"
+
+
+def test_pictures_explicit_ancestor_beats_adjacent_and_forward_skips_other_reply(tmp_path):
+    """Codex review regressions: (1) explicit reply_to ancestor image beats an adjacent image;
+    (2) forward companion scan skips images explicitly replying to another conversation."""
+    matrix = FakeMatrix()
+    matrix.pictures = {
+        "mxc://example/ancestor": PNG,
+        "mxc://example/adj": PNG,
+        "mxc://example/other_reply": PNG,
+        "mxc://example/companion": PNG,
+    }
+    bot, _, store = make_bot(tmp_path, matrix=matrix)
+    t0 = fish_bot.now_ms() - 120_000
+    bot.ingest(ROOM, picture("$anc", sender="@alice:example", url="mxc://example/ancestor", ts=t0), backfilled=False)
+    q1 = event("看这张图", event_id="$q1", sender="@alice:example", ts=t0 + 10_000)
+    q1["content"]["m.relates_to"] = {"m.in_reply_to": {"event_id": "$anc"}}
+    bot.ingest(ROOM, q1, backfilled=False)
+    bot.ingest(ROOM, picture("$adj", sender="@alice:example", url="mxc://example/adj", ts=t0 + 10_500), backfilled=False)
+    bot_reply = event("收到", event_id="$bot1", sender=USER, ts=t0 + 20_000)
+    bot_reply["content"]["m.relates_to"] = {"m.in_reply_to": {"event_id": "$q1"}}
+    bot.ingest(ROOM, bot_reply, backfilled=False)
+    q2 = event("再看看", event_id="$q2", sender="@alice:example", ts=t0 + 30_000)
+    q2["content"]["m.relates_to"] = {"m.in_reply_to": {"event_id": "$bot1"}}
+    bot.ingest(ROOM, q2, backfilled=False)
+    rows = store.context(ROOM, fish_bot.now_ms() + 1000, 20)
+    anc_idx = next(i for i, r in enumerate(rows) if r["event_id"] == "$anc")
+    q2_idx = next(i for i, r in enumerate(rows) if r["event_id"] == "$q2")
+    assert [i for i, _ in bot.pictures(rows, 1, stop_at_bot=False, reply_to="$bot1", trigger=q2_idx)] == [anc_idx]
+
+    # Forward companion scan must ignore images replying to another thread
+    bot.ingest(ROOM, event("问个新问题", event_id="$q3", sender="@bob:example", ts=t0 + 40_000), backfilled=False)
+    other = picture("$other", sender="@bob:example", url="mxc://example/other_reply", ts=t0 + 40_100)
+    other["content"]["m.relates_to"] = {"m.in_reply_to": {"event_id": "$anc"}}
+    bot.ingest(ROOM, other, backfilled=False)
+    bot.ingest(ROOM, picture("$comp", sender="@bob:example", url="mxc://example/companion", ts=t0 + 40_400), backfilled=False)
+    rows2 = store.context(ROOM, fish_bot.now_ms() + 1000, 20)
+    q3_idx = next(i for i, r in enumerate(rows2) if r["event_id"] == "$q3")
+    comp_idx = next(i for i, r in enumerate(rows2) if r["event_id"] == "$comp")
+    assert [i for i, _ in bot.pictures(rows2, 1, stop_at_bot=True, trigger=q3_idx)] == [comp_idx]
+
+
+
