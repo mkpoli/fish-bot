@@ -679,10 +679,10 @@ def test_config_without_a_bot_table_uses_the_defaults(tmp_path):
     assert fish_bot.Config.load(path).room_ids == ()
 
 
-def act(*lines, react_to=None, react="", issue=False, sticker="", interest=0, feedback=False, pr=False,
+def act(*lines, react_to=None, react="", issue=False, sticker="", interest=0, feedback=False,
         proposal=""):
     return fish_bot.Act(say=tuple(lines), react_to=react_to, react=react, issue=issue, sticker=sticker, interest=interest,
-                        feedback=feedback, pr=pr, proposal=proposal)
+                        feedback=feedback, proposal=proposal)
 
 
 def test_reads_a_call_by_a_han_alias_inside_a_sentence():
@@ -847,243 +847,37 @@ def test_a_visit_that_finds_feedback_reads_the_lines_after_the_first_unread(tmp_
     assert "搜尋頁按下一頁會跳回第一頁" in [str(row["body"]) for row in bot.gemini.calls[0][2]]
 
 
-def drafting_bot(tmp_path, decision_value, *, issues=None, config=None):
-    github = FakeGitHub(issues=issues)
-    bot, matrix, store = make_bot(tmp_path, decision_value=decision_value, github=github, config=config,
-                                  act=act("好，本鯨排進去～", pr=True))
-    return bot, matrix, store, github
-
-
-def ask_for_a_draft(bot, event_id="$pr", text="大肥魚 這個幫忙做個 PR", sender="@reader:example"):
-    trigger = event(text, event_id=event_id, sender=sender)
+def test_pr_request_files_normal_issue_without_draft_pr_label_and_keeps_readonly_tools(tmp_path):
+    # Legacy "pr": true JSON from a model folds into issue=True; no draft-PR queueing or fish-pr label exists.
+    parsed = fish_bot.parse_act('{"say": "好，記成 issue～", "pr": true}', 1)
+    assert parsed.issue is True and not hasattr(parsed, "pr")
+    github = FakeGitHub()
+    bot, matrix, store = make_bot(
+        tmp_path,
+        decision_value=decision(reply="記下來了"),
+        github=github,
+        act=act("好，本鯨記成 issue～", issue=True),
+    )
+    trigger = event("大肥魚 這個幫忙做個 PR", event_id="$pr", sender="@reader:example")
     bot.ingest(ROOM, trigger, backfilled=False)
     bot.answer(ROOM, trigger)
+    assert len(github.created) == 1
+    assert not getattr(github, "labelled", [])
+    assert bot.gemini.calls[0][4].mode == "auto"
+    assert store.outcome("$pr")[0] == "opened"
+    # Read-only checking/verifying tools stay intact on Lookup.
+    lookup = fish_bot.Lookup(FakeWeb(), github, store, owner="mkpoli")
+    tool_names = {spec["name"] for spec in lookup.specs()}
+    assert {"github_search", "github_read", "github_item", "site_state", "read_page", "work_overview"} <= tool_names
+    assert not any("draft" in name or name == "fish_pr" for name in tool_names)
+    assert "do NOT claim you will open a draft PR yourself" in fish_bot.PERSONA_PROMPT
 
 
-def test_a_pull_request_asked_for_in_chat_files_its_issue_and_labels_it(tmp_path):
-    bot, matrix, store, github = drafting_bot(tmp_path, decision(reply="記下來了"))
-    ask_for_a_draft(bot)
-    assert len(github.created) == 1 and github.labelled == [(42, "fish-pr")]
-    assert bot.gemini.calls[0][4].mode == "draft"
-    told = [text for text in sent_texts(matrix) if "/issues/42" in text]
-    assert len(told) == 1 and "A draft pull request is queued" in told[0]
-    assert store.drafts_since(0) == 1 and store.outcome("$pr")[0] == "opened"
-
-
-def test_a_pull_request_asked_for_an_open_issue_labels_that_one(tmp_path):
-    known = fish_bot.IssueRef(number=12, title="Search pagination resets", labels=("bug",), url="https://github.com/mkpoli/glyph-atlas/issues/12")
-    bot, matrix, _, github = drafting_bot(tmp_path, decision(duplicate_of=12), issues=[known])
-    ask_for_a_draft(bot)
-    assert not github.created and github.labelled == [(12, "fish-pr")]
-    assert [text for text in sent_texts(matrix) if "#12" in text and ("queued for #12" in text or "草稿 PR" in text)]
-
-
-@pytest.mark.parametrize("label", ["fish-pr", "fish-pr-opened", "fish-pr-declined"])
-def test_an_issue_a_draft_was_asked_for_is_not_asked_again(tmp_path, label):
-    known = fish_bot.IssueRef(number=12, title="Search pagination resets", labels=(label,), url="https://github.com/mkpoli/glyph-atlas/issues/12")
-    bot, matrix, store, github = drafting_bot(tmp_path, decision(duplicate_of=12), issues=[known])
-    ask_for_a_draft(bot)
-    assert not getattr(github, "labelled", []) and store.drafts_since(0) == 0
-    assert [text for text in sent_texts(matrix) if "asked for already" in text or "已經排上草稿 PR" in text]
-
-
-def test_one_person_asks_for_one_draft_a_day_and_all_for_a_few(tmp_path, monkeypatch):
-    monkeypatch.setattr(fish_bot, "DRAFTS_PER_PERSON", 1)
-    issues = [fish_bot.IssueRef(number=number, title=f"Thing {number}", labels=(), url=f"https://github.com/mkpoli/glyph-atlas/issues/{number}")
-              for number in (1, 2, 3)]
-    config = fish_bot.Config(user_id=USER, context_messages=20, max_drafts_per_day=2)
-    bot, matrix, _, github = drafting_bot(tmp_path, decision(duplicate_of=1), issues=issues, config=config)
-    ask_for_a_draft(bot, "$a", sender="@one:example")
-    bot.gemini.decision = decision(duplicate_of=2)
-    ask_for_a_draft(bot, "$b", sender="@one:example")
-    assert github.labelled == [(1, "fish-pr")] and ("waits as an issue" in sent_texts(matrix)[-1] or "額度用完" in sent_texts(matrix)[-1])
-    ask_for_a_draft(bot, "$c", sender="@two:example")
-    bot.gemini.decision = decision(duplicate_of=3)
-    ask_for_a_draft(bot, "$d", sender="@three:example")
-    assert github.labelled == [(1, "fish-pr"), (2, "fish-pr")] and ("waits as an issue" in sent_texts(matrix)[-1] or "額度用完" in sent_texts(matrix)[-1])
-
-
-def test_a_label_that_cannot_be_put_leaves_the_issue_and_says_so(tmp_path):
-    known = fish_bot.IssueRef(number=12, title="Search pagination resets", labels=(), url="https://github.com/mkpoli/glyph-atlas/issues/12")
-    bot, matrix, store, github = drafting_bot(tmp_path, decision(duplicate_of=12), issues=[known])
-    github.error = fish_bot.GitHubError("timed out")
-    ask_for_a_draft(bot)
-    assert store.drafts_since(0) == 1 and len(store.drafts_waiting()) == 1
-    assert "may not have been queued" in sent_texts(matrix)[-1] or "排隊時卡了一下" in sent_texts(matrix)[-1]
-
-
-def test_asking_again_for_an_issue_takes_nothing_from_the_count(tmp_path):
-    _, _, store, _ = drafting_bot(tmp_path, decision())
-    store.add_draft("mkpoli/glyph-atlas", 1, ROOM, "@one:example", "$a")
-    store.add_draft("mkpoli/glyph-atlas", 1, ROOM, "@two:example", "$b")
-    day_ago = fish_bot.now_ms() - 86_400_000
-    assert (store.drafts_since(day_ago), store.drafts_since(day_ago, "@one:example")) == (2, 1)
-
-
-def test_a_room_that_cannot_be_reached_does_not_hold_up_the_others(tmp_path, monkeypatch):
-    bot, matrix, store, github = drafting_bot(tmp_path, decision())
-    store.add_draft("mkpoli/glyph-atlas", 1, "!gone:example", "@one:example", "$a")
-    store.add_draft("mkpoli/glyph-atlas", 2, ROOM, "@two:example", "$b")
-    github.items = {number: {"labels": ["fish-pr-opened"], "comments": [OPENED]} for number in (1, 2)}
-    github.items[77] = {"state": "open", "draft": False, "merged": False}
-    post = bot._post
-
-    def posting(room_id, *args, **kwargs):
-        if room_id == "!gone:example":
-            raise fish_bot.MatrixError(403, "not in the room")
-        return post(room_id, *args, **kwargs)
-
-    monkeypatch.setattr(bot, "_post", posting)
-    looked_at(bot)
-    assert len(sent_texts(matrix)) == 1 and "#2" in sent_texts(matrix)[0]
-    assert [int(row["number"]) for row in store.drafts_waiting()] == [1]
-
-
-def test_drafts_are_off_without_a_label(tmp_path):
-    known = fish_bot.IssueRef(number=12, title="Search pagination resets", labels=(), url="https://github.com/mkpoli/glyph-atlas/issues/12")
-    config = fish_bot.Config(user_id=USER, context_messages=20, draft_label="")
-    bot, matrix, _, github = drafting_bot(tmp_path, decision(duplicate_of=12), issues=[known], config=config)
-    ask_for_a_draft(bot)
-    assert not getattr(github, "labelled", []) and ("not set up" in sent_texts(matrix)[-1] or "還沒開草稿 PR" in sent_texts(matrix)[-1])
-
-
-OPENED = {"author": "mkpoli", "body": "Draft pull request: https://github.com/mkpoli/glyph-atlas/pull/77"}
-
-
-def looked_at(bot, hour=12):
-    bot._clock = lambda: datetime.datetime(2026, 12, 28, hour, tzinfo=fish_bot.JST)
-    bot._drafts_due = 0.0
-    bot.drafts()
-
-
-def asked_draft(tmp_path, *, labels=("fish-pr-opened",), comments=(OPENED,), **pull):
-    bot, matrix, store, github = drafting_bot(tmp_path, decision())
-    store.add_draft("mkpoli/glyph-atlas", 12, ROOM, "@reader:example", "$pr")
-    github.items = {12: {"labels": list(labels), "comments": list(comments)}, 77: {"state": "open", "draft": True, "merged": False, **pull}}
-    return bot, matrix, store, github
-
-
-def test_one_who_asked_is_answered_once_when_the_pull_request_is_ready(tmp_path):
-    bot, matrix, store, github = asked_draft(tmp_path)
-    looked_at(bot)
-    assert not matrix.sent and len(store.drafts_waiting()) == 1
-    # The address is kept from the first look.
-    github.items[12]["comments"] = []
-    github.items[77]["draft"] = False
-    for hour in (0, 7):
-        looked_at(bot, hour)
-        assert not matrix.sent
-    looked_at(bot, 8)
-    looked_at(bot, 9)
-    assert sent_texts(matrix) == ["#12: the pull request is ready for review. https://github.com/mkpoli/glyph-atlas/pull/77 🐳"]
-    assert matrix.sent[0][1]["m.relates_to"] == {"m.in_reply_to": {"event_id": "$pr"}}
-    assert not store.drafts_waiting()
-
-
-def test_a_merged_pull_request_is_told_as_merged(tmp_path):
-    bot, matrix, _, _ = asked_draft(tmp_path, state="closed", merged=True, draft=False)
-    looked_at(bot)
-    assert sent_texts(matrix) == ["#12: the pull request is merged. https://github.com/mkpoli/glyph-atlas/pull/77 🐳"]
-
-
-@pytest.mark.parametrize("labels, pull", [
-    (("fish-pr-declined",), {}), (("fish-pr-failed",), {}), (("fish-pr-opened",), {"state": "closed", "draft": False}),
-])
-def test_a_draft_that_came_to_nothing_is_settled_without_a_word(tmp_path, labels, pull):
-    bot, matrix, store, _ = asked_draft(tmp_path, labels=labels, **pull)
-    looked_at(bot)
-    assert not matrix.sent and not store.drafts_waiting()
-
-
-@pytest.mark.parametrize("comment", [
-    {"author": "stranger", "body": OPENED["body"]},
-    {"author": "mkpoli", "body": "see https://github.com/mkpoli/glyph-atlas/pull/77"},
-    {"author": "mkpoli", "body": "Draft pull request: https://github.com/other/repo/pull/77"},
-    {"author": "mkpoli", "body": OPENED["body"] + " " * 700 + "is about something else"},
-])
-def test_only_the_workers_own_comment_names_the_pull_request(tmp_path, comment):
-    bot, matrix, store, _ = asked_draft(tmp_path, comments=[comment], draft=False)
-    looked_at(bot)
-    assert not matrix.sent and len(store.drafts_waiting()) == 1
-
-
-def test_a_draft_in_another_repository_of_the_owner_is_followed_there(tmp_path, monkeypatch):
-    bot, matrix, _, github = asked_draft(tmp_path, comments=[{"author": "mkpoli", "body": "Draft pull request: https://github.com/mkpoli/han-input/pull/77"}], draft=False)
-    asked = []
-    item = github.item
-    monkeypatch.setattr(github, "item", lambda repo, number: asked.append((repo, number)) or item(repo, number))
-    looked_at(bot)
-    assert asked == [("mkpoli/glyph-atlas", 12), ("mkpoli/han-input", 77)] and len(matrix.sent) == 1
-
-
-def test_many_later_comments_do_not_hide_the_pull_request(tmp_path):
-    bot, matrix, _, _ = asked_draft(tmp_path, comments=[OPENED, *({"author": "reader", "body": "nice"} for _ in range(20))], draft=False)
-    looked_at(bot)
-    assert len(matrix.sent) == 1
-
-
-def test_the_comments_are_asked_for_from_the_request_on():
-    hub, asked = object.__new__(fish_bot.GitHub), []
-    hub._get = lambda path: asked.append(path) or []
-    assert hub.draft_of("mkpoli/glyph-atlas", 12, 1_798_390_800_000) == ""
-    assert asked == ["/repos/mkpoli/glyph-atlas/issues/12/comments?per_page=100&since=" + datetime.datetime.fromtimestamp(1_798_387_200, datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")]
-
-
-def test_nothing_is_posted_when_midnight_comes_during_the_look(tmp_path):
-    bot, matrix, store, _ = asked_draft(tmp_path, draft=False)
-    hours = iter((23, 0))
-    bot._clock = lambda: datetime.datetime(2026, 12, 28, next(hours), tzinfo=fish_bot.JST)
-    bot.drafts()
-    assert not matrix.sent and len(store.drafts_waiting()) == 1
-    looked_at(bot, 8)
-    assert len(matrix.sent) == 1
-
-
-@pytest.mark.parametrize("room, words", [
-    ("日本語", "レビューできます"), ("한국어", "준비됐어요"), ("Tiếng Việt", "đã xong"), ("中文", "可以審閱啦"), ("Atlas", "ready for review"),
-])
-@pytest.mark.parametrize("merged", [False, True])
-def test_the_answer_is_in_the_language_of_the_room(tmp_path, monkeypatch, room, words, merged):
-    bot, matrix, _, _ = asked_draft(tmp_path, draft=False, merged=merged)
-    monkeypatch.setattr(bot, "_room", lambda _: (room, ""))
-    looked_at(bot)
-    said = sent_texts(matrix)[0]
-    assert (words in said) != merged and "https://github.com/mkpoli/glyph-atlas/pull/77" in said
-    assert not merged or room == "Atlas" or "is merged" not in said
-
-
-@pytest.mark.parametrize("labels, days, waiting", [(("fish-pr",), 8, 0), (("fish-pr-opened",), 8, 1), (("fish-pr-opened",), 61, 0)])
-def test_a_draft_that_never_gets_ready_is_let_go(tmp_path, labels, days, waiting):
-    bot, matrix, store, _ = asked_draft(tmp_path, labels=labels)
-    store.db.execute("UPDATE drafts SET asked_at=?", (fish_bot.now_ms() - days * 86_400_000,))
-    looked_at(bot)
-    assert not matrix.sent and len(store.drafts_waiting()) == waiting
-
-
-def test_a_request_from_before_its_message_was_kept_is_settled_without_a_word(tmp_path):
-    path = tmp_path / "old.sqlite3"
-    store = fish_bot.Store(path)
-    store.db.execute("ALTER TABLE drafts DROP COLUMN event_id")
-    store.db.execute("ALTER TABLE drafts DROP COLUMN pull")
-    store.db.execute("INSERT INTO drafts(repo, number, room_id, sender, asked_at) VALUES('mkpoli/glyph-atlas',12,?,'@reader:example',30)", (ROOM,))
-    store.db.commit()
-    store.db.close()
-    assert [(row["event_id"], row["pull"]) for row in fish_bot.Store(path).drafts_waiting()] == [("", "")]
-    bot, matrix, store, _ = asked_draft(tmp_path, draft=False)
-    store.db.execute("UPDATE drafts SET event_id=''")
-    looked_at(bot)
-    assert not matrix.sent and not store.drafts_waiting()
-
-
-def test_the_draft_label_is_a_plain_name(tmp_path):
-    assert fish_bot.parse_act('{"say": "好", "pr": true}', 1).pr
+def test_config_ignores_legacy_draft_pr_keys(tmp_path):
     path = tmp_path / "config.toml"
-    path.write_text('[github]\ndraft_label = ""\n[limits]\nmax_drafts_per_day = 99\n')
+    path.write_text('[github]\ndraft_label = "fish-pr"\n[limits]\nmax_drafts_per_day = 3\n')
     config = fish_bot.Config.load(path)
-    assert (config.draft_label, config.max_drafts_per_day) == ("", 20)
-    path.write_text('[github]\ndraft_label = "a b"\n')
-    with pytest.raises(ValueError):
-        fish_bot.Config.load(path)
+    assert not hasattr(config, "draft_label") and not hasattr(config, "max_drafts_per_day")
 
 
 def test_reacts_to_the_message_the_model_picks(tmp_path):
@@ -2667,27 +2461,16 @@ def test_default_quotas_are_unlimited_unless_explicitly_configured(tmp_path):
     cfg = fish_bot.Config(user_id=USER)
     assert cfg.max_chats_per_hour == 0
     assert cfg.max_chats_per_user_per_hour == 0
-    assert cfg.max_drafts_per_day == 0
     assert cfg.translate_max_per_hour == 0
     assert fish_bot.CHAT_ROOM_PER_HOUR == 0
     assert fish_bot.FOLLOW_PER_HOUR == 0
     assert fish_bot.SCREENSHOT_PER_HOUR == 0
     assert fish_bot.WELCOME_PER_HOUR == 0
-    assert fish_bot.DRAFTS_PER_PERSON == 0
 
     lookup = fish_bot.Lookup(FakeWeb(), None, fish_bot.Store(tmp_path / "unlimited.sqlite3"), owner="mkpoli")
     for _ in range(125):
         res = lookup.run("web_search", {"query": "古本節用集の研究"})
         assert "error" not in res
-
-    # Setting a global draft cap does not secretly impose a 1/person cap.
-    draft_cfg = fish_bot.Config(user_id=USER, max_drafts_per_day=10)
-    draft_gh = FakeGitHub()
-    draft_bot, _, draft_store = make_bot(tmp_path / "draft-bot", github=draft_gh, config=draft_cfg)
-    draft_store.add_draft("mkpoli/glyph-atlas", 1, "!r:example", "@same:example", "$a")
-    issue = fish_bot.IssueRef(number=2, title="test", labels=(), url="https://example.org/2")
-    draft_bot._queue("!r:example", "$b", issue, "@same:example")
-    assert (2, draft_cfg.draft_label) in draft_gh.labelled
 
     # Default TranslateService (max_per_hour=0) is unlimited.
     svc = fish_bot.TranslateService(None, None, token="tok")
@@ -6817,20 +6600,18 @@ def test_followup_link_after_recent_issue_triggers_notice_and_draft_comment_keep
     bot.chat(ROOM, "$fu1", fish_bot.Call(mode="auto", prompt="上面链接只是第一册 后面几册你可以类推"), sender="@allen:example")
     assert noticed == [("上面链接只是第一册 后面几册你可以类推", True)]
 
-    # 2. Commenting on an issue that ALREADY has the draft-pr label replies with decision.reply + comment URL
-    #    instead of the raw English "A draft was asked for already." message.
-    existing = fish_bot.IssueRef(1752, "Add 五侯鯖字海", ("draft-pr",), "https://github.com/mkpoli/glyph-atlas/issues/1752")
+    # 2. Commenting on an existing issue replies with decision.reply + comment URL.
+    existing = fish_bot.IssueRef(1752, "Add 五侯鯖字海", (), "https://github.com/mkpoli/glyph-atlas/issues/1752")
     github = FakeGitHub(issues=[existing])
     bot2, matrix2, store2 = make_bot(tmp_path / "draft-comment", github=github)
-    bot2.config = fish_bot.dataclasses.replace(bot2.config, draft_label="draft-pr")
     dec = decision(
         open=False, duplicate_of=1752,
         comment="Update proposer credit to Kushim Jiang.",
         reply="已把提議者改為 Kushim Jiang 補充到 #1752 囉！",
     )
-    bot2._decide(ROOM, "$fu2", fish_bot.Call(mode="draft", prompt="提议者记Kushim Jiang吧", sender="@allen:example"), dec, [], {}, [existing])
+    bot2._decide(ROOM, "$fu2", fish_bot.Call(mode="auto", prompt="提议者记Kushim Jiang吧", sender="@allen:example"), dec, [], {}, [existing])
     assert len(github.commented) == 1
-    assert any("Kushim Jiang" in msg["body"] and "A draft was asked for already" not in msg["body"] for _, msg, _ in matrix2.sent)
+    assert any("Kushim Jiang" in msg["body"] for _, msg, _ in matrix2.sent)
     assert store2.outcome("$fu2")[0] == "commented"
 
 
@@ -6891,9 +6672,8 @@ def test_read_page_js_shell_falls_back_to_browser_reader(tmp_path, monkeypatch):
     assert res.get("rendered") is True
 
 
-def test_picture_caption_sender_priority_and_localized_queue(tmp_path):
+def test_picture_caption_sender_priority(tmp_path):
     bot, _, _ = make_bot(tmp_path / "ctx-voice", github=FakeGitHub())
-    bot.config = fish_bot.dataclasses.replace(bot.config, draft_label="fish-pr")
     bot._images["mxc://example/alice"] = "data:image/png;base64,ALICE"
     bot._images["mxc://example/bob"] = "data:image/png;base64,BOB"
     events = [
@@ -6906,13 +6686,6 @@ def test_picture_caption_sender_priority_and_localized_queue(tmp_path):
     assert pics == [(0, "data:image/png;base64,ALICE")]
     cap = fish_bot._picture_caption(events, {"@alice:example": "渚"}, 0, trigger=2)
     assert "by 渚" in cap and "20s earlier" in cap
-
-    # Localized _queue avoids robotic English "A draft was asked for already."
-    already = fish_bot.IssueRef(1752, "Add 五侯鯖字海", ("fish-pr",), "https://github.com/mkpoli/glyph-atlas/issues/1752")
-    zh_msg = bot._queue(ROOM, "$q", already, "@alice:example", lang="zh-Hans")
-    assert "A draft was asked for already" not in zh_msg and "#1752" in zh_msg
-    en_msg = bot._queue(ROOM, "$q", already, "@alice:example", lang="en")
-    assert "A draft was asked for already" in en_msg
 
 
 def test_rare_picture_marks_scale_from_normalized_fractions_to_pixels(tmp_path):
@@ -7035,7 +6808,7 @@ def test_work_overview_reads_scoped_agents_and_open_issues(tmp_path, monkeypatch
     lookup = fish_bot.Lookup(FakeGemini(), None, store, owner="mkpoli", agents_status_path=agents_file)
     res = lookup.run("work_overview", {"repo": "glyph-atlas"})
     assert res["total_open_issues"] == 1 and res["total_open_prs"] == 1
-    assert res["repos"][0]["fish_pr_queued"] == 1 and res["repos"][0]["draft_prs"] == 1
+    assert res["repos"][0]["draft_prs"] == 1 and "fish_pr_queued" not in res["repos"][0]
     assert res["active_project_agents"] == [{"project": "glyph-atlas", "task": "glyph-hierarchy-policy", "status": "working"}]
 
 
@@ -10433,7 +10206,7 @@ def test_deepseek_nudges_empty_say_after_tool_calls_and_turn_recovers_after_work
         assert lookup is not None and lookup.on_slow is not None
         # Trigger working ack immediately by shrinking delay
         lookup.on_slow("rare_search_records")
-        return fish_bot.Act(say=(), react="", react_to=None, sticker="", issue=False, feedback=False, pr=False, recap=False, remember=False, interest=0)
+        return fish_bot.Act(say=(), react="", react_to=None, sticker="", issue=False, feedback=False, recap=False, remember=False, interest=0)
 
     old_delay = fish_bot.WORKING_ACK_DELAY
     fish_bot.WORKING_ACK_DELAY = 0.0
@@ -10494,7 +10267,7 @@ def test_deepseek_flat_recovers_when_nudge_also_returns_empty_say_and_called_nev
     store.add_event("$q_fast_empty", ROOM, "@qq_user:example", fish_bot.now_ms(), "鱼，明代文人一般读啥书呢", "m.text", backfilled=False)
     bot.lookup = fish_bot.Lookup(FakeWeb(), None, store, owner="mkpoli")
     bot.gemini.act = lambda *a, **kw: fish_bot.Act(
-        say=(), react="", react_to=None, sticker="", issue=False, feedback=False, pr=False, recap=False, remember=False, interest=0
+        say=(), react="", react_to=None, sticker="", issue=False, feedback=False, recap=False, remember=False, interest=0
     )
     bot._take(ROOM, event("鱼，明代文人一般读啥书呢", event_id="$q_fast_empty", sender="@qq_user:example"),
               fish_bot.Call("chat", "明代文人一般读啥书呢"), "@qq_user:example")
@@ -10644,7 +10417,7 @@ def test_deepseek_search_fallback_and_no_false_positive_hang_fallback(tmp_path, 
     store.add_event("$quiet_follow", ROOM, "@qq_user:example", fish_bot.now_ms(), "挺好", "m.text", backfilled=False)
     bot.lookup = fish_bot.Lookup(FakeWeb(), None, store, owner="mkpoli")
     bot.gemini.act = lambda *a, **kw: fish_bot.Act(
-        say=(), react="", react_to=None, sticker="", issue=False, feedback=False, pr=False, recap=False, remember=False, interest=0
+        say=(), react="", react_to=None, sticker="", issue=False, feedback=False, recap=False, remember=False, interest=0
     )
     res_follow = bot.turn(ROOM, "$quiet_follow", task="follow")
     assert res_follow.say == ()
@@ -10742,7 +10515,7 @@ def test_idp_landing_403_falls_back_to_iiif_manifest_and_follow_keeps_recent_ima
 
     bot.pictures = spy_pictures
     bot.gemini.act = lambda *a, **kw: fish_bot.Act(
-        say=("看到了",), react="", react_to=None, sticker="", issue=False, feedback=False, pr=False, recap=False, remember=False, interest=0
+        say=("看到了",), react="", react_to=None, sticker="", issue=False, feedback=False, recap=False, remember=False, interest=0
     )
     bot.turn(ROOM, "$u_follow", task="follow")
     assert seen_stop == [False]
@@ -12005,17 +11778,17 @@ def test_follow_visit_and_catchup_skip_redundant_issue_after_direct_write(tmp_pa
     assert noticed == []
     assert desk == []
 
-    # 2. follow(): explicit PR draft still routes to _to_desk even after a direct write.
+    # 2. follow(): explicit issue still routes to _to_desk when no direct write settled it.
     bot.lookup.library_writes_succeeded.clear()
-    def fake_follow_pr_turn(*a, **kw):
-        bot.lookup.bookget_issues_created = [2626]
-        return fish_bot.Act(say=("好嘞",), react_to=None, react="", issue=False, pr=True)
+    bot.lookup.bookget_issues_created = []
+    def fake_follow_issue_turn(*a, **kw):
+        return fish_bot.Act(say=("好嘞",), react_to=None, react="", issue=True)
 
-    monkeypatch.setattr(bot, "turn", fake_follow_pr_turn)
+    monkeypatch.setattr(bot, "turn", fake_follow_issue_turn)
     bot._talks[ROOM] = fish_bot.Talk(until=now[0] + 60, partner="@allen:example",
-                                     event_id="$f2", sender="@allen:example", body="顺手开个草稿PR", due=now[0] - 1)
+                                     event_id="$f2", sender="@allen:example", body="顺手记个issue", due=now[0] - 1)
     bot.follow()
-    assert len(desk) == 1 and desk[0][1].get("draft") is True
+    assert len(desk) == 1
     desk.clear()
 
     # 3. visit(): direct library write suppresses _notice.

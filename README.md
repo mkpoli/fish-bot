@@ -1,6 +1,6 @@
 # fish-bot (大肥魚)
 
-Community Matrix bot and companion worker suite (`fish_bot.py`, `pr_worker.py`, `bookget_worker.py`, `agent_coord.py`, `han2ids_bridge.py`, `codex_vision_bridge.py`) serving the Glyph Atlas and Philology community across Matrix, Discord, Telegram, QQ, and IRC bridges.
+Community Matrix bot and companion worker suite (`fish_bot.py`, `bookget_worker.py`, `han2ids_bridge.py`, `codex_vision_bridge.py`) serving the Glyph Atlas and Philology community across Matrix, Discord, Telegram, QQ, and IRC bridges.
 
 ## Development
 

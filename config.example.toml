@@ -55,9 +55,6 @@ repo = "mkpoli/glyph-atlas"
 # {"members": [{"accounts": ["@a:example.org"], "names": ["A"], "preferred": "B", "settled": true}]}
 # Until "settled" they are written as "a member". Without a readable file, issues name no participants.
 # preferred_names = "/etc/fish-bot/preferred-names.json"
-# The label that asks for a draft pull request, which a program on a maintainer's machine writes.
-# Empty turns asking for drafts off.
-draft_label = "fish-pr"
 
 # [inbox]
 # Private maintainers' inbox room (收件 · Inbox). Messages arriving here from the contact/feedback
@@ -137,8 +134,6 @@ backfill_messages = 200
 min_confidence = 0.7
 # Feedback about the community's sites and tools is filed without anyone asking.
 file_feedback = true
-# Drafts that may be asked for in a day, by everyone together; one person asks for one.
-max_drafts_per_day = 3
 call_window_seconds = 86400
 max_rooms = 200
 # All chat turns count here. These limits stop only unsolicited follow-ups and visits.
