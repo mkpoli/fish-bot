@@ -19658,9 +19658,13 @@ class Lookup:
         """Fetch all live Roadmap submissions and overrides without a 100-item cap."""
         url = f"{base}/api/roadmap/submissions"
         raw = _site_json(url, timeout=10.0) if fresh else self._cached_site_json(url, timeout=10.0)
-        if not isinstance(raw, dict) or not isinstance(raw.get("items"), list):
+        if not isinstance(raw, dict) or ("items" not in raw and "overrides" not in raw):
             raise ValueError("malformed roadmap submissions response")
-        items = [it for it in raw["items"] if isinstance(it, dict)]
+        if "items" in raw and not isinstance(raw["items"], list):
+            raise ValueError("malformed roadmap submissions items")
+        if "overrides" in raw and not isinstance(raw["overrides"], list):
+            raise ValueError("malformed roadmap submissions overrides")
+        items = [it for it in (raw.get("items") or []) if isinstance(it, dict)]
         overrides = [ov for ov in (raw.get("overrides") or []) if isinstance(ov, dict)]
         return items, overrides, raw
 
