@@ -76,7 +76,7 @@ def test_a_job_that_was_asked_to_wait_goes_on_by_itself(room, monkeypatch):  # n
     assert here.states() == ["done"] and here.titles == ["甲"]
     assert len(here.said) == 1, "nothing is said while it waits"
     here.go_on()
-    assert here.said[-1].startswith("1 件都做完了")
+    assert here.said[-1].startswith("做好了：甲") and "1. " not in here.said[-1]
 
 
 def test_a_pause_holds_every_job_and_ends_after_two_days(room, monkeypatch):  # noqa: F811
