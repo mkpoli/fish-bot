@@ -7294,18 +7294,24 @@ class Matrix:
             try:
                 with urllib.request.urlopen(request, timeout=IMAGE_TIMEOUT) as response:
                     data = response.read(limit + 1)
+                    # Homeservers such as Synapse return animated GIFs unmodified even with animated=false;
+                    # decode the first frame to a static PNG before enforcing the byte limit so large
+                    # multi-frame GIFs are not rejected as "too large".
+                    if data.startswith(b"GIF8") and len(data) > limit:
+                        try:
+                            data = gif_still(data)
+                        except ValueError:
+                            gif_cap = max(limit, 8_000_000)
+                            extra = response.read(max(0, gif_cap - len(data)))
+                            if extra:
+                                try:
+                                    data = gif_still(data + extra)
+                                except ValueError:
+                                    pass
             except urllib.error.HTTPError as error:
                 raise MatrixError(error.code, f"thumbnail refused: {error.reason}") from None
             except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as error:
                 raise MatrixError(None, f"thumbnail failed: {getattr(error, 'reason', error)}") from None
-            # Homeservers such as Synapse return animated GIFs unmodified even with animated=false;
-            # decode the first frame to a static PNG before enforcing the byte limit so large
-            # multi-frame GIFs are not rejected as "too large".
-            if data.startswith(b"GIF8") and len(data) > limit:
-                try:
-                    data = gif_still(data)
-                except ValueError:
-                    pass
             dims = _image_dimensions(data)
             if len(data) <= limit and (dims is None or max(dims) <= MAX_IMAGE_DIM):
                 return data
@@ -27343,6 +27349,12 @@ class Bot:
         except (ModelError, ValueError, OSError) as error:
             log.info("crop picture %s: %s", crop_id, error)
             return ""
+        if data.startswith(b"GIF8"):
+            try:
+                data = gif_still(data)
+            except ValueError as error:
+                log.info("crop picture %s: %s", crop_id, error)
+                return ""
         kind = next((kind for magic, kind in IMAGE_TYPES.items() if data.startswith(magic)), None)
         if kind is None or (kind == "image/webp" and data[8:12] != b"WEBP"):
             return ""
@@ -27361,6 +27373,12 @@ class Bot:
                 data = gif_still(data)
             except ValueError as error:
                 log.info("picture %s: %s", media, error)
+                return ""
+        if data.startswith(b"GIF8"):
+            try:
+                data = gif_still(data)
+            except ValueError as error:
+                log.info("crop picture %s: %s", crop_id, error)
                 return ""
         kind = next((kind for magic, kind in IMAGE_TYPES.items() if data.startswith(magic)), None)
         if kind is None or (kind == "image/webp" and data[8:12] != b"WEBP"):
