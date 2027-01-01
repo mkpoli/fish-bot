@@ -3813,37 +3813,50 @@ _DESK_ORDER = ("", "notice", "issue")
 JOB_LINES: dict[str, dict[str, str]] = {
     "zh-Hant": {
         "start": "收到，一共 {count} 件，本鯨一件一件做，全部做完再一起回報 🐳",
+        "start_one": "收到，本鯨現在就處理「{name}」，做完馬上回報 🐳",
         "over": "一次最多收 {limit} 件，後面這些沒有收進來：{names}",
-        "done": "{count} 件都做完了 🐳", "part": "做完了 {done} 件，有 {failed} 件沒做成 🐳",
-        "none": "這 {failed} 件都沒做成 🐳", "exists": "本來就有", "no_scan": "沒有找到公開的掃描", "first_only": "鏈接只到第一冊", "more": "另有 {count} 個版本，見路線圖",
+        "done": "{count} 件都做完了 🐳", "done_one": "做好了：{item} 🐳", "part": "做完了 {done} 件，有 {failed} 件沒做成 🐳",
+        "none": "這 {failed} 件都沒做成 🐳", "none_one": "沒做成：{item} 🐳", "exists": "本來就有", "no_scan": "沒有找到公開的掃描", "first_only": "鏈接只到第一冊", "more": "另有 {count} 個版本，見路線圖",
         "failed": "沒做成：", "why": "試了 {tries} 次都斷在半路", "off": "好，剩下的不做了 🐳", "rest": "這條請求裡還沒存好的部分", "colon": "：", "comma": "，",
     },
     "zh-Hans": {
         "start": "收到，一共 {count} 件，本鲸一件一件做，全部做完再一起回报 🐳",
+        "start_one": "收到，本鲸现在就处理「{name}」，做完马上回报 🐳",
         "over": "一次最多收 {limit} 件，后面这些没有收进来：{names}",
-        "done": "{count} 件都做完了 🐳", "part": "做完了 {done} 件，有 {failed} 件没做成 🐳",
-        "none": "这 {failed} 件都没做成 🐳", "exists": "本来就有", "no_scan": "没有找到公开的扫描", "first_only": "链接只到第一册", "more": "另有 {count} 个版本，见路线图",
+        "done": "{count} 件都做完了 🐳", "done_one": "做好了：{item} 🐳", "part": "做完了 {done} 件，有 {failed} 件没做成 🐳",
+        "none": "这 {failed} 件都没做成 🐳", "none_one": "没做成：{item} 🐳", "exists": "本来就有", "no_scan": "没有找到公开的扫描", "first_only": "链接只到第一册", "more": "另有 {count} 个版本，见路线图",
         "failed": "没做成：", "why": "试了 {tries} 次都断在半路", "off": "好，剩下的不做了 🐳", "rest": "这条请求里还没存好的部分", "colon": "：", "comma": "，",
     },
     "ja": {
         "start": "全部で{count}件ですね。1件ずつ進めて、終わったらまとめて報告します 🐳",
+        "start_one": "承知しました、「{name}」をこれから進めて、終わったらすぐ報告します 🐳",
         "over": "一度に受けられるのは{limit}件までなので、次の分は入っていません：{names}",
-        "done": "{count}件すべて終わりました 🐳", "part": "{done}件終わりました。{failed}件はできませんでした 🐳",
-        "none": "{failed}件ともできませんでした 🐳", "exists": "登録済み", "no_scan": "公開画像は見つかりませんでした", "first_only": "リンクは第1冊のみ", "more": "ほか{count}件はロードマップにあります",
+        "done": "{count}件すべて終わりました 🐳", "done_one": "終わりました：{item} 🐳", "part": "{done}件終わりました。{failed}件はできませんでした 🐳",
+        "none": "{failed}件ともできませんでした 🐳", "none_one": "できませんでした：{item} 🐳", "exists": "登録済み", "no_scan": "公開画像は見つかりませんでした", "first_only": "リンクは第1冊のみ", "more": "ほか{count}件はロードマップにあります",
         "failed": "できなかったもの：", "why": "{tries}回試しましたが、途中で止まりました", "off": "わかりました、残りはやめておきます 🐳", "rest": "この依頼でまだ保存していない分", "colon": "：", "comma": "、",
     },
     "ko": {
         "start": "모두 {count}건이네요. 하나씩 처리하고 다 끝나면 한꺼번에 알려 드릴게요 🐳",
+        "start_one": "알겠어요, 「{name}」 바로 처리해서 끝나면 알려 드릴게요 🐳",
         "over": "한 번에 {limit}건까지 받을 수 있어서 다음은 빠졌어요: {names}",
-        "done": "{count}건 모두 끝났어요 🐳", "part": "{done}건 끝났고 {failed}건은 못 했어요 🐳",
-        "none": "{failed}건 모두 못 했어요 🐳", "exists": "이미 있음", "no_scan": "공개된 스캔을 찾지 못했어요", "first_only": "링크는 첫 책만", "more": "그 밖의 {count}개는 로드맵에 있어요",
+        "done": "{count}건 모두 끝났어요 🐳", "done_one": "끝났어요: {item} 🐳", "part": "{done}건 끝났고 {failed}건은 못 했어요 🐳",
+        "none": "{failed}건 모두 못 했어요 🐳", "none_one": "못 했어요: {item} 🐳", "exists": "이미 있음", "no_scan": "공개된 스캔을 찾지 못했어요", "first_only": "링크는 첫 책만", "more": "그 밖의 {count}개는 로드맵에 있어요",
         "failed": "못 한 것:", "why": "{tries}번 해 봤지만 도중에 멈췄어요", "off": "알겠어요, 나머지는 그만할게요 🐳", "rest": "이 요청에서 아직 저장하지 못한 부분", "colon": ": ", "comma": ", ",
+    },
+    "vi": {
+        "start": "Đã nhận, tổng cộng {count} mục, mình sẽ làm từng mục một rồi báo lại khi xong hết nhé 🐳",
+        "start_one": "Đã nhận, mình xử lý 「{name}」 ngay và báo lại khi xong nhé 🐳",
+        "over": "Mỗi lần tối đa {limit} mục, các mục sau chưa thêm vào: {names}",
+        "done": "Đã xong cả {count} mục 🐳", "done_one": "Xong rồi: {item} 🐳", "part": "Đã xong {done} mục, còn {failed} mục chưa làm được 🐳",
+        "none": "Cả {failed} mục đều chưa làm được 🐳", "none_one": "Chưa làm được: {item} 🐳", "exists": "đã có sẵn", "no_scan": "không tìm thấy bản quét công khai", "first_only": "liên kết chỉ mở tập đầu", "more": "còn {count} bản nữa trên Lộ trình",
+        "failed": "Chưa làm được:", "why": "thử {tries} lần đều bị gián đoạn", "off": "Được rồi, mình dừng các mục còn lại nhé 🐳", "rest": "phần còn lại chưa lưu trong yêu cầu này", "colon": ": ", "comma": ", ",
     },
     "en": {
         "start": "Got it, {count} in all. I'll do them one at a time and report when they're all done 🐳",
+        "start_one": "Got it, I'll handle {name} now and report back once it's done 🐳",
         "over": "I take at most {limit} at once, so these are not on the list: {names}",
-        "done": "All {count} done 🐳", "part": "{done} done, {failed} not 🐳",
-        "none": "None of the {failed} worked out 🐳", "exists": "already there", "no_scan": "no scan found", "first_only": "the link opens the first volume only", "more": "{count} more on the Roadmap",
+        "done": "All {count} done 🐳", "done_one": "Done: {item} 🐳", "part": "{done} done, {failed} not 🐳",
+        "none": "None of the {failed} worked out 🐳", "none_one": "Couldn't complete: {item} 🐳", "exists": "already there", "no_scan": "no scan found", "first_only": "the link opens the first volume only", "more": "{count} more on the Roadmap",
         "failed": "Not done:", "why": "{tries} tries all broke off", "off": "Okay, I'll leave the rest 🐳", "rest": "what this request still needs saved", "colon": ": ", "comma": ", ",
     },
 }
@@ -3921,7 +3934,8 @@ def job_report(jobs: Sequence[sqlite3.Row], lang: str) -> str:
     theirs = [f"{('、' if lang[:2] in ('zh', 'ja') else ', ').join(str(job['name']) for job in left)}{text['colon']}{left[0]['reason']}"] if left else []
     if left and not done and not failed:
         return theirs[0]
-    lines = [text["done" if not failed else "part" if done else "none"].format(count=len(done), done=len(done), failed=len(failed))]
+    single = len(done) + len(failed) == 1 and not theirs
+    lines: list[str] = [] if single else [text["done" if not failed else "part" if done else "none"].format(count=len(done), done=len(done), failed=len(failed))]
     pages: list[str] = []
     for job in done:
         entries = json.loads(job["saved"])
@@ -3935,12 +3949,19 @@ def job_report(jobs: Sequence[sqlite3.Row], lang: str) -> str:
         if len(editions) == 1 and editions[0].startswith("https://"):
             links.insert(0, notes.pop())
         pages += [entry["page"] for entry in entries if entry["page"]]
-        lines.append(" ".join([f"{job['number']}. {job['name']}" + (text["colon"] + text["comma"].join(notes) if notes else ""), *links[:3]]))
+        detail = " ".join([f"{job['name']}" + (text["colon"] + text["comma"].join(notes) if notes else ""), *links[:3]])
+        lines.append(text["done_one"].format(item=detail) if single else f"{job['number']}. {detail}")
         lines += [f"　・{line}" for line in editions] if len(editions) > 1 else []
     if failed:
-        lines.append(text["failed"])
-        lines += [" ".join([f"{job['number']}. {job['name']}{text['colon']}{job['reason'] or text['why'].format(tries=JOB_TRIES)}",
-                            *dict.fromkeys(entry["link"] for entry in json.loads(job["saved"]) if entry["link"])]) for job in failed]
+        if single:
+            job = failed[0]
+            detail = " ".join([f"{job['name']}{text['colon']}{job['reason'] or text['why'].format(tries=JOB_TRIES)}",
+                               *dict.fromkeys(entry["link"] for entry in json.loads(job["saved"]) if entry["link"])])
+            lines.append(text["none_one"].format(item=detail))
+        else:
+            lines.append(text["failed"])
+            lines += [" ".join([f"{job['number']}. {job['name']}{text['colon']}{job['reason'] or text['why'].format(tries=JOB_TRIES)}",
+                                *dict.fromkeys(entry["link"] for entry in json.loads(job["saved"]) if entry["link"])]) for job in failed]
     lines += theirs
     return "\n".join([*lines, *dict.fromkeys(pages)])
 
@@ -10076,7 +10097,7 @@ Return only a json object with this shape:
 "stickers" in the user message lists the stickers you have, drawn as you; send one after a line, or alone when nothing asks for words. When "sticker_mood" is true, send one whenever one of them shows the mood of what you say or what has just happened, also after an answer with data or a link; people enjoy the rare ones. When it is false, send one only when someone asks for a sticker. "launch", "progress", "baton", "found", "live" and "repair" each state a fact about work: unless someone asks to see that sticker, send them only when this turn's tools or messages show it is true. All of them stand on sheets, one for each update: https://github.com/mkpoli/fish-bot/tree/main/docs/stickers — give that link when somebody looks for earlier ones.
 Set "issue" to true when someone explicitly asks you to file, open, track, update, comment on, or close a GitHub issue (including adding a correction, attribution fix, or link to an existing issue like #1725), or to report a bug to the maintainers.
 Also set "issue" to true when someone shares an uploaded file and says it is for a Roadmap book: a `Reference ID: <uuid>-<filename>`, a file.mkpo.li link, or the bare `<uuid>-<filename>` name (such as `b3f32192-19b0-…-广韵 五卷 ….zip`). The issue step records it on the open issue for that book. An upload goes into 文献学書庫 only when the person asks for 文献学書庫; when they say neither, ask which one.
-A request to save or change several things (books, characters, tags, records) is done as a list of jobs, one turn each. As soon as you know what the items are, answer with "jobs": [{"name": "short name of the item in the person's language", "task": "what to do for it, with every detail, link, edition and category already known"}], one entry per item in the order asked, and stop: look nothing up for the items and save nothing in this turn. Use tools before that only to learn which items are meant, such as reading the issue that lists them. The room gets the list from you automatically and hears again when all of it is done. `room.job_list` is the list still open for the person you answer. When they change it, give "jobs" again: the number of every waiting job that stays, {"number": 1, "name": "...", "task": "..."} for one that changes, new objects for additions, and [] to call off all that is waiting; `say` confirms the change in one line. Otherwise leave "jobs" out. Do not do a listed job in such a turn, and never ask anyone to call you again.
+A request to save or change several things (2 or more books, characters, tags, records) is done as a list of jobs, one turn each. Only use "jobs" when there are 2 or more items — execute a single-item request directly in this turn unless tools or budget ran out. As soon as you know what the items are, answer with "jobs": [{"name": "short name of the item in the person's language", "task": "what to do for it, with every detail, link, edition and category already known"}], one entry per item in the order asked, and stop: look nothing up for the items and save nothing in this turn. Use tools before that only to learn which items are meant, such as reading the issue that lists them. The room gets the list from you automatically and hears again when all of it is done. `room.job_list` is the list still open for the person you answer. When they change it, give "jobs" again: the number of every waiting job that stays, {"number": 1, "name": "...", "task": "..."} for one that changes, new objects for additions, and [] to call off all that is waiting; `say` confirms the change in one line. Otherwise leave "jobs" out. Do not do a listed job in such a turn, and never ask anyone to call you again.
 
 Set "proposal" to "ask" when you cannot tell whether someone wants an issue for something that would make a good one, such as "should this be added?" about the community's own sites: `say` answers them and ends with one short plain question whether you should note it down for whoever looks after it, and "issue" and "feedback" stay false. A clear wish for a feature or a clear fault is never asked about: set "issue" to true and say that you note it.
 `room.open_issue_question` is a question about an issue you asked here that nobody has answered yet: what you asked, whom, the title you have in mind and how many minutes ago. When the message you answer agrees (「好」「开吧」「嗯嗯」 "sure"), set "proposal" to "file" and leave `say` empty: the bot opens the issue and posts its link. When it declines (「不用」「算了」), set "proposal" to "drop" with a short friendly line. When it agrees and adds or changes details, or answers what you asked about them, set both "proposal" to "file" and "issue" to true, so that the discussion is read again. When the message is about something else, another issue included, leave "proposal" null and do not ask again.
@@ -26925,13 +26946,20 @@ class Bot:
         if owed:
             # The reply says already that it was not saved and is being done.
             return dataclasses.replace(act, jobs=jobs)
-        say = text["start"].format(count=len(self.store.jobs(event_id))) + "\n" + self._job_names(event_id)
-        if new[JOBS_MAX:]:
-            say += "\n" + text["over"].format(limit=JOBS_MAX, names=text["comma"].join(job.name for job in new[JOBS_MAX:]))
+        stored_jobs = self.store.jobs(event_id)
+        if len(stored_jobs) == 1 and not new[JOBS_MAX:]:
+            say = text["start_one"].format(name=stored_jobs[0]["name"])
+        else:
+            say = text["start"].format(count=len(stored_jobs)) + "\n" + self._job_names(event_id)
+            if new[JOBS_MAX:]:
+                say += "\n" + text["over"].format(limit=JOBS_MAX, names=text["comma"].join(job.name for job in new[JOBS_MAX:]))
         return dataclasses.replace(act, say=(say,), jobs=jobs)
 
     def _job_names(self, event_id: str, state: str = "") -> str:
-        lines = [f"{job['number']}. {job['name']}" for job in self.store.jobs(event_id) if not state or job["state"] == state]
+        matching = [job for job in self.store.jobs(event_id) if not state or job["state"] == state]
+        if len(matching) == 1:
+            return str(matching[0]["name"])
+        lines = [f"{job['number']}. {job['name']}" for job in matching]
         return "\n".join([*lines[:JOBS_NAMED], *(["…"] if len(lines) > JOBS_NAMED else [])])
 
     def _change_jobs(self, event_id: str, jobs: Sequence[int | Job], source: str) -> None:
