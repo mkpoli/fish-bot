@@ -884,32 +884,57 @@ _BLAMES_RE = re.compile(
     r"[^。！？\n]{0,8}(?:照(?:[著着])?[搬抄做寫写]|才(?:[會会])?(?:[寫写]|改|[記记])[^，。]{0,4}[錯错岔])")
 _MISTAKE_RE = re.compile(r"[錯错岔]|抱歉|[對对]不起|不好意思|更正|改回|[誤误]|照搬")
 # Meta-disclaimers attributing the bot's tone/style/wording/reply to someone's request:
-# e.g. 「（應Misura之請，換了口吻）」, 「按…要求換了語氣」, "because X asked me to", "as requested by X".
+# e.g. 「（應Misura之請，換了口吻）」, 「按…要求換了語氣」, "because X asked me to speak like this".
+_STYLE_NOUN_ZH = r"(?:口吻|[语語][气氣言]|[风風]格|[说說写寫]法|腔|方言|文[风風]|[笔筆]法|(?<![字形欄栏])[体體](?![欄栏位型式]))"
+_STYLE_CUE_EN = r"(?:tone|style|manner|voice|way|dialect|language|phrasing|wording|words|like\s+this|like\s+that|so)"
 _REQUEST_META_DISCLAIMER_RE = re.compile(
-    r"[应應][^，。！？!?\n]{1,24}之[请請]"
-    r"|(?:按(?:照)?|照(?:[着著])?|依(?:照)?|遵(?:照)?|[应應]|因(?:[为為])?|受)[^，。！？!?\n]{1,24}"
-    r"(?:要求|吩咐|交代|指示|所[请請嘱囑托託]|之[请請托託]|[请請]求)[^。！？!?\n]{0,12}"
-    r"(?:[换換改用]|[采採]用|[这這那][样樣么麼]|如此)[^。！？!?\n]{0,12}"
-    r"(?:口吻|[语語][气氣言]|[风風]格|[说說写寫]法|[体體]|腔|方言|回[复覆答]|[说說写寫])"
-    r"|因(?:[为為])?[^，。！？!?\n]{1,20}(?:要求|吩咐|交代|指示|[让讓叫]我|要我)[^。！？!?\n]{0,12}"
-    r"(?:才|所以|故)[^。！？!?\n]{0,12}(?:[换換改用]|[这這那][样樣么麼]|如此|[说說写寫]成|口吻|[语語][气氣]|[风風]格)"
-    r"|是(?:按(?:照)?|照(?:[着著])?|依(?:照)?|遵(?:照)?|[应應])[^，。！？!?\n]{1,24}"
-    r"(?:要求|吩咐|交代|指示|所[请請])[^，。！？!?\n]{0,10}(?:[这這那][样樣么麼]|如此)?(?:[说說写寫]的?|回[复覆答]的?|口吻|[语語][气氣]|[风風]格)"
-    r"|[（(][^）)\n]{0,30}(?:之[请請]|要求|吩咐|交代|指示|リクエスト|청으로|청한|theo\s+lời|asked(?:\s+for)?|requested\s+by)[^）)\n]{0,30}"
-    r"(?:口吻|[语語][气氣]|[风風]格|[说說写寫]法|[体體]|腔|口調|風|말투|체|giọng|manner|style|tone|voice|way)[）)]"
-    r"|[（(]\s*(?:in\s+the\s+(?:style|manner|tone|voice)[^）)\n]{0,40}(?:asked|requested)|as\s+[^）)\n]{1,30}\s+asked|at\s+[^）)\n]{1,30}['’]s\s+request|as\s+requested\s+by\s+[^）)\n]{1,30})\s*[）)]"
-    r"|\b(?:because|since)\s+[^.!?\n]{1,30}\s+(?:asked|told|requested)\s+me\s+to\b"
-    r"|\b(?:as\s+requested\s+by|at\s+[^.!?\n]{1,24}['’]s\s+request|in\s+the\s+(?:manner|style|tone|voice)\s+[^.!?\n]{1,24}\s+asked\s+for)\b"
-    r"|[^\s，。！？!?\n]{1,24}のリクエスト(?:で|の)[^。！？!?\n]{0,16}(?:風|口調|言葉|話し方)"
-    r"|[^\s,.!?\n]{1,24}\s*(?:님의\s*)?청(?:으로|한)\s*[^.!?\n]{0,16}(?:체|말투|어조)"
-    r"|\bgiọng\s+[^.!?\n]{0,24}theo\s+lời\s+[^.!?\n]{1,24}\b",
+    rf"[应應][^，。！？!?\n]{{1,24}}之[请請][^。！？!?\n]{{0,24}}{_STYLE_NOUN_ZH}"
+    rf"|[（(]\s*[应應][^）)\n]{{1,24}}之[请請][^）)\n]{{0,24}}[）)]"
+    rf"|(?:按(?:照)?|照(?:[着著])?|依(?:照)?|遵(?:照)?|[应應]|因(?:[为為])?|受)[^，。！？!?\n]{{1,24}}"
+    rf"(?:要求|吩咐|交代|指示|所[请請嘱囑托託]|之[请請托託]|[请請]求)[^。！？!?\n]{{0,12}}"
+    rf"(?:[换換改用]|[采採]用|[这這那][样樣么麼]|如此)[^。！？!?\n]{{0,12}}"
+    rf"(?:{_STYLE_NOUN_ZH}|回[复覆答]|[说說写寫](?:[这這那]|成|話|话))"
+    rf"|因(?:[为為])?[^，。！？!?\n]{{1,20}}(?:要求|吩咐|交代|指示|[让讓叫]我|要我)[^。！？!?\n]{{0,12}}"
+    rf"(?:才|所以|故)[^。！？!?\n]{{0,12}}(?:[换換改用][^，。！？\n]{{0,6}}{_STYLE_NOUN_ZH}|[这這那][样樣么麼](?:[说說写寫]|回)|如此(?:[说說写寫]|回)|{_STYLE_NOUN_ZH})"
+    rf"|是(?:按(?:照)?|照(?:[着著])?|依(?:照)?|遵(?:照)?|[应應])[^，。！？!?\n]{{1,24}}"
+    rf"(?:要求|吩咐|交代|指示|所[请請])[^，。！？!?\n]{{0,10}}(?:[这這那][样樣么麼]|如此)?(?:[说說写寫]的|回[复覆答]的|{_STYLE_NOUN_ZH})"
+    rf"|[（(][^）)\n]{{0,30}}(?:之[请請]|要求|吩咐|交代|指示|リクエスト|要望|お願い|依頼|청으로|청한|요청|theo\s+lời|asked(?:\s+for)?|requested(?:\s+by)?)[^）)\n]{{0,30}}"
+    rf"(?:{_STYLE_NOUN_ZH}|口調|話し方|風|말투|체|어조|giọng|{_STYLE_CUE_EN})[）)]"
+    rf"|[（(][^）)\n]{{0,30}}(?:{_STYLE_NOUN_ZH}|口調|話し方|風|말투|체|어조|giọng|{_STYLE_CUE_EN})[^）)\n]{{0,30}}"
+    rf"(?:之[请請]|要求|吩咐|交代|指示|リクエスト|要望|お願い|依頼|청으로|청한|요청|theo\s+lời|asked(?:\s+for)?|requested(?:\s+by)?)[）)]"
+    rf"|\b(?:speak|spoke|talk|talked|reply|replied|answer|answered|write|wrote|written|phrase|phrased|switch|switched|change|changed|say|said|use|used)\b[^.!?\n]{{0,32}}\b{_STYLE_CUE_EN}\b[^.!?\n]{{0,24}}"
+    rf"\b(?:(?:because|since)\s+[^.!?\n]{{1,28}}\s+(?:asked|told|requested)\s+me\s+to|as\s+(?:requested\s+by\s+[^.!?\n]{{1,24}}|[^.!?\n]{{1,24}}\s+(?:asked|requested))|at\s+[^.!?\n]{{1,24}}['’]s\s+request)\b"
+    rf"|\b(?:because|since)\s+[^.!?\n]{{1,28}}\s+(?:asked|told|requested)\s+me\s+to\s+(?:speak|talk|reply|answer|write|phrase|switch|change|say|use)\b"
+    rf"|\bin\s+the\s+(?:manner|style|tone|voice)\s+(?:of\s+[^.,!?\n]{{1,24}},?\s+as\s+[^.!?\n]{{1,24}}\s+(?:asked|requested)|[^.!?\n]{{1,24}}\s+(?:asked|requested)\s+for)\b"
+    r"|[^\s，。！？!?\n]{1,24}(?:の|さんの|様の)(?:リクエスト|ご?要望|お願い|依頼)(?:で|の|に合わせ(?:て)?)[^。！？!?\n]{0,16}(?:風|口調|言葉|話し方)"
+    r"|[^\s,.!?\n]{1,24}\s*(?:님의\s*)?(?:청(?:으로|한)|요청(?:에\s*따라|으로))\s*[^.!?\n]{0,16}(?:체|말투|어조)"
+    r"|\b(?:giọng\s+[^.!?\n]{0,24}theo\s+lời\s+[^.!?\n]{1,24}|theo\s+lời\s+[^.!?\n]{1,24},?\s*(?:[^.!?\n]{0,16})?giọng)\b",
     re.IGNORECASE,
 )
+_PARENS_SPAN_RE = re.compile(r"[ \t]*\n?[（(][^）)\n]{1,100}[）)]")
 
 
 def _has_request_meta_disclaimer(text: str) -> bool:
     """Whether a reply includes a meta-disclaimer attributing its tone, style, wording, or phrasing to someone's request."""
-    return bool(_REQUEST_META_DISCLAIMER_RE.search(_QUOTED_RE.sub("", text)))
+    return bool(_REQUEST_META_DISCLAIMER_RE.search(_own_lines(text)))
+
+
+def _strip_request_meta_disclaimers(say: Sequence[str]) -> tuple[str, ...]:
+    """Final defense-in-depth guard: remove any parenthetical or sentence-level request-attribution meta-disclaimer."""
+    out: list[str] = []
+    for line in say:
+        cleaned = _PARENS_SPAN_RE.sub(lambda m: "" if _REQUEST_META_DISCLAIMER_RE.search(m.group(0)) else m.group(0), line)
+        if _has_request_meta_disclaimer(cleaned):
+            kept: list[str] = []
+            for part in re.split(r"(?<=[。！？!?\n])", cleaned):
+                if _has_request_meta_disclaimer(part):
+                    continue
+                kept.append(part)
+            cleaned = "".join(kept)
+        cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+        if cleaned:
+            out.append(cleaned)
+    return tuple(out)
 # A document she could not read: a scan without text, or a page that did not open.
 _UNREAD_RE = re.compile(
     r"(?:[掃扫]描|\bpdf\b|文字[層层]|[書书]影|[頁页]面?)[^。！？\n]{0,60}(?:[讀读看][^，。]{0,3}不[了出清到]|[認认]不[準准出清]|不敢[^，。]{0,8}(?:猜|[認认])|[視视]力)"
@@ -2288,7 +2313,7 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             "集字淵藪｜Glyphotheca is EXCLUSIVELY the name of the community group/space, NEVER han-input (han.mkpo.li) "
             "or any individual tool site. Refer to han.mkpo.li as 漢字苑 / 汉字苑 (略稱「字苑」、俗稱「字苑網」) / Han Input / han.mkpo.li instead."
         )
-    if _has_request_meta_disclaimer(own):
+    if _has_request_meta_disclaimer(_own_lines(text)):
         faults.append(
             "You added a meta-disclaimer attributing your tone, style, wording, or reply to someone's request "
             "(such as 「（應…之請，換了口吻）」, 「按…要求換了語氣」, 'because X asked me to', or 'as requested by X'). "
@@ -27374,7 +27399,7 @@ class Bot:
         as they get typed. `typed` is how long the room has seen her type already."""
         key = hashlib.sha256(f"{task} {event_id}".encode()).hexdigest()[:40]
         eff_task = task if personal else "visit"
-        act = dataclasses.replace(act, say=tuple(self._in_writers_script(room_id, event_id, act.say, task=eff_task)))
+        act = dataclasses.replace(act, say=_strip_request_meta_disclaimers(self._in_writers_script(room_id, event_id, act.say, task=eff_task)))
         if act.issue:
             act = dataclasses.replace(act, say=tuple(line if _ISSUE_NUMBER_RE.search(line) else _ISSUE_PLACE_RE.sub("", line) for line in act.say))
         if self._disputed(room_id, event_id):

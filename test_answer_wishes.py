@@ -104,21 +104,25 @@ def test_a_manner_never_appends_meta_disclaimer_note(tmp_path):
     "（应Misura之请，换了口吻） 🐳",
     "（應殿下之請，換了口吻）",
     "按Misura老師的要求換了語氣來回您。",
+    "按「老師」要求換了語氣。",
     "照您吩咐，改了口吻說這句。",
     "依殿下指示用了這個風格回答。",
     "遵老師交代換了說法。",
     "因為你要求我這樣說，所以才換了口吻。",
     "這句是按您的要求這麼說的。",
     "I spoke like this because Misura asked me to.",
-    "Here is the answer, as requested by Misura.",
+    "I changed my tone as you requested.",
     "Written in this tone at Misura's request.",
     "Here you go (in the manner Alice asked for).",
-    "Here you go (in the style of 元史, as Misura asked).",
+    "Here you go in the style of 元史, as Misura asked.",
     "（Misuraのリクエストの口調）",
     "（Misuraのリクエストで元史風）",
+    "Misuraの要望に合わせて口調を変えました。",
     "(Misura 님의 청으로 원사체)",
     "(Misura 님이 청한 말투)",
+    "Misura 님의 요청에 따라 말투를 바꿨어요.",
     "(giọng này là theo lời Misura)",
+    "Theo lời Misura, tôi đổi giọng.",
 ])
 def test_request_meta_disclaimers_are_rejected(bad_line):
     faults = fish_bot.reply_faults(act(bad_line), None)
@@ -131,15 +135,29 @@ def test_request_meta_disclaimers_are_rejected(bad_line):
     "《說文》：「龍，鱗蟲之長。」",
     "這條記錄由 Misura 老師提交，出處為《太平廣記》。",
     "已按 Roysama 老師的要求把 R+222D 的 IDS 改為 ⿱宀⿱丆皿。",
+    "已按老師要求修改資料庫的字體欄位。",
+    "應殿下之請，已把這個版本加入 Roadmap。",
     "已照殿下吩咐在 Roadmap 補上這個版本。",
     "這個字按《康熙字典》的說法讀作某切。",
+    "I filed the bug as requested by Misura.",
+    "I updated the database because Misura asked me to.",
     "Reported by Misura in #zh; filed as #201.",
     "Roysama asked about the difference between IRG and Unicode Consortium.",
     "因《廣韻》要求平仄相對，所以這句換了字。",
+    "> （應Misura之請，換了口吻）\n好的，以後不加這種話。",
 ])
 def test_legitimate_citations_and_attributions_are_not_flagged(good_line):
     faults = fish_bot.reply_faults(act(good_line), None)
     assert not any("meta-disclaimer" in f for f in faults), f"Unexpected meta-disclaimer fault for: {good_line}"
+
+
+def test_perform_strips_leaked_meta_disclaimer_even_without_correction(tmp_path):
+    """Defense-in-depth: even if a provider bypasses reply_faults or returns a leaked disclaimer,
+    perform() strips it before posting to the room."""
+    bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=act("且聽下回分解。字頭是「龍」。（應Misura之請，換了口吻） 🐳"))
+    store.wish_answers(A, {"manner": "說書人口吻"}, said_by=A)
+    talk_to(bot, "大肥魚，字頭是什麼", "$1", sender=A)
+    assert sent_texts(matrix) == ["且聽下回分解。字頭是「龍」。 🐳"]
 
 
 def test_the_annals_come_first_for_that_book():
