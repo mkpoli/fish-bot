@@ -3315,6 +3315,62 @@ PROGRESS_LINES = {
     "vi": {"answered": "Tiến độ vừa hỏi: {line} ({at})", "silent": "Chưa có tin mới. Ghi chép cuối: {line} ({at}, chưa xác nhận)", "nothing": "Chưa có tin, có mình báo nha~"},
     "en": {"answered": "How far it is: {line} ({at})", "silent": "No fresh word yet. The last note says: {line} ({at}, not confirmed)", "nothing": "No word on that yet, I'll say when there is~"},
 }
+MILESTONE_LINES: dict[str, dict[str, str]] = {
+    "zh-Hans": {"default": "报一下进度：{line}", "ready": "报一下进度（待合入/上线）：{line}", "sent": "有新进展：{line}"},
+    "zh-Hant": {"default": "報一下進度：{line}", "ready": "報一下進度（待合入/上線）：{line}", "sent": "有新進展：{line}"},
+    "ja": {"default": "進捗のお知らせだよ：{line}", "ready": "進捗のお知らせ（確認・公開待ち）：{line}", "sent": "できたよ：{line}"},
+    "ko": {"default": "진행 소식 알려 드려요: {line}", "ready": "진행 소식(반영 대기): {line}", "sent": "새 소식이에요: {line}"},
+    "vi": {"default": "Báo tiến độ nha: {line}", "ready": "Báo tiến độ (chờ lên trang): {line}", "sent": "Có tin mới nha: {line}"},
+    "en": {"default": "Quick progress update: {line}", "ready": "Progress update (ready for review/deploy): {line}", "sent": "Update: {line}"},
+}
+
+
+def format_milestone(lang: str, line: str, state: str = "", ref: str = "") -> str:
+    """Format a proactive milestone event into one concise, natural chat bubble."""
+    templates = MILESTONE_LINES.get(lang) or MILESTONE_LINES["en"]
+    template = templates.get(state) or templates["default"]
+    text = template.format(line=line).strip()
+    if ref and re.fullmatch(r"[\w.-]+/[\w.-]+#\d{1,7}", ref):
+        repo, _, number = ref.partition("#")
+        already_linked = bool(
+            re.search(rf"(?<![\w.-]){re.escape(repo)}#{number}(?!\d)", text, re.IGNORECASE)
+            or re.search(rf"(?<![\w.-/])#{number}(?!\d)", text)
+            or re.search(rf"github\.com/{re.escape(repo)}/(?:issues|pull)/{number}(?!\d)", text, re.IGNORECASE)
+        )
+        if not already_linked:
+            url = f"https://github.com/{repo}/issues/{number}"
+            text = f"{text}（{url}）" if lang in ("zh-Hans", "zh-Hant", "ja") else f"{text} ({url})"
+    return text
+
+
+_PASSIVE_PROGRESS_RE = re.compile(
+    r"排[隊队]|等[候待]|未[開开]始|尚未[啟启][動动]|還[沒没][開开]始|还[没沒][开開]始|\b(?:queued|waiting|pending)\b",
+    re.IGNORECASE,
+)
+_PROGRESS_DETAIL_RE = re.compile(r"https?://\S+|(?<![\w.-/])#\d{1,7}(?!\d)")
+
+
+def _is_redundant_progress_followup(prev_state: str, prev_line: str, new_state: str, new_line: str) -> bool:
+    """Whether a delayed '刚才问的进度' answer repeats the same state and status just reported."""
+    prev_line, new_line = prev_line.strip(), new_line.strip()
+    if not prev_line or not new_line:
+        return False
+    if prev_state and new_state and prev_state != new_state:
+        return False
+    prev_details = set(_PROGRESS_DETAIL_RE.findall(prev_line))
+    new_details = set(_PROGRESS_DETAIL_RE.findall(new_line))
+    if new_details - prev_details:
+        return False
+    norm_prev = re.sub(r"[\s，,。．.！!？?：:；;（）()\[\]【】「」『』~～]+", "", prev_line).casefold()
+    norm_new = re.sub(r"[\s，,。．.！!？?：:；;（）()\[\]【】「」『』~～]+", "", new_line).casefold()
+    if norm_prev == norm_new or (norm_prev and norm_prev in norm_new) or (norm_new and norm_new in norm_prev):
+        return True
+    if _PASSIVE_PROGRESS_RE.search(prev_line) and _PASSIVE_PROGRESS_RE.search(new_line):
+        return True
+    p_pieces, n_pieces = _pieces(prev_line), _pieces(new_line)
+    if p_pieces and n_pieces and len(p_pieces & n_pieces) / max(1, len(p_pieces | n_pieces)) >= 0.6:
+        return True
+    return False
 
 
 class Progress:
@@ -3415,9 +3471,29 @@ class Progress:
                 self.hear(room_id, event)
 
     def hear(self, room_id: str, event: dict[str, Any]) -> None:
-        """Keep what the computer reports about a question. An answer counts for a day, also after a silence."""
+        """Keep what the computer reports about a question or a proactive job milestone."""
         content = event.get("content")
-        if event.get("sender") != self.user_id or not isinstance(content, dict) or not isinstance(content.get("event_id"), str):
+        if event.get("sender") != self.user_id or not isinstance(content, dict):
+            return
+        if content.get("news") == "milestone":
+            origin_ts = event.get("origin_server_ts")
+            if type(origin_ts) is int and now_ms() - origin_ts > PROGRESS_LATE_MS:
+                return
+            line = self.line(content.get("line"))
+            job = _one_line(content.get("job"), 120)
+            raw_ref = str(content.get("ref") or "").strip()
+            ref = raw_ref if re.fullmatch(r"[\w.-]+/[\w.-]+#\d{1,7}", raw_ref) else ""
+            if not line or not (job or ref):
+                return
+            raw_state = str(content.get("state") or "").strip()
+            state = raw_state if raw_state in JOB_STATES else ""
+            reply_to = _one_line(content.get("reply_to") or content.get("event_id"), 200)
+            at = content.get("at")
+            line_at = at if type(at) is int else now_ms()
+            dedupe_key = hashlib.sha256(f"{room_id}\0{job}\0{state}\0{line}\0{ref}\0{reply_to}".encode()).hexdigest()[:40]
+            self.store.keep_milestone(dedupe_key, room_id, job, state, line, ref, reply_to, line_at)
+            return
+        if not isinstance(content.get("event_id"), str):
             return
         row, state = self.store.progress_ask(content["event_id"]), content.get("state")
         if row is None or row["room_id"] != room_id or row["state"] == "answered" or now_ms() - int(row["asked_at"]) > PROGRESS_LATE_MS:
@@ -7817,7 +7893,14 @@ class Store:
                         "event_id TEXT NOT NULL, room_id TEXT NOT NULL, room TEXT NOT NULL, sender TEXT NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL, wanted TEXT NOT NULL, "
                         "links TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '[]', more INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, changed_at INTEGER NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS progress_asks(event_id TEXT PRIMARY KEY, job TEXT NOT NULL, room_id TEXT NOT NULL, lang TEXT NOT NULL, title TEXT NOT NULL, ref TEXT NOT NULL, "
-                        "ref_state TEXT NOT NULL, job_state TEXT NOT NULL, line TEXT NOT NULL, line_at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT '', said TEXT NOT NULL DEFAULT '', asked_at INTEGER NOT NULL)")
+                        "ref_state TEXT NOT NULL, job_state TEXT NOT NULL, line TEXT NOT NULL, line_at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT '', said TEXT NOT NULL DEFAULT '', asked_at INTEGER NOT NULL, "
+                        "prev_state TEXT NOT NULL DEFAULT '', prev_line TEXT NOT NULL DEFAULT '')")
+        progress_cols = {row["name"] for row in self.db.execute("PRAGMA table_info(progress_asks)")}
+        for col in ("prev_state", "prev_line"):
+            if col not in progress_cols:
+                self.db.execute(f"ALTER TABLE progress_asks ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+        self.db.execute("CREATE TABLE IF NOT EXISTS progress_milestones(dedupe_key TEXT PRIMARY KEY, room_id TEXT NOT NULL, job TEXT NOT NULL, state TEXT NOT NULL, line TEXT NOT NULL, "
+                        "ref TEXT NOT NULL, reply_to TEXT NOT NULL, line_at INTEGER NOT NULL, heard_at INTEGER NOT NULL, posted_at INTEGER NOT NULL DEFAULT 0)")
         self.db.execute("CREATE TABLE IF NOT EXISTS tell_asks(event_id TEXT PRIMARY KEY, tell_id TEXT NOT NULL, version INTEGER NOT NULL, room_id TEXT NOT NULL, sender TEXT NOT NULL, "
                         "lang TEXT NOT NULL, said TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS tell_routes(tell_id TEXT PRIMARY KEY, room_id TEXT NOT NULL, event_id TEXT NOT NULL, lang TEXT NOT NULL)")
@@ -8049,6 +8132,7 @@ class Store:
         self.drop_tells("changed_at < ? AND sent_version>=version", now_ms() - TELL_OPEN_MS)
         self.db.execute("DELETE FROM issue_changes WHERE created_at < ?", (before_ts,))
         self.db.execute("DELETE FROM progress_asks WHERE asked_at < ?", (now_ms() - 2 * PROGRESS_LATE_MS,))
+        self.db.execute("DELETE FROM progress_milestones WHERE heard_at < ?", (now_ms() - 2 * PROGRESS_LATE_MS,))
         self.db.execute("DELETE FROM compendium_writes WHERE at < ?", (before_ts,))
         self.db.execute("DELETE FROM job_lists WHERE closed_at > 0 AND closed_at < ?", (before_ts,))
         self.db.execute("DELETE FROM jobs WHERE event_id NOT IN (SELECT event_id FROM job_lists)")
@@ -9210,8 +9294,9 @@ class Store:
                                (room_id, room_id)).fetchall()
 
     def keep_progress(self, event_id: str, room_id: str, lang: str, job: dict[str, Any], ref: str) -> None:
-        self.db.execute("INSERT OR IGNORE INTO progress_asks(event_id, job, room_id, lang, title, ref, ref_state, job_state, line, line_at, asked_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                        (event_id, job.get("id", ""), room_id, lang, job.get("title", ""), job.get("ref") or ref, job.get("ref_state", ""), job.get("state", ""), job.get("line", ""), job.get("at", 0), now_ms()))
+        init_state, init_line = job.get("state", ""), job.get("line", "")
+        self.db.execute("INSERT OR IGNORE INTO progress_asks(event_id, job, room_id, lang, title, ref, ref_state, job_state, line, line_at, asked_at, prev_state, prev_line) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (event_id, job.get("id", ""), room_id, lang, job.get("title", ""), job.get("ref") or ref, job.get("ref_state", ""), init_state, init_line, job.get("at", 0), now_ms(), init_state, init_line))
         self.db.commit()
 
     def progress_ask(self, event_id: str) -> sqlite3.Row | None:
@@ -9231,6 +9316,24 @@ class Store:
 
     def set_progress(self, event_id: str, **values: Any) -> None:
         self.db.execute(f"UPDATE progress_asks SET {', '.join(f'{name}=?' for name in values)} WHERE event_id=?", (*values.values(), event_id))
+        self.db.commit()
+
+    def keep_milestone(self, dedupe_key: str, room_id: str, job: str, state: str, line: str, ref: str, reply_to: str, line_at: int) -> None:
+        self.db.execute(
+            "INSERT OR IGNORE INTO progress_milestones(dedupe_key, room_id, job, state, line, ref, reply_to, line_at, heard_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            (dedupe_key, room_id, job, state, line, ref, reply_to, line_at, now_ms()),
+        )
+        self.db.commit()
+
+    def milestones_pending(self) -> list[sqlite3.Row]:
+        """Proactive job milestones not yet posted to chat, oldest first."""
+        return self.db.execute(
+            "SELECT * FROM progress_milestones WHERE posted_at=0 AND heard_at>=? ORDER BY heard_at, dedupe_key",
+            (now_ms() - PROGRESS_LATE_MS,),
+        ).fetchall()
+
+    def mark_milestone_posted(self, dedupe_key: str, posted_at: int | None = None) -> None:
+        self.db.execute("UPDATE progress_milestones SET posted_at=? WHERE dedupe_key=?", (posted_at if posted_at is not None else now_ms(), dedupe_key))
         self.db.commit()
 
     def keep_change(self, change_id: str, event_id: str, room_id: str, place: str, act: str, wanted: str) -> None:
@@ -22440,6 +22543,72 @@ class Lookup:
         return {"title": item["title"], "ref": place, "url": item["url"], "github": ended, **({"closed": item["closed"]} if item["closed"] else {}),
                 "last_comments": [comment["body"] for comment in item["comments"] if not comment["author"].endswith("[bot]")][-2:]}
 
+    def _linked_prs(self, place: str) -> list[dict[str, Any]]:
+        """Open or merged pull requests in the same repository referencing an issue."""
+        repo, _, number = place.partition("#")
+        if self.github is None or not number:
+            return []
+        try:
+            if hasattr(self.github, "issues_about"):
+                found = self.github.issues_about([f"#{number}"], [repo], kind="pr")
+            elif hasattr(self.github, "search"):
+                found = self.github.search("pulls", f"#{number}", f"repo:{repo}")
+            else:
+                return []
+        except GitHubError as error:
+            log.info("linked PRs for %s: %s", place, error)
+            return []
+        issue_num = int(number)
+        exact_ref_re = re.compile(
+            rf"(?<![\w.-/])#{issue_num}(?!\d)|(?<![\w.-]){re.escape(repo)}#{issue_num}(?!\d)|github\.com/{re.escape(repo)}/issues/{issue_num}(?!\d)",
+            re.IGNORECASE,
+        )
+        foreign_ref_re = re.compile(rf"(?<![\w.-])([\w.-]+/[\w.-]+)#{issue_num}(?!\d)", re.IGNORECASE)
+        prs: list[dict[str, Any]] = []
+        for one in found:
+            if not isinstance(one, dict):
+                continue
+            one_repo = str(one.get("repo") or "").strip()
+            if one_repo and one_repo.casefold() != repo.casefold():
+                continue
+            pr_num = one.get("number")
+            if not isinstance(pr_num, int) or pr_num == issue_num:
+                continue
+            title = str(one.get("title") or "")
+            body = one.get("body")
+            if isinstance(body, str):
+                text = f"{title}\n{body}"
+                if not exact_ref_re.search(text):
+                    continue
+            else:
+                foreign = [m.group(1) for m in foreign_ref_re.finditer(title)]
+                if foreign and not exact_ref_re.search(title):
+                    continue
+            pr_state = str(one.get("state") or "")
+            if pr_state == "closed":
+                try:
+                    detail = self.github.item(repo, pr_num)
+                except GitHubError as error:
+                    log.info("linked PR detail for %s#%d: %s", repo, pr_num, error)
+                    break
+                if detail.get("merged"):
+                    pr_state = "merged"
+                else:
+                    continue
+            elif pr_state != "open":
+                continue
+            prs.append({
+                "ref": f"{repo}#{pr_num}",
+                "number": pr_num,
+                "title": title[:200],
+                "state": pr_state,
+                "url": str(one.get("url") or ""),
+                **({"updated": str(one["updated"])} if one.get("updated") else {}),
+            })
+            if len(prs) >= 3:
+                break
+        return prs
+
     def _job_progress(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.progress is None or not self.here or not self.asked_in:
             raise ValueError("nobody can be asked from here")
@@ -22453,26 +22622,33 @@ class Lookup:
                                "state": job["state"] if job["line"] or job["ref_state"] in ("", "open") else job["ref_state"]} for job in jobs], "note": "More than one job fits. Ask in one short line which is meant."}
         job, now = jobs[0] if jobs else None, now_ms()
         known = {name: job[name] for name in ("title", "state", "line", "ref", "ref_state") if job[name]} if job else {}
+        place = (job or {}).get("ref") or ref
         if job and job["line"] and job["at"]:
             known["line_written"] = stamp(job["at"])
             if job["state"] in _JOB_ENDS or now - job["at"] < LINE_FRESH_MS:
+                if linked := self._linked_prs(place):
+                    known["linked_prs"] = linked
                 return {**known, "confirmed": True, "note": "Say it in your own words with the time of the line. Merged is not live, and only \"sent\" means it is there. Promise no date."}
-        if closed := self._closed_issue((job or {}).get("ref") or ref):
+        if closed := self._closed_issue(place):
             if not (job and job["line"]):
                 # Nobody wrote about it, and the board calls it waiting for want of a line. GitHub knows how it ended.
                 return {**closed, "confirmed": True, "note": "From GitHub; no agent wrote a line about it. \"completed\" and \"merged\" mean that it is done, \"not planned\" and "
                         "\"closed without being merged\" that it was not done, with the reason in the last comments if there is one, \"duplicate\" that another issue has it, and \"closed\" alone leaves open which. Say it with the "
                         "time and the link. Closed does not show that it is live: never say live, online or sent from this."}
             known = {**closed, **known, "ref_state": "closed"}
+        if linked := self._linked_prs(place):
+            known["linked_prs"] = linked
+        pr_hint = (" GitHub shows linked pull request(s) in linked_prs: report their number, state (open/merged), title, and link directly instead of only saying it is unconfirmed. Merged is not live."
+                   if known.get("linked_prs") else "")
         if now - int(self.progress.board().get("at", 0)) > BOARD_OFF_MS:
             self.unconfirmed = True
             return {**known, "confirmed": False, "note": "The agents cannot be reached at the moment. Say what the last line and the issue show, with the time, as not confirmed. "
-                    "Never say that it is not made or not begun: that is not known."}
+                    "Never say that it is not made or not begun: that is not known." + pr_hint}
         asked = self.progress.ask(self.asked_in, self.here, self.language(self.here, self.asked_in), job, ref)
         self.unconfirmed = asked is None or asked["state"] != "answered"
         if asked is None:
             return {**known, "confirmed": False, "note": "Nobody could be asked just now. Say what the last line and the issue show, with the time, as not confirmed, and promise no answer. "
-                    "Never say that it is not made or not begun: that is not known."}
+                    "Never say that it is not made or not begun: that is not known." + pr_hint}
         if asked["state"] == "answered":
             self.store.set_progress(self.asked_in, said="answered")
             return {**known, "line": asked["line"], "line_written": stamp(int(asked["line_at"])), "state": asked["job_state"], "confirmed": True,
@@ -22481,9 +22657,9 @@ class Lookup:
         self.store.set_progress(self.asked_in, said=asked["said"] or ("silent" if silent else "asked"))
         if silent:
             return {**known, "confirmed": False, "note": "The agent gave no answer. Say what the last line and the issue show, with the time, as not confirmed. "
-                    "Never say that it is not made or not begun: that is not known."}
+                    "Never say that it is not made or not begun: that is not known." + pr_hint}
         return {**known, "confirmed": False, "note": "The agent was asked just now, and the answer follows here by itself. Say so in one short line, with the last line and its time as not confirmed "
-                "when there is one, and look at the issue when there is a ref. Never say that it is not made or not begun: that is not known."}
+                "when there is one, and look at the issue when there is a ref. Never say that it is not made or not begun: that is not known." + pr_hint}
 
     def _tell_dianxia(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.tells is None or not self.allow_roadmap_submit or not (self.here and self.caller and self.asked_in):
@@ -28713,6 +28889,10 @@ class Bot:
                 row["state"] in ("silent", "gone") or now - int(row["asked_at"]) >= PROGRESS_WAIT_MS) else ""
             if not state or room_id not in self.active_rooms or self._outbox.get(room_id) or (now - int(row["asked_at"]) > 3_600_000 and not agents_may_answer(now)):
                 continue
+            if (state == "answered" and str(row["said"] or "") == "asked"
+                    and _is_redundant_progress_followup(str(row["prev_state"] or ""), str(row["prev_line"] or ""), str(row["job_state"] or ""), str(row["line"] or ""))):
+                self.store.set_progress(event_id, said="answered")
+                continue
             lines = PROGRESS_LINES.get(str(row["lang"])) or PROGRESS_LINES["en"]
             text = lines[state if row["line"] and row["line_at"] else "nothing"].format(line=row["line"], at=stamp(int(row["line_at"])))
             try:
@@ -28721,6 +28901,19 @@ class Bot:
                 log.warning("saying how far a job is in %s: %s", room_id, error)
                 continue
             self.store.set_progress(event_id, said=state)
+        for ms in self.store.milestones_pending():
+            room_id = str(ms["room_id"])
+            if room_id not in self.active_rooms or self._outbox.get(room_id) or self.store.setting(f"quiet:{room_id}") or not agents_may_answer(now):
+                continue
+            reply_to = str(ms["reply_to"] or "")
+            lang = self._language(room_id, reply_to)
+            text = format_milestone(lang, str(ms["line"]), str(ms["state"]), str(ms["ref"]))
+            try:
+                self._post(room_id, text, f"fish-ms-{ms['dedupe_key']}", reply_to=reply_to or None)
+            except MatrixError as error:
+                log.warning("posting progress milestone in %s: %s", room_id, error)
+                continue
+            self.store.mark_milestone_posted(str(ms["dedupe_key"]), now)
 
     @property
     def tells(self) -> Tells | None:
