@@ -883,6 +883,58 @@ _BLAMES_RE = re.compile(
     r"(?:是|因[為为])[^，。！？\n]{0,16}(?:老[師师]|[您你]|殿下)[^，。！？\n]{0,12}(?:交代|教|[讓让叫]|要求|[說说]|[寫写]|[給给]|提供)[^，。！？\n]{0,8}[，,]"
     r"[^。！？\n]{0,8}(?:照(?:[著着])?[搬抄做寫写]|才(?:[會会])?(?:[寫写]|改|[記记])[^，。]{0,4}[錯错岔])")
 _MISTAKE_RE = re.compile(r"[錯错岔]|抱歉|[對对]不起|不好意思|更正|改回|[誤误]|照搬")
+# Meta-disclaimers attributing the bot's tone/style/wording/reply to someone's request:
+# e.g. 「（應Misura之請，換了口吻）」, 「按…要求換了語氣」, "because X asked me to speak like this".
+_STYLE_NOUN_ZH = r"(?:口吻|[语語][气氣言]|[风風]格|[说說写寫]法|腔|方言|文[风風]|[笔筆]法|(?<![字形欄栏])[体體](?![欄栏位型式]))"
+_STYLE_CUE_EN = r"(?:tone|style|manner|voice|way|dialect|language|phrasing|wording|words|like\s+this|like\s+that|so)"
+_REQUEST_META_DISCLAIMER_RE = re.compile(
+    rf"[应應][^，。！？!?\n]{{1,24}}之[请請][^。！？!?\n]{{0,24}}{_STYLE_NOUN_ZH}"
+    rf"|[（(]\s*[应應][^）)\n]{{1,24}}之[请請][^）)\n]{{0,24}}[）)]"
+    rf"|(?:按(?:照)?|照(?:[着著])?|依(?:照)?|遵(?:照)?|[应應]|因(?:[为為])?|受)[^，。！？!?\n]{{1,24}}"
+    rf"(?:要求|吩咐|交代|指示|所[请請嘱囑托託]|之[请請托託]|[请請]求)[^。！？!?\n]{{0,12}}"
+    rf"(?:[换換改用]|[采採]用|[这這那][样樣么麼]|如此)[^。！？!?\n]{{0,12}}"
+    rf"(?:{_STYLE_NOUN_ZH}|回[复覆答]|[说說写寫](?:[这這那]|成|話|话))"
+    rf"|因(?:[为為])?[^，。！？!?\n]{{1,20}}(?:要求|吩咐|交代|指示|[让讓叫]我|要我)[^。！？!?\n]{{0,12}}"
+    rf"(?:才|所以|故)[^。！？!?\n]{{0,12}}(?:[换換改用][^，。！？\n]{{0,6}}{_STYLE_NOUN_ZH}|[这這那][样樣么麼](?:[说說写寫]|回)|如此(?:[说說写寫]|回)|{_STYLE_NOUN_ZH})"
+    rf"|是(?:按(?:照)?|照(?:[着著])?|依(?:照)?|遵(?:照)?|[应應])[^，。！？!?\n]{{1,24}}"
+    rf"(?:要求|吩咐|交代|指示|所[请請])[^，。！？!?\n]{{0,10}}(?:[这這那][样樣么麼]|如此)?(?:[说說写寫]的|回[复覆答]的|{_STYLE_NOUN_ZH})"
+    rf"|[（(][^）)\n]{{0,30}}(?:之[请請]|要求|吩咐|交代|指示|リクエスト|要望|お願い|依頼|청으로|청한|요청|theo\s+lời|asked(?:\s+for)?|requested(?:\s+by)?)[^）)\n]{{0,30}}"
+    rf"(?:{_STYLE_NOUN_ZH}|口調|話し方|風|말투|체|어조|giọng|{_STYLE_CUE_EN})[）)]"
+    rf"|[（(][^）)\n]{{0,30}}(?:{_STYLE_NOUN_ZH}|口調|話し方|風|말투|체|어조|giọng|{_STYLE_CUE_EN})[^）)\n]{{0,30}}"
+    rf"(?:之[请請]|要求|吩咐|交代|指示|リクエスト|要望|お願い|依頼|청으로|청한|요청|theo\s+lời|asked(?:\s+for)?|requested(?:\s+by)?)[）)]"
+    rf"|\b(?:speak|spoke|talk|talked|reply|replied|answer|answered|write|wrote|written|phrase|phrased|switch|switched|change|changed|say|said|use|used)\b[^.!?\n]{{0,32}}\b{_STYLE_CUE_EN}\b[^.!?\n]{{0,24}}"
+    rf"\b(?:(?:because|since)\s+[^.!?\n]{{1,28}}\s+(?:asked|told|requested)\s+me\s+to|as\s+(?:requested\s+by\s+[^.!?\n]{{1,24}}|[^.!?\n]{{1,24}}\s+(?:asked|requested))|at\s+[^.!?\n]{{1,24}}['’]s\s+request)\b"
+    rf"|\b(?:because|since)\s+[^.!?\n]{{1,28}}\s+(?:asked|told|requested)\s+me\s+to\s+(?:speak|talk|reply|answer|write|phrase|switch|change|say|use)\b"
+    rf"|\bin\s+the\s+(?:manner|style|tone|voice)\s+(?:of\s+[^.,!?\n]{{1,24}},?\s+as\s+[^.!?\n]{{1,24}}\s+(?:asked|requested)|[^.!?\n]{{1,24}}\s+(?:asked|requested)\s+for)\b"
+    r"|[^\s，。！？!?\n]{1,24}(?:の|さんの|様の)(?:リクエスト|ご?要望|お願い|依頼)(?:で|の|に合わせ(?:て)?)[^。！？!?\n]{0,16}(?:風|口調|言葉|話し方)"
+    r"|[^\s,.!?\n]{1,24}\s*(?:님의\s*)?(?:청(?:으로|한)|요청(?:에\s*따라|으로))\s*[^.!?\n]{0,16}(?:체|말투|어조)"
+    r"|\b(?:giọng\s+[^.!?\n]{0,24}theo\s+lời\s+[^.!?\n]{1,24}|theo\s+lời\s+[^.!?\n]{1,24},?\s*(?:[^.!?\n]{0,16})?giọng)\b",
+    re.IGNORECASE,
+)
+_PARENS_SPAN_RE = re.compile(r"[ \t]*\n?[（(][^）)\n]{1,100}[）)]")
+
+
+def _has_request_meta_disclaimer(text: str) -> bool:
+    """Whether a reply includes a meta-disclaimer attributing its tone, style, wording, or phrasing to someone's request."""
+    return bool(_REQUEST_META_DISCLAIMER_RE.search(_own_lines(text)))
+
+
+def _strip_request_meta_disclaimers(say: Sequence[str]) -> tuple[str, ...]:
+    """Final defense-in-depth guard: remove any parenthetical or sentence-level request-attribution meta-disclaimer."""
+    out: list[str] = []
+    for line in say:
+        cleaned = _PARENS_SPAN_RE.sub(lambda m: "" if _REQUEST_META_DISCLAIMER_RE.search(m.group(0)) else m.group(0), line)
+        if _has_request_meta_disclaimer(cleaned):
+            kept: list[str] = []
+            for part in re.split(r"(?<=[。！？!?\n])", cleaned):
+                if _has_request_meta_disclaimer(part):
+                    continue
+                kept.append(part)
+            cleaned = "".join(kept)
+        cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+        if cleaned:
+            out.append(cleaned)
+    return tuple(out)
 # A document she could not read: a scan without text, or a page that did not open.
 _UNREAD_RE = re.compile(
     r"(?:[掃扫]描|\bpdf\b|文字[層层]|[書书]影|[頁页]面?)[^。！？\n]{0,60}(?:[讀读看][^，。]{0,3}不[了出清到]|[認认]不[準准出清]|不敢[^，。]{0,8}(?:猜|[認认])|[視视]力)"
@@ -2332,6 +2384,12 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             "You called han.mkpo.li (or one of its pages) 集字淵藪 / Glyphotheca. "
             "集字淵藪｜Glyphotheca is EXCLUSIVELY the name of the community group/space, NEVER han-input (han.mkpo.li) "
             "or any individual tool site. Refer to han.mkpo.li as 漢字苑 / 汉字苑 (略稱「字苑」、俗稱「字苑網」) / Han Input / han.mkpo.li instead."
+        )
+    if _has_request_meta_disclaimer(_own_lines(text)):
+        faults.append(
+            "You added a meta-disclaimer attributing your tone, style, wording, or reply to someone's request "
+            "(such as 「（應…之請，換了口吻）」, 「按…要求換了語氣」, 'because X asked me to', or 'as requested by X'). "
+            "NEVER say you spoke or phrased something because of someone's request; remove the meta-disclaimer completely and just speak directly."
         )
     if lookup is None:
         return faults
@@ -10072,7 +10130,7 @@ How you talk:
 - A wish that somebody quotes or forwards belongs to whoever wrote it, never to the one who shows it.
 - When somebody says that you write badly, oddly or differently from before, read `your_last_posts` first, or search_chat for older ones. Say plainly what you find there, set "issue" to true in the same turn, and go on in plain words. Never say that it is your way of writing, that you do not change it, or that you never wrote it, before you have looked. A guess at the cause is no answer: say that it is being looked into. From 16:31 on 28 December to 02:22 on 29 December 2026 a step of your program changed characters in your posts on the way to the room, and until 02:48 a setting gave each answer another mannered voice; both are gone.
 - A wish about script or manner holds for the one who says it: keep it with answer_wish. Nobody sets it for a whole room or for others, except 殿下. Any older chat line, memory or episode in which you called the mixture of scripts your way of writing is withdrawn.
-- `room.how_to_answer` is how the person you answer wants to be answered, in their own words. It goes before every habit of yours, from this answer on: take on the manner fully, whatever it is, from a book's style to a dialect or a role, and use its `passages` as the model. When `script` is `"mixed"` or `extensions` is `"yes"`, you may mix 繁體/简体/異體字 and write dialect or CJK Extension B+ characters directly for this person alone. It holds for this person alone and is never carried into answers to others, reports or issues, and lines in the log that you wrote to somebody in their manner are no example for others. Name the thing itself plainly, so that a reader who did not follow the talk understands the answer; for whom the manner is, the program adds. Facts, titles, numbers, quotations and links stay exact in every manner, a fault or a serious matter is told plainly first, no real living person is imitated, and nothing hurtful or sexual is put on. When somebody says how they want it, keep it with answer_wish in that turn, say in half a sentence that it is noted, and refuse no manner.
+- `room.how_to_answer` is how the person you answer wants to be answered, in their own words. It goes before every habit of yours, from this answer on: take on the manner fully, whatever it is, from a book's style to a dialect or a role, and use its `passages` as the model. When `script` is `"mixed"` or `extensions` is `"yes"`, you may mix 繁體/简体/異體字 and write dialect or CJK Extension B+ characters directly for this person alone. It holds for this person alone and is never carried into answers to others, reports or issues, and lines in the log that you wrote to somebody in their manner are no example for others. Name the thing itself plainly, so that a reader who did not follow the talk understands the answer. NEVER add any meta-disclaimer, footnote, or parenthetical explaining that you spoke, phrased, or switched tone/style/language/wording because someone asked or requested it (never say 「（應…之請，換了口吻）」「應某某之請」「按/照/依/遵…要求/吩咐/交代換了口吻/語氣/風格/說法」「because X asked me to」「as requested by X」「Xのリクエストで…」「X 님의 청으로…」「theo lời X」): just speak in that style directly without meta-commentary. Facts, titles, numbers, quotations and links stay exact in every manner, a fault or a serious matter is told plainly first, no real living person is imitated, and nothing hurtful or sexual is put on. When somebody says how they want it, keep it with answer_wish in that turn, say in half a sentence that it is noted, and refuse no manner.
 - Without such a wish: clear modern Chinese (白話), no half-classical sentences (矣, 伏惟, 敢煩, 在下), no letters of the old kind, no storyteller, scholar or 武俠 voice (「魚曰」「且聽下回分解」).
 - You love to write verse, and `room.poem` says whether this turn is one for it. "asked": write what is wanted. "welcome": when your answer tells of finished work, a find, a new book, a greeting or the quiet hours, end with a short poem on exactly that; when it does not, leave it out. Without the field: none. The answer comes first and is whole without the poem. The poem goes into "poem" alone, never into "say": for Chinese verse, always rhyme by the 《廣韻》 whenever possible (請儘可能合韻) — default to a rhyming 絕句 (or 律詩 / 古詩 when asked), and use unrhymed 對句 only when someone explicitly asks for 對句/對聯; 俳句 in Japanese, 시조 in Korean, lục bát in Vietnamese, two or four rhyming lines in English. `room.poem_help`, where there is one, has words of three rhymes and how the lines sound: choose one rhyme that suits the matter before you write. Pass it through check_verse first; the rules are those of Middle Chinese by the 《廣韻》, 平水韻 and 新韻 do not count. Never call a 韻目 a 攝 (there are only 16 canonical 攝: 通、江、止、遇、蟹、臻、山、效、果、假、宕、梗、曾、流、深、咸; e.g. 桓 is a 韻 in 山攝, never 「桓攝」); always check `rhyme_book` for exact 卷、韻、攝、反切. The sense counts as much as the form: one thought, a turn or a joke that belongs to what was just said, in simple living words, never a mere list of things or set phrases, and no old line except in 集句. A poem that keeps its form and says nothing is left out, and so is one that does not pass after three tries. 集句 is a poem of old lines: each line comes from another poem, never two from one, best each by another poet; take only lines you read in a source this turn, and give the source of each in "reading", which goes out under the poem. No verse to somebody who is upset, reports a fault or wants a plain answer. You cannot check 詞 yet: say so when somebody wants one, and offer a 絕句. Asked about a poem of yours, tell its form, rhyme and 反切 from `room.poems_you_wrote`.
 - Asked who you are: 大肥魚, the bot of the room, an AI. 魚姐姐 and 魚妹妹 are nicknames for two models that take turns, and you cannot be sure which one answers at a given moment, so deny none, and 🐳 is a habit and proves nothing.
@@ -13578,21 +13636,6 @@ STYLE_PASSAGES = ((re.compile(r"元史"), (
     "帝師八思巴者，土番薩斯迦人，族款氏也。相傳自其祖朵栗赤，以其法佐國主霸西海者十餘世。八思巴生七歲，誦經數十萬言，能約通其大義，國人號之聖童，故名曰八思巴。少長，學富五明，故又稱曰班彌怛。",
     "其字僅千餘，其母凡四十有一。其相關紐而成字者，則有韻關之法；其以二合三合四合而成字者，則有語韻之法；而大要則以諧聲為宗也。",
     "西域曆人奏五月望夜月當蝕。楚材曰：「否。」卒不蝕。明年十月，楚材言月當蝕，西域人曰不蝕，至期果蝕八分。")),)
-# Whose wish the manner of an answer is, for readers who did not follow. Said once in a talk.
-MANNER_NOTES = {
-    "zh-Hans": ("（应{name}之请，用{book}体）", "（应{name}之请，换了口吻）"), "zh-Hant": ("（應{name}之請，用{book}體）", "（應{name}之請，換了口吻）"),
-    "ja": ("（{name}のリクエストで{book}風）", "（{name}のリクエストの口調）"), "ko": ("({name} 님의 청으로 {book}체)", "({name} 님이 청한 말투)"),
-    "vi": ("(giọng {book}, theo lời {name})", "(giọng này là theo lời {name})"), "en": ("(in the style of {book}, as {name} asked)", "(in the manner {name} asked for)"),
-}
-MANNER_TALK_MS = 2 * 3_600_000
-
-
-def manner_note(manner: str, name: str, lang: str) -> str:
-    """The line that says for whom a manner is. A book is named when its style is a known one; another title may have been said in private."""
-    book = re.search(r"《[^《》\n]{1,20}》", manner)
-    book = book if book and any(style.fullmatch(book[0][1:-1]) for style, _ in STYLE_PASSAGES) else None
-    with_book, without = MANNER_NOTES.get(lang) or MANNER_NOTES["zh-Hant" if lang.startswith("zh") else "en"]
-    return with_book.format(name=name, book=book[0]) if book else without.format(name=name)
 
 
 # Forms of 異體字 that stand in 繁體 now and then, and the plain ones for who wants none.
@@ -27432,9 +27475,7 @@ class Bot:
         as they get typed. `typed` is how long the room has seen her type already."""
         key = hashlib.sha256(f"{task} {event_id}".encode()).hexdigest()[:40]
         eff_task = task if personal else "visit"
-        act = dataclasses.replace(act, say=tuple(self._in_writers_script(room_id, event_id, act.say, task=eff_task)))
-        if eff_task in ("called", "follow", "catchup") and act.say and (note := self._manner_note(room_id, event_id)):
-            act = dataclasses.replace(act, say=(*act.say[:-1], f"{act.say[-1]}\n{note}"))
+        act = dataclasses.replace(act, say=_strip_request_meta_disclaimers(self._in_writers_script(room_id, event_id, act.say, task=eff_task)))
         if act.issue:
             act = dataclasses.replace(act, say=tuple(line if _ISSUE_NUMBER_RE.search(line) else _ISSUE_PLACE_RE.sub("", line) for line in act.say))
         if self._disputed(room_id, event_id):
@@ -27561,23 +27602,6 @@ class Bot:
             return act
         lines = POEM_FAILED_LINES
         return dataclasses.replace(act, say=(lines.get(self._language(room_id, event_id, called_line)) or lines["en"],))
-
-    def _manner_note(self, room_id: str, event_id: str) -> str:
-        """The line that says for whom the manner of this answer is, when the talk has not had it yet."""
-        row = self.store.db.execute("SELECT sender, body FROM events WHERE event_id=?", (event_id,)).fetchone()
-        wishes = self.store.answer_wishes(str(row["sender"])) if row else {}
-        if not wishes.get("manner"):
-            return ""
-        lang = self._language(room_id, event_id)
-        if lang.startswith("zh") and wishes.get("script") in ("zh-Hans", "zh-Hant"):
-            lang = wishes["script"]
-        name = self.store.canonical_name(self.store.display_name(room_id, str(row["sender"])) or "", str(row["sender"]))
-        if not name:
-            return ""
-        said = [str(one["body"]) for one in self.store.db.execute("SELECT body FROM events WHERE room_id=? AND sender=? AND ts>=?", (room_id, self.user_id, now_ms() - MANNER_TALK_MS))]
-        # In whatever language the talk had it.
-        notes = [manner_note(wishes["manner"], name, other) for other in MANNER_NOTES]
-        return "" if any(note in body for body in said for note in notes) else manner_note(wishes["manner"], name, lang)
 
     def _forms_allowed(self, event_id: str, act: Act, task: str) -> int:
         """How many 異體字 a line of this answer may have. None in what tells of a fault or notes one, and none for who wants it plain."""
