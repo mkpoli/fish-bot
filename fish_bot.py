@@ -7298,6 +7298,14 @@ class Matrix:
                 raise MatrixError(error.code, f"thumbnail refused: {error.reason}") from None
             except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as error:
                 raise MatrixError(None, f"thumbnail failed: {getattr(error, 'reason', error)}") from None
+            # Homeservers such as Synapse return animated GIFs unmodified even with animated=false;
+            # decode the first frame to a static PNG before enforcing the byte limit so large
+            # multi-frame GIFs are not rejected as "too large".
+            if data.startswith(b"GIF8") and len(data) > limit:
+                try:
+                    data = gif_still(data)
+                except ValueError:
+                    pass
             dims = _image_dimensions(data)
             if len(data) <= limit and (dims is None or max(dims) <= MAX_IMAGE_DIM):
                 return data
@@ -20856,10 +20864,14 @@ class Lookup:
                 continue
             if not blob or len(blob) > max_img_bytes:
                 raise ModelError("image is empty or exceeds 15 MB limit")
+            if blob[:6] in (b"GIF87a", b"GIF89a"):
+                try:
+                    blob = gif_still(blob)
+                except ValueError as err:
+                    raise ModelError(f"could not read GIF image: {err}") from None
             mime = (
                 "image/png" if blob.startswith(b"\x89PNG\r\n\x1a\n")
                 else "image/webp" if blob[:4] == b"RIFF" and blob[8:12] == b"WEBP"
-                else "image/gif" if blob[:6] in (b"GIF87a", b"GIF89a")
                 else "image/jpeg"
             )
             images.append((blob, mime))
@@ -20971,6 +20983,11 @@ class Lookup:
             raise ValueError("source must be an mxc:// URI from this room or an http(s):// URL")
         if len(blob) > max_bytes:
             raise ModelError("image exceeds 15 MB limit")
+        if blob[:6] in (b"GIF87a", b"GIF89a"):
+            try:
+                blob = gif_still(blob)
+            except ValueError as err:
+                raise ValueError(f"could not read GIF image: {err}") from None
         mime = next((kind for magic, kind in IMAGE_TYPES.items() if blob.startswith(magic)), "")
         if not mime or (mime == "image/webp" and blob[8:12] != b"WEBP"):
             raise ValueError("source is not a supported image (PNG/JPEG/WebP/GIF)")
