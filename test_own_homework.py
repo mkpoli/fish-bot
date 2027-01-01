@@ -147,6 +147,10 @@ def test_a_whole_ids_is_looked_up_as_a_form(tmp_path, monkeypatch):
     ("珍字集覽里无法查到这个字。", False), ("珍字集覽里查不到。", True), ("珍字集覽裡還沒有", True), ("珍字集覽里无此字。", True),
     ("It's not in 珍字集覽.", True), ("If it is not recorded in 珍字集覽, I can add it.", False),
     ("珍字集覽里若没有这个字，本鲸就补上", False), ("珍字集覽里已经有了，不过没有收到您的图片。", False),
+    ("珍字集覽裡向，拿 Nguyễn Quang Hồng《Khái lược về chữ Nôm Ngạn》做出處個字本鯨尋弗出，尋回來個幾個出處儕是《嗣德聖製字學解義歌》搿類，弗是搿本書。", True),
+    ("珍字集覽裡向尋弗着搿個出處。", True), ("珍字集覽入面搵唔到呢本書。", True),
+    ("珍字集覽裡尋勿到。", True), ("珍字集覽裡尋弗出嗎？", False),
+    ("珍字集覽的記錄沒查出問題。", False), ("珍字集覽裡未查出異常。", False),
 ])
 def test_what_counts_as_calling_a_character_missing(line, missing):
     assert fish_bot._says_missing(line) is missing
@@ -333,3 +337,28 @@ def test_a_filtered_search_does_not_settle_the_whole_one(tmp_path, monkeypatch):
     assert lookup.searches_unfinished == ["易熙吾"]
     lookup.run("rare_search_records", {"query": "易熙吾"})
     assert not lookup.searches_unfinished
+
+
+def test_source_search_note_and_wu_dialect_missing_guard(tmp_path, monkeypatch, caplog):
+    lookup, _ = compendium(tmp_path, monkeypatch, pages=[("R+1F87", "R+072C", "R+0266"), ("R+22DF",)])
+    with caplog.at_level("INFO", logger="fish-bot"):
+        found = lookup.run("rare_search_records", {"query": "Nôm Ngạn"})
+    assert "ordered by sighting count, not relevance" in found.get("note", "")
+    assert "rare_get_record" in found.get("note", "")
+    assert any("lookup rare_search_records: Nôm Ngạn" in rec.message for rec in caplog.records)
+    wu_false_negative = (
+        "Misura老師，本鯨望過爻：珍字集覽裡向，拿 Nguyễn Quang Hồng《Khái lược về chữ Nôm Ngạn》"
+        "做出處個字本鯨尋弗出，尋回來個幾個出處儕是《嗣德聖製字學解義歌》搿類，弗是搿本書。"
+    )
+    assert "did not cover every record or failed for: Nôm Ngạn" in faults(lookup, wu_false_negative)
+
+
+def test_single_record_search_omits_multi_hit_note(tmp_path, monkeypatch):
+    lookup, _ = compendium(tmp_path, monkeypatch, pages=[("R+072C",)])
+    found = lookup.run("rare_search_records", {"query": "R+072C"})
+    assert "ordered by sighting count" not in found.get("note", "")
+
+
+def test_persona_mentions_multi_record_source_inspection():
+    assert "ordered by sighting count, not relevance" in fish_bot.PERSONA_PROMPT
+    assert "rare_get_record" in fish_bot.PERSONA_PROMPT
