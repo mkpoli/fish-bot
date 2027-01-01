@@ -231,7 +231,7 @@ def test_a_claimed_save_without_a_write_does_not_count(room):
     here = room(([], listed("甲")), ([], SAVED), ([], SAVED), ([], SAVED))
     here.call()
     here.go_on(4)
-    assert here.states() == ["failed"] and "1. 甲：试了 3 次都断在半路" in here.said[-1]
+    assert here.states() == ["failed"] and "没做成：甲：试了 3 次都断在半路" in here.said[-1] and "1. " not in here.said[-1]
 
 
 def test_an_item_that_was_there_already_is_reported_as_such(room):
@@ -239,7 +239,7 @@ def test_an_item_that_was_there_already_is_reported_as_such(room):
     here.shelf.append({"title": "甲"})
     here.call()
     here.go_on(2)
-    assert here.states() == ["exists"] and "1. 甲：本来就有" in here.said[-1]
+    assert here.states() == ["exists"] and "做好了：甲：本来就有" in here.said[-1] and "1. " not in here.said[-1]
 
 
 def test_someone_elses_question_goes_first(room):
@@ -278,7 +278,7 @@ def test_calling_the_rest_off_reports_only_what_was_done(room):
     here.go_on()
     here.call("大肥鱼，剩下的算了", "$stop")
     here.go_on(2)
-    assert here.titles == ["甲"] and here.said[-1].startswith("1 件都做完了") and here.store.job_lists() == []
+    assert here.titles == ["甲"] and here.said[-1].startswith("做好了：甲") and "1. " not in here.said[-1] and here.store.job_lists() == []
 
 
 def test_two_people_have_lists_that_take_turns(room):
@@ -344,7 +344,8 @@ def test_a_report_that_cannot_be_posted_is_posted_later(room, monkeypatch):
         here.go_on()
     here.bot._post = post
     here.go_on()
-    assert here.said[-1].startswith("1 件都做完了")
+    assert here.said[-1].startswith("做好了：甲") and "1. " not in here.said[-1]
+    assert "一共 1 件" not in here.said[0] and "一件一件做" not in here.said[0] and "1. " not in here.said[0]
 
 
 def test_the_issue_desk_gets_the_request_after_the_jobs(room):
@@ -355,7 +356,7 @@ def test_the_issue_desk_gets_the_request_after_the_jobs(room):
     here.go_on()
     assert told == []
     here.go_on()
-    assert told[0][0] == "$ask" and "关掉 issue" in told[0][1] and "都做完了" in told[0][1]
+    assert told[0][0] == "$ask" and "关掉 issue" in told[0][1] and "做好了：甲" in told[0][1]
 
 
 @pytest.mark.parametrize(("value", "jobs"), [
@@ -456,7 +457,7 @@ def test_a_job_called_failed_is_not_done_by_what_it_saved_before(room):
     here = room(([], listed("甲")), (["错的版本"], said(job_state="failed", job_reason="版本不对")), ([], said("还在找")), ([], said("还在找")))
     here.call()
     here.go_on(5)
-    assert here.states() == ["failed"] and "1. 甲：版本不对 " + COMMONS + "错的版本.pdf" in here.said[-1]
+    assert here.states() == ["failed"] and "没做成：甲：版本不对 " + COMMONS + "错的版本.pdf" in here.said[-1] and "1. " not in here.said[-1]
 
 
 def test_every_job_waits_when_there_is_no_money(room):
@@ -528,3 +529,26 @@ def test_an_ordinary_closing_line_is_no_unfinished_work(line):
 ])
 def test_a_line_that_leaves_work_is_known(line):
     assert fish_bot._asks_to_be_called([line])
+
+
+@pytest.mark.parametrize("lang, msg, expected_fragment", [
+    ("zh-Hant", "大肥魚，把這條改一下", "收到，本鯨現在就處理「R+20B0 出處改為 IRG WS2024 頁」"),
+    ("zh-Hans", "大肥鱼，把这条改一下", "收到，本鲸现在就处理「R+20B0 出處改為 IRG WS2024 頁」"),
+    ("en", "Big Fat Fish, update this", "Got it, I'll handle R+20B0 出處改為 IRG WS2024 頁 now"),
+    ("ja", "大肥魚、これを直して", "承知しました、「R+20B0 出處改為 IRG WS2024 頁」をこれから進めて"),
+    ("ko", "대비어, 이거 고쳐 줘", "알겠어요, 「R+20B0 出處改為 IRG WS2024 頁」 바로 처리해서"),
+    ("vi", "Big Fat Fish, update this", "Đã nhận, mình xử lý 「R+20B0 出處改為 IRG WS2024 頁」 ngay"),
+])
+def test_single_item_take_jobs_avoids_batch_wrapper_all_locales(room, monkeypatch, lang, msg, expected_fragment):
+    here = room(([], listed("R+20B0 出處改為 IRG WS2024 頁")))
+    monkeypatch.setattr(here.bot, "_language", lambda *_, **__: lang)
+    here.call(msg)
+    assert expected_fragment in here.said[0]
+    assert "一共 1 件" not in here.said[0] and "一件一件做" not in here.said[0] and "1. " not in here.said[0]
+    assert "1 in all" not in here.said[0] and "全部で1件" not in here.said[0] and "모두 1건" not in here.said[0] and "tổng cộng 1" not in here.said[0]
+
+
+def test_two_item_take_jobs_keeps_numbered_batch_wrapper(room):
+    here = room(([], listed("甲", "乙")))
+    here.call()
+    assert "一共 2 件" in here.said[0] and "1. 甲" in here.said[0] and "2. 乙" in here.said[0]

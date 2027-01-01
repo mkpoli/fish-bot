@@ -423,3 +423,24 @@ def test_jiyun_tang_readings_and_strict_polyphones():
     assert "文韻" in adv["words_that_rhyme"] and "雲" in adv["words_that_rhyme"]["文韻"]
     assert "勤" not in adv["words_that_rhyme"]["文韻"]
 
+
+@pytest.mark.parametrize("request_text, good", [
+    ("魚，寫首詩吧", False),
+    ("魚，那部書掛上了嗎", False),
+    ("不要寫對聯，寫首詩", False),
+    ("不要寫一副對聯，寫首詩", False),
+    ("對句不要寫", False),
+    ("對聯是什麼？", False),
+    ("不要對聯，改寫對句", True),
+    ("請寫「對聯」", True),
+    ("魚，寫副對聯", True),
+    ("魚，來一句對句", True),
+    ("write a couplet", True),
+    ("write two couplets", True),
+])
+def test_couplet_requires_explicit_request_to_prefer_rhyming_verse(request_text, good):
+    couplet_text = "蟲痕字裡尋秋水\n墨色燈前見古人"
+    verdict = fish_bot.poem_verdict(act("好", poem=couplet_text, poem_form="對句"), request_text)
+    assert verdict.good is good
+    assert "請儘可能合韻" in verse.offer("seed")["prefer"]
+
