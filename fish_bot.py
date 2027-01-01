@@ -14520,6 +14520,11 @@ COMMUNITY_SITES: dict[str, str] = {
 }
 
 
+_GLYPHATLAS_LAYERS_CHAR_PATH_RE = re.compile(
+    r"^/(?:(?P<locale>[a-z]{2}(?:-[A-Za-z]{2,4})?)/)?layers/characters(?:/|$)"
+)
+
+
 def _glyphatlas_form_url(base: str, char: str = "", code_point: str = "", *, locale: str = "zh-Hant") -> str:
     """Build the canonical Glyph Atlas public character/form URL.
 
@@ -14535,6 +14540,34 @@ def _glyphatlas_form_url(base: str, char: str = "", code_point: str = "", *, loc
     if clean_cp:
         return f"{clean_base}/{locale}/character/{urllib.parse.quote(clean_cp, safe='')}"
     return f"{clean_base}/{locale}"
+
+
+def _normalize_glyphatlas_character_url(
+    base: str,
+    raw_url: str = "",
+    char: str = "",
+    code_point: str = "",
+    *,
+    locale: str = "zh-Hant",
+) -> str:
+    """Normalize a Glyph Atlas character URL from API results into a canonical public URL."""
+    clean_base = base.rstrip("/")
+    raw = raw_url.strip()
+    if not raw:
+        return _glyphatlas_form_url(clean_base, char, code_point, locale=locale)
+    resolved = urllib.parse.urljoin(f"{clean_base}/", raw)
+    parsed = urllib.parse.urlsplit(resolved)
+    base_host = (urllib.parse.urlsplit(clean_base).hostname or "").lower()
+    match = _GLYPHATLAS_LAYERS_CHAR_PATH_RE.match(parsed.path)
+    if match and (not base_host or (parsed.hostname or "").lower() == base_host):
+        target_locale = match.group("locale") or locale
+        canonical = _glyphatlas_form_url(clean_base, char, code_point, locale=target_locale)
+        if parsed.query:
+            canonical = f"{canonical}?{parsed.query}"
+        if parsed.fragment:
+            canonical = f"{canonical}#{parsed.fragment}"
+        return canonical
+    return resolved
 
 
 ATLAS_CROP_URL = re.compile(r"https?://glyphatlas\.org/(?:[a-z]{2}(?:-[A-Za-z]{2,4})?/)?crop/([^/?#\s]+)", re.IGNORECASE)
@@ -21876,7 +21909,13 @@ class Lookup:
         ext = "jpg" if content_type == "image/jpeg" else "png"
         filename = f"screenshot-{slug}.{ext}"
         self.pending_images.append((raw, content_type, filename, width, height))
-        if re.search(r"/(?:crop|pages|form|character|layers/characters|book)/", url):
+        parsed_url = urllib.parse.urlsplit(url)
+        url_host = (parsed_url.hostname or "").lower()
+        url_path = parsed_url.path
+        if re.search(r"/(?:crop|pages|book)/", url_path) or (
+            url_host in {"glyphatlas.org", "www.glyphatlas.org"}
+            and re.search(r"/(?:form|character|layers/characters)/", url_path)
+        ):
             self.book_images_queued += 1
         if SCREENSHOT_PER_HOUR > 0:
             self._screenshots.append(now)
@@ -22114,9 +22153,9 @@ class Lookup:
                     {"code_point": it.get("code_point"), "char": it.get("char"), "script": it.get("script"),
                      "block": it.get("block"), "age": it.get("age"), "readings": it.get("readings") or [],
                      "occurrences": it.get("occurrence_count"),
-                     "url": _glyphatlas_form_url(base, str(it.get("char") or ""), str(it.get("code_point") or ""))
-                     if not it.get("url") or str(it.get("url")).startswith("/layers/characters/")
-                     else f"{base}{it.get('url', '')}"}
+                     "url": _normalize_glyphatlas_character_url(
+                         base, str(it.get("url") or ""), str(it.get("char") or ""), str(it.get("code_point") or "")
+                     )}
                     for it in (data.get("items") or [])[:10]
                 ]
                 return {"site": "glyphatlas", "query": query, "items": items}
