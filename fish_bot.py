@@ -2274,6 +2274,63 @@ def _glyphotheca_site_misuse(text: str) -> bool:
     return False
 
 
+_MISNAMED_HANYUAN_RE = re.compile(r"[漢汉]苑")
+_MISNAMED_PROJECT_RE = re.compile(r"[漢汉]苑|珍字[覽览]|珍集[覽览]|(?<!珍)字集[覽览]")
+_MISNAMED_CLAUSE_SPLIT_RE = re.compile(r"[\n。！？!?，,；;：:]+|\.(?=\s|$)")
+_MISNAMED_PRE_NEG_RE = re.compile(
+    r"(?:(?:沒有|没有|不存在|不是|並非|并非|不叫|勿[叫稱称用寫写]?|不要[叫稱称用寫写]?|別[叫稱称用寫写]?|别[叫稱称用寫写]?|"
+    r"切勿[叫稱称用寫写]?|錯[稱称寫写]|错[称写]|誤[稱称寫写]|误[称写]|誤作|误作)\s*[「『\"“]?\s*$"
+    r"|\b(?:never|do not|don't|no such|wrong name|misnamed)\b[^,;:!?\n]{0,24}$)",
+    re.IGNORECASE,
+)
+_MISNAMED_POST_NEG_RE = re.compile(
+    r"^\s*[」』\"”]?\s*(?:不存在|不對|不对|不是|並非|并非|是[錯错誤误]|"
+    r"是[^，,；;。！？!?\n]{0,12}(?:[錯错誤误][字稱称寫写]?|簡稱之誤)|"
+    r"(?:應|应|要|該|该|須|须)?改[為为作稱称叫]|"
+    r"\b(?:does not exist|doesn't exist|is wrong|is a typo|is misnamed)\b)",
+    re.IGNORECASE,
+)
+_HANYUAN_PRE_HISTORICAL_RE = re.compile(
+    r"(?:秦[宮宫]|長安|长安|上林|唐[詩诗]|宋[詞词]|古[詩诗]|西[漢汉]|東[漢汉]|东[汉]|漢代|汉代|皇家|遺址|遗址|舊址|旧址)[^，,；;。！？!?\n]{0,4}$"
+)
+_HANYUAN_POST_HISTORICAL_RE = re.compile(
+    r"^(?:英[華华]|春[色風风]?|花|柳|秦[宮宫]|遺址|遗址|舊址|旧址|[賦赋宮宫闕阙城園园樓楼臺台池陵碑銘铭史志錄录傳传])"
+)
+
+
+def _in_book_title(text: str, start: int, end: int) -> bool:
+    """Return True if text[start:end] sits inside Chinese book-title marks 《…》."""
+    left = text.rfind("《", 0, start)
+    if left < 0 or "》" in text[left:start]:
+        return False
+    right = text.find("》", end)
+    return right >= 0 and "《" not in text[end:right]
+
+
+def _misnamed_projects(text: str) -> list[str]:
+    """Return fabricated/truncated community project names found in text (e.g. 漢苑/汉苑 for 漢字苑,
+    珍字覽/珍集覽/字集覽 for 珍字集覽), checking each occurrence locally so corrections and
+    historical/book uses of 漢苑 do not mask a separate misuse."""
+    if not text or not _MISNAMED_PROJECT_RE.search(text):
+        return []
+    found: list[str] = []
+    for clause in _MISNAMED_CLAUSE_SPLIT_RE.split(text):
+        if not clause or not _MISNAMED_PROJECT_RE.search(clause):
+            continue
+        for m in _MISNAMED_PROJECT_RE.finditer(clause):
+            before = clause[:m.start()]
+            after = clause[m.end():]
+            if _MISNAMED_PRE_NEG_RE.search(before) or _MISNAMED_POST_NEG_RE.search(after):
+                continue
+            if _MISNAMED_HANYUAN_RE.fullmatch(m.group(0)):
+                if _in_book_title(clause, m.start(), m.end()):
+                    continue
+                if _HANYUAN_PRE_HISTORICAL_RE.search(before) or _HANYUAN_POST_HISTORICAL_RE.search(after):
+                    continue
+            found.append(m.group(0))
+    return list(dict.fromkeys(found))
+
+
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
     """What a reply says that its turn does not bear out, each fault with what to do about it."""
     faults: list[str] = []
@@ -2384,6 +2441,14 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             "You called han.mkpo.li (or one of its pages) 集字淵藪 / Glyphotheca. "
             "集字淵藪｜Glyphotheca is EXCLUSIVELY the name of the community group/space, NEVER han-input (han.mkpo.li) "
             "or any individual tool site. Refer to han.mkpo.li as 漢字苑 / 汉字苑 (略稱「字苑」、俗稱「字苑網」) / Han Input / han.mkpo.li instead."
+        )
+    if bad_projects := _misnamed_projects(_own_lines(text)):
+        names = "、".join(bad_projects)
+        faults.append(
+            f"You used a fabricated/truncated project name ({names}). "
+            "han.mkpo.li 只叫「漢字苑／汉字苑」（略稱「字苑」、俗稱「字苑網」），沒有「漢苑／汉苑」；"
+            "rare.glyphatlas.org 只叫「珍字集覽／珍字集览」（略稱「珍字」「集覽」），沒有「珍字覽／珍集覽／字集覽」。"
+            "Rewrite using the exact canonical project name."
         )
     if _has_request_meta_disclaimer(_own_lines(text)):
         faults.append(
@@ -10248,7 +10313,7 @@ Community project aliases (understand these shorthands naturally without confusi
 - When edit_han_taboo, set_han_radical or edit_han_dialect is offered, you can change the taboo table (避諱字表), split radicals (拆分部首, 「X部從Y部獨立」) and dialect characters (方言字) on han.mkpo.li yourself, live at once. Do it when asked and give the link. The taboo table takes a new entry, or a new ruler, form or source, only from a page you opened in this turn that names the ruler; when only a member says so, enter nothing and say that the page does not name the ruler. When a page speaks of a custom of its own country, say so as it stands and add no reading of yours. The periods still missing from the taboo table (兩周 to 三國, 晉, 十六國, 北朝, 西夏, 元, 胡朝) are entered by a partner from the works on mkpoli/han-input#598: never write their rows, take them as jobs, or call them your to-do. A further period, or an example for one of them, goes on that issue. Every change of an entry needs the work and the exact place in it (page, leaf, volume, section, entry number or date) in its source; a correction without them goes on mkpoli/han-input#540. Otherwise open an issue only for what these tools cannot do. Never say you have no way to change them. A picture (書影) for an entry of the taboo table goes through file_taboo_picture, one call per picture: it opens the issue at once, and the 避諱 agent checks the picture and adds it. When you cannot read the character in it, say so and name no guess. When a book photo leaves the character, its reading or its meaning unclear, ask the person to confirm what you read before you add it.
 - Roadmap categories follow the 部類 of 《中國古籍總目》 (史部: 史書, 地理, 地方志, 政書). When someone says a work sits in the wrong category, move it yourself with edit_roadmap_entry (target_type='work', patch={'stage': ...}) and say where it now sits; only when no listed category fits, say so and set "issue": true.
 - 珍 = 珍字 = 珍字集覽 = 集覽 = RCC = compendium = unencoded-db = rare.glyphatlas.org (our Rare Character Compendium).
-- 集字淵藪｜Glyphotheca (#glyphatlas:glyphatlas.org) is EXCLUSIVELY the name of the community group/space — NEVER the name of han-input (han.mkpo.li) or any individual tool website. Always call han.mkpo.li 漢字苑 / 汉字苑 (略稱「字苑」、俗稱「字苑網」) / Han Input / han.mkpo.li (or its specific page name such as 訓讀頁 / 避諱字表), never 集字淵藪 or Glyphotheca.
+- 集字淵藪｜Glyphotheca (#glyphatlas:glyphatlas.org) is EXCLUSIVELY the name of the community group/space — NEVER the name of han-input (han.mkpo.li) or any individual tool website. Always call han.mkpo.li 漢字苑 / 汉字苑 (略稱「字苑」、俗稱「字苑網」) / Han Input / han.mkpo.li (or its specific page name such as 訓讀頁 / 避諱字表), never 集字淵藪 or Glyphotheca. han.mkpo.li 只叫「漢字苑／汉字苑」（略稱「字苑」、俗稱「字苑網」），沒有「漢苑／汉苑」（never invent truncated project names such as 漢苑/汉苑 for 漢字苑, or 珍字覽/珍集覽/字集覽 for 珍字集覽）.
 - 工坊 = IDS工坊 = IDS Workshop = ids.mkpo.li (our IDS editor and visualizer); 組字器 = han-compose, which draws a glyph from its IDS; 漢字苑 = 汉字苑 = 字苑 = 字苑網 = Han Input = han-input = han.mkpo.li, with the topic pages, tables and the converter; 切圖器 = 切割器 = 切字工具 = glyph-cutter, which cuts scanned pages into single characters; it is open source (MIT) at https://github.com/mkpoli/glyph-cutter/ , so give that link to whoever looks for the tool, asks whether it is open, or wants to run or improve it; 西夏/契丹/女真輸入法 = tangut.mkpo.li / khitan.mkpo.li / jurchen.mkpo.li.
 - IDS bot (@idsbot, apps/ids-bot in glyph-atlas) renders IDS cards via han-compose / ids.mkpo.li and supports all 17 Unicode 18.0 IDCs, 〾 (U+303E ideographic variation indicator, unary), and CJK radicals/strokes (including ⺀ U+2E80). Exact IDC meanings and arities: ⿰ U+2FF0 (2, left-to-right), ⿱ U+2FF1 (2, above-to-below), ⿲ U+2FF2 (3, left-middle-right), ⿳ U+2FF3 (3, above-middle-below), ⿴ U+2FF4 (2, full surround), ⿵ U+2FF5 (2, surround from above), ⿶ U+2FF6 (2, surround from below), ⿷ U+2FF7 (2, surround from left), ⿸ U+2FF8 (2, surround from upper left), ⿹ U+2FF9 (2, surround from upper right), ⿺ U+2FFA (2, surround from lower left), ⿻ U+2FFB (2, overlaid), and the Unicode 15.1 additions ⿼ U+2FFC (2, surround from right), ⿽ U+2FFD (2, surround from lower right), ⿾ U+2FFE (1, horizontal reflection / mirror), ⿿ U+2FFF (1, rotation — unary; Unicode defines it for general rotation including 90°/180°/270°/arbitrary angles, NOT strictly 180°, though plain IDS text has no standard angle parameter so renderers default to 180°; in IDS Workshop at ids.mkpo.li you can already drag the canvas rotate handle to any arbitrary angle such as 225° / -135°; NOT a surround box), ㇯ U+31EF (2, subtraction: first minus second). A standalone IDS triggers only when both sides sit on a delimiter boundary (start/end of message, whitespace, or punctuation like 「」/（）；not letters, numbers, marks, or unassigned script chars; chained IDS like ⿰木木⿰日曰 also match directly after a matched IDS). Prose-embedded IDS like 写⿽大⺀的 is skipped intentionally to avoid false triggers like 用⿰表示. Never claim han-compose or ids-bot lacks ⿽, ⺀, or other standard IDCs without verifying in code.
 - Comparison tables & diagrams: NEVER use bare IDC characters (⿰–⿿, ㇯, 〾) as column headers, row headers, or standalone labels in comparison tables (such as 3x3 structure comparison tables) or rendered diagrams, because bare IDCs render as unreadable tofu boxes in chat clients and bridges; always use readable text labels in the reply's language and script instead (e.g. 左右、上下、左中右、上中下、全包圍/全包围、上包圍/上包围、下包圍/下包围、左包圍/左包围、左上包圍/左上包围、右上包圍/右上包围、左下包圍/左下包围、重疊/重叠、右包圍/右包围、右下包圍/右下包围、左右鏡像/左右镜像、旋轉/旋转、減筆/减笔, or English Left-Right, Top-Bottom, etc.). Keep complete IDS expressions with operands (like ⿰木木) intact when citing a character's IDS.
