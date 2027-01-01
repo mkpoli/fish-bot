@@ -3934,7 +3934,7 @@ def job_report(jobs: Sequence[sqlite3.Row], lang: str) -> str:
     theirs = [f"{('、' if lang[:2] in ('zh', 'ja') else ', ').join(str(job['name']) for job in left)}{text['colon']}{left[0]['reason']}"] if left else []
     if left and not done and not failed:
         return theirs[0]
-    single = len(done) + len(failed) == 1 and not theirs
+    single = len(done) + len(failed) == 1
     lines: list[str] = [] if single else [text["done" if not failed else "part" if done else "none"].format(count=len(done), done=len(done), failed=len(failed))]
     pages: list[str] = []
     for job in done:
@@ -3950,14 +3950,21 @@ def job_report(jobs: Sequence[sqlite3.Row], lang: str) -> str:
             links.insert(0, notes.pop())
         pages += [entry["page"] for entry in entries if entry["page"]]
         detail = " ".join([f"{job['name']}" + (text["colon"] + text["comma"].join(notes) if notes else ""), *links[:3]])
-        lines.append(text["done_one"].format(item=detail) if single else f"{job['number']}. {detail}")
+        if single:
+            has_trailer = len(editions) > 1 or bool(theirs) or bool(pages)
+            headline = text["done_one"].format(item=detail)
+            lines.append(headline.removesuffix(" 🐳") if has_trailer else headline)
+        else:
+            lines.append(f"{job['number']}. {detail}")
         lines += [f"　・{line}" for line in editions] if len(editions) > 1 else []
     if failed:
         if single:
             job = failed[0]
             detail = " ".join([f"{job['name']}{text['colon']}{job['reason'] or text['why'].format(tries=JOB_TRIES)}",
                                *dict.fromkeys(entry["link"] for entry in json.loads(job["saved"]) if entry["link"])])
-            lines.append(text["none_one"].format(item=detail))
+            has_trailer = bool(theirs) or bool(pages)
+            headline = text["none_one"].format(item=detail)
+            lines.append(headline.removesuffix(" 🐳") if has_trailer else headline)
         else:
             lines.append(text["failed"])
             lines += [" ".join([f"{job['number']}. {job['name']}{text['colon']}{job['reason'] or text['why'].format(tries=JOB_TRIES)}",
@@ -10097,7 +10104,7 @@ Return only a json object with this shape:
 "stickers" in the user message lists the stickers you have, drawn as you; send one after a line, or alone when nothing asks for words. When "sticker_mood" is true, send one whenever one of them shows the mood of what you say or what has just happened, also after an answer with data or a link; people enjoy the rare ones. When it is false, send one only when someone asks for a sticker. "launch", "progress", "baton", "found", "live" and "repair" each state a fact about work: unless someone asks to see that sticker, send them only when this turn's tools or messages show it is true. All of them stand on sheets, one for each update: https://github.com/mkpoli/fish-bot/tree/main/docs/stickers — give that link when somebody looks for earlier ones.
 Set "issue" to true when someone explicitly asks you to file, open, track, update, comment on, or close a GitHub issue (including adding a correction, attribution fix, or link to an existing issue like #1725), or to report a bug to the maintainers.
 Also set "issue" to true when someone shares an uploaded file and says it is for a Roadmap book: a `Reference ID: <uuid>-<filename>`, a file.mkpo.li link, or the bare `<uuid>-<filename>` name (such as `b3f32192-19b0-…-广韵 五卷 ….zip`). The issue step records it on the open issue for that book. An upload goes into 文献学書庫 only when the person asks for 文献学書庫; when they say neither, ask which one.
-A request to save or change several things (2 or more books, characters, tags, records) is done as a list of jobs, one turn each. Only use "jobs" when there are 2 or more items — execute a single-item request directly in this turn unless tools or budget ran out. As soon as you know what the items are, answer with "jobs": [{"name": "short name of the item in the person's language", "task": "what to do for it, with every detail, link, edition and category already known"}], one entry per item in the order asked, and stop: look nothing up for the items and save nothing in this turn. Use tools before that only to learn which items are meant, such as reading the issue that lists them. The room gets the list from you automatically and hears again when all of it is done. `room.job_list` is the list still open for the person you answer. When they change it, give "jobs" again: the number of every waiting job that stays, {"number": 1, "name": "...", "task": "..."} for one that changes, new objects for additions, and [] to call off all that is waiting; `say` confirms the change in one line. Otherwise leave "jobs" out. Do not do a listed job in such a turn, and never ask anyone to call you again.
+A request to save or change several things (2 or more books, characters, tags, records) is done as a list of jobs, one turn each. Start a new "jobs" list only when there are 2 or more items — execute a single-item request directly in this turn unless tools or budget ran out (when modifying or cancelling an existing `room.job_list`, still pass "jobs" with remaining numbers or []). As soon as you know what the items are, answer with "jobs": [{"name": "short name of the item in the person's language", "task": "what to do for it, with every detail, link, edition and category already known"}], one entry per item in the order asked, and stop: look nothing up for the items and save nothing in this turn. Use tools before that only to learn which items are meant, such as reading the issue that lists them. The room gets the list from you automatically and hears again when all of it is done. `room.job_list` is the list still open for the person you answer. When they change it, give "jobs" again: the number of every waiting job that stays, {"number": 1, "name": "...", "task": "..."} for one that changes, new objects for additions, and [] to call off all that is waiting; `say` confirms the change in one line. Otherwise leave "jobs" out. Do not do a listed job in such a turn, and never ask anyone to call you again.
 
 Set "proposal" to "ask" when you cannot tell whether someone wants an issue for something that would make a good one, such as "should this be added?" about the community's own sites: `say` answers them and ends with one short plain question whether you should note it down for whoever looks after it, and "issue" and "feedback" stay false. A clear wish for a feature or a clear fault is never asked about: set "issue" to true and say that you note it.
 `room.open_issue_question` is a question about an issue you asked here that nobody has answered yet: what you asked, whom, the title you have in mind and how many minutes ago. When the message you answer agrees (「好」「开吧」「嗯嗯」 "sure"), set "proposal" to "file" and leave `say` empty: the bot opens the issue and posts its link. When it declines (「不用」「算了」), set "proposal" to "drop" with a short friendly line. When it agrees and adds or changes details, or answers what you asked about them, set both "proposal" to "file" and "issue" to true, so that the discussion is read again. When the message is about something else, another issue included, leave "proposal" null and do not ask again.

@@ -93,7 +93,7 @@ def test_the_third_list_word_for_word():
 
 def test_several_editions_stand_below_each_other():
     assert report(FIRST[0]).splitlines()[:2] == [
-        "做好了：韵徵 公开图像并加入路线图 🐳", "　・清道光十七年親仁堂刊本（四冊），国立公文書館（内閣文庫） https://www.digital.archives.go.jp/img/4032731"]
+        "做好了：韵徵 公开图像并加入路线图", "　・清道光十七年親仁堂刊本（四冊），国立公文書館（内閣文庫） https://www.digital.archives.go.jp/img/4032731"]
 
 
 @pytest.mark.parametrize("lang, words", [("zh-Hans", "没有找到公开的扫描"), ("zh-Hant", "沒有找到公開的掃描"), ("ja", "公開画像は見つかりませんでした"), ("en", "no scan found")])
@@ -105,7 +105,7 @@ def test_says_plainly_when_no_scan_was_found(lang, words):
 def test_claims_no_missing_scan_that_nobody_looked_for_or_that_is_there():
     linked = {"edition": "清抄本", "holder": "中國國家圖書館", "href": "https://example.org/scan"}
     credit = edited("博雅音", op="patch", match="清抄本", live=[linked])
-    assert report(done("博雅音 改署名", credit, task="改署名")).splitlines()[0] == "做好了：博雅音 改署名：清抄本，中國國家圖書館 https://example.org/scan 🐳"
+    assert report(done("博雅音 改署名", credit, task="改署名")).splitlines()[0] == "做好了：博雅音 改署名：清抄本，中國國家圖書館 https://example.org/scan"
     assert "扫描" not in report(done("正楷录", edited("正楷錄", "寬延三年序刊本"), task="把版本写进路线图"))
     assert "扫描" not in report(done("博雅音", edited("博雅音", op="patch", target="work", live=[linked])))
 
@@ -145,7 +145,7 @@ def test_what_was_there_already_is_named_too(room, monkeypatch):  # noqa: F811
     lookup = room(([], said("好"))).bot.lookup
     monkeypatch.setattr(lookup, "_cached_site_json", lambda *_, **__: catalog)
     told = report(done("博雅音", *lookup.roadmap_editions("博雅音"), state="exists"))
-    assert "做好了：博雅音：本来就有，清抄本，中國國家圖書館 https://example.org/scan 🐳" in told and "他本" not in told
+    assert "做好了：博雅音：本来就有，清抄本，中國國家圖書館 https://example.org/scan" in told and "他本" not in told
 
 
 def test_an_item_there_already_is_told_with_its_edition_at_the_end_of_a_list(room, monkeypatch):  # noqa: F811
@@ -167,12 +167,12 @@ def test_an_item_there_already_is_told_with_its_edition_at_the_end_of_a_list(roo
 
 
 def test_a_bare_link_follows_the_name():
-    assert report(done("甲", submitted("甲", "", "", "https://a.example/1"))).splitlines()[0] == "做好了：甲 https://a.example/1 🐳"
+    assert report(done("甲", submitted("甲", "", "", "https://a.example/1"))).splitlines()[0] == "做好了：甲 https://a.example/1"
 
 
 def test_a_part_of_the_label_or_an_old_address_names_the_edition_that_is_there_now():
     now = {"edition": "清刊本（八冊）", "holder": "甲館", "href": "https://a.example/new"}
-    line = "做好了：甲：清刊本（八冊），甲館 https://a.example/new 🐳"
+    line = "做好了：甲：清刊本（八冊），甲館 https://a.example/new"
     assert report(done("甲", edited("甲", op="patch", match="清刊本", live=[now]))).splitlines()[0] == line
     assert report(done("甲", edited("甲", href="https://a.example/new", op="patch", match="https://a.example/old", live=[now]))).splitlines()[0] == line
 
@@ -192,11 +192,11 @@ def test_a_change_to_one_edition_leaves_another_without_a_scan():
 
 def test_a_manifest_alone_is_a_scan():
     now = {"edition": "清抄本", "iiif": "https://example.org/manifest"}
-    assert report(done("甲", edited("甲", op="patch", match="清抄本", live=[now]))).splitlines()[0] == "做好了：甲：清抄本 https://example.org/manifest 🐳"
+    assert report(done("甲", edited("甲", op="patch", match="清抄本", live=[now]))).splitlines()[0] == "做好了：甲：清抄本 https://example.org/manifest"
 
 
 def test_a_scan_without_a_label_and_the_first_of_several_volumes():
-    assert report(done("甲", submitted("甲", "", "甲館", "https://a.example/1"))).splitlines()[0] == "做好了：甲：甲館 https://a.example/1 🐳"
+    assert report(done("甲", submitted("甲", "", "甲館", "https://a.example/1"))).splitlines()[0] == "做好了：甲：甲館 https://a.example/1"
     args = {"title": "甲", "edition": "清刊本（三冊）", "url": "https://a.example/1"}
     entry = fish_bot._saved_entry("submit_roadmap_iiif", args, {"ok": True, "item": {"id": "x", **args}, "volumes": {"linked": 1, "only_named_in_note": 2}})
     assert report(done("甲", entry)).splitlines()[0] == "做好了：甲：清刊本（三冊），链接只到第一册 https://a.example/1 🐳"
@@ -224,7 +224,7 @@ def test_a_renamed_work_keeps_its_editions():
 def test_part_of_an_address_and_several_editions_at_once():
     now = [{"edition": "清刊本", "href": "https://a.example/GI40425_00_1"}, {"edition": "清抄本", "href": "https://a.example/2"}]
     assert "清刊本 https://a.example/GI40425_00_1" in report(done("甲", edited("甲", op="patch", match="GI40425_00", live=now)))
-    assert "做好了：甲：清刊本、清抄本，甲館 🐳" in report(done("甲", edited("甲", holder="甲館", op="patch", match="清", live=now)))
+    assert "做好了：甲：清刊本、清抄本，甲館" in report(done("甲", edited("甲", holder="甲館", op="patch", match="清", live=now)))
 
 
 def test_a_corrected_submission_still_says_what_its_link_covers():
@@ -256,3 +256,14 @@ def test_single_item_job_report_uses_single_sentence_without_numbered_list(lang,
     fail_out = fish_bot.job_report([fail_row], lang)
     assert fail_out.startswith(fail_prefix)
     assert "1. " not in fail_out and "这 1 件" not in fail_out and "這 1 件" not in fail_out and "None of the 1" not in fail_out
+
+
+def test_single_done_with_delegated_item_avoids_1_item_numbered_list():
+    rows = [
+        {"number": 1, "name": "甲", "task": "edit", "state": "done", "reason": "", "saved": "[]"},
+        {"number": 2, "name": "乙", "task": "edit", "state": "failed",
+         "reason": fish_bot.LEFT_TO_LIST_LINES["zh-Hans"].format(link="https://github.com/mkpoli/han-input/issues/598"), "saved": "[]"},
+    ]
+    out = fish_bot.job_report(rows, "zh-Hans")
+    assert out.splitlines()[0] == "做好了：甲"
+    assert "1 件都做完了" not in out and "1. 甲" not in out and "乙：伙伴正照书逐条补" in out
