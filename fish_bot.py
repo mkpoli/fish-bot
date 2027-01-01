@@ -2239,6 +2239,9 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         )
     if _SORRY_RE.search(own) and _PUN_RE.search(own):
         faults.append("You apologise and joke in one reply. Say plainly what was wrong and what it is now, without puns.")
+    if (told := getattr(lookup, "told_just_now", "")) and not getattr(lookup, "told_again", False) and says_the_same(told, text) and not _ONCE_MORE_RE.search(asked):
+        lookup.told_again = True
+        faults.append("You told this person the same a moment ago. Say only what is new since then, in one short line. When nothing is new, return an empty say with a reaction.")
     if getattr(lookup, "sorry_lately", False) and apologises(own):
         faults.append("You apologised in this room within the last hour, and another apology only annoys. Leave it out, and leave out what was wrong "
                       "before. Say only what is new; when nothing is, return an empty say with a reaction.")
@@ -10655,6 +10658,44 @@ def _dedup_bubbles(lines: list[str]) -> list[str]:
             kept_bgs.append(bg)
             kept_urls.update(urls)
     return kept
+
+
+# How long what she told somebody stands: within it the same thing is not said to them again.
+TOLD_MS = 300_000
+_CLOCK_RE = re.compile(r"\d{1,2}[:：]\d{2}(?:\s*[–-]\s*\d{1,2}[:：]\d{2})?|\d+\s*[月日号號]")
+_ONCE_MORE_RE = re.compile(r"再(?:[说說讲講发發念来來贴貼]|复述|複述)|重(?:复|複|新|[说說发發])|复述|複述|翻[译譯]|[没沒](?:看[见見到懂]|收到)|もう一度|もう一回|訳して|다시|번역|\b(?:again|repeat|translate)\b|nhắc lại|dịch", re.IGNORECASE)
+
+
+def _facts_told(text: str) -> set[str]:
+    """What a text names: links, numbers, words in Latin letters, what stands in quotes, characters of the higher planes."""
+    plain = chinese_scripts().write(text, "zh-Hans")
+    links = {link.partition("#")[0].rstrip("/。，,.").casefold() for link in _LINK_RE.findall(plain)}
+    rest = _CLOCK_RE.sub(" ", _LINK_RE.sub(" ", plain)).casefold()
+    return {*links, *re.findall(r"[a-z]*\+?[0-9][0-9a-f]*|[a-z]{3,}", rest), *re.findall(r"「([^」]{1,20})」", rest), *re.findall(r"《([^》]{1,30})》", rest),
+            *re.findall("[\u2ff0-\u2fff\U00020000-\U0003ffff]", rest)}
+
+
+def _name_left_out(text: str, aliases: Iterable[str]) -> str:
+    """A person's own words without her name."""
+    left = _own_lines(text)
+    for alias in sorted({*aliases, "鱼", "魚", "鲸", "鯨"}, key=len, reverse=True):
+        left = left.replace(alias, " ")
+    return left
+
+
+def says_the_same(before: str, now: str) -> float:
+    """How much of an answer the one before it said already, from 0 to 1. One that names something new says something new."""
+    if (named := _facts_told(now)) - _facts_told(before):
+        return 0.0
+
+    def pairs(text: str) -> set[str]:
+        bare = re.sub(r"[\W_]+", "", _ADDRESS_RE.sub("", _LINK_RE.sub(" ", chinese_scripts().write(text, "zh-Hans")), count=1)).casefold()
+        return {bare[at:at + 2] for at in range(len(bare) - 1)}
+
+    first, second = pairs(before), pairs(now)
+    alike = len(first & second) / min(len(first), len(second)) if len(first) > 11 and len(second) > 11 else 0.0
+    # On 2,212 real pairs, the double answer of 29 December 2026 was alike by 0.46 and named the same six things.
+    return alike if alike >= 0.7 or alike >= 0.4 and len(named) > 1 else 0.0
 
 
 # The one who runs the sites is 殿下 in every language. Other names for them are replaced in everything the bot says, keeps or
@@ -19451,6 +19492,7 @@ class Lookup:
         self.han_input_writes_succeeded = set()
         self.compendium_writes_succeeded: set[str] = set()
         self.local_writes_succeeded = set()
+        self.told_again = False
         self.told_dianxia, self.unconfirmed = "", False
         self.received_files_inspected = False
         self.searches_unfinished = []
@@ -23538,6 +23580,9 @@ class Bot:
         self._relay_told: dict[tuple[str, str], float] = {}
         # The last message of a person that she answered in words, and when that answer was ready.
         self._answered: dict[tuple[str, str], tuple[str, int]] = {}
+        # What she told each person last and when, and the calls that only bring something along for it.
+        self._told: dict[tuple[str, str], tuple[int, str]] = {}
+        self._brings: set[str] = set()
         # When a person last asked that a line of theirs be left alone, by room.
         self._skip_asked: dict[tuple[str, str], int] = {}
         self._handed: dict[str, Handover] = {}
@@ -23979,9 +24024,16 @@ class Bot:
         if (not event_id or call.mode != "chat" or re.search(r"\w", call.prompt) or event["content"].get("msgtype") != "m.text"
                 or reply_target(event) not in (None, event_id) or not isinstance(ts, int) or ts >= ready):
             return False
-        before = self.store.db.execute("SELECT event_id FROM events WHERE room_id=? AND sender=? AND event_id<>? AND ts<=? ORDER BY ts DESC, rowid DESC LIMIT 1",
-                                       (room_id, sender, event["event_id"], ts)).fetchone()
-        if before is None or before["event_id"] != event_id:
+        rows = self.store.db.execute(
+            "SELECT event_id, body, msgtype FROM events WHERE room_id=? AND sender=? AND event_id<>? AND ts<=? AND ts>=(SELECT ts FROM events WHERE event_id=?) "
+            "ORDER BY ts DESC, rowid DESC LIMIT 20", (room_id, sender, event["event_id"], ts, event_id)).fetchall()
+        between = list(itertools.takewhile(lambda row: row["event_id"] != event_id, rows))
+        if len(between) == len(rows) or any(row["msgtype"] in ("m.text", "m.notice", "m.emote") and re.search(r"\w", spoken(str(row["body"]))) for row in between):
+            # Words of their own stand between: a matter that nobody has answered.
+            return False
+        if any(row["msgtype"] != "m.sticker" for row in between):
+            # A forwarded record or a picture for the matter at hand. It is read, and only what is new in it is said.
+            self._brings.add(str(event["event_id"]))
             return False
         # A second call behind this one is settled as well.
         self._answered[room_id, sender] = (str(event["event_id"]), ready)
@@ -24154,6 +24206,24 @@ class Bot:
     def _keep_disputes(self) -> None:
         self._disputes = {room: dispute for room, dispute in self._disputes.items() if now_ms() < dispute.until}
         self.store.set_setting("disputes", json.dumps({room: dataclasses.asdict(dispute) for room, dispute in self._disputes.items()}))
+
+    def _told_just_now(self, room_id: str, person: str) -> str:
+        """What she told a person in the last minutes."""
+        at, text = self._told.get((room_id, person), (0, ""))
+        return text if person and now_ms() - at <= TOLD_MS else ""
+
+    def _only_new(self, room_id: str, event_id: str, act: Act, trigger: int | None, person: str, said: str) -> Act:
+        """A second answer to a person only when it says something new. It is left out behind a call that brings no words of its own,
+        and behind any other when it is the same word for word."""
+        told, brings = self._told_just_now(room_id, person), event_id in self._brings
+        if not told or not act.say or act.issue or act.feedback or act.pr or act.jobs or self._direct_write_handled() or getattr(self.lookup, "pending_images", None):
+            return act
+        now = "\n".join(act.say)
+        silent = brings or not re.search(r"\w", _name_left_out(said, self.config.aliases))
+        if _ONCE_MORE_RE.search(_own_lines(said)) or not (says_the_same(told, now) if silent else told == now and not _ASKS_SOMETHING_RE.search(_own_lines(said))):
+            return act
+        log.info("a second answer in %s that says the same is left out", room_id)
+        return dataclasses.replace(act, say=(), sticker="", poem="", react_to=trigger, react=act.react or "🐳")
 
     def _sorry_lately(self, room_id: str) -> bool:
         """Whether she herself has apologised in a room within SORRY_MS. An agent's apology is not hers."""
@@ -25856,6 +25926,7 @@ class Bot:
         try:
             self._chat(room_id, event_id, call, sender)
         finally:
+            self._brings.discard(event_id)
             self._settle_held(room_id)
 
     def _chat(self, room_id: str, event_id: str, call: Call, sender: str) -> None:
@@ -26350,6 +26421,8 @@ class Bot:
             wishes = self._wishes(events[trigger], task if personal else "visit") if reader else {}
             if wishes != before:
                 facts = {**facts, "wish_just_kept": "the line you answer says how its writer wants to be answered, and it is kept: say in half a sentence that it is noted"}
+            if told := self._told_just_now(room_id, reader):
+                facts = {**facts, "you_just_told_them": {"text": told[:800], "rule": "they have this. Say none of it again; answer only what is new or still open, and when nothing is, return an empty say with a reaction"}}
             poem_state = self._poem_state(room_id, events[trigger], wishes, task) if reader else ""
             if self.lookup is not None:
                 self.lookup.caller_wishes = dict(wishes)
@@ -26407,6 +26480,7 @@ class Bot:
                 self.lookup.disputed = self._disputed(room_id, event_id if task in ("called", "follow") else "")
                 self.lookup.several_callers = several
                 self.lookup.sorry_lately = self._sorry_lately(room_id)
+                self.lookup.told_just_now = self._told_just_now(room_id, reader)
                 self.lookup.leave_given = trigger is not None and trigger < len(events) and self._leave_given(room_id, str(events[trigger]["sender"]))
                 direct = task in ("called", "follow", "catchup") and trigger is not None
                 # A catch-up answers every line of `asked`; any other turn its trigger and what follows it.
@@ -26525,7 +26599,7 @@ class Bot:
                             return
                     send_ack()
 
-                self.lookup.on_slow = ack_working if task == "called" and job is None else None
+                self.lookup.on_slow = ack_working if task == "called" and job is None and event_id not in self._brings else None
             trigger_reply_to = (str(_column(events[trigger], "reply_to") or "")
                                 if trigger is not None and 0 <= trigger < len(events) else "")
             replied_thread = (
@@ -26717,6 +26791,9 @@ class Bot:
                 act = dataclasses.replace(act, sticker="")
             # One may have gone out while she looked something up.
             mood = mood and self._sticker_due(room_id, sticker_line)
+            if event_id in self._brings and not (act.say or act.react or act.sticker or act.recap) and trigger is not None:
+                # Nothing new in what was brought along: the person sees that she read it.
+                act = dataclasses.replace(act, react_to=trigger, react="🐳")
             empty_reply = not act.say and not act.recap and act.proposal != "file" and not (self.lookup is not None and self.lookup.pending_images)
             if empty_reply and not act.react and not act.sticker and (ack_sent or task == "called"):
                 if addressed_other_only and not ack_sent:
@@ -26802,6 +26879,11 @@ class Bot:
                 lang = self._language(room_id, event_id, called_line)
                 act = dataclasses.replace(act, say=(NO_GUESS_LINES.get(lang) or NO_GUESS_LINES["en"],))
             act = self._without_repeats(room_id, act, trigger, str(events[trigger]["sender"]) if trigger is not None and trigger < len(events) else "")
+            if reader and task in ("called", "follow", "catchup"):
+                act = self._only_new(room_id, event_id, act, trigger, reader, said_to)
+                if act.say:
+                    self._told = {who: told for who, told in self._told.items() if now_ms() - told[0] <= TOLD_MS}
+                    self._told[room_id, reader] = (now_ms(), "\n".join(act.say)[:MAX_REPLY])
             if any(says_cannot_comment(line) for line in act.say) and trigger is not None and trigger < len(events) and self.github is not None:
                 log.info("a reply in %s goes out without the word that she cannot write on GitHub", room_id)
                 left = tuple(filter(None, map(without_cannot_comment, act.say)))
