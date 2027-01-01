@@ -2928,6 +2928,99 @@ def test_a_picture_too_large_in_the_bigger_box_comes_from_the_smaller(monkeypatc
         matrix.thumbnail("mxc://example/shot", limit=1000)
 
 
+def _multi_frame_gif(frames: int = 20) -> bytes:
+    """Build a genuine multi-frame animated GIF89a with repeated GCE + Image Descriptor + LZW frames."""
+    # STRIPED_GIF starts with header (13B) + 4-color GCT (12B) = 25B, followed by GCE + Image Descriptor + LZW + 0x3B.
+    header_and_gct = STRIPED_GIF[:25]
+    single_frame = STRIPED_GIF[25:-1]
+    return header_and_gct + single_frame * frames + b"\x3b"
+
+
+def test_oversized_animated_gif_thumbnail_decodes_first_frame_to_png(monkeypatch, tmp_path):
+    """Synapse returns animated GIFs unmodified even with animated=false; Matrix.thumbnail()
+    must decode the first frame to PNG instead of rejecting a multi-frame GIF as too large."""
+    animated_gif = _multi_frame_gif(25)
+    assert len(animated_gif) > 1000
+    asked = []
+
+    def urlopen(request, timeout=30):
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(request.full_url).query)
+        asked.append((query["width"][0], query["height"][0]))
+        return contextlib.nullcontext(io.BytesIO(animated_gif))
+
+    monkeypatch.setattr(fish_bot.urllib.request, "urlopen", urlopen)
+    matrix = fish_bot.Matrix("http://127.0.0.1:1", "token")
+    png = matrix.thumbnail("mxc://example/anim", limit=500)
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    assert len(png) <= 500
+    assert fish_bot._image_dimensions(png) == (5, 17)
+    # Decoded on the very first box without retrying smaller boxes
+    assert asked == [("1280", "1280")]
+
+    # Even when frame 1 starts after a large application/comment extension beyond `limit`,
+    # the bounded GIF decode continuation still recovers the PNG.
+    delayed_first_frame = STRIPED_GIF[:25] + (b"\x21\xfe\x10" + b"0123456789abcdef" + b"\x00") * 40 + STRIPED_GIF[25:]
+    monkeypatch.setattr(
+        fish_bot.urllib.request,
+        "urlopen",
+        lambda request, timeout=30: contextlib.nullcontext(io.BytesIO(delayed_first_frame)),
+    )
+    png2 = matrix.thumbnail("mxc://example/delayed", limit=300)
+    assert png2.startswith(b"\x89PNG\r\n\x1a\n") and len(png2) <= 300
+
+    # End-to-end through Bot._picture_url() for oversized animated GIF
+    monkeypatch.setattr(fish_bot.urllib.request, "urlopen", urlopen)
+    bot, _, _ = make_bot(tmp_path, matrix=matrix)
+    data_url = bot._picture_url("mxc://example/anim")
+    assert data_url.startswith("data:image/png;base64,")
+
+
+def test_static_and_animated_gif_supported_by_han2ids_and_codex_vision(tmp_path, monkeypatch):
+    """Both static and multi-frame animated GIFs passed to _han2ids_read and _codex_vision are decoded to PNG."""
+    anim = _multi_frame_gif(5)
+    matrix = FakeMatrix()
+    matrix.pictures = {"mxc://example/static": STRIPED_GIF, "mxc://example/anim": anim}
+    matrix.download = lambda mxc, **_: matrix.pictures[mxc]
+    bot, _, store = make_bot(tmp_path, matrix=matrix)
+    bot.ingest(ROOM, picture("$g1", url="mxc://example/static"), backfilled=False)
+    bot.ingest(ROOM, picture("$g2", url="mxc://example/anim"), backfilled=False)
+    lookup = fish_bot.Lookup(
+        None,
+        None,
+        store,
+        owner="mkpoli",
+        matrix=matrix,
+        han2ids_url="http://127.0.0.1:9999",
+        codex_vision_url="http://127.0.0.1:9998",
+    )
+    lookup.here = ROOM
+    seen_payloads = []
+
+    def fake_urlopen(req, timeout=30):
+        body = json.loads(req.data.decode("utf-8"))
+        seen_payloads.append((req.full_url, body))
+        if req.full_url.endswith("/read"):
+            resp = {"ok": True, "readings": [{"ids": "⿰木木", "prob": 0.9}]}
+        else:
+            resp = {"ok": True, "answer": "a blue-haired whale girl"}
+        return contextlib.nullcontext(io.BytesIO(json.dumps(resp).encode("utf-8")))
+
+    monkeypatch.setattr(fish_bot.urllib.request, "urlopen", fake_urlopen)
+    for mxc in ("mxc://example/static", "mxc://example/anim"):
+        r1 = lookup._han2ids_read(mxc)
+        assert r1["readings"]
+        r2 = lookup._codex_vision([mxc], "what is this?")
+        assert r2["answer"] == "a blue-haired whale girl"
+    assert len(seen_payloads) == 4
+    for url, body in seen_payloads:
+        if url.endswith("/read"):
+            assert body["mime"] == "image/png"
+            assert base64.b64decode(body["image_b64"]).startswith(b"\x89PNG\r\n\x1a\n")
+        else:
+            assert body["images"][0]["mime"] == "image/png"
+            assert base64.b64decode(body["images"][0]["data_b64"]).startswith(b"\x89PNG\r\n\x1a\n")
+
+
 def reply(body, target, *, event_id="$reply", sender="@discord_1:example"):
     return event(body, event_id=event_id, sender=sender, **{"m.relates_to": {"m.in_reply_to": {"event_id": target}}})
 
@@ -5611,6 +5704,7 @@ def test_site_state_tool_queries_live_glyphatlas_and_companion_sites(tmp_path, m
 
     ch = lookup.run("site_state", {"site": "glyphatlas", "kind": "character", "query": "魚"})
     assert ch["items"][0]["code_point"] == "U+9B5A"
+    assert ch["items"][0]["url"] == "https://glyphatlas.org/zh-Hant/form/%E9%AD%9A"
 
     ids_site = lookup.run("site_state", {"site": "ids", "query": "⿰金頭"})
     assert ids_site["ok"] is True and "ids.mkpo.li" in ids_site["render_url"]
@@ -9309,7 +9403,7 @@ def test_show_glyph_images_filters_diversifies_and_posts_to_matrix(tmp_path, mon
         res = lookup.run("show_glyph_images", {"char": "察", "limit": 2})
         assert res["ok"] is True and res["combined_sheet"] is True
         assert res["code_point"] == "U+5BDF"
-        assert res["character_url"] == "https://glyphatlas.org/zh-Hant/layers/characters/U%2B5BDF"
+        assert res["character_url"] == "https://glyphatlas.org/zh-Hant/form/%E5%AF%9F"
         assert [item["id"] for item in res["posted"]] == ["c_gy1", "c_u1"]
         return act("察字的切圖來啦～")
 
@@ -15094,7 +15188,70 @@ def test_pictures_explicit_ancestor_beats_adjacent_and_forward_skips_other_reply
     rows2 = store.context(ROOM, fish_bot.now_ms() + 1000, 20)
     q3_idx = next(i for i, r in enumerate(rows2) if r["event_id"] == "$q3")
     comp_idx = next(i for i, r in enumerate(rows2) if r["event_id"] == "$comp")
-    assert [i for i, _ in bot.pictures(rows2, 1, stop_at_bot=True, trigger=q3_idx)] == [comp_idx]
+    pics = bot.pictures(rows2, 1, stop_at_bot=True, trigger=q3_idx)
+    assert [i for i, _ in pics] == [comp_idx]
+
+
+def test_glyphatlas_form_url_canonical_and_fallbacks():
+    base = "https://glyphatlas.org"
+    # BMP and Extension A characters use canonical /zh-Hant/form/<percent-encoded-char>
+    assert fish_bot._glyphatlas_form_url(base, "楍", "U+694D") == "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D"
+    assert fish_bot._glyphatlas_form_url(base, "㮺", "U+3BBA") == "https://glyphatlas.org/zh-Hant/form/%E3%AE%BA"
+    # Non-BMP (CJK Extension B+) encodes cleanly as UTF-8 percent-encoding
+    assert fish_bot._glyphatlas_form_url(base, "𡗧", "U+215E7") == "https://glyphatlas.org/zh-Hant/form/%F0%A1%97%A7"
+    # Code-point-only fallback uses /zh-Hant/character/<encoded-cp> (301 -> /form/...)
+    assert fish_bot._glyphatlas_form_url(base, "", "U+3BBA") == "https://glyphatlas.org/zh-Hant/character/U%2B3BBA"
+    # Empty char + code_point falls back to locale root
+    assert fish_bot._glyphatlas_form_url(base, "", "") == "https://glyphatlas.org/zh-Hant"
+    # Never emits broken /layers/characters/ path
+    assert "/layers/characters/" not in fish_bot._glyphatlas_form_url(base, "楍", "U+694D")
+    assert "/layers/characters/" not in fish_bot._glyphatlas_form_url(base, "", "U+694D")
+
+
+def test_normalize_glyphatlas_character_url_handles_api_locale_query_and_absolute(tmp_path, monkeypatch):
+    base = "https://glyphatlas.org"
+    # Relative API path, with and without query/fragment
+    assert fish_bot._normalize_glyphatlas_character_url(base, "/layers/characters/U+694D", "楍", "U+694D") == (
+        "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D"
+    )
+    assert fish_bot._normalize_glyphatlas_character_url(
+        base, "/layers/characters/U+694D?scope=variants#top", "楍", "U+694D"
+    ) == "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D?scope=variants#top"
+    # Locale-prefixed broken path preserves locale while rewriting to /form/
+    assert fish_bot._normalize_glyphatlas_character_url(
+        base, "/zh-Hant/layers/characters/U+694D", "楍", "U+694D"
+    ) == "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D"
+    assert fish_bot._normalize_glyphatlas_character_url(
+        base, "/ja/layers/characters/U+694D?scope=variants", "楍", "U+694D"
+    ) == "https://glyphatlas.org/ja/form/%E6%A5%8D?scope=variants"
+    # Absolute URLs never double-prepend base; absolute broken API URLs are rewritten
+    assert fish_bot._normalize_glyphatlas_character_url(
+        base, "https://glyphatlas.org/layers/characters/U+694D", "楍", "U+694D"
+    ) == "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D"
+    assert fish_bot._normalize_glyphatlas_character_url(
+        base, "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D?scope=variants", "楍", "U+694D"
+    ) == "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D?scope=variants"
+    # Empty raw URL falls back to canonical form URL
+    assert fish_bot._normalize_glyphatlas_character_url(base, "", "楍", "U+694D") == (
+        "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D"
+    )
+
+    # screenshot_page book_images_queued only counts /form/ and /character/ on glyphatlas.org paths
+    lookup = fish_bot.Lookup(None, None, fish_bot.Store(tmp_path / "chat.sqlite3"), owner="mkpoli")
+    lookup.allow_screenshot = True
+    monkeypatch.setattr(fish_bot, "_capture_screenshot", lambda *a, **kw: (b"fake", "image/png", 800, 600))
+    monkeypatch.setattr(fish_bot, "SCREENSHOT_PER_HOUR", 0)
+    for url, expected in [
+        ("https://glyphatlas.org/zh-Hant/form/%E6%A5%8D", 1),
+        ("https://glyphatlas.org/zh-Hant/character/U%2B694D", 1),
+        ("https://glyphatlas.org/zh-Hant/ranking?next=/form/foo", 0),
+        ("https://github.com/example/form/issues", 0),
+    ]:
+        lookup.pending_images.clear()
+        lookup.book_images_queued = 0
+        res = lookup._screenshot_page(url)
+        assert res["ok"] is True
+        assert lookup.book_images_queued == expected, f"unexpected count for {url}"
 
 
 
