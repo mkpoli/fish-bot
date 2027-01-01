@@ -25,7 +25,7 @@ def test_random_draw_uses_os_csprng_and_registered_in_specs(tmp_path):
     names = {tool["name"] for tool in lookup.specs()}
     assert {"random_draw", "calculate"} <= names
     assert {"random_draw", "calculate"} <= fish_bot.DEEPSEEK_FREE_TOOLS
-    assert {"random_draw", "calculate"} <= fish_bot.LOGGED_LOOKUPS
+    assert {"random_draw", "calculate"} <= set(fish_bot.LOGGED_LOOKUPS)
     assert "random_draw" in fish_bot.PERSONA_PROMPT and "calculate" in fish_bot.PERSONA_PROMPT
 
 
