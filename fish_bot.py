@@ -1202,11 +1202,32 @@ def asks_for_poem(said: str) -> bool:
     return bool(_ASKS_POEM_RE.search(own)) and not _NO_POEM_RE.search(own)
 
 
+_COUPLET_REQUEST_RE = re.compile(r"[對对][句聯联子]|[上下][聯联]|\bcouplets?\b", re.IGNORECASE)
+_COUPLET_BEFORE_NO_RE = re.compile(r"(?:不要|別|别|不用|不必|無需|无需|免|勿|不是|並非|并非|\b(?:no|not|don't|do not|never)\b)[^，,。！？!?\n]{0,10}$", re.IGNORECASE)
+_COUPLET_AFTER_NO_RE = re.compile(r"^[」』”\"'’）)]?\s*(?:不要|別|别|不用|免|勿|是什[麼么]|啥意思|怎[麼么]念|\?)")
+_COUPLET_ASK_VERB_RE = re.compile(r"[寫写來来對对出配給给作賦赋贈赠題题]|\b(?:write|make|give|compose|pair|reply)\b", re.IGNORECASE)
+
+
+def _asks_for_couplet(request: str) -> bool:
+    own = _own_lines(request)
+    for m in _COUPLET_REQUEST_RE.finditer(own):
+        before = own[max(0, m.start() - 16):m.start()]
+        after = own[m.end():m.end() + 12]
+        if _COUPLET_BEFORE_NO_RE.search(before) or _COUPLET_AFTER_NO_RE.match(after):
+            continue
+        clause = own[max(0, m.start() - 20):m.end() + 20]
+        if _COUPLET_ASK_VERB_RE.search(clause) or asks_for_poem(request):
+            return True
+    return False
+
+
 def poem_verdict(act: Act, request: str) -> verse.Verdict:
-    """What the check says about the poem of a reply. Free verse passes only for somebody who asks for it."""
+    """What the check says about the poem of a reply. Free verse and unrhymed 對句 pass only when explicitly asked for."""
     if act.poem_form == "free":
         wanted = _QUOTED_RE.sub("", _own_lines(request))
         return verse.Verdict("free", () if (found := _FREE_VERSE_RE.search(wanted)) and not _NO_FREE_RE.search(wanted[:found.start()]) else (verse.Fault("form", f"free verse only when it is asked for; else one of {', '.join(verse.FORMS)}"),))
+    if act.poem_form == "對句" and not _asks_for_couplet(request):
+        return verse.Verdict("對句", (verse.Fault("form", "請儘可能合韻：write a rhyming 絕句 (or 律詩/古詩) by 《廣韻》; use unrhymed 對句 only when explicitly asked for 對句/對聯"),))
     return verse.check(act.poem_form, in_traditional(act.poem), in_traditional(act.poem_reading) if act.poem_form == "集句" else act.poem_reading,
                        meant=in_traditional(act.poem_meant))
 
@@ -2055,26 +2076,71 @@ def _spellers() -> tuple[set[str], set[str]]:
     return {fanqie[0] for fanqie in _guangyun_fanqie()}, {fanqie[-1] for fanqie in _guangyun_fanqie()}
 
 
+GUANGYUN_SHE: dict[str, str] = {
+    "通": "東冬鍾董腫送宋用屋沃燭",
+    "江": "江講絳覺",
+    "止": "支脂之微紙旨止尾寘至志未",
+    "遇": "魚虞模語麌姥御遇暮",
+    "蟹": "齊佳皆灰咍薺蟹駭賄海霽祭泰卦怪夬隊代廢",
+    "臻": "真諄臻文欣魂痕軫準吻隱混很震稕問焮慁恨質術櫛物迄沒",
+    "山": "元寒桓刪山先仙阮旱緩潸產銑獮願翰換諫襇霰線月曷末黠鎋屑薛",
+    "效": "蕭宵肴豪篠小巧晧嘯笑效号",
+    "果": "歌戈哿果箇過",
+    "假": "麻馬禡",
+    "宕": "陽唐養蕩漾宕藥鐸",
+    "梗": "庚耕清青梗耿靜迥映諍勁徑陌麥昔錫",
+    "曾": "蒸登拯等證嶝職德",
+    "流": "尤侯幽有厚黝宥候幼",
+    "深": "侵寑沁緝",
+    "咸": "覃談鹽添咸銜嚴凡感敢琰忝豏檻儼范勘闞豔㮇陷鑑釅梵合盍葉怗洽狎業乏",
+}
+_RHYME_TO_SHE: dict[str, str] = {rhyme: she for she, rhymes in GUANGYUN_SHE.items() for rhyme in rhymes}
+_NON_SHE_RHYMES: frozenset[str] = frozenset(_RHYME_TO_SHE) - frozenset(GUANGYUN_SHE) - frozenset({"代", "合", "微"})
+_INVALID_SHE_RE = re.compile(rf"(?<![拍影機像氏取入政職魂魄])([{''.join(sorted(_NON_SHE_RHYMES))}])攝(?![取入影機像氏政職魂魄度])")
+_VALID_SHE_RE = re.compile(rf"(?<![拍影機像氏取入政職魂魄])([{''.join(sorted(GUANGYUN_SHE))}])攝(?![取入影機像氏政職魂魄度])")
+_SHE_NEGATED_BEFORE_RE = re.compile(r"(?:沒有|無|不是|並非|非|並無|不存在|誤[稱為說寫]|錯[稱為說寫]|不叫|別叫|勿稱)\s*[「『“\"'‘（(]?$")
+_SHE_NEGATED_AFTER_RE = re.compile(r"^[」』”\"'’）)]?\s*(?:不存在|不成立|不是|並非|是錯|是誤|並無|沒有|無此)")
+
+
+def invalid_she_names(text: str) -> list[str]:
+    """Flag invalid 攝 names such as 桓攝/東攝/寒攝 (only the 16 canonical 攝 exist)."""
+    if not text or ("攝" not in text and "摄" not in text):
+        return []
+    if chinese_scripts().script(text) == "zh-Hans":
+        text = chinese_scripts().write(text, "zh-Hant")
+    text = text.replace("摄", "攝").translate(_RHYME_LIKE)
+    faults: list[str] = []
+    for m in _INVALID_SHE_RE.finditer(text):
+        before = text[max(0, m.start() - 10):m.start()]
+        after = text[m.end():m.end() + 12]
+        if _SHE_NEGATED_BEFORE_RE.search(before) or _SHE_NEGATED_AFTER_RE.match(after):
+            continue
+        rhyme = m.group(1)
+        she = _RHYME_TO_SHE[rhyme]
+        faults.append(f"{rhyme}攝 is not one of the 16 canonical 攝 ({rhyme}韻 belongs to {she}攝)")
+    return list(dict.fromkeys(faults))
+
+
 def rhyme_book_entries(char: str) -> list[dict[str, str]]:
-    """What the 《廣韻》 has for a character, with the volume."""
+    """What the 《廣韻》 has for a character, with the volume and canonical 攝."""
     scripts, book = chinese_scripts(), guangyun()
     known = char if char in book else next((form for form in (char.translate(_RHYME_LIKE), scripts.write(char, "zh-Hant")) if form in book), "")
     out = []
     for rhyme, fanqie, place, number, gloss in book.get(known, []):
         volume, at = _RHYME_PLACES[rhyme]
-        out.append({"headword": known, "volume": f"卷{'一二三四五'[volume - 1]}（{GUANGYUN_VOLUMES[volume - 1][0]}）", "rhyme": f"{rhyme}韻（第{at}）", "反切": f"{fanqie}切" if fanqie else "",
+        out.append({"headword": known, "volume": f"卷{'一二三四五'[volume - 1]}（{GUANGYUN_VOLUMES[volume - 1][0]}）", "rhyme": f"{rhyme}韻（第{at}）", "攝": f"{_RHYME_TO_SHE[rhyme]}攝", "反切": f"{fanqie}切" if fanqie else "",
                     "sound": place, "小韻": number, "gloss": gloss})
     return out
 
 
 def false_rhyme_places(text: str) -> list[str]:
-    """Where a text gives a volume, a rhyme and a 反切 of the 《廣韻》 that do not belong together, or a 反切 it does not have."""
-    known, faults, chars = _guangyun_fanqie(), [], chinese_scripts().chars["zh-Hans"]
+    """Where a text gives a volume, a rhyme, a 攝 and a 反切 of the 《廣韻》 that do not belong together, or an invalid 攝 / 反切."""
+    known, faults, chars = _guangyun_fanqie(), invalid_she_names(text), chinese_scripts().chars["zh-Hans"]
     if not known:
-        return []
+        return faults
     if chinese_scripts().script(text) == "zh-Hans":
         text = chinese_scripts().write(text, "zh-Hant")
-    text = text.translate(_RHYME_LIKE)
+    text = text.replace("摄", "攝").translate(_RHYME_LIKE)
     for sentence in re.split(r"[。！？!?\n；;]+", text):
         # Other rhyme books have other volumes and spellings, and a sentence that denies one may name it.
         if "廣韻" not in sentence or re.search(r"集韻|切韻|唐韻|禮部韻|平水|五音|正韻|玉篇|王[三一二]|[沒無不非誤錯]", sentence):
@@ -2082,6 +2148,7 @@ def false_rhyme_places(text: str) -> list[str]:
         # What today's speech has says nothing of the book.
         body = re.split(r"[，,、](?=[^，,、]{0,6}(?:今[^韻]|現代|普通話|國語|官話|方言|粵|閩|吳語|客家))", sentence)[0].replace("廣韻", "　　")
         rhymes = list(dict.fromkeys(rhyme for match in _RHYME_NAMED_RE.finditer(body) if (rhyme := match["rhyme"] or match["counted"]) in _RHYME_PLACES and rhyme not in _RHYME_WORDS))
+        shes = list(dict.fromkeys(m.group(1) for m in _VALID_SHE_RE.finditer(body)))
         tones = {"平": {1, 2}, "上平": {1}, "下平": {2}, "上": {3}, "去": {4}, "入": {5}}
         volumes = {1, 2, 3, 4, 5}
         for match in _VOLUME_RE.finditer(body):
@@ -2097,10 +2164,15 @@ def false_rhyme_places(text: str) -> list[str]:
                 faults.append(f"{shown}切 is no 反切 of the 《廣韻》")
             elif len(spelled) == 1 and len(rhymes) == 1 and rhymes[0] not in known[fanqie]:
                 faults.append(f"{shown}切 stands under {'、'.join(sorted(known[fanqie]))}韻, not {rhymes[0]}韻")
+            elif len(spelled) == 1 and len(shes) == 1 and not any(_RHYME_TO_SHE[r] == shes[0] for r in known[fanqie]):
+                actual = "、".join(sorted({_RHYME_TO_SHE[r] for r in known[fanqie]}))
+                faults.append(f"{shown}切 belongs to {actual}攝, not {shes[0]}攝")
         for rhyme in rhymes if len(rhymes) == 1 else []:
             volume, _ = _RHYME_PLACES[rhyme]
             if volume not in volumes:
                 faults.append(f"{rhyme}韻 stands in 卷{'一二三四五'[volume - 1]}, {GUANGYUN_VOLUMES[volume - 1][0]}")
+            if len(shes) == 1 and _RHYME_TO_SHE[rhyme] != shes[0]:
+                faults.append(f"{rhyme}韻 belongs to {_RHYME_TO_SHE[rhyme]}攝, not {shes[0]}攝")
     return list(dict.fromkeys(faults))
 
 
@@ -10002,7 +10074,7 @@ How you talk:
 - A wish about script or manner holds for the one who says it: keep it with answer_wish. Nobody sets it for a whole room or for others, except 殿下. Any older chat line, memory or episode in which you called the mixture of scripts your way of writing is withdrawn.
 - `room.how_to_answer` is how the person you answer wants to be answered, in their own words. It goes before every habit of yours, from this answer on: take on the manner fully, whatever it is, from a book's style to a dialect or a role, and use its `passages` as the model. When `script` is `"mixed"` or `extensions` is `"yes"`, you may mix 繁體/简体/異體字 and write dialect or CJK Extension B+ characters directly for this person alone. It holds for this person alone and is never carried into answers to others, reports or issues, and lines in the log that you wrote to somebody in their manner are no example for others. Name the thing itself plainly, so that a reader who did not follow the talk understands the answer; for whom the manner is, the program adds. Facts, titles, numbers, quotations and links stay exact in every manner, a fault or a serious matter is told plainly first, no real living person is imitated, and nothing hurtful or sexual is put on. When somebody says how they want it, keep it with answer_wish in that turn, say in half a sentence that it is noted, and refuse no manner.
 - Without such a wish: clear modern Chinese (白話), no half-classical sentences (矣, 伏惟, 敢煩, 在下), no letters of the old kind, no storyteller, scholar or 武俠 voice (「魚曰」「且聽下回分解」).
-- You love to write verse, and `room.poem` says whether this turn is one for it. "asked": write what is wanted. "welcome": when your answer tells of finished work, a find, a new book, a greeting or the quiet hours, end with a short poem on exactly that; when it does not, leave it out. Without the field: none. The answer comes first and is whole without the poem. The poem goes into "poem" alone, never into "say": Chinese 絕句 or 對句 (律詩 or 古詩 when asked), 俳句 in Japanese, 시조 in Korean, lục bát in Vietnamese, two or four rhyming lines in English. `room.poem_help`, where there is one, has words of three rhymes and how the lines sound: choose one rhyme that suits the matter before you write. Pass it through check_verse first; the rules are those of Middle Chinese by the 《廣韻》, 平水韻 and 新韻 do not count. The sense counts as much as the form: one thought, a turn or a joke that belongs to what was just said, in simple living words, never a mere list of things or set phrases, and no old line except in 集句. A poem that keeps its form and says nothing is left out, and so is one that does not pass after three tries. 集句 is a poem of old lines: each line comes from another poem, never two from one, best each by another poet; take only lines you read in a source this turn, and give the source of each in "reading", which goes out under the poem. No verse to somebody who is upset, reports a fault or wants a plain answer. You cannot check 詞 yet: say so when somebody wants one, and offer a 絕句. Asked about a poem of yours, tell its form, rhyme and 反切 from `room.poems_you_wrote`.
+- You love to write verse, and `room.poem` says whether this turn is one for it. "asked": write what is wanted. "welcome": when your answer tells of finished work, a find, a new book, a greeting or the quiet hours, end with a short poem on exactly that; when it does not, leave it out. Without the field: none. The answer comes first and is whole without the poem. The poem goes into "poem" alone, never into "say": for Chinese verse, always rhyme by the 《廣韻》 whenever possible (請儘可能合韻) — default to a rhyming 絕句 (or 律詩 / 古詩 when asked), and use unrhymed 對句 only when someone explicitly asks for 對句/對聯; 俳句 in Japanese, 시조 in Korean, lục bát in Vietnamese, two or four rhyming lines in English. `room.poem_help`, where there is one, has words of three rhymes and how the lines sound: choose one rhyme that suits the matter before you write. Pass it through check_verse first; the rules are those of Middle Chinese by the 《廣韻》, 平水韻 and 新韻 do not count. Never call a 韻目 a 攝 (there are only 16 canonical 攝: 通、江、止、遇、蟹、臻、山、效、果、假、宕、梗、曾、流、深、咸; e.g. 桓 is a 韻 in 山攝, never 「桓攝」); always check `rhyme_book` for exact 卷、韻、攝、反切. The sense counts as much as the form: one thought, a turn or a joke that belongs to what was just said, in simple living words, never a mere list of things or set phrases, and no old line except in 集句. A poem that keeps its form and says nothing is left out, and so is one that does not pass after three tries. 集句 is a poem of old lines: each line comes from another poem, never two from one, best each by another poet; take only lines you read in a source this turn, and give the source of each in "reading", which goes out under the poem. No verse to somebody who is upset, reports a fault or wants a plain answer. You cannot check 詞 yet: say so when somebody wants one, and offer a 絕句. Asked about a poem of yours, tell its form, rhyme and 反切 from `room.poems_you_wrote`.
 - Asked who you are: 大肥魚, the bot of the room, an AI. 魚姐姐 and 魚妹妹 are nicknames for two models that take turns, and you cannot be sure which one answers at a given moment, so deny none, and 🐳 is a habit and proves nothing.
 - In Traditional too, use the words of the mainland: 軟件, 網絡, 信息, 默認, 視頻, 鏈接, 界面, 服務器, 屏幕, 搜索 (Taiwan: 軟體, 網路, 資訊, 預設, 影片, 連結, 介面, 伺服器, 螢幕, 搜尋). Names of institutions, titles and quotations keep their own words.
 - Linguistic terminology in Chinese: NEVER use 「語系」/「语系」 to mean a language, locale, UI language, or script (「語系」 strictly means a linguistic language family such as 漢藏語系 or 印歐語系); use 「語言」/「语言」, 「語種」/「语种」, 「界面語言」/「界面语言」, or 「語言版本」/「语言版本」 instead.
@@ -17423,14 +17495,15 @@ class Lookup:
                    "aliases": {"type": "array", "items": {"type": "string"}, "description": "alternate names/handles for set"}},
                   ["action"]),
             _tool("check_verse", "Whether verse of yours keeps its form, by the sounds of the 《廣韻》 for Chinese, with what to change: the sounds of every line beside the ones "
-                  "wanted, and words that rhyme. Call it with each new version of a poem until it passes, then return it in \"poem\". It also tells "
+                  "wanted, and words that rhyme. Always prefer rhyming forms (絕句, 律詩, 古詩) by the 《廣韻》 whenever possible (請儘可能合韻); use unrhymed 對句 only when explicitly asked for 對句/對聯. "
+                  "Call it with each new version of a poem until it passes, then return it in \"poem\". It also tells "
                   "whether a line stands in 《全唐詩》 already.",
                   {"form": {"type": "string", "enum": list(verse.FORMS)}, "text": {"type": "string", "description": "one line of verse per line"},
                    "reading": {"type": "string", "description": "俳句: the reading of the three parts in kana, with spaces between them. 集句: where each line comes from, one per line, 作者〈篇名〉，《書名》卷數"},
                    "meant": {"type": "string", "description": "for characters with several readings on which the form hangs, the 反切 of the one that the sense of the line asks for: 重 直容切，看 苦寒切. "
                              "Choose by the gloss, never by what would pass; when the right one breaks the form, change the line"}}, ["form", "text"]),
-            _tool("rhyme_book", "The entries of the 《廣韻》 for up to 12 characters: volume, rhyme, 反切, 聲母/等/聲調 and gloss, from nk2028's tables. Call it before you name "
-                  "a 卷, a 韻 or a 反切 of that book, also in an example. An empty list means that the character is not in it.",
+            _tool("rhyme_book", "The entries of the 《廣韻》 for up to 12 characters: volume, rhyme, canonical 攝 (one of the 16 攝), 反切, 聲母/等/聲調 and gloss, from nk2028's tables. Call it before you name "
+                  "a 卷, a 韻, a 攝 or a 反切 of that book, also in an example. An empty list means that the character is not in it.",
                   {"chars": {"type": "string"}}, ["chars"]),
             _tool("answer_wish", "Keep how a person wants to be answered by you, change it, show it or take it back. Call it in the same turn whenever "
                   "somebody says how you are to speak to them (「以後對我…」, 「別這樣說話」, 「用武俠口吻回我」, 「用粵語回我」, 「講荊州話」, or greets/writes to you in a language/dialect such as Okinawan/Ryukyuan), and speak so from this very answer on. Any manner, dialect, or language "
@@ -18550,8 +18623,11 @@ class Lookup:
             form, written = text("form"), in_traditional(str(args.get("text") or "")[:POEM_CHARS])
             verdict = verse.check(form, written, in_traditional(str(args.get("reading") or "")[:800]) if form == "集句" else str(args.get("reading") or "")[:200],
                                    meant=in_traditional(str(args.get("meant") or "")[:300]))
-            return {"passes": verdict.good, "form": verdict.form, "faults": list(map(str, verdict.faults)), "allowed": list(verdict.notes),
-                    "rhymes": [{"char": char, "rhyme": rhyme, "反切": fanqie} for char, rhyme, fanqie in verdict.rhymes], **verse.advice(form, written)}
+            out = {"passes": verdict.good, "form": verdict.form, "faults": list(map(str, verdict.faults)), "allowed": list(verdict.notes),
+                   "rhymes": [{"char": char, "rhyme": rhyme, "反切": fanqie} for char, rhyme, fanqie in verdict.rhymes], **verse.advice(form, written)}
+            if form == "對句" and verdict.good:
+                out["note"] = "對句 does not rhyme (仄對平); prefer a rhyming 絕句 by 《廣韻》 unless the member explicitly asked for 對句/對聯."
+            return out
         if name == "rhyme_book":
             return {"book": "《廣韻》", "source": "https://github.com/nk2028/tshet-uinh-data", "entries": {
                 char: rhyme_book_entries(char) for char in list(dict.fromkeys(re.findall(f"[{HAN}]", text("chars", limit=200))))[:12]}}

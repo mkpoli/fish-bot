@@ -733,7 +733,8 @@ def offer(seed: str) -> dict[str, object]:
     words = {number: chars for number, chars in fitting.items() if len(chars) >= 24}
     length, order = lot.choice((5, 7)), lot.choice((("zp", "pp", "pz", "zz"), ("pz", "zz", "zp", "pp")))
     return {"rhymes": {TOGETHER[0].split("|")[number] + "韻": "".join(lot.sample(words[number], 18)) for number in lot.sample(sorted(words), min(3, len(words)))},
-            "lines": [_wanted(kind, length) for kind in order], "中": "either sound"}
+            "lines": [_wanted(kind, length) for kind in order], "中": "either sound",
+            "prefer": "請儘可能合韻：write a rhyming 絕句 by 《廣韻》; use unrhymed 對句 only when explicitly asked for 對句/對聯"}
 
 
 def advice(form: str, text: str) -> dict[str, object]:
