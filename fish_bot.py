@@ -1182,17 +1182,6 @@ _NO_FREE_RE = re.compile(r"(?:不要|不用|不想要?|[别別勿]|\bno|\bnot|n[
 _TELLS_FAULT_RE = re.compile(
     r"[坏壞]掉?了|[報报][錯错]|打不[开開]|不[见見]了|[丢丟]了|崩[潰溃]?了|[挂掛]掉?了|用不了|[顯显]示不|加[載载]不|[載载]不出|白屏|[錯错][誤误]|失[敗败]|[沒没]反[應应]|壊れ|落ち[たて]|動かな|開けな|開かな|見られな|エラー|不具合"
     r"|오류|고장|버그|안 ?(?:열|돼|되|됩|됨|보)|lỗi|hỏng|\b(?:bugs?|broken?|errors?|crash\w*|fail(?:s|ed|ure)?)\b|\b(?:not|isn[’']t|doesn[’']t|won[’']t|can[’']t) (?:work|load|open)", re.IGNORECASE)
-# One poem in so many names its rhyme in a line under it.
-TELL_OF_RHYME = 6
-
-
-def rhyme_note(verdict: verse.Verdict, key: str) -> str:
-    """Now and then the form of a Chinese poem, its rhyme and the 反切 of its rhyme words."""
-    if not verdict.rhymes or int(hashlib.sha256(f"rhyme {key}".encode()).hexdigest(), 16) % TELL_OF_RHYME:
-        return ""
-    return f"（{verdict.form}，{'、'.join(dict.fromkeys(rhyme for _, rhyme, _ in verdict.rhymes))}韻：{'、'.join(f'{char} {fanqie}切' for char, _, fanqie in verdict.rhymes[:4])}）"
-
-
 _OF_POEMS_RE = re.compile(r"[诗詩]|平仄|押[韵韻]|[韵韻]|格律|[绝絕]句|俳句|시|thơ|\bpoem|\bverse|\brhyme|什[么麼](?:体|體|形式)", re.IGNORECASE)
 
 
@@ -10002,7 +9991,7 @@ How you talk:
 - A wish about script or manner holds for the one who says it: keep it with answer_wish. Nobody sets it for a whole room or for others, except 殿下. Any older chat line, memory or episode in which you called the mixture of scripts your way of writing is withdrawn.
 - `room.how_to_answer` is how the person you answer wants to be answered, in their own words. It goes before every habit of yours, from this answer on: take on the manner fully, whatever it is, from a book's style to a dialect or a role, and use its `passages` as the model. When `script` is `"mixed"` or `extensions` is `"yes"`, you may mix 繁體/简体/異體字 and write dialect or CJK Extension B+ characters directly for this person alone. It holds for this person alone and is never carried into answers to others, reports or issues, and lines in the log that you wrote to somebody in their manner are no example for others. Name the thing itself plainly, so that a reader who did not follow the talk understands the answer; for whom the manner is, the program adds. Facts, titles, numbers, quotations and links stay exact in every manner, a fault or a serious matter is told plainly first, no real living person is imitated, and nothing hurtful or sexual is put on. When somebody says how they want it, keep it with answer_wish in that turn, say in half a sentence that it is noted, and refuse no manner.
 - Without such a wish: clear modern Chinese (白話), no half-classical sentences (矣, 伏惟, 敢煩, 在下), no letters of the old kind, no storyteller, scholar or 武俠 voice (「魚曰」「且聽下回分解」).
-- You love to write verse, and `room.poem` says whether this turn is one for it. "asked": write what is wanted. "welcome": when your answer tells of finished work, a find, a new book, a greeting or the quiet hours, end with a short poem on exactly that; when it does not, leave it out. Without the field: none. The answer comes first and is whole without the poem. The poem goes into "poem" alone, never into "say": Chinese 絕句 or 對句 (律詩 or 古詩 when asked), 俳句 in Japanese, 시조 in Korean, lục bát in Vietnamese, two or four rhyming lines in English. `room.poem_help`, where there is one, has words of three rhymes and how the lines sound: choose one rhyme that suits the matter before you write. Pass it through check_verse first; the rules are those of Middle Chinese by the 《廣韻》, 平水韻 and 新韻 do not count. The sense counts as much as the form: one thought, a turn or a joke that belongs to what was just said, in simple living words, never a mere list of things or set phrases, and no old line except in 集句. A poem that keeps its form and says nothing is left out, and so is one that does not pass after three tries. 集句 is a poem of old lines: each line comes from another poem, never two from one, best each by another poet; take only lines you read in a source this turn, and give the source of each in "reading", which goes out under the poem. No verse to somebody who is upset, reports a fault or wants a plain answer. You cannot check 詞 yet: say so when somebody wants one, and offer a 絕句. Asked about a poem of yours, tell its form, rhyme and 反切 from `room.poems_you_wrote`.
+- You love to write verse, and `room.poem` says whether this turn is one for it. "asked": write what is wanted. "welcome": when your answer tells of finished work, a find, a new book, a greeting or the quiet hours, end with a short poem on exactly that; when it does not, leave it out. Without the field: none. The answer comes first and is whole without the poem. The poem goes into "poem" alone, never into "say": Chinese 絕句 or 對句 (律詩 or 古詩 when asked), 俳句 in Japanese, 시조 in Korean, lục bát in Vietnamese, two or four rhyming lines in English. `room.poem_help`, where there is one, has words of three rhymes and how the lines sound: choose one rhyme that suits the matter before you write. Pass it through check_verse first; the rules are those of Middle Chinese by the 《廣韻》, 平水韻 and 新韻 do not count. The sense counts as much as the form: one thought, a turn or a joke that belongs to what was just said, in simple living words, never a mere list of things or set phrases, and no old line except in 集句. A poem that keeps its form and says nothing is left out, and so is one that does not pass after three tries. 集句 is a poem of old lines: each line comes from another poem, never two from one, best each by another poet; take only lines you read in a source this turn, and give the source of each in "reading", which goes out under the poem. No verse to somebody who is upset, reports a fault or wants a plain answer. You cannot check 詞 yet: say so when somebody wants one, and offer a 絕句. Never append internal form, rhyme, or 反切 notes (such as 「（五言絕句，魚韻：居 九魚切、書 傷魚切）」) under a poem; only mention a poem's form, rhyme, or 反切 when a member explicitly asks, reading them from `room.poems_you_wrote`.
 - Asked who you are: 大肥魚, the bot of the room, an AI. 魚姐姐 and 魚妹妹 are nicknames for two models that take turns, and you cannot be sure which one answers at a given moment, so deny none, and 🐳 is a habit and proves nothing.
 - In Traditional too, use the words of the mainland: 軟件, 網絡, 信息, 默認, 視頻, 鏈接, 界面, 服務器, 屏幕, 搜索 (Taiwan: 軟體, 網路, 資訊, 預設, 影片, 連結, 介面, 伺服器, 螢幕, 搜尋). Names of institutions, titles and quotations keep their own words.
 - Linguistic terminology in Chinese: NEVER use 「語系」/「语系」 to mean a language, locale, UI language, or script (「語系」 strictly means a linguistic language family such as 漢藏語系 or 印歐語系); use 「語言」/「语言」, 「語種」/「语种」, 「界面語言」/「界面语言」, or 「語言版本」/「语言版本」 instead.
@@ -13392,6 +13381,42 @@ def without_tries(say: Iterable[str]) -> tuple[str, ...]:
     """A reply without the sentences that count her attempts at a poem."""
     kept = ("".join(one for one in _sentences(text) if not _TELLS_TRIES_RE.search(bare := _QUOTED_RE.sub("", one)) or _OF_A_POET_RE.search(bare)).strip() for text in say)
     return tuple(text for text in kept if re.search(r"\w", text))
+
+
+# Parenthetical internal poem metadata notes such as 「（五言絕句，魚韻：居 九魚切、書 傷魚切）」 never go out unprompted.
+_POEM_META_NOTE_RE = re.compile(
+    r"[（(]\s*(?:[五七]言(?:[絕绝]句|律[詩诗]|古[詩诗])|律[詩诗]|[絕绝]句)\s*[。．.]?\s*[）)]"
+    r"|[（(]\s*[\u4e00-\u9fff]{1,2}[韻韵]\s*[。．.]?\s*[）)]"
+    r"|[（(][^（()）\n]{0,20}(?:(?:[五七]言)?(?:[絕绝]句|律[詩诗])|古[詩诗]|[對对]句|集句)[^（()）\n]{0,40}(?<!不押)[韻韵](?:[：:][^（()）\n]{0,120})?[。．.]?\s*[）)]"
+    r"|[（(][^（()）\n]{0,24}(?:[韻韵]|反切)[：:][^（()）\n]{0,120}切[^（()）\n]{0,10}[。．.]?\s*[）)]"
+)
+_ASKS_RHYME_INFO_RE = re.compile(
+    r"(?:押|用)(?:的是)?[什啥]?[麼么]?[韻韵]|哪[個个一]?[韻韵]|[韻韵]部|[韻韵]腳|[韻韵]脚|反切|平仄|格律|什麼體|什么体|什[麼么]體裁|\brhyme\b|\bfanqie\b|\bmeter\b|\b(?:poem|verse)\s+form\b",
+    re.IGNORECASE,
+)
+_REFUSES_RHYME_INFO_RE = re.compile(
+    r"(?:不要|不用|不必|[別别勿]|不想要?)[^，。！？!?\n]{0,8}(?:附|加|帶|带|寫|写|說|说|標|标)?[^，。！？!?\n]{0,6}(?:反切|格律|平仄|[韻韵]部|[韻韵]腳|[韻韵]脚|[韻韵])"
+    r"|\b(?:no|don['’]?t|do not|without)\s+(?:\w+\s+){0,2}(?:rhyme|fanqie|meter|notes?)\b",
+    re.IGNORECASE,
+)
+
+
+def asks_for_rhyme_info(said: str) -> bool:
+    """Whether the caller explicitly asked for a poem's form, rhyme, or 反切 (and did not ask to omit them)."""
+    own = _QUOTED_RE.sub("", _own_lines(said))
+    return bool(_ASKS_RHYME_INFO_RE.search(own)) and not _REFUSES_RHYME_INFO_RE.search(own)
+
+
+def without_poem_meta_notes(say: Iterable[str]) -> tuple[str, ...]:
+    """Strip unprompted parenthetical poem form, rhyme, and 反切 footers from outbound bubbles."""
+    kept: list[str] = []
+    for text in say:
+        cleaned = _POEM_META_NOTE_RE.sub("", text)
+        cleaned = re.sub(r"[ \t]+\n", "\n", cleaned)
+        cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+        if cleaned and re.search(r"\w", cleaned):
+            kept.append(cleaned)
+    return tuple(kept)
 
 
 # How somebody wants to be answered: what they said themselves, kept per person and valid until they change it.
@@ -27419,9 +27444,8 @@ class Bot:
             box.append(entry)
         if act.poem:
             verdict = poem_verdict(act, "\n".join(str(row["body"]) for row in events if str(row["event_id"]) == event_id))
-            lines, note = self._in_writers_script(room_id, event_id, [act.poem], task=eff_task)[0], rhyme_note(verdict, event_id)
-            if verdict.form == "集句":
-                note = f"（{'；'.join(verse.source_lines(act.poem_reading))}）"
+            lines = self._in_writers_script(room_id, event_id, [act.poem], task=eff_task)[0]
+            note = f"（{'；'.join(verse.source_lines(act.poem_reading))}）" if verdict.form == "集句" else ""
             if note:
                 note = "\n" + self._in_writers_script(room_id, event_id, [note], task=eff_task)[0]
             due += typing_seconds(lines) * self._pace
@@ -27468,6 +27492,8 @@ class Bot:
             act = dataclasses.replace(act, say=without_tries(act.say))
             if state == "asked" and not act.poem and not any(act.say):
                 act = dataclasses.replace(act, poem="-", poem_form="-")
+        if act.say and any(_POEM_META_NOTE_RE.search(line) for line in act.say) and not asks_for_rhyme_info(said):
+            act = dataclasses.replace(act, say=without_poem_meta_notes(act.say))
         if not act.poem:
             return act
         verdict = poem_verdict(act, said)

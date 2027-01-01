@@ -124,11 +124,6 @@ def sent(matrix):
     return [content["body"] for _, content, _ in matrix.sent if "body" in content]
 
 
-@pytest.fixture(autouse=True)
-def no_rhyme_note(monkeypatch):
-    monkeypatch.setattr(fish_bot, "TELL_OF_RHYME", 1 << 300)
-
-
 def answer(tmp_path, line, poem, wishes=None, say="某某老師，那部書掛上了", name="$call"):
     bot, matrix, store = make_bot(tmp_path, act=act(say, poem=poem, poem_form="絕句" if poem else "", poem_meant=MEANT))
     for whom, kept in (wishes or {}).items():
@@ -210,10 +205,56 @@ def test_free_verse_only_when_asked_for(line, good):
     assert fish_bot.poem_verdict(act("好", poem="風來\n書自己翻頁", poem_form="free"), line).good is good
 
 
-def test_a_reader_of_simplified_gets_the_same_poem_in_simplified(tmp_path, monkeypatch):
-    monkeypatch.setattr(fish_bot, "TELL_OF_RHYME", 1)
-    _, matrix, _ = answer(tmp_path, "鱼，写首诗吧", GOOD, wishes={MEMBER: {"script": "zh-Hans"}}, say="好的")
-    assert sent(matrix)[-1] == "残页青灯照旧文\n千年墨色尚如云\n今宵共辨虫痕字\n一笔初明已夜分\n（七言绝句，文韵：云 王分切、分 府文切） 🐳"
+def test_a_reader_of_simplified_gets_the_same_poem_in_simplified_without_rhyme_footer(tmp_path):
+    _, matrix, store = answer(tmp_path, "鱼，写首诗吧", GOOD, wishes={MEMBER: {"script": "zh-Hans"}}, say="好的")
+    assert sent(matrix)[-1] == "残页青灯照旧文\n千年墨色尚如云\n今宵共辨虫痕字\n一笔初明已夜分 🐳"
+    kept = store.poems(ROOM)[0]
+    assert kept["form"] == "七言絕句" and json.loads(kept["rhymes"])[0] == ["雲", "文", "王分"]
+
+
+def test_internal_poem_metadata_notes_are_never_sent_unprompted(tmp_path):
+    # Even if the model echoes a parenthetical form/rhyme/反切 footer in say, strip it when unasked.
+    _, matrix, _ = answer(
+        tmp_path,
+        "魚，寫首詩吧",
+        GOOD,
+        say="好的。\n（五言絕句，魚韻：居 九魚切、書 傷魚切）",
+    )
+    assert sent(matrix) == ["好的。 🐳", f"{GOOD} 🐳"]
+
+    # Standalone footer bubble is dropped completely while the poem still goes out.
+    _, matrix2, _ = answer(
+        tmp_path,
+        "魚，寫首詩吧",
+        GOOD,
+        say="（五言絕句，魚韻：居 九魚切、書 傷魚切）",
+        name="$call-footer-only",
+    )
+    assert sent(matrix2) == [f"{GOOD} 🐳"]
+
+    # When a member explicitly asks for the rhyme/反切, keep the explanation intact.
+    _, matrix3, _ = answer(
+        tmp_path,
+        "魚，剛才那首詩押什麼韻、反切是什麼？",
+        "",
+        say="這首詩押魚韻（五言絕句，魚韻：居 九魚切、書 傷魚切）。",
+        name="$ask-rhyme",
+    )
+    assert sent(matrix3) == ["這首詩押魚韻（五言絕句，魚韻：居 九魚切、書 傷魚切）。 🐳"]
+
+    # Edge cases: refusal of notes / unrelated English 'form' still strip, while '用什麼韻' / '押的是什麼韻' keep.
+    assert not fish_bot.asks_for_rhyme_info("不要再附反切或格律說明，寫首詩就好")
+    assert not fish_bot.asks_for_rhyme_info("Please fix the login form")
+    assert fish_bot.asks_for_rhyme_info("這首詩用什麼韻？")
+    assert fish_bot.asks_for_rhyme_info("這首詩押的是什麼韻？")
+    for footer in ("（五言絕句）", "（魚韻）", "（反切：居 九魚切、書 傷魚切）", "（五言絕句，押魚韻。）"):
+        assert fish_bot.without_poem_meta_notes([footer]) == ()
+    assert fish_bot.without_poem_meta_notes(["請保留原文（這首絕句不押韻）。"]) == ("請保留原文（這首絕句不押韻）。",)
+
+
+def test_persona_forbids_unprompted_poem_metadata_notes():
+    assert "Never append internal form, rhyme, or 反切 notes" in fish_bot.PERSONA_PROMPT
+    assert "room.poems_you_wrote" in fish_bot.PERSONA_PROMPT
 
 
 def test_the_tries_stand_in_the_log(tmp_path, caplog):
