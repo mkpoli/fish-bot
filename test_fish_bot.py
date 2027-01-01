@@ -2928,6 +2928,99 @@ def test_a_picture_too_large_in_the_bigger_box_comes_from_the_smaller(monkeypatc
         matrix.thumbnail("mxc://example/shot", limit=1000)
 
 
+def _multi_frame_gif(frames: int = 20) -> bytes:
+    """Build a genuine multi-frame animated GIF89a with repeated GCE + Image Descriptor + LZW frames."""
+    # STRIPED_GIF starts with header (13B) + 4-color GCT (12B) = 25B, followed by GCE + Image Descriptor + LZW + 0x3B.
+    header_and_gct = STRIPED_GIF[:25]
+    single_frame = STRIPED_GIF[25:-1]
+    return header_and_gct + single_frame * frames + b"\x3b"
+
+
+def test_oversized_animated_gif_thumbnail_decodes_first_frame_to_png(monkeypatch, tmp_path):
+    """Synapse returns animated GIFs unmodified even with animated=false; Matrix.thumbnail()
+    must decode the first frame to PNG instead of rejecting a multi-frame GIF as too large."""
+    animated_gif = _multi_frame_gif(25)
+    assert len(animated_gif) > 1000
+    asked = []
+
+    def urlopen(request, timeout=30):
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(request.full_url).query)
+        asked.append((query["width"][0], query["height"][0]))
+        return contextlib.nullcontext(io.BytesIO(animated_gif))
+
+    monkeypatch.setattr(fish_bot.urllib.request, "urlopen", urlopen)
+    matrix = fish_bot.Matrix("http://127.0.0.1:1", "token")
+    png = matrix.thumbnail("mxc://example/anim", limit=500)
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    assert len(png) <= 500
+    assert fish_bot._image_dimensions(png) == (5, 17)
+    # Decoded on the very first box without retrying smaller boxes
+    assert asked == [("1280", "1280")]
+
+    # Even when frame 1 starts after a large application/comment extension beyond `limit`,
+    # the bounded GIF decode continuation still recovers the PNG.
+    delayed_first_frame = STRIPED_GIF[:25] + (b"\x21\xfe\x10" + b"0123456789abcdef" + b"\x00") * 40 + STRIPED_GIF[25:]
+    monkeypatch.setattr(
+        fish_bot.urllib.request,
+        "urlopen",
+        lambda request, timeout=30: contextlib.nullcontext(io.BytesIO(delayed_first_frame)),
+    )
+    png2 = matrix.thumbnail("mxc://example/delayed", limit=300)
+    assert png2.startswith(b"\x89PNG\r\n\x1a\n") and len(png2) <= 300
+
+    # End-to-end through Bot._picture_url() for oversized animated GIF
+    monkeypatch.setattr(fish_bot.urllib.request, "urlopen", urlopen)
+    bot, _, _ = make_bot(tmp_path, matrix=matrix)
+    data_url = bot._picture_url("mxc://example/anim")
+    assert data_url.startswith("data:image/png;base64,")
+
+
+def test_static_and_animated_gif_supported_by_han2ids_and_codex_vision(tmp_path, monkeypatch):
+    """Both static and multi-frame animated GIFs passed to _han2ids_read and _codex_vision are decoded to PNG."""
+    anim = _multi_frame_gif(5)
+    matrix = FakeMatrix()
+    matrix.pictures = {"mxc://example/static": STRIPED_GIF, "mxc://example/anim": anim}
+    matrix.download = lambda mxc, **_: matrix.pictures[mxc]
+    bot, _, store = make_bot(tmp_path, matrix=matrix)
+    bot.ingest(ROOM, picture("$g1", url="mxc://example/static"), backfilled=False)
+    bot.ingest(ROOM, picture("$g2", url="mxc://example/anim"), backfilled=False)
+    lookup = fish_bot.Lookup(
+        None,
+        None,
+        store,
+        owner="mkpoli",
+        matrix=matrix,
+        han2ids_url="http://127.0.0.1:9999",
+        codex_vision_url="http://127.0.0.1:9998",
+    )
+    lookup.here = ROOM
+    seen_payloads = []
+
+    def fake_urlopen(req, timeout=30):
+        body = json.loads(req.data.decode("utf-8"))
+        seen_payloads.append((req.full_url, body))
+        if req.full_url.endswith("/read"):
+            resp = {"ok": True, "readings": [{"ids": "⿰木木", "prob": 0.9}]}
+        else:
+            resp = {"ok": True, "answer": "a blue-haired whale girl"}
+        return contextlib.nullcontext(io.BytesIO(json.dumps(resp).encode("utf-8")))
+
+    monkeypatch.setattr(fish_bot.urllib.request, "urlopen", fake_urlopen)
+    for mxc in ("mxc://example/static", "mxc://example/anim"):
+        r1 = lookup._han2ids_read(mxc)
+        assert r1["readings"]
+        r2 = lookup._codex_vision([mxc], "what is this?")
+        assert r2["answer"] == "a blue-haired whale girl"
+    assert len(seen_payloads) == 4
+    for url, body in seen_payloads:
+        if url.endswith("/read"):
+            assert body["mime"] == "image/png"
+            assert base64.b64decode(body["image_b64"]).startswith(b"\x89PNG\r\n\x1a\n")
+        else:
+            assert body["images"][0]["mime"] == "image/png"
+            assert base64.b64decode(body["images"][0]["data_b64"]).startswith(b"\x89PNG\r\n\x1a\n")
+
+
 def reply(body, target, *, event_id="$reply", sender="@discord_1:example"):
     return event(body, event_id=event_id, sender=sender, **{"m.relates_to": {"m.in_reply_to": {"event_id": target}}})
 
