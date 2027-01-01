@@ -5704,6 +5704,7 @@ def test_site_state_tool_queries_live_glyphatlas_and_companion_sites(tmp_path, m
 
     ch = lookup.run("site_state", {"site": "glyphatlas", "kind": "character", "query": "魚"})
     assert ch["items"][0]["code_point"] == "U+9B5A"
+    assert ch["items"][0]["url"] == "https://glyphatlas.org/zh-Hant/form/%E9%AD%9A"
 
     ids_site = lookup.run("site_state", {"site": "ids", "query": "⿰金頭"})
     assert ids_site["ok"] is True and "ids.mkpo.li" in ids_site["render_url"]
@@ -9402,7 +9403,7 @@ def test_show_glyph_images_filters_diversifies_and_posts_to_matrix(tmp_path, mon
         res = lookup.run("show_glyph_images", {"char": "察", "limit": 2})
         assert res["ok"] is True and res["combined_sheet"] is True
         assert res["code_point"] == "U+5BDF"
-        assert res["character_url"] == "https://glyphatlas.org/zh-Hant/layers/characters/U%2B5BDF"
+        assert res["character_url"] == "https://glyphatlas.org/zh-Hant/form/%E5%AF%9F"
         assert [item["id"] for item in res["posted"]] == ["c_gy1", "c_u1"]
         return act("察字的切圖來啦～")
 
@@ -15147,7 +15148,70 @@ def test_pictures_explicit_ancestor_beats_adjacent_and_forward_skips_other_reply
     rows2 = store.context(ROOM, fish_bot.now_ms() + 1000, 20)
     q3_idx = next(i for i, r in enumerate(rows2) if r["event_id"] == "$q3")
     comp_idx = next(i for i, r in enumerate(rows2) if r["event_id"] == "$comp")
-    assert [i for i, _ in bot.pictures(rows2, 1, stop_at_bot=True, trigger=q3_idx)] == [comp_idx]
+    pics = bot.pictures(rows2, 1, stop_at_bot=True, trigger=q3_idx)
+    assert [i for i, _ in pics] == [comp_idx]
+
+
+def test_glyphatlas_form_url_canonical_and_fallbacks():
+    base = "https://glyphatlas.org"
+    # BMP and Extension A characters use canonical /zh-Hant/form/<percent-encoded-char>
+    assert fish_bot._glyphatlas_form_url(base, "楍", "U+694D") == "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D"
+    assert fish_bot._glyphatlas_form_url(base, "㮺", "U+3BBA") == "https://glyphatlas.org/zh-Hant/form/%E3%AE%BA"
+    # Non-BMP (CJK Extension B+) encodes cleanly as UTF-8 percent-encoding
+    assert fish_bot._glyphatlas_form_url(base, "𡗧", "U+215E7") == "https://glyphatlas.org/zh-Hant/form/%F0%A1%97%A7"
+    # Code-point-only fallback uses /zh-Hant/character/<encoded-cp> (301 -> /form/...)
+    assert fish_bot._glyphatlas_form_url(base, "", "U+3BBA") == "https://glyphatlas.org/zh-Hant/character/U%2B3BBA"
+    # Empty char + code_point falls back to locale root
+    assert fish_bot._glyphatlas_form_url(base, "", "") == "https://glyphatlas.org/zh-Hant"
+    # Never emits broken /layers/characters/ path
+    assert "/layers/characters/" not in fish_bot._glyphatlas_form_url(base, "楍", "U+694D")
+    assert "/layers/characters/" not in fish_bot._glyphatlas_form_url(base, "", "U+694D")
+
+
+def test_normalize_glyphatlas_character_url_handles_api_locale_query_and_absolute(tmp_path, monkeypatch):
+    base = "https://glyphatlas.org"
+    # Relative API path, with and without query/fragment
+    assert fish_bot._normalize_glyphatlas_character_url(base, "/layers/characters/U+694D", "楍", "U+694D") == (
+        "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D"
+    )
+    assert fish_bot._normalize_glyphatlas_character_url(
+        base, "/layers/characters/U+694D?scope=variants#top", "楍", "U+694D"
+    ) == "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D?scope=variants#top"
+    # Locale-prefixed broken path preserves locale while rewriting to /form/
+    assert fish_bot._normalize_glyphatlas_character_url(
+        base, "/zh-Hant/layers/characters/U+694D", "楍", "U+694D"
+    ) == "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D"
+    assert fish_bot._normalize_glyphatlas_character_url(
+        base, "/ja/layers/characters/U+694D?scope=variants", "楍", "U+694D"
+    ) == "https://glyphatlas.org/ja/form/%E6%A5%8D?scope=variants"
+    # Absolute URLs never double-prepend base; absolute broken API URLs are rewritten
+    assert fish_bot._normalize_glyphatlas_character_url(
+        base, "https://glyphatlas.org/layers/characters/U+694D", "楍", "U+694D"
+    ) == "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D"
+    assert fish_bot._normalize_glyphatlas_character_url(
+        base, "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D?scope=variants", "楍", "U+694D"
+    ) == "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D?scope=variants"
+    # Empty raw URL falls back to canonical form URL
+    assert fish_bot._normalize_glyphatlas_character_url(base, "", "楍", "U+694D") == (
+        "https://glyphatlas.org/zh-Hant/form/%E6%A5%8D"
+    )
+
+    # screenshot_page book_images_queued only counts /form/ and /character/ on glyphatlas.org paths
+    lookup = fish_bot.Lookup(None, None, fish_bot.Store(tmp_path / "chat.sqlite3"), owner="mkpoli")
+    lookup.allow_screenshot = True
+    monkeypatch.setattr(fish_bot, "_capture_screenshot", lambda *a, **kw: (b"fake", "image/png", 800, 600))
+    monkeypatch.setattr(fish_bot, "SCREENSHOT_PER_HOUR", 0)
+    for url, expected in [
+        ("https://glyphatlas.org/zh-Hant/form/%E6%A5%8D", 1),
+        ("https://glyphatlas.org/zh-Hant/character/U%2B694D", 1),
+        ("https://glyphatlas.org/zh-Hant/ranking?next=/form/foo", 0),
+        ("https://github.com/example/form/issues", 0),
+    ]:
+        lookup.pending_images.clear()
+        lookup.book_images_queued = 0
+        res = lookup._screenshot_page(url)
+        assert res["ok"] is True
+        assert lookup.book_images_queued == expected, f"unexpected count for {url}"
 
 
 
