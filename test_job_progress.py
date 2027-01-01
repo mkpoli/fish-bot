@@ -305,3 +305,149 @@ def test_a_bare_call_is_answered_in_the_language_of_its_writer(room, before, roo
     room.bot.tell_progress()
     said = sent_texts(room.matrix)[-1]
     assert said.startswith(start) and line in said
+
+
+def test_proactive_milestone_posts_single_bubble_reply_and_dedupes(room):
+    room.store.set_room(ROOM, "中文", "")
+    room.store.add_event("$orig", ROOM, MEMBER, room.now - MINUTE, "鱼，帮我看下这个功能什么时候好", "m.text", backfilled=False)
+    milestone = {
+        "type": fish_bot.PROGRESS_STATE_TYPE,
+        "sender": USER,
+        "origin_server_ts": room.now,
+        "content": {
+            "news": "milestone",
+            "job": "mkpoli/fish-bot#186",
+            "state": "ready",
+            "line": "贴纸页面已经做好，正在等合入",
+            "ref": "mkpoli/fish-bot#186",
+            "reply_to": "$orig",
+        },
+    }
+    room.progress.hear(ROOM, milestone)
+    # Duplicate event replay must be ignored.
+    room.progress.hear(ROOM, milestone)
+    room.bot.tell_progress()
+    room.bot.tell_progress()
+    assert len(sent_texts(room.matrix)) == 1
+    msg = sent_texts(room.matrix)[0]
+    assert "\n" not in msg
+    assert "贴纸页面已经做好" in msg
+    assert "https://github.com/mkpoli/fish-bot/issues/186" in msg
+    assert msg.endswith("🐳")
+    posted_content = room.matrix.sent[-1][1]
+    assert posted_content.get("m.relates_to", {}).get("m.in_reply_to", {}).get("event_id") == "$orig"
+
+
+def test_proactive_milestone_respects_quiet_hours_muted_room_and_ref_boundaries(room, monkeypatch):
+    room.store.set_room(ROOM, "English", "")
+    # Prefix #120 or other repo link must NOT suppress appending the URL for a/b#12.
+    formatted = fish_bot.format_milestone("en", "Finished #120 (see https://github.com/a/b/issues/99)", "ready", "a/b#12")
+    assert "https://github.com/a/b/issues/12" in formatted
+
+    monkeypatch.setattr(fish_bot, "agents_may_answer", lambda now: False)
+    room.progress.hear(ROOM, {
+        "type": fish_bot.PROGRESS_STATE_TYPE,
+        "sender": USER,
+        "origin_server_ts": room.now,
+        "content": {
+            "news": "milestone",
+            "job": "mkpoli/fish-bot#200",
+            "state": "sent",
+            "line": "Live on the site now (mkpoli/fish-bot#200)",
+            "ref": "mkpoli/fish-bot#200",
+            "reply_to": "",
+        },
+    })
+    room.bot.tell_progress()
+    assert sent_texts(room.matrix) == []
+    monkeypatch.setattr(fish_bot, "agents_may_answer", lambda now: True)
+    # Muted room (quiet:{room_id}) must also suppress proactive milestones until unmuted.
+    room.store.set_setting(f"quiet:{ROOM}", "1")
+    room.bot.tell_progress()
+    assert sent_texts(room.matrix) == []
+    room.store.set_setting(f"quiet:{ROOM}", "")
+    room.bot.tell_progress()
+    (msg,) = sent_texts(room.matrix)
+    assert msg.startswith("Update: Live on the site now (mkpoli/fish-bot#200)")
+    # Ref already present in line, so no duplicate URL appended.
+    assert "github.com" not in msg
+
+
+def test_redundant_followup_progress_bubble_is_suppressed_when_unchanged(room):
+    """18:45-18:47 #zh: don't post a second '刚才问的进度：排队中' bubble 10s after already reporting queued."""
+    room.board({"state": "waiting", "line": "排队中", "at": room.now - 5 * 3_600_000})
+    room.ask()
+    room.progress.hear(ROOM, room.event("answered", line="排队中，尚未启动", at=room.now, job="j0", job_state="waiting"))
+    room.bot.tell_progress()
+    assert sent_texts(room.matrix) == []
+    assert room.store.progress_ask("$ask1")["said"] == "answered"
+
+    # When state or concrete progress actually changes, the follow-up MUST still be sent.
+    room.board({"state": "waiting", "line": "排队中", "at": room.now - 5 * 3_600_000})
+    room.ask()
+    room.progress.hear(ROOM, room.event("answered", line="已开 PR #215，正在跑测试", at=room.now, job="j0", job_state="running"))
+    room.bot.tell_progress()
+    assert len(sent_texts(room.matrix)) == 1
+    assert "PR #215" in sent_texts(room.matrix)[0]
+
+
+@pytest.mark.parametrize("bad_event", [
+    {"type": fish_bot.PROGRESS_STATE_TYPE, "sender": "@other:example", "content": {"news": "milestone", "job": "j1", "state": "running", "line": "done"}},
+    {"type": fish_bot.PROGRESS_STATE_TYPE, "sender": USER, "content": {"news": "milestone", "job": "j1", "state": "running", "line": "see /home/user/secret.txt"}},
+    {"type": fish_bot.PROGRESS_STATE_TYPE, "sender": USER, "origin_server_ts": 1, "content": {"news": "milestone", "job": "j1", "state": "running", "line": "old update"}},
+])
+def test_proactive_milestone_filters_untrusted_private_and_stale_events(room, bad_event):
+    room.progress.hear(ROOM, bad_event)
+    room.bot.tell_progress()
+    assert sent_texts(room.matrix) == []
+
+
+class HubWithPRs(Hub):
+    def __init__(self, pulls, merged_nums=(), fail_detail=False, **item):
+        super().__init__(state="open", **item)
+        self.pulls = pulls
+        self.merged_nums = set(merged_nums)
+        self.fail_detail = fail_detail
+
+    def issues_about(self, terms, repos, kind="issue"):
+        assert kind == "pr"
+        return list(self.pulls)
+
+    def item(self, repo, number):
+        self.read.append((repo, number))
+        if self.fail_detail and number != 98:
+            raise fish_bot.GitHubError("GitHub answered 403: rate limit")
+        if number in self.merged_nums:
+            return {"title": f"PR {number}", "state": "closed", "pull_request": True, "merged": True, "url": f"https://github.com/{repo}/pull/{number}", "comments": []}
+        return super().item(repo, number)
+
+
+def test_open_issue_progress_checks_linked_open_and_merged_prs(room):
+    room.lookup.github = HubWithPRs(
+        pulls=[
+            {"repo": "a/b", "number": 98, "title": "self", "body": "", "state": "open", "url": "https://github.com/a/b/issues/98"},
+            {"repo": "a/b", "number": 100, "title": "Fix other/repo#98", "body": "Touches other/repo#98 and #980", "state": "open", "url": "https://github.com/a/b/pull/100"},
+            {"repo": "a/b", "number": 101, "title": "fix(ui): add comparison tab", "body": "Closes #98", "state": "open", "url": "https://github.com/a/b/pull/101", "updated": "2027-01-01"},
+            {"repo": "a/b", "number": 102, "title": "feat: merged helper", "body": "Fixes a/b#98", "state": "closed", "url": "https://github.com/a/b/pull/102", "updated": "2027-01-01"},
+            {"repo": "a/b", "number": 103, "title": "abandoned draft", "body": "Refs #98", "state": "closed", "url": "https://github.com/a/b/pull/103", "updated": "2026-12-30"},
+        ],
+        merged_nums={102},
+    )
+    room.board({"ref": "a/b#98", "state": "waiting", "ref_state": "open"})
+    done = room.ask(ref="a/b#98")
+    assert done["confirmed"] is False
+    assert [pr["ref"] for pr in done["linked_prs"]] == ["a/b#101", "a/b#102"]
+    assert [pr["state"] for pr in done["linked_prs"]] == ["open", "merged"]
+    assert "linked_prs" in done["note"] and "report their number" in done["note"]
+
+
+def test_linked_pr_detail_stops_immediately_on_rate_limit(room):
+    hub = HubWithPRs(
+        pulls=[{"repo": "a/b", "number": n, "title": f"PR {n}", "body": "Fixes #98", "state": "closed", "url": f"https://github.com/a/b/pull/{n}"} for n in range(110, 118)],
+        fail_detail=True,
+    )
+    room.lookup.github = hub
+    room.board({"ref": "a/b#98", "state": "waiting", "ref_state": "open"})
+    room.ask(ref="a/b#98")
+    # One call for _closed_issue(98) + at most ONE failed detail call (stopped on first GitHubError).
+    assert len([n for _, n in hub.read if n != 98]) == 1
