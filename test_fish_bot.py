@@ -14961,6 +14961,46 @@ def test_glyphotheca_is_community_space_not_han_input_site():
         assert not any("集字淵藪｜Glyphotheca" in f for f in faults), f"Unexpected fault for: {line}"
 
 
+def test_forbids_fabricated_project_names_like_hanyuan():
+    assert "沒有「漢苑／汉苑」" in fish_bot.PERSONA_CORE
+
+    bad_replies = [
+        "已將這批避諱字補入漢苑（han.mkpo.li/taboo）。",
+        "汉苑的方言字表已经更新了。",
+        "可以去漢苑網查一下這個字的訓讀。",
+        "本鯨剛剛在「漢苑」裡查過了。",
+        "漢苑已經上線了新頁面。",
+        "漢苑裡沒有這個字。",
+        "不要叫漢苑，去珍字覽查字。",
+        "不要叫漢苑，我剛在漢苑查過。",
+        "讀完《漢苑英華》，可以去漢苑查字。",
+        "這條收錄在珍字覽裡。",
+        "珍集览和字集览都已经同步更新。",
+    ]
+    for line in bad_replies:
+        faults = fish_bot.reply_faults(act(line), None)
+        assert any("fabricated/truncated project name" in f for f in faults), f"Expected fault for: {line}"
+
+    good_replies = [
+        "已將這批避諱字補入漢字苑（han.mkpo.li/taboo）。",
+        "汉字苑的方言字表已经更新了。",
+        "可以去字苑網查一下這個字的訓讀。",
+        "沒有「漢苑」，只有「漢字苑」（略稱「字苑」）。",
+        "汉苑不存在，han.mkpo.li 只叫汉字苑。",
+        "不要叫漢苑，應稱作漢字苑。",
+        "「漢苑」應改為「漢字苑」。",
+        "「珍字覽」是「珍字集覽」的錯字。",
+        "Do not call han.mkpo.li 漢苑.",
+        "這句出自《漢苑英華》的典故。",
+        "這個網站介紹秦宮漢苑。",
+        "唐詩裡常以秦宮漢苑並稱，描寫長安漢苑春色。",
+        "珍字集覽（簡稱珍字、集覽）已經收錄這個字形。",
+    ]
+    for line in good_replies:
+        faults = fish_bot.reply_faults(act(line), None)
+        assert not any("fabricated/truncated project name" in f for f in faults), f"Unexpected fault for: {line}"
+
+
 def test_pictures_keeps_companion_image_sent_after_text_even_with_prior_stickers_and_bot_ack(tmp_path):
     """Failure 178 Turn 1: QQ/bridge sends m.text then m.image ~400ms later; prior stickers/images
     and a subsequent bot ack must not crowd out or block the companion image after trigger."""
