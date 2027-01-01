@@ -56,7 +56,7 @@ def test_two_people_in_one_talk_get_their_own_manner(tmp_path):
     store.wish_answers(A, {"manner": "說書人口吻"}, said_by=A)
     talk_to(bot, "大肥魚，字頭是什麼", "$1", sender=A)
     talk_to(bot, "大肥魚，字頭是什麼", "$2", sender=B)
-    assert sent_texts(matrix) == ["且聽下回分解。字頭是「龍」。\n（應alice之請，換了口吻） 🐳", "字頭是「龍」。 🐳"]
+    assert sent_texts(matrix) == ["且聽下回分解。字頭是「龍」。 🐳", "字頭是「龍」。 🐳"]
 
 
 @pytest.fixture
@@ -88,22 +88,58 @@ def test_only_the_owner_says_it_for_somebody_else(lookup):
     assert "error" in lookup.run("answer_wish", {"action": "save", "person": "nobody here", "script": "zh-Hans"})
 
 
-def test_a_manner_says_once_in_a_talk_for_whom_it_is(tmp_path):
+def test_a_manner_never_appends_meta_disclaimer_note(tmp_path):
     bot, matrix, store, _ = issue_room(tmp_path, desk=None, act_value=act("是日，得「龍」字，錄之。"))
     store.set_identity("渚", mxids=[A])
     store.wish_answers(A, {"manner": "用《元史》的筆法"}, said_by=A)
-    for number in (1, 2):
-        talk_to(bot, "大肥魚，這是什麼字", f"${number}", sender=A)
-        for body in sent_texts(matrix)[number - 1:]:
-            store.add_event(f"$own{number}", ROOM, bot.user_id, fish_bot.now_ms(), body, "m.text", backfilled=False)
-    assert sent_texts(matrix) == ["是日，得「龍」字，錄之。\n（應渚之請，用《元史》體） 🐳", "是日，得「龍」字，錄之。 🐳"]
+    talk_to(bot, "大肥魚，這是什麼字", "$1", sender=A)
+    assert sent_texts(matrix) == ["是日，得「龍」字，錄之。 🐳"]
+    assert not hasattr(fish_bot, "manner_note")
+    assert not hasattr(fish_bot, "MANNER_NOTES")
 
 
-def test_the_note_without_a_book_and_in_other_languages():
-    assert fish_bot.manner_note("武俠口吻", "渚", "zh-Hans") == "（应渚之请，换了口吻）"
-    assert fish_bot.manner_note("like a pirate", "Alice", "en") == "(in the manner Alice asked for)"
-    assert fish_bot.manner_note("用《元史》", "渚", "zh") == "（應渚之請，用《元史》體）"
-    assert "內部" not in fish_bot.manner_note("像《內部元史草稿》那樣", "渚", "zh-Hant")
+@pytest.mark.parametrize("bad_line", [
+    "且聽下回分解。（應Misura之請，換了口吻） 🐳",
+    "是日，得「龍」字，錄之。\n（應渚之請，用《元史》體） 🐳",
+    "（应Misura之请，换了口吻） 🐳",
+    "（應殿下之請，換了口吻）",
+    "按Misura老師的要求換了語氣來回您。",
+    "照您吩咐，改了口吻說這句。",
+    "依殿下指示用了這個風格回答。",
+    "遵老師交代換了說法。",
+    "因為你要求我這樣說，所以才換了口吻。",
+    "這句是按您的要求這麼說的。",
+    "I spoke like this because Misura asked me to.",
+    "Here is the answer, as requested by Misura.",
+    "Written in this tone at Misura's request.",
+    "Here you go (in the manner Alice asked for).",
+    "Here you go (in the style of 元史, as Misura asked).",
+    "（Misuraのリクエストの口調）",
+    "（Misuraのリクエストで元史風）",
+    "(Misura 님의 청으로 원사체)",
+    "(Misura 님이 청한 말투)",
+    "(giọng này là theo lời Misura)",
+])
+def test_request_meta_disclaimers_are_rejected(bad_line):
+    faults = fish_bot.reply_faults(act(bad_line), None)
+    assert any("meta-disclaimer" in f for f in faults), f"Expected meta-disclaimer fault for: {bad_line}"
+
+
+@pytest.mark.parametrize("good_line", [
+    "且聽下回分解。字頭是「龍」。 🐳",
+    "是日，得「龍」字，錄之。 🐳",
+    "《說文》：「龍，鱗蟲之長。」",
+    "這條記錄由 Misura 老師提交，出處為《太平廣記》。",
+    "已按 Roysama 老師的要求把 R+222D 的 IDS 改為 ⿱宀⿱丆皿。",
+    "已照殿下吩咐在 Roadmap 補上這個版本。",
+    "這個字按《康熙字典》的說法讀作某切。",
+    "Reported by Misura in #zh; filed as #201.",
+    "Roysama asked about the difference between IRG and Unicode Consortium.",
+    "因《廣韻》要求平仄相對，所以這句換了字。",
+])
+def test_legitimate_citations_and_attributions_are_not_flagged(good_line):
+    faults = fish_bot.reply_faults(act(good_line), None)
+    assert not any("meta-disclaimer" in f for f in faults), f"Unexpected meta-disclaimer fault for: {good_line}"
 
 
 def test_the_annals_come_first_for_that_book():
