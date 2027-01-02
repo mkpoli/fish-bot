@@ -6809,6 +6809,8 @@ class Decision:
     # The issue of `elsewhere` this belongs on, and whether it is a subject of its own although the member wants one issue.
     extends: str = ""
     separate: bool = False
+    # A further thing to make, beyond what the issue it follows asks for: "own" gets an issue, "here" stays on that one because the member wants it there.
+    further: str = ""
 
 
 NO_DECISION = Decision(open=False, confidence=0.0, title="", body="", labels=(), reply="", reason="", duplicate_of=None)
@@ -9953,6 +9955,7 @@ def _decision_from_dict(data: dict[str, Any]) -> Decision:
         if isinstance(data.get("notes"), dict) else (),
         extends=str(data.get("extends") or "").strip(),
         separate=data.get("separate") is True,
+        further=data["further"] if data.get("further") in ("own", "here") else "",
     )
 
 
@@ -10105,9 +10108,14 @@ def similar_title(left: str, right: str) -> bool:
     return jaccard >= 0.6 or ratio >= 0.8
 
 
-def find_duplicate(title: str, issues: Iterable[IssueRef]) -> IssueRef | None:
+def same_request(title: str, known: str, *, further: bool = False) -> bool:
+    """Whether two titles ask for the same. A further item of a series has nearly the title of the last one, so only the very same title counts for it."""
+    return normalize_title(title) == normalize_title(known) != "" if further else similar_title(title, known)
+
+
+def find_duplicate(title: str, issues: Iterable[IssueRef], *, further: bool = False) -> IssueRef | None:
     for issue in issues:
-        if similar_title(title, issue.title):
+        if same_request(title, issue.title, further=further):
             return issue
     return None
 
@@ -10221,9 +10229,9 @@ Open an issue only when all of these hold:
   3. **Bug report (`bug`):** `## Symptom` (page/book/crop/platform) + `## Expected Behavior` + `## Evidence` (exact error text, URL, or up to 3 short quotes).
   4. **Feature / UX request (`enhancement`):** `## Goal` + `## Proposed Behavior` (concrete details from the discussion).
 
-Do not open an issue for questions already answered in the log, casual chat, links without a request, something described as already done or planned elsewhere, personal disputes, moderation matters, or a duplicate of an open issue (give its number in duplicate_of). When an open issue already tracks the topic (duplicate_of is set) AND the discussion adds concrete new requirements, edge cases, repro steps, or explicitly asks to append details to that issue, set "open": false, set "duplicate_of" to that issue number, and put the concise new details in "comment" so the bot posts a follow-up comment on it; leave "comment" empty when nothing new should be appended. When the discussion confirms an open issue from open_issues is already resolved, fixed, or implemented on the live site/roadmap, or explicitly asks to close it as no longer needed, set "open": false, set "close_issue" to that open issue number, set "close_reason" to "completed" (or "not_planned"), and put a concise English Markdown closing note summarizing the community feedback in "comment". Never close an issue unless the log clearly confirms it is already resolved or explicitly requested to be closed.
+Do not open an issue for questions already answered in the log, casual chat, links without a request, something described as already done or planned elsewhere, personal disputes, moderation matters, or a duplicate of an open issue (give its number in duplicate_of). When an open issue already tracks the topic (duplicate_of is set) AND the discussion adds details to the very thing it asks for (requirements, edge cases, repro steps, a correction, a source), or explicitly asks to append to that issue, set "open": false, set "duplicate_of" to that issue number, and put the concise new details in "comment" so the bot posts a follow-up comment on it; leave "comment" empty when nothing new should be appended. When the discussion confirms an open issue from open_issues is already resolved, fixed, or implemented on the live site/roadmap, or explicitly asks to close it as no longer needed, set "open": false, set "close_issue" to that open issue number, set "close_reason" to "completed" (or "not_planned"), and put a concise English Markdown closing note summarizing the community feedback in "comment". Never close an issue unless the log clearly confirms it is already resolved or explicitly requested to be closed.
 
-"issues_elsewhere" lists open issues of the other repositories, and any issue of ours that fits when the caller speaks of one without its number. One marked "(closed)" is closed: choose it only when the caller wants something added to that one. When the caller wants something added to an issue that is there and none of the given ones is it, open nothing and ask in "reply" which one is meant. When one of them covers the subject, or the wish adds a further item to it (another dynasty for the same table, another case of the same fault), do not open a second issue: set "open" false, "extends" to its "issue" value, and put what is new in "comment" as English Markdown, with the member's words as evidence. When "call"."one_issue" is given, the member asked to keep this talk in that one issue: put every further item there the same way. Only when the wish is about another subject altogether, open an issue and set "separate" to true. Do not put access tokens, passwords, private contact details, @mentions, HTML or images in the issue or comment; quote only short lines from the log.
+"issues_elsewhere" lists open issues of the other repositories, and any issue of ours that fits when the caller speaks of one without its number. One marked "(closed)" is closed: choose it only when the caller wants something added to that one. When the caller wants something added to an issue that is there and none of the given ones is it, open nothing and ask in "reply" which one is meant. When one of them covers the very thing asked for, or the wish adds a detail to it (a source, a correction, another case of the same fault), do not open a second issue: set "open" false, "extends" to its "issue" value, and put what is new in "comment" as English Markdown, with the member's words as evidence. A further item (another character or dynasty for a table, another source, another page) is work of its own, and whoever finishes the first issue closes it without reading what came later: set "open" true with a title and a body that stand alone, "further" to "own", and the issue it follows in "extends", or in "duplicate_of" when it is one of open_issues. Several further items of one message make one issue. When the member wants it on that very issue, comment there as above with "further" set to "here". When "call"."one_issue" is given, the member asked to keep this talk in that one issue: put every further item there the same way, with "further" set to "here". Only when the wish is about another subject altogether, open an issue and set "separate" to true. Do not put access tokens, passwords, private contact details, @mentions, HTML or images in the issue or comment; quote only short lines from the log.
 
 When "call"."mode" is "auto", 大肥魚 has already taken the request in the chat. Open the issue whenever the log says what should change; an open question for the maintainer to decide is a fine issue too. When you are not sure whether the person wants an issue, set "open" true with "confidence" below 0.7; when a detail is missing without which nobody could act on it, set "open" false. In both cases "reply" is one short, natural question that settles it, and never says that anything was filed. When "call"."request" says they confirmed the issue, open it.
 
@@ -10251,6 +10259,7 @@ Return only JSON with this shape:
   "repo": "" or "owner/name from allowed_repos — the project the wish is about. How the chat bot 大肥魚 or its agents behave = mkpoli/fish-bot, whatever page the example shows. Otherwise a link in the talk to one of our sites decides first. Then the subject: topic pages, tables and charts (樂譜, 度量衡, 避諱, 族名, 聲韻, 方言字, 訓讀, 諧聲, 本字, 略字, 部首, the converter, anything under han.mkpo.li, and a new page or chart of that kind) = mkpoli/han-input; records and search of 珍字集覽/珍字/rare.glyphatlas.org = mkpoli/unencoded-db; IDS lookup and IDS工坊/IDS Workshop/ids.mkpo.li = mkpoli/ids-input; 組字器 and how a composed glyph is drawn = mkpoli/han-compose; mkpoli/writing-fails for Writing fails/文字事故集/글자 참사집/writing-fails.mkpo.li, mkpoli/matrix-relay-hub for QQ/Discord/Telegram/WeCom bridges & parenbot, mkpoli/glyph-cutter for 切圖器, mkpoli/han2ids for han2ids, mkpoli/tangut-input or khitan-input or jurchen-input for those IMEs; leave empty ONLY when it belongs to {repo}: glyphatlas.org itself, its roadmap, books and crops, and ids-bot",
   "extends": "" or the "issue" value from issues_elsewhere, or call.one_issue, that this belongs on,
   "separate": true only when call.one_issue is given and this is another subject altogether,
+  "further": "" or, when this asks for a thing beyond what the issue in extends or duplicate_of asks for, "own" for an issue of its own or "here" when the member wants it on that one,
   "close_issue": null or an integer open issue number to close,
   "close_reason": "" or "completed" or "not_planned"
 }"""
@@ -13135,7 +13144,7 @@ class GitHub:
         reason = state_reason if state_reason in ("completed", "not_planned") else "completed"
         comment_url = ""
         if body.strip():
-            comment_url = self.comment_issue(number, body, repo=target)
+            comment_url = self.comment_issue(number, f"{CLOSING_MARK}\n{body}", repo=target)
         try:
             answer = self._call("PATCH", f"/repos/{target}/issues/{number}", {
                 "state": "closed",
@@ -19916,7 +19925,9 @@ class Lookup:
             number = args.get("number")
             if not isinstance(number, int) or isinstance(number, bool) or number <= 0:
                 raise ValueError("number must be a positive integer")
-            return self.github.item(target, number)
+            found = self.github.item(target, number)
+            later = asked_later(found)
+            return {**found, "asked_later_note": ASKED_LATER_NOTE, "asked_later": later} if later else found
         raise ValueError(f"no tool named {name}")
 
     def _change_issue(self, repo: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -23102,7 +23113,8 @@ class Lookup:
         merged = {True: "merged", False: "closed without being merged"}
         ended = merged.get(item.get("merged"), "closed") if item["pull_request"] else item["closed_as"] or "closed"
         return {"title": item["title"], "ref": place, "url": item["url"], "github": ended, **({"closed": item["closed"]} if item["closed"] else {}),
-                "last_comments": [comment["body"] for comment in item["comments"] if not comment["author"].endswith("[bot]")][-2:]}
+                "last_comments": [comment["body"] for comment in item["comments"] if not comment["author"].endswith("[bot]")][-2:],
+                **({"asked_later": later, "asked_later_note": ASKED_LATER_NOTE} if (later := asked_later(item)) else {})}
 
     def _linked_prs(self, place: str) -> list[dict[str, Any]]:
         """Open or merged pull requests in the same repository referencing an issue."""
@@ -23189,7 +23201,7 @@ class Lookup:
             if job["state"] in _JOB_ENDS or now - job["at"] < LINE_FRESH_MS:
                 if linked := self._linked_prs(place):
                     known["linked_prs"] = linked
-                return {**known, "confirmed": True, "note": "Say it in your own words with the time of the line. Merged is not live, and only \"sent\" means it is there. Promise no date."}
+                return {**known, "confirmed": True, "note": "Say it in your own words with the time of the line. Merged is not live, and only \"sent\" means it is there, for what the line names and nothing else. Promise no date."}
         if closed := self._closed_issue(place):
             if not (job and job["line"]):
                 # Nobody wrote about it, and the board calls it waiting for want of a line. GitHub knows how it ended.
@@ -24048,6 +24060,30 @@ def issue_body(decision: Decision, room_id: str, room_name: str, events: list[sq
     if footer.strip() not in body:
         body = body[:max(0, MAX_BODY - len(footer))].rstrip() + footer
     return body[:MAX_BODY]
+
+
+# Whoever works on an issue reads its text and may close it with what that asks. These stand on a wish that came later.
+FURTHER_MARK = "**This asks for more than the issue did before.** Please keep the issue open until this is made too, or open one for it first."
+
+
+def further_note(text: str) -> str:
+    """A wish that is written on an issue for something else, with the request to keep that issue open for it."""
+    return text if not text.strip() or FURTHER_MARK in text else f"{FURTHER_MARK}\n\n{text.strip()}"
+
+
+def asked_later(item: Mapping[str, Any]) -> list[str]:
+    """What members had written on an issue that is closed by now. Her closing notes open with a mark of their own."""
+    if item.get("state") != "closed" or item.get("pull_request"):
+        return []
+    return [str(comment["body"]).removeprefix(COMMENT_OPENING).strip()[:300] for comment in item.get("comments") or []
+            if str(comment.get("body") or "").startswith(COMMENT_OPENING)]
+
+
+_FOLLOWS_RE = re.compile(r"\n\nFollows on \S+#\d+, which can be closed without this\.")
+# Stands before a note of hers that closes an issue, so that it is not taken for a wish.
+CLOSING_MARK = "<!-- closing note -->"
+ASKED_LATER_NOTE = ("asked_later is what members had written on the issue after it was opened. That it is closed does not show that a wish among them was made: "
+                    "never call such a wish done, and say that it is not confirmed.")
 
 
 # The account belongs to the project, so its name does not tell a reader who wrote a comment.
@@ -28833,10 +28869,12 @@ class Bot:
             elif left := self._left_place(event_id):
                 place = left if left.partition("#")[0] == repo else ""
             elif repo != home:
-                place = next((place for place, title in elsewhere if place.partition("#")[0] == repo and similar_title(decision.title, title)), "")
+                place = next((place for place, title in elsewhere if place.partition("#")[0] == repo and same_request(decision.title, title, further=decision.further == "own")), "")
         note, taken = "", bool(place)
         if place:
-            note = f"**{decision.title.strip()}**\n\n{decision.body.strip()}" if decision.open else decision.comment.strip()
+            further = decision.open or bool(decision.further)
+            note = f"**{decision.title.strip()}**\n\n{_FOLLOWS_RE.sub('', decision.body).strip()}" if decision.open else decision.comment.strip()
+            note = further_note(note) if further else note
         line = self.store.db.execute("SELECT body, reply_to FROM events WHERE event_id=?", (wish or event_id,)).fetchone()
         told = self._doubles_told()
         fresh = [number for number in doubles if f"{keeper}{number}" not in told and self._still_open(f"{keeper.partition('#')[0]}{number}")]
@@ -29134,6 +29172,7 @@ class Bot:
                 log.warning("%s issue desk unavailable, falling back to %s: %s",
                             prov_name, decide_cands[idx + 1][0], error)
         assert decision is not None
+        decision = self._followed(decision, call)
         after_chat = getattr(self, "_after_chat_event", "") == event_id
         if (decision.open or decision.title or decision.comment or decision.note or decision.notes or decision.extends) and self._kept_private(
                 room_id, event_id, decision, quiet=quiet):
@@ -29142,6 +29181,7 @@ class Bot:
             own = dict(decision.notes)
             notes = [(place, text) for place in call.linked if (text := own.get(place) or decision.note)]
             if notes:
+                notes = [(place, further_note(text) if decision.further else text) for place, text in notes]
                 asked = dataclasses.replace(decision, open=False, duplicate_of=None, close_issue=None, extends=notes[0][0], comment=notes[0][1])
                 if len(notes) > 1 or not self._on_the_one_issue(room_id, event_id, asked, names, ((notes[0][0], ""),)):
                     self._notes_on(room_id, event_id, notes, names)
@@ -29155,6 +29195,16 @@ class Bot:
                                  after_chat=after_chat, direct=direct, promised=promised)
             return
         self._decide(room_id, event_id, call, decision, events, names, open_issues, after_chat=after_chat, owed=owed)
+
+    def _followed(self, decision: Decision, call: Call) -> Decision:
+        """A further wish as an issue of its own that names the one it follows, or as a comment that asks to keep that one open when it has to stay there."""
+        before = decision.extends or (f"{self.github.repo}#{decision.duplicate_of}" if decision.duplicate_of is not None and self.github is not None else "")
+        if not decision.further or not before or decision.close_issue is not None:
+            return decision
+        if decision.further == "own" and decision.open and not call.one_issue:
+            return dataclasses.replace(decision, extends="", duplicate_of=None, comment="",
+                                       body=f"{decision.body.strip()}\n\nFollows on {before}, which can be closed without this.")
+        return dataclasses.replace(decision, comment=further_note(decision.comment))
 
     def _decide_quietly(self, room_id: str, event_id: str, decision: Decision, events: list[sqlite3.Row],
                         names: dict[str, str], open_issues: list[IssueRef], *,
@@ -29181,7 +29231,7 @@ class Bot:
                 return
         duplicate = next((item for item in open_issues if item.number == decision.duplicate_of), None)
         if duplicate is None and decision.open:
-            duplicate = find_duplicate(decision.title, open_issues)
+            duplicate = find_duplicate(decision.title, open_issues, further=decision.further == "own")
         if duplicate is not None:
             if decision.comment.strip() and self.github is not None:
                 url = self._comment_here(room_id, event_id, duplicate.number, decision.comment, names)
@@ -29247,7 +29297,7 @@ class Bot:
                 return
         duplicate = next((item for item in open_issues if item.number == decision.duplicate_of), None)
         if duplicate is None and decision.open:
-            duplicate = find_duplicate(decision.title, open_issues)
+            duplicate = find_duplicate(decision.title, open_issues, further=decision.further == "own")
         if duplicate is not None:
             if decision.comment.strip() and self.github is not None:
                 url = self._comment_here(room_id, event_id, duplicate.number, decision.comment, names)
@@ -29424,7 +29474,7 @@ class Bot:
         body = re.sub(r"(\nFrom the Matrix discussion in [^\n]*?) Participants: [^\n]*$", r"\1", body)
         # A second line on a matter whose issue is still on its way is no second issue. The first line keeps its own number.
         kept = next((one for one in self.store.elsewheres(room_id) if one["repo"] == repo and one["event_id"] != event_id
-                     and one["state"] != "refused" and similar_title(decision.title, str(one["title"]))), None)
+                     and one["state"] != "refused" and same_request(decision.title, str(one["title"]), further=decision.further == "own")), None)
         row = kept or self.elsewhere.open(room_id, event_id, repo, decision.title, body, lang, names=names.values())
         if kept is None:
             self.store.set_elsewhere(event_id, repo, told={"opened": "number", "refused": "given up"}.get(row["state"], "later"))
@@ -29594,7 +29644,7 @@ class Bot:
             if decision.duplicate_of is not None:
                 duplicate = next((item for item in open_issues if item.number == decision.duplicate_of), None)
             if duplicate is None:
-                duplicate = find_duplicate(decision.title, open_issues)
+                duplicate = find_duplicate(decision.title, open_issues, further=decision.further == "own")
             if duplicate is not None:
                 link = f"#{duplicate.number}: {duplicate.url}"
                 lang = self._language(room_id, event_id)
