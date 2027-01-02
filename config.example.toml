@@ -151,3 +151,9 @@ retention_days = 180
 # [file_receiver]
 # url = "https://file.mkpo.li"
 # token_file = "/etc/fish-bot/file-receiver-token"
+
+# Optional second reading of a page that is blank, needs JavaScript or answers 403/406, in the browser of the
+# maintainer's computer (browser_page_bridge.mjs).
+# [page_browser]
+# url = "http://127.0.0.1:8794"
+# token_file = "/etc/fish-bot/page-browser-token"

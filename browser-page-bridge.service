@@ -1,0 +1,13 @@
+[Unit]
+Description=Vivaldi page reader for fish-bot
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env node %h/projects/Utility/fish-bot/browser_page_bridge.mjs --host 127.0.0.1 --port 8794 --token-file %h/.config/browser-page-bridge.token
+Restart=on-failure
+RestartSec=5
+MemoryMax=1G
+
+[Install]
+WantedBy=default.target

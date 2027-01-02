@@ -1,0 +1,115 @@
+"""2 January 2027: a page of 新葉典 came back blank, and the member was told that the site keeps programs out. Such a
+page is read once more in a browser."""
+
+import io
+import json
+import urllib.error
+
+import pytest
+
+import fish_bot
+
+URL = "http://dict.example.org/search?q=⿱山能"
+BLANK = {"title": "字海网", "content": "", "links": []}
+
+
+def read(tmp_path, monkeypatch, plain, browser=None, *, url=URL, rendered=None, endpoint="http://bridge.example:8794"):
+    asked = []
+
+    def give(answer):
+        if isinstance(answer, Exception):
+            raise answer
+        return dict(answer)
+
+    def open_page(address, token, page_url, **_):
+        asked.append((address, token, page_url))
+        return give(browser)
+    monkeypatch.setattr(fish_bot, "_fetch_page_text", lambda url, **_: give(plain))
+    monkeypatch.setattr(fish_bot, "_fetch_rendered_page", lambda url, **_: give(rendered or fish_bot.ModelError("no render")))
+    monkeypatch.setattr(fish_bot, "_fetch_browser_page", open_page)
+    lookup = fish_bot.Lookup(None, None, fish_bot.Store(tmp_path / "s.sqlite3"), owner="mkpoli", page_browser_url=endpoint, page_browser_token="t")
+    return lookup.run("read_page", json.dumps({"url": url})), asked
+
+
+SEEN = {"title": "组字查字", "content": "⿱山能 的字", "links": [], "rendered": True}
+
+
+@pytest.mark.parametrize("plain", [
+    BLANK,
+    {"title": "", "content": "Please enable JavaScript"},
+    {"title": "", "content": "当前环境异常，完成验证后即可继续访问。"},
+    fish_bot.ModelError(f"{URL} answered 403"),
+    fish_bot.ModelError(f"{URL} answered 406"),
+])
+def test_a_page_that_a_plain_fetch_cannot_show_is_read_in_the_browser_once(tmp_path, monkeypatch, plain):
+    seen = {**SEEN, "content": SEEN["content"] * 10}
+    found, asked = read(tmp_path, monkeypatch, plain, seen)
+    assert found["text"] == seen["content"] and found["rendered"] is True
+    assert asked == [("http://bridge.example:8794", "t", URL)]
+
+
+@pytest.mark.parametrize("plain", [{"title": "a", "content": "a page with its text"}, fish_bot.ModelError(f"{URL} answered 404"), fish_bot.ModelError("could not reach it")])
+def test_other_pages_never_reach_the_browser(tmp_path, monkeypatch, plain):
+    assert read(tmp_path, monkeypatch, plain, SEEN)[1] == []
+
+
+def test_the_browser_rests_when_the_outside_reader_has_the_text(tmp_path, monkeypatch):
+    found, asked = read(tmp_path, monkeypatch, BLANK, SEEN, rendered={"title": "a", "content": "the whole text", "rendered": True})
+    assert found["text"] == "the whole text" and not asked
+
+
+@pytest.mark.parametrize("code, note", [("no_browser", fish_bot.UNOPENED_PAGE_NOTE), ("refused_address", fish_bot.UNOPENED_PAGE_NOTE), ("human_check", fish_bot.REFUSED_PAGE_NOTE)])
+def test_a_page_that_stays_shut_is_said_to_be_shut(tmp_path, monkeypatch, code, note):
+    found, _ = read(tmp_path, monkeypatch, BLANK, fish_bot.BrowserPageError("the browser is not there", code))
+    assert found["error"] == "the page could not be opened: the browser is not there"
+    assert found["note"] == note and "text" not in found
+
+
+def test_a_shell_with_some_words_stays_when_the_browser_fails(tmp_path, monkeypatch):
+    found, _ = read(tmp_path, monkeypatch, {"title": "", "content": "Loading... 字典"}, fish_bot.BrowserPageError("gone", "no_browser"))
+    assert found["text"] == "Loading... 字典"
+
+
+def test_without_a_browser_all_stays_as_it_was(tmp_path, monkeypatch):
+    found, asked = read(tmp_path, monkeypatch, fish_bot.ModelError(f"{URL} answered 403"), SEEN, endpoint="")
+    assert found["note"] == fish_bot.REFUSED_PAGE_NOTE and not asked
+
+
+def answer(monkeypatch, result):
+    sent = []
+
+    def urlopen(request, timeout=None):
+        sent.append(request)
+        if isinstance(result, Exception):
+            raise result
+        return io.BytesIO(json.dumps(result).encode())
+    monkeypatch.setattr(fish_bot, "_assert_public_url", lambda url: None)
+    monkeypatch.setattr(fish_bot.urllib.request, "urlopen", urlopen)
+    return sent
+
+
+def test_the_bridge_is_asked_with_the_token(monkeypatch):
+    sent = answer(monkeypatch, {"title": "t", "text": "x", "links": ["https://a.example/", 3], "unfinished": True})
+    page = fish_bot._fetch_browser_page("http://bridge.example:8794/", "secret", URL)
+    assert page["content"] == "x" and page["links"] == ["https://a.example/"] and "still loading" in page["note"]
+    assert sent[0].full_url == "http://bridge.example:8794/page" and sent[0].get_header("Authorization") == "Bearer secret"
+    assert json.loads(sent[0].data) == {"url": "http://dict.example.org/search?q=%E2%BF%B1%E5%B1%B1%E8%83%BD"}
+
+
+@pytest.mark.parametrize("result, code", [
+    (urllib.error.HTTPError("u", 409, "", {}, io.BytesIO(b'{"error": "a check", "code": "human_check"}')), "human_check"),
+    (urllib.error.HTTPError("u", 502, "", {}, io.BytesIO(b"<html>")), "failed"),
+    (urllib.error.URLError("refused"), "no_browser"), ({"text": " "}, "empty"), ([], "empty"),
+])
+def test_faults_of_the_bridge_are_named(monkeypatch, result, code):
+    answer(monkeypatch, result)
+    with pytest.raises(fish_bot.BrowserPageError) as caught:
+        fish_bot._fetch_browser_page("http://bridge.example:8794", "secret", URL)
+    assert caught.value.code == code
+
+
+def test_private_addresses_never_leave_the_bot(monkeypatch):
+    monkeypatch.setattr(fish_bot.urllib.request, "urlopen", lambda *a, **k: pytest.fail("asked for"))
+    with pytest.raises(fish_bot.BrowserPageError) as caught:
+        fish_bot._fetch_browser_page("http://bridge.example:8794", "secret", "http://192.168.1.1/")
+    assert caught.value.code == "refused_address"

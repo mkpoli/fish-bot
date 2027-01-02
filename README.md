@@ -1,6 +1,6 @@
 # fish-bot (大肥魚)
 
-Community Matrix bot and companion worker suite (`fish_bot.py`, `bookget_worker.py`, `han2ids_bridge.py`, `codex_vision_bridge.py`) serving the Glyph Atlas and Philology community across Matrix, Discord, Telegram, QQ, and IRC bridges.
+Community Matrix bot and companion worker suite (`fish_bot.py`, `bookget_worker.py`, `han2ids_bridge.py`, `codex_vision_bridge.py`, `browser_page_bridge.mjs`) serving the Glyph Atlas and Philology community across Matrix, Discord, Telegram, QQ, and IRC bridges.
 
 ## Development
 
@@ -8,6 +8,7 @@ Community Matrix bot and companion worker suite (`fish_bot.py`, `bookget_worker.
 
 ```sh
 uv run pytest -q
+node --test
 ```
 
 ## Issues
@@ -27,6 +28,18 @@ Pages of the project's own sites are read as a visitor sees them, with the filte
 With `tell_dianxia = true` a member's matter can go to 殿下 in private. The bot writes it into its own account data (`io.github.mkpoli.fish_say.tell`), which no room gets; the listener of fish-say sends it and notes in `io.github.mkpoli.fish_say.told` what has arrived. The receiver and the key are known to the listener alone.
 
 With `job_progress = true` she says how far a job of the agents is. The listener writes one line per job into `io.github.mkpoli.fish_say.jobs`; a line older than two hours is asked about by an event `io.github.mkpoli.fish_say.progress`, and the answer comes in `io.github.mkpoli.fish_say.progress_state`.
+
+## Pages that a plain fetch cannot show
+
+With `[page_browser]` set, a page that is blank, needs JavaScript, shows a check for humans or answers 403/406 is read once more by `browser_page_bridge.mjs` (Node 22 or later). It runs on the maintainer's computer and opens the page in Vivaldi through [Playwriter](https://playwriter.dev), in a tab of its own that is closed afterwards. `browser-page-bridge.service` is its user unit; the token file is required.
+
+The members choose the addresses, so `browser_pages.mjs` holds these limits:
+
+- Every request of the tab, each redirect included, must go to a public http(s) address. The address the browser reached is checked again before any text is used. The public addresses of the home network count as private.
+- Sites where the owner may be signed in are refused. Playwriter cannot open a separate profile, so the cookies are taken out of every request, and the page sees empty stores. Cookies that a site sets are still kept by the browser.
+- Only GET goes out. Frames, workers, sockets, forms, new windows and downloads are blocked, and nothing is clicked or typed.
+- A check for humans ends the reading.
+- One page at a time, 50 seconds for a page, 30 pages an hour, 8 of them from one site. An answer is kept for ten minutes.
 
 ## Posts by agents
 
