@@ -11421,44 +11421,60 @@ def digest_faults(text: str, changes: Iterable[Mapping[str, Any]], language: str
 
 
 DIGEST_READ = """You read a finished chat post in {language} once more before it goes out, as a careful native editor. "post" is the post, and "changes" says what the things in it are.
-- Correct a word that makes no sense where it stands or does not exist in {language}, a term translated word by word, a wrong spelling or reading, and a term left in another language although {language} has words for it. Take the meaning from "changes".
-- Leave everything else exactly as it is: the tone, the order, the line breaks, every number, every single character that is talked about, the names of sites and projects, the titles of old books in Chinese characters, and emoji. Add no fact and leave none out.
-Return only json: {{"text": "the whole post"}}"""
+Name only what has to be corrected: a word that makes no sense where it stands or does not exist in {language}, a term translated word by word, a wrong spelling or reading, and a term left in another language although {language} has words for it. Take the meaning from "changes".
+Leave style, tone and order alone, and never touch a number, a code point, a character that is talked about, the name of a site or project, or an emoji. The title of an old book is corrected only to its name in Chinese characters as "changes" gives it. Add no fact and leave none out.
+Return only json: {{"fixes": [{{"from": "the words exactly as they stand in the post, long enough to occur once", "to": "the same words corrected"}}]}}, with an empty list when nothing is wrong."""
+DIGEST_FIXES = 20
 
 
-def digest_to_read(text: str, changes: Iterable[Mapping[str, Any]]) -> str:
+def digest_to_read(text: str, changes: Iterable[Any]) -> str:
     return json.dumps({"post": text, "changes": _told_changes(changes)}, ensure_ascii=False)
 
 
-def digest_read_over(text: str, read: str, changes: Sequence[Mapping[str, Any]], language: str, shown: str = "") -> str:
-    """The digest as it was corrected, or as it was when the correction changed more than words."""
-    read = read.strip()
-
-    def kept(one: str) -> tuple[Any, ...]:
-        return (len([line for line in one.splitlines() if line.strip()]), sorted(re.findall(r"\d+", one)), sorted(re.findall(r"《[^》]*》|[\u2ff0-\u2fff\u31c0-\u31ef\u2e80-\u2eff\U00020000-\U0003ffff]", one)))
-
-    if not read or kept(read) != kept(text) or not 0.6 < len(read) / max(1, len(text)) < 1.6:
-        return text
-    return read if len(digest_faults(read, changes, language, shown)) <= len(digest_faults(text, changes, language, shown)) else text
+_FIXED_RE = re.compile(rf"[UR]\+[0-9A-Fa-f]+|\d+|[（(「『“\"'][{HAN}][）)」』”\"']|[\u2ff0-\u2fff\u31c0-\u31ef\u2e80-\u2eff\u3400-\u4dbf\U00020000-\U0003ffff]")
 
 
-_PULL_NUMBER_RE = re.compile(r"\s*[（(]\s*(?:PRs?|issues?)?\s*#?\d{1,5}(?:\s*[,，、·・]\s*#?\d{1,5})*\s*[)）]|\s*(?:\bPRs?\s*#?|(?<![\w&])#)\d{1,5}(?:\s*[,，、·・]\s*#?\d{1,5})*(?!\d)", re.IGNORECASE)
+def with_digest_fixes(text: str, fixes: Any, changes: Sequence[Any], language: str, shown: str = "") -> str:
+    """The digest with those corrections that change words alone: each keeps its numbers, code points and characters in
+    their order, gives an old book no name that was not read, and brings no fault of its own."""
+    for fix in fixes[:DIGEST_FIXES] if isinstance(fixes, list) else []:
+        old, new = (fix.get("from"), fix.get("to")) if isinstance(fix, dict) else (None, None)
+        if not isinstance(old, str) or not isinstance(new, str) or not old.strip() or not new.strip() or old == new or text.count(old) != 1:
+            continue
+        if "\n" in old + new or len(new) > 2 * len(old) + 30 or _FIXED_RE.findall(old) != _FIXED_RE.findall(new):
+            continue
+        fixed = text.replace(old, new)
+        # Looked at in the whole text: the words of a correction may end inside a number or a title.
+        if _FIXED_RE.findall(fixed) != _FIXED_RE.findall(text):
+            continue
+        books, before = re.findall(r"《([^》]*)》", fixed), re.findall(r"《([^》]*)》", text)
+        if len(books) != len(before) or any(now != was and (re.search(rf"[{HAN}]", was) or now not in shown) for now, was in zip(books, before)):
+            continue
+        if set(digest_faults(fixed, changes, language, shown)) - set(digest_faults(text, changes, language, shown)):
+            continue
+        text = fixed
+    return text
 
 
-def without_pull_numbers(text: str, changes: Iterable[Mapping[str, Any]]) -> str:
-    """A digest without the numbers of the day's pull requests. Any other number stays."""
-    known = {str(one.get("number")) for change in changes for one in change.get("merged") or [] if isinstance(one, Mapping)}
-    return _PULL_NUMBER_RE.sub(lambda found: "" if set(re.findall(r"\d+", found[0])) <= known else found[0], text)
+_REFERENCE = r"(?:(?:PRs?|pull requests?|issues?|議題|议题)\s*)?[#＃]\d{1,6}|\bPRs?\s*\d{1,6}"
+_REFERENCES_RE = re.compile(rf"\s*[（(]\s*(?:{_REFERENCE})(?:\s*(?:[,，、·・]|and|和|と)\s*(?:{_REFERENCE}|\d{{1,6}}))*\s*[）)]|\s?(?<![\w&/#])(?:{_REFERENCE})(?:\s*[,，、·・]\s*(?:{_REFERENCE}))*(?!\d)", re.IGNORECASE)
 
 
-def _told_changes(changes: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def without_references(text: str) -> str:
+    """A text without the numbers of pull requests and issues, which tell a reader in a room nothing. Only what is written as
+    such a number goes: years and counts stay."""
+    return _REFERENCES_RE.sub("", text)
+
+
+def _told_changes(changes: Iterable[Any]) -> list[dict[str, Any]]:
     """The day's changes as the model gets them: under the name of each project, without numbers and addresses that no reader needs."""
-    def plain(text: Any) -> str:
-        return re.sub(r"\s*\(#\d+\)|(?<![\w&])#\d+\b", "", str(text or "")).strip()
+    def plain(one: Any, name: str) -> str:
+        text = str(one.get(name) or "") if isinstance(one, Mapping) else str(one) if name != "about" else ""
+        return without_references(re.sub(r"\s*https?://[^\s)）]+", "", text)).strip()
 
     return [{"project": PROJECT_NAMES.get(str(change.get("repo") or "").rpartition("/")[2], str(change.get("repo") or "")),
-             "merged": [{"title": plain(one.get("title")), "about": plain(one.get("about"))} for one in change["merged"]],
-             "released": [{"name": str(one.get("name") or "")} for one in change["released"]]}
+             "merged": [{"title": plain(one, "title"), "about": plain(one, "about")} for one in change["merged"]],
+             "released": [{"name": plain(one, "name")} for one in change["released"]]}
             for change in changes if change["merged"] or change["released"]]
 
 
@@ -11472,7 +11488,7 @@ def format_digest(room_name: str, changes: list[dict[str, Any]], other_rooms: di
     others = []
     budget = MAX_CONTEXT_CHARS
     for name, rows in other_rooms.items():
-        lines = [str(row["body"])[:300] for row in rows[-DIGEST_MESSAGES_PER_ROOM:]]
+        lines = [without_references(str(row["body"])[:300]) for row in rows[-DIGEST_MESSAGES_PER_ROOM:]]
         budget -= sum(len(line) for line in lines)
         if budget < 0:
             break
@@ -12976,10 +12992,9 @@ class DeepSeek(Model):
                     ]
         raise ModelError(str(last or "no decision"))
 
-    def read_digest(self, language: str, asked: str) -> str:
-        """A finished digest, read over once by an editor of its language."""
-        text = _json_object(self._ask(DIGEST_READ.format(language=language), asked, [], kind="digest", timeout=MEMORY_TIMEOUT)).get("text")
-        return text if isinstance(text, str) else ""
+    def read_digest(self, language: str, asked: str) -> Any:
+        """The corrections that an editor of the language has for a finished digest."""
+        return _json_object(self._ask(DIGEST_READ.format(language=language), asked, [], kind="digest", timeout=MEMORY_TIMEOUT)).get("fixes")
 
     def digest(self, language: str, room_name: str, changes: list[dict[str, Any]],
                other_rooms: dict[str, list[sqlite3.Row]]) -> str:
@@ -13730,15 +13745,14 @@ class Gemini(Model):
                      citations[0][0] if citations else "")
         return {"title": title[:200], "content": text}
 
-    def read_digest(self, language: str, asked: str) -> str:
-        """A finished digest, read over once by an editor of its language."""
+    def read_digest(self, language: str, asked: str) -> Any:
+        """The corrections that an editor of the language has for a finished digest."""
         answer = self._post({
             "model": self.model, "system_instruction": DIGEST_READ.format(language=language), "input": asked,
             "response_format": {"type": "text", "mime_type": "application/json"},
             "generation_config": {"thinking_level": DIGEST_THINKING, "max_output_tokens": 4096}, "store": False,
         }, timeout=MEMORY_TIMEOUT, kind="digest")
-        text = _json_object(_interaction_text(answer)).get("text")
-        return text if isinstance(text, str) else ""
+        return _json_object(_interaction_text(answer)).get("fixes")
 
     def digest(self, language: str, room_name: str, changes: list[dict[str, Any]],
                other_rooms: dict[str, list[sqlite3.Row]]) -> str:
@@ -27430,7 +27444,7 @@ class Bot:
             ctx = purse.unasked("digest") if purse is not None else contextlib.nullcontext()
             try:
                 with ctx:
-                    digest = without_pull_numbers(model.digest(language, room_name, changes, others), changes)
+                    digest = without_references(model.digest(language, room_name, changes, others))
                     digest = self._read_over(model, language, room_name, digest, changes, others)
                 break
             except ModelError as error:
@@ -27448,12 +27462,12 @@ class Bot:
     def _read_over(self, model: Any, language: str, room_name: str, digest: str, changes: list[dict[str, Any]], others: dict[str, list[sqlite3.Row]]) -> str:
         """The digest after one reading in its language. Without an answer it goes out as it is."""
         try:
-            read = without_pull_numbers(model.read_digest(language, digest_to_read(digest, changes)), changes)
+            fixes = model.read_digest(language, digest_to_read(digest, changes))
         except (ModelError, TypeError, ValueError, AttributeError) as error:
             log.warning("the digest in %s was not read over: %s", language, error)
             return digest
-        better = digest_read_over(digest, read, changes, language, format_digest(room_name, changes, others))
-        log.info("the digest in %s was read over: %s", language, "corrected" if better != digest else "unchanged" if read.strip() == digest.strip() else "correction not used")
+        better = with_digest_fixes(digest, fixes, changes, language, format_digest(room_name, changes, others))
+        log.info("the digest in %s was read over: %s, %s", language, f"{len(fixes)} corrections" if isinstance(fixes, list) else "no list", "used" if better != digest else "unchanged")
         return better
 
     def _resolve_mentions(self, room_id: str, text: str, *, reply_to: str | None = None) -> list[str]:
