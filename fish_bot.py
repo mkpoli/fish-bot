@@ -11382,7 +11382,8 @@ PROJECT_NAMES = {
 }
 
 DIGEST_TASK = """Write today's community digest for the room in the user message, as 大肥魚. Write every line in {language}: the greeting, your name for yourself and the closing line too. The other rooms talk in other languages, so put what you take from them into {language}.
-- First, what changed in our projects since yesterday: the merged pull requests and releases in "changes", grouped by project, each in plain words a non-programmer follows. Name the significant ones; fold small fixes into a few words. "title" and "about" both say what a change is, and "about" has the real counts. Each change belongs to the "project" it stands under, and to no other. Keep a PR number where it helps; no URLs except at most one per project.
+- First, what changed in our projects since yesterday: the merged pull requests and releases in "changes", grouped by project, each in plain words a non-programmer follows. Name the significant ones; fold small fixes into a few words. "title" and "about" both say what a change is, and "about" has the real counts. Each change belongs to the "project" it stands under, and to no other. Give no numbers of pull requests or issues, which mean nothing to readers; no URLs.
+- "title" and "about" are notes among programmers. Say what a reader can now do or see, in words {language} uses for it every day, and never turn an English term into {language} word by word: a "ledger" of changes is a list of changes, and "component recombination" is a search that takes two characters apart and puts their parts together anew. Names of our sites, characters and old books stay as they are.
 - Then, briefly, what the other rooms talked about ("other_rooms"), one short line per lively room. Mention no one by name and quote nothing private. Never inflate a handful of test posts or single-topic images into a lively group debate; summarize them plainly or omit quiet rooms.
 - A year before the name of a book ("1169 Jusong Guangyun", a print of 1169) is its date and never a count.
 - Write the name of an old book in Chinese characters as "about" or the rooms give it, inside 《》, in every language: no reading of it in Hangul or in Vietnamese. When only a romanized name is given, keep that.
@@ -11419,6 +11420,48 @@ def digest_faults(text: str, changes: Iterable[Mapping[str, Any]], language: str
     return faults
 
 
+DIGEST_READ = """You read a finished chat post in {language} once more before it goes out, as a careful native editor. "post" is the post, and "changes" says what the things in it are.
+- Correct a word that makes no sense where it stands or does not exist in {language}, a term translated word by word, a wrong spelling or reading, and a term left in another language although {language} has words for it. Take the meaning from "changes".
+- Leave everything else exactly as it is: the tone, the order, the line breaks, every number, every single character that is talked about, the names of sites and projects, the titles of old books in Chinese characters, and emoji. Add no fact and leave none out.
+Return only json: {{"text": "the whole post"}}"""
+
+
+def digest_to_read(text: str, changes: Iterable[Mapping[str, Any]]) -> str:
+    return json.dumps({"post": text, "changes": _told_changes(changes)}, ensure_ascii=False)
+
+
+def digest_read_over(text: str, read: str, changes: Sequence[Mapping[str, Any]], language: str, shown: str = "") -> str:
+    """The digest as it was corrected, or as it was when the correction changed more than words."""
+    read = read.strip()
+
+    def kept(one: str) -> tuple[Any, ...]:
+        return (len([line for line in one.splitlines() if line.strip()]), sorted(re.findall(r"\d+", one)), sorted(re.findall(r"《[^》]*》|[\u2ff0-\u2fff\u31c0-\u31ef\u2e80-\u2eff\U00020000-\U0003ffff]", one)))
+
+    if not read or kept(read) != kept(text) or not 0.6 < len(read) / max(1, len(text)) < 1.6:
+        return text
+    return read if len(digest_faults(read, changes, language, shown)) <= len(digest_faults(text, changes, language, shown)) else text
+
+
+_PULL_NUMBER_RE = re.compile(r"\s*[（(]\s*(?:PRs?|issues?)?\s*#?\d{1,5}(?:\s*[,，、·・]\s*#?\d{1,5})*\s*[)）]|\s*(?:\bPRs?\s*#?|(?<![\w&])#)\d{1,5}(?:\s*[,，、·・]\s*#?\d{1,5})*(?!\d)", re.IGNORECASE)
+
+
+def without_pull_numbers(text: str, changes: Iterable[Mapping[str, Any]]) -> str:
+    """A digest without the numbers of the day's pull requests. Any other number stays."""
+    known = {str(one.get("number")) for change in changes for one in change.get("merged") or [] if isinstance(one, Mapping)}
+    return _PULL_NUMBER_RE.sub(lambda found: "" if set(re.findall(r"\d+", found[0])) <= known else found[0], text)
+
+
+def _told_changes(changes: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The day's changes as the model gets them: under the name of each project, without numbers and addresses that no reader needs."""
+    def plain(text: Any) -> str:
+        return re.sub(r"\s*\(#\d+\)|(?<![\w&])#\d+\b", "", str(text or "")).strip()
+
+    return [{"project": PROJECT_NAMES.get(str(change.get("repo") or "").rpartition("/")[2], str(change.get("repo") or "")),
+             "merged": [{"title": plain(one.get("title")), "about": plain(one.get("about"))} for one in change["merged"]],
+             "released": [{"name": str(one.get("name") or "")} for one in change["released"]]}
+            for change in changes if change["merged"] or change["released"]]
+
+
 def digest_again(faults: Sequence[str]) -> str:
     """What is added to the request when a digest goes back."""
     return "\n\nYour last digest had these faults. Write it again without them:\n" + "\n".join(f"- {fault}" for fault in faults)
@@ -11437,8 +11480,7 @@ def format_digest(room_name: str, changes: list[dict[str, Any]], other_rooms: di
     payload = {
         "room": room_name[:200],
         "date": local_day(now_ms()),
-        "changes": [{"project": PROJECT_NAMES.get(str(change.get("repo") or "").rpartition("/")[2], str(change.get("repo") or "")), **change}
-                    for change in changes if change["merged"] or change["released"]],
+        "changes": _told_changes(changes),
         "other_rooms": others,
     }
     return json.dumps(payload, ensure_ascii=False)
@@ -12934,6 +12976,11 @@ class DeepSeek(Model):
                     ]
         raise ModelError(str(last or "no decision"))
 
+    def read_digest(self, language: str, asked: str) -> str:
+        """A finished digest, read over once by an editor of its language."""
+        text = _json_object(self._ask(DIGEST_READ.format(language=language), asked, [], kind="digest", timeout=MEMORY_TIMEOUT)).get("text")
+        return text if isinstance(text, str) else ""
+
     def digest(self, language: str, room_name: str, changes: list[dict[str, Any]],
                other_rooms: dict[str, list[sqlite3.Row]]) -> str:
         """Fallback daily digest using DeepSeek when Gemini is unavailable."""
@@ -13682,6 +13729,16 @@ class Gemini(Model):
         title = next((title for title, cited in citations if cited == url and title),
                      citations[0][0] if citations else "")
         return {"title": title[:200], "content": text}
+
+    def read_digest(self, language: str, asked: str) -> str:
+        """A finished digest, read over once by an editor of its language."""
+        answer = self._post({
+            "model": self.model, "system_instruction": DIGEST_READ.format(language=language), "input": asked,
+            "response_format": {"type": "text", "mime_type": "application/json"},
+            "generation_config": {"thinking_level": DIGEST_THINKING, "max_output_tokens": 4096}, "store": False,
+        }, timeout=MEMORY_TIMEOUT, kind="digest")
+        text = _json_object(_interaction_text(answer)).get("text")
+        return text if isinstance(text, str) else ""
 
     def digest(self, language: str, room_name: str, changes: list[dict[str, Any]],
                other_rooms: dict[str, list[sqlite3.Row]]) -> str:
@@ -27373,7 +27430,8 @@ class Bot:
             ctx = purse.unasked("digest") if purse is not None else contextlib.nullcontext()
             try:
                 with ctx:
-                    digest = model.digest(language, room_name, changes, others)
+                    digest = without_pull_numbers(model.digest(language, room_name, changes, others), changes)
+                    digest = self._read_over(model, language, room_name, digest, changes, others)
                 break
             except ModelError as error:
                 if idx + 1 >= len(digest_cands):
@@ -27386,6 +27444,17 @@ class Bot:
             extra_content={"org.glyphatlas.digest": True},
         )
         self.store.mark_digested(day, room_id)
+
+    def _read_over(self, model: Any, language: str, room_name: str, digest: str, changes: list[dict[str, Any]], others: dict[str, list[sqlite3.Row]]) -> str:
+        """The digest after one reading in its language. Without an answer it goes out as it is."""
+        try:
+            read = without_pull_numbers(model.read_digest(language, digest_to_read(digest, changes)), changes)
+        except (ModelError, TypeError, ValueError, AttributeError) as error:
+            log.warning("the digest in %s was not read over: %s", language, error)
+            return digest
+        better = digest_read_over(digest, read, changes, language, format_digest(room_name, changes, others))
+        log.info("the digest in %s was read over: %s", language, "corrected" if better != digest else "unchanged" if read.strip() == digest.strip() else "correction not used")
+        return better
 
     def _resolve_mentions(self, room_id: str, text: str, *, reply_to: str | None = None) -> list[str]:
         """Resolve @Name mentions (display names, canonical names, and identity aliases) plus reply_to sender to MXIDs."""
