@@ -31,7 +31,7 @@ With `job_progress = true` she says how far a job of the agents is. The listener
 
 ## Pages that a plain fetch cannot show
 
-With `[page_browser]` set, a page is read once more by `browser_page_bridge.mjs` (Node 22 or later) when it is blank, needs JavaScript, shows a check for humans, answers 403/406, or lacks the word given in `find`. The bridge runs on the maintainer's computer and starts a Vivaldi of its own: the Linux build, without a window, with a new empty profile at each start and a fresh context for each page. It starts when a page is wanted and ends after five idle minutes. The Vivaldi of the desktop is never touched. `fetch_vivaldi.sh` brings the browser; `browser-page-bridge.service` is the user unit, and its token file is required.
+With `[page_browser]` set, a page is read once more by `browser_page_bridge.mjs` (Node 22 or later) when it is blank, needs JavaScript, shows a check for humans, answers 403/406, or lacks the word given in `find`. The bridge runs on the maintainer's computer and starts a Vivaldi of its own: the Linux build, without a window, with a new empty profile at each start and a fresh context for each page. It starts when a page is wanted and ends after five idle minutes. The Vivaldi of the desktop is never touched. `fetch_vivaldi.sh` brings the browser; `browser-page-bridge.service` is the user unit, and its token file is required. `~/.config/browser-page-bridge.env` names the one address it listens on (`BRIDGE_HOST`) and the one client it answers (`BRIDGE_ALLOW`). `systemctl --user disable --now browser-page-bridge` turns it off, `enable --now` turns it on.
 
 The members choose the addresses, so `browser_pages.mjs` holds these limits:
 
@@ -39,6 +39,7 @@ The members choose the addresses, so `browser_pages.mjs` holds these limits:
 - Only GET goes out of a page. Frames, workers, sockets, forms, new windows and downloads are blocked, and nothing is clicked or typed.
 - A check for humans ends the reading. The browser keeps its own name (`HeadlessChrome`), so a site can tell it from a person and refuse it.
 - One page at a time, 50 seconds for a page once its turn has come, 30 pages an hour, 8 of them from one site. An answer is kept for ten minutes.
+- Bridge, proxy and browser share 1.5 GB of memory. The browser does not start while less than 7 GB of the computer are available.
 
 When the page does not open there, 大肥魚 says so.
 

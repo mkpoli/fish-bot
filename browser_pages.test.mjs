@@ -2,11 +2,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import http from 'node:http'
 import net from 'node:net'
-import { homeNetwork, makeServer, OwnVivaldi } from './browser_page_bridge.mjs'
+import { homeNetwork, makeServer, oneAddress, OwnVivaldi } from './browser_page_bridge.mjs'
 import { AddressCheck, guardProxy, isHumanCheck, isPublicAddress, ownNetworkList, PAGE_POLICY, PageReader, parseAddress } from './browser_pages.mjs'
 
 const PUBLIC = '93.184.215.14'
 const rest = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const plenty = () => Infinity
 const settle = { every: 1, quiet: 2, most: 60 }
 const code = (wanted) => (error) => error.code === wanted || assert.fail(`${error.code}: ${error.message}`)
 
@@ -325,7 +326,7 @@ function fakeChromium({ fails = false, stuck = false, never = false, endless = f
 
 test('Vivaldi starts when it is wanted, without window, port or old profile, and ends when idle', async () => {
   const chromium = fakeChromium()
-  const vivaldi = new OwnVivaldi({ chromium, proxy: 'http://127.0.0.1:1', idle: 30 })
+  const vivaldi = new OwnVivaldi({ memory: plenty, chromium, proxy: 'http://127.0.0.1:1', idle: 30 })
   assert.equal(chromium.log.started.length, 0)
   await (await vivaldi.newTab()).close()
   await (await vivaldi.newTab()).close()
@@ -344,24 +345,24 @@ test('Vivaldi starts when it is wanted, without window, port or old profile, and
 test('Vivaldi is started anew after an hour, and when a tab is stuck', async () => {
   const chromium = fakeChromium()
   let time = 0
-  const vivaldi = new OwnVivaldi({ chromium, proxy: 'p', now: () => time, longest: 100 })
+  const vivaldi = new OwnVivaldi({ memory: plenty, chromium, proxy: 'p', now: () => time, longest: 100 })
   await (await vivaldi.newTab()).close()
   time = 100
   await (await vivaldi.newTab()).close()
   assert.deepEqual([chromium.log.started.length, chromium.log.ended], [2, 1])
   await vivaldi.stop()
   const hung = fakeChromium({ stuck: true })
-  await (await new OwnVivaldi({ chromium: hung, proxy: 'p', closing: 10 }).newTab()).close()
+  await (await new OwnVivaldi({ memory: plenty, chromium: hung, proxy: 'p', closing: 10 }).newTab()).close()
   assert.equal(hung.log.ended, 1)
 })
 
 test('a Vivaldi that opens no tab is ended, and one that does not end takes the service with it', async () => {
   const never = fakeChromium({ never: true })
-  const vivaldi = new OwnVivaldi({ chromium: never, proxy: 'p', opening: 10, closing: 10 })
+  const vivaldi = new OwnVivaldi({ memory: plenty, chromium: never, proxy: 'p', opening: 10, closing: 10 })
   await assert.rejects(vivaldi.newTab(), code('no_browser'))
   assert.deepEqual([never.log.ended, vivaldi.tabs], [1, 0])
   let stuck = 0
-  const endless = new OwnVivaldi({ chromium: fakeChromium({ endless: true }), proxy: 'p', closing: 10, onStuck: () => { stuck += 1 } })
+  const endless = new OwnVivaldi({ memory: plenty, chromium: fakeChromium({ endless: true }), proxy: 'p', closing: 10, onStuck: () => { stuck += 1 } })
   await (await endless.newTab()).close()
   await endless.stop()
   assert.equal(stuck, 1)
@@ -369,7 +370,7 @@ test('a Vivaldi that opens no tab is ended, and one that does not end takes the 
 
 test('a page given up during the start leaves one browser, and it still ends when idle', async () => {
   const chromium = fakeChromium({ slow: 40 })
-  const vivaldi = new OwnVivaldi({ chromium, proxy: 'p', idle: 20 })
+  const vivaldi = new OwnVivaldi({ memory: plenty, chromium, proxy: 'p', idle: 20 })
   const late = vivaldi.newTab().then((tab) => tab.close())
   await rest(5)
   await (await vivaldi.newTab()).close()
@@ -379,13 +380,40 @@ test('a page given up during the start leaves one browser, and it still ends whe
   assert.equal(chromium.log.ended, 1)
 })
 
+test('Vivaldi does not start while the memory is short, and a running one goes on', async () => {
+  const chromium = fakeChromium()
+  let free = 7 * 1024 ** 3 - 1
+  const vivaldi = new OwnVivaldi({ chromium, proxy: 'p', memory: () => free })
+  await assert.rejects(vivaldi.newTab(), code('no_room'))
+  assert.equal(chromium.log.started.length, 0)
+  free += 1
+  await (await vivaldi.newTab()).close()
+  free = 0
+  await (await vivaldi.newTab()).close()
+  assert.equal(chromium.log.started.length, 1)
+  await vivaldi.stop()
+})
+
+test('the bridge listens on one address and answers one client', async () => {
+  for (const host of ['0.0.0.0', '::', '0:0:0:0:0:0:0:0', '', undefined, 'localhost', '*']) assert.throws(() => oneAddress(host), undefined, host)
+  assert.equal(oneAddress('100.64.0.1'), '100.64.0.1')
+  const server = makeServer({ reader: reader(fakeBrowser()), token: 'secret', allow: '100.64.0.2' })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    await assert.rejects(fetch(`http://127.0.0.1:${server.address().port}/page`, { method: 'POST', headers: { authorization: 'Bearer secret' }, body: '{"url":"https://a.example/"}' }))
+  } finally {
+    server.close()
+  }
+})
+
 test('a Vivaldi that does not start is said to be missing', async () => {
-  await assert.rejects(new OwnVivaldi({ chromium: fakeChromium({ fails: true }), proxy: 'p' }).newTab(), code('no_browser'))
+  await assert.rejects(new OwnVivaldi({ memory: plenty, chromium: fakeChromium({ fails: true }), proxy: 'p' }).newTab(), code('no_browser'))
 })
 
 test('the bridge needs its token', async () => {
-  assert.throws(() => makeServer({ reader: {}, token: '' }))
-  const server = makeServer({ reader: reader(fakeBrowser()), token: 'secret' })
+  assert.throws(() => makeServer({ reader: {}, token: '', allow: '127.0.0.1' }))
+  assert.throws(() => makeServer({ reader: {}, token: 'secret' }))
+  const server = makeServer({ reader: reader(fakeBrowser()), token: 'secret', allow: '127.0.0.1' })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const ask = async (authorization, body) => {
     const answer = await fetch(`http://127.0.0.1:${server.address().port}/page`, { method: 'POST', headers: { authorization }, body })

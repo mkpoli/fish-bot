@@ -1,18 +1,23 @@
 [Unit]
 Description=Page reader for fish-bot, with a Vivaldi of its own
 After=network-online.target
+# After a start of the computer its address may come later than this service. It tries until then.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
+# BRIDGE_HOST, the one address to listen on, and BRIDGE_ALLOW, the address of the bot's server.
+EnvironmentFile=%h/.config/browser-page-bridge.env
 # The profile lives here and goes when the service stops.
 RuntimeDirectory=fish-vivaldi
 Environment=TMPDIR=%t/fish-vivaldi
 ExecStartPre=-%h/projects/Utility/fish-bot/fetch_vivaldi.sh
-ExecStart=/usr/bin/env node %h/projects/Utility/fish-bot/browser_page_bridge.mjs --host 127.0.0.1 --port 8794 --token-file %h/.config/browser-page-bridge.token
+ExecStart=/usr/bin/env node %h/projects/Utility/fish-bot/browser_page_bridge.mjs --host ${BRIDGE_HOST} --allow ${BRIDGE_ALLOW} --port 8794 --token-file %h/.config/browser-page-bridge.token
 TimeoutStartSec=600
 Restart=on-failure
-RestartSec=5
-MemoryMax=2G
+RestartSec=10
+# The bridge, its proxy and the browser together.
+MemoryMax=1536M
 MemorySwapMax=0
 
 [Install]

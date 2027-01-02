@@ -64,6 +64,13 @@ def test_a_page_that_stays_shut_is_said_to_be_shut(tmp_path, monkeypatch, code, 
     assert found["note"] == note and "text" not in found
 
 
+@pytest.mark.parametrize("plain", [BLANK, fish_bot.ModelError(f"{URL} answered 403")])
+@pytest.mark.parametrize("code", ["no_room", "busy", "limit"])
+def test_a_fault_that_passes_is_said_to_be_for_now(tmp_path, monkeypatch, plain, code):
+    found, _ = read(tmp_path, monkeypatch, plain, fish_bot.BrowserPageError("the computer is too full", code))
+    assert found["note"] == fish_bot.NOT_NOW_PAGE_NOTE and "text" not in found
+
+
 def test_a_forced_reading_that_is_turned_away_reaches_the_browser(tmp_path, monkeypatch):
     found, asked = read(tmp_path, monkeypatch, fish_bot.ModelError(f"{URL} answered 403"), SEEN, render=True)
     assert found["text"] == SEEN["content"] and len(asked) == 1

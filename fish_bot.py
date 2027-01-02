@@ -17420,6 +17420,14 @@ UNOPENED_PAGE_NOTE = (
 )
 
 
+# Faults of the browser that pass.
+PASSING_BROWSER_FAULTS = frozenset({"no_room", "busy", "limit"})
+NOT_NOW_PAGE_NOTE = (
+    "The page cannot be opened at the moment. Say so plainly in one short line, that it can be tried again later, and say nothing about "
+    "what the page holds. Do not try this address again in this turn."
+)
+
+
 def _page_holds(page: dict[str, Any], word: str) -> bool:
     def plain(text: Any) -> str:
         return re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(text or ""))).casefold()
@@ -20625,7 +20633,8 @@ class Lookup:
                         if unread:
                             refuses = refusal or browser_err.code == "human_check" or re.search(r"answered (?:401|403|406)$", str(browser_err))
                             return {"url": url, "error": f"the page could not be opened: {browser_err}",
-                                    "note": REFUSED_PAGE_NOTE if refuses else UNOPENED_PAGE_NOTE}
+                                    "note": NOT_NOW_PAGE_NOTE if browser_err.code in PASSING_BROWSER_FAULTS
+                                    else REFUSED_PAGE_NOTE if refuses else UNOPENED_PAGE_NOTE}
                         if lacks:
                             page = {**page, "note": f"“{find_q}” is not in the plain text of the page. A part that the page fills in later may be missing, and "
                                                     f"the browser could not open it: {browser_err}. Say that you could not see it; do not say that the page lacks it."}

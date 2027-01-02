@@ -2,7 +2,9 @@
 /**
  * HTTP bridge: 大肥魚 asks for one page, and it is read in a Vivaldi of its own, without a window and with an empty profile.
  *
- *     node browser_page_bridge.mjs --host 127.0.0.1 --port 8794 --token-file /path/to/token
+ *     node browser_page_bridge.mjs --host 127.0.0.1 --allow 127.0.0.1 --port 8794 --token-file /path/to/token
+ *
+ * `--host` is the one address it listens on, `--allow` the one address it answers.
  *
  * POST /page {"url": "https://…"} → {"url", "title", "text", "links", "cut", "unfinished"}, or {"error", "code"}.
  * The limits are in `browser_pages.mjs`. `fetch_vivaldi.sh` brings the browser.
@@ -13,7 +15,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { isIPv6 } from 'node:net'
+import { isIP, isIPv6 } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
@@ -23,7 +25,10 @@ import { AddressCheck, guardProxy, isPublicAddress, ownNetworkList, PageError, P
 const PLAYWRIGHT = `${homedir()}/.bun/install/global/node_modules/@xmorse/playwright-core/index.js`
 const VIVALDI = `${homedir()}/.local/share/fish-vivaldi/app/opt/vivaldi/vivaldi-bin`
 const IPCONFIG = '/mnt/c/Windows/System32/ipconfig.exe'
-const STATUS = { refused_address: 403, human_check: 409, not_text: 415, limit: 429, busy: 429, no_browser: 503, timeout: 504 }
+const STATUS = { refused_address: 403, human_check: 409, not_text: 415, limit: 429, busy: 429, no_browser: 503, no_room: 503, timeout: 504 }
+
+const ROOM = 7 * 1024 ** 3
+const availableMemory = () => Number(/^MemAvailable:\s+(\d+) kB/m.exec(readFileSync('/proc/meminfo', 'utf8'))[1]) * 1024
 
 const within = (work, ms) => {
   let timer
@@ -34,9 +39,10 @@ const within = (work, ms) => {
 /** Starts Vivaldi when a page is wanted, and ends it after some idle minutes. Its profile goes with it. */
 export class OwnVivaldi {
   constructor({ chromium, proxy, executablePath = VIVALDI, idle = 300_000, longest = 3_600_000, closing = 4_000, opening = 15_000, now = Date.now,
+    room = ROOM, memory = availableMemory,
     // A browser that does not end takes the service with it. systemd ends what is left and starts the service again.
     onStuck = () => process.exit(1) }) {
-    Object.assign(this, { chromium, proxy, executablePath, idle, longest, closing, opening, now, onStuck })
+    Object.assign(this, { chromium, proxy, executablePath, idle, longest, closing, opening, now, room, memory, onStuck })
     this.browser = null
     this.starting = null
     this.timer = null
@@ -52,6 +58,7 @@ export class OwnVivaldi {
   async #launch() {
     if (this.browser?.isConnected() && (this.tabs > 0 || this.now() - this.since < this.longest)) return this.browser
     await this.stop()
+    if (this.memory() < this.room) throw new PageError('no_room', 'the computer is too full to start the browser now')
     try {
       this.browser = await this.chromium.launch({
         // No port is opened: Playwright speaks to it through a pipe. Each start gets a new folder for the profile.
@@ -136,14 +143,16 @@ export function homeNetwork({ run = promisify(execFile), resolver, now = Date.no
   }
 }
 
-export function makeServer({ reader, token }) {
+export function makeServer({ reader, token, allow }) {
   if (!token) throw new Error('a token is needed')
+  if (!isIP(allow ?? '')) throw new Error('the address of the one client is needed')
   const wanted = Buffer.from(`Bearer ${token}`)
   return createServer(async (request, answer) => {
     const send = (status, body) => {
       answer.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
       answer.end(JSON.stringify(body))
     }
+    if (request.socket.remoteAddress?.replace(/^::ffff:/, '') !== allow) return request.socket.destroy()
     if (request.method === 'GET' && request.url === '/health') return send(200, { ok: true })
     if (request.method !== 'POST' || request.url !== '/page') return send(404, { error: 'not found' })
     const given = Buffer.from(request.headers.authorization ?? '')
@@ -170,6 +179,12 @@ export function makeServer({ reader, token }) {
   })
 }
 
+/** One address of this computer. Never all of them, which is what an empty host or a wildcard means to Node. */
+export function oneAddress(host) {
+  if (!isIP(host ?? '') || /^[0:.]+$/.test(host)) throw new Error('--host must be one address of this computer')
+  return host
+}
+
 /** The reader with its proxy and its Vivaldi, put together. */
 export async function openReader({ chromium, executablePath, ownNetwork = homeNetwork(), ...limits }) {
   const getCheck = async () => new AddressCheck({ own: ownNetworkList(await ownNetwork()) })
@@ -181,16 +196,17 @@ export async function openReader({ chromium, executablePath, ownNetwork = homeNe
 
 async function main() {
   const { values } = parseArgs({ options: {
-    host: { type: 'string', default: '127.0.0.1' }, port: { type: 'string', default: '8794' },
+    host: { type: 'string' }, allow: { type: 'string' }, port: { type: 'string', default: '8794' },
     'token-file': { type: 'string' }, playwright: { type: 'string', default: PLAYWRIGHT }, vivaldi: { type: 'string', default: VIVALDI },
   } })
   if (!values['token-file']) throw new Error('--token-file is needed')
+  const host = oneAddress(values.host)
   const token = readFileSync(values['token-file'], 'utf8').trim()
   const { default: { chromium } } = await import(pathToFileURL(values.playwright).href)
   const { reader, vivaldi } = await openReader({ chromium, executablePath: values.vivaldi })
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => void within(vivaldi.stop(), 5_000).catch(() => {}).then(() => process.exit(0)))
-  makeServer({ reader, token }).listen(Number(values.port), values.host, () => {
-    console.log(`browser-page-bridge listening on http://${values.host}:${values.port}`)
+  makeServer({ reader, token, allow: values.allow }).listen(Number(values.port), host, () => {
+    console.log(`browser-page-bridge listening on http://${host}:${values.port}`)
   })
 }
 
