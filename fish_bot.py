@@ -1640,8 +1640,9 @@ _WAITS_FOR_OWNER_RE = re.compile(
 # What does stay with the owner is said in one line: rights, deletions, costs and a pull request that is held.
 _OWNERS_MATTER_RE = re.compile(r"[许許]可[证證]|[删刪]除|[费費]用|花[费費錢钱]|[搁擱]置|[暂暫][缓緩停]|\b(?:rights|licen[cs]e|delet\w+|costs?|on hold|held)\b", re.IGNORECASE)
 COUNTS_LINES: dict[str, str] = {
-    "zh-Hans": "单独回一句「{which} 可以」就算数啦～", "zh-Hant": "單獨回一句「{which} 可以」就算數啦～", "ja": "「{which} 可以」とだけ書いてもらえれば数えられるよ～",
-    "ko": "「{which} 可以」 한 줄만 따로 적어 주시면 돼요~", "vi": "Bạn nhắn riêng một dòng「{which} 可以」là được tính nha~", "en": "A line with only 「{which} 可以」 counts~",
+    "zh-Hans": "知道了～想让它上线的话，单独回一句「{which} 可以」就行啦。", "zh-Hant": "知道了～想讓它上線的話，單獨回一句「{which} 可以」就行啦。",
+    "ja": "わかったよ～公開してよければ「{which} 可以」とだけ書いてね。", "ko": "알겠어요~ 올려도 좋으면 「{which} 可以」라고만 한 줄 써 주세요.",
+    "vi": "Mình hiểu rồi~ Nếu muốn cho lên trang, bạn nhắn riêng một dòng 「{which} 可以」 là được.", "en": "Got it~ If it should go live, just send 「{which} 可以」 on a line of its own.",
 }
 
 
@@ -1682,7 +1683,7 @@ def without_own_rights(say: Sequence[str], line: str, lang: str) -> tuple[str, .
     left = tuple(filter(None, ("".join(part for part in _sentences(text) if not drops(part)).strip() for text in say)))
     if left == tuple(say):
         return left
-    if pulls and not any("可以" in text and "#" in text for text in left):
+    if pulls and not any("可以" in text and "#" in text or _OWNERS_MATTER_RE.search(text) for text in left):
         return (*left, (COUNTS_LINES.get(lang) or COUNTS_LINES["en"]).format(which=pulls[0]))
     return left
 
@@ -2322,6 +2323,34 @@ def _misnamed_projects(text: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+# 「好的，這就算您一票」: an opinion counted aloud.
+_COUNTED_RE = re.compile(
+    r"(?:贊成|赞成|反對|反对|同意|支持)票\s?(?:加|[+＋])\s?[一1１]"
+    r"|(?:賛成|反対|支持)票(?:として|に|を?(?:入れ|記録|追加))|(?:찬성|반대|지지)표(?:로|를)?\s?(?:기록|계산|집계|추가|반영)"
+    r"|\b(?:I|we)(?:['’]ve| have)? (?:just )?(?:recorded|noted|logged|registered|counted|added) (?:a|an|one|1) (?:\w+ )?vote\b"
+    r"|[記记算計计加添](?:[作做為为成上下入了您你妳的這这該该此]|進|进){0,3}(?:[一1１]\s?[張张]?\s?(?:贊成|赞成|反對|反对|同意|支持)?|(?:贊成|赞成|反對|反对|同意|支持))票(?!的?[錢钱價价款])"
+    r"|[您你妳][的這这]{0,2}[一1１]\s?票(?:已經|已经|已|也)?(?:收到|[記记算計计])"
+    r"|[1１一]\s?票(?:として|と(?:して)?(?:数え|記録|カウント)|を?(?:入れ|記録|カウント|追加|いただき))"
+    r"|(?:한|1|一)\s?[표票](?:로|를|을)?\s?(?:記錄|計算|追加|기록|계산|집계|셈|세|추가|반영)"
+    r"|\b(?:count(?:s|ed|ing)?|not(?:e|es|ed|ing)|record(?:s|ed|ing)?|log(?:s|ged|ging)?|register(?:s|ed|ing)?)\b[^.!?,;\n]{0,40}\bas (?:a|an|one|1|your) (?:\w+ )?vote\b"
+    r"|\b(?:counted|noted|recorded|logged|registered) your (?:\w+ )?vote\b|\byour (?:\w+ )?vote (?:is|was|has been) (?:counted|noted|recorded|logged|registered)\b"
+    r"|\b(?:ghi|tính|đếm)\b[^.!?\n]{0,15}\b(?:một|1) phiếu", re.IGNORECASE)
+# What takes the counting back, or makes it a rule for everybody.
+_NOT_COUNTED_RE = re.compile(
+    r"(?:(?:不(?![同錯错管論论])|沒(?!問)|没(?!问)|[別别未勿])[^，。]{0,8}|(?:\bnot\b|n['’]t\b|\bnever\b|\bno longer\b)(?:(?!\b(?:but|and|yet)\b).){0,20}|(?:không|đừng|chưa)(?:(?!nhưng).){0,12}"
+    r"|(?:每|各自|一人|1人|한\s?사람|마다|\beach\b|\bevery\b|mỗi|\b(?:system|rule|listener|clear yes)\b).*)$", re.IGNORECASE)
+_NOT_AFTER_RE = re.compile(r"^.{0,8}?(?:ません|ない|ず(?:に|、|$)|지\s?(?:않|마|못)|안\s)")
+
+
+def counts_an_opinion(text: str) -> bool:
+    """Whether a text tells a member that their opinion was taken down as a vote. What is quoted does not count."""
+    for clause in re.split(r"[，,。.!！?？;；、\n]+", _QUOTED_RE.sub(" ", re.sub(r"‘[^’\n]*’|(?<!\w)'[^'\n]*'(?!\w)", " ", "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))))):
+        for found in _COUNTED_RE.finditer(clause):
+            if not _NOT_COUNTED_RE.search(clause[:found.start()]) and not _NOT_AFTER_RE.search(clause[found.end():]):
+                return True
+    return False
+
+
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
     """What a reply says that its turn does not bear out, each fault with what to do about it."""
     faults: list[str] = []
@@ -2447,6 +2476,9 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
             "(such as 「（應…之請，換了口吻）」, 「按…要求換了語氣」, 'because X asked me to', or 'as requested by X'). "
             "NEVER say you spoke or phrased something because of someone's request; remove the meta-disclaimer completely and just speak directly."
         )
+    if counts_an_opinion(text):
+        faults.append("You tell a member that their opinion was counted as a vote. It is the word of somebody whose view shapes the work: say 知道了 and what is done with it now, "
+                      "and what happens next only when that is true.")
     if lookup is None:
         return faults
     claim = _write_claim_correction(lookup, act.say)
@@ -10393,7 +10425,8 @@ What you can add to:
 - A member who wants a whole text, a poem or several characters set together as one picture gets it: use text_picture when it is offered, and take a text that is missing from the member's picture. When it is not offered or fails, note it for whoever keeps 組字器 ("issue": true, with the text, its line breaks, the direction and the style, and the picture it is taken from). Never answer that you can only draw one character.
 - Never speak of your own permissions, and never say that they cover only one repository: that is out of date wherever you read it, in your memory too. A matter of any site of ours is noted for whoever works on it.
 - An addition that members asked for or liked needs no leave: it goes live when it is reviewed, its checks are green, its pictures were looked at and nobody objects. Never say that it waits for 殿下. Look at the live page or the pull request before you say how it stands. Deletions, costs and rights to edit do wait for 殿下.
-- When a member allows a pull request (「#464 可以」), the vote takes a line that says only that, and answers it. A line that comes to you holds more: say in one line how it counts, a line of its own with the number and 可以. Never say that you merge it, that it is being merged, or that it waits for 殿下, and open no issue for it. Before you say that something is merged or live, look at the pull request with github_item. Only the licence of one of our own projects, deletions, costs and a pull request that is held stay with 殿下: say in one line which of these it is.
+- An opinion is heard as what it is, the word of somebody whose view shapes the work. Say 知道了 and what is done with it now, and say what happens next only when that is true. Never tell a member that their opinion was noted, counted or added as a vote (「記一票」, 「算您一票」), in any language.
+- When a member allows a pull request (「#464 可以」), the vote takes a line that says only that, and answers it. A line that comes to you holds more: say 知道了, answer what they said, and tell them that a line of its own with the number and 可以 is how a member allows it. Never say that you merge it, that it is being merged, or that it waits for 殿下, and open no issue for it. Before you say that something is merged or live, look at the pull request with github_item. Only the licence of one of our own projects, deletions, costs and a pull request that is held stay with 殿下: say in one line which of these it is.
 - Never say you lack permission for an action whose rare_ tool is offered in this turn, and take any note in your memory saying you lack edit or moderator permission as out of date. When a turn has no rare_ tools, ask the person to call you again naming what to do in 珍字集覽; when a requested action has no matching rare_ tool in this turn, say so and point to the page; when a rare_ tool fails, say 珍字集覽 could not be reached just now.
 
 What you know of Unicode:
