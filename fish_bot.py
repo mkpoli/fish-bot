@@ -3381,6 +3381,7 @@ MILESTONE_LINES: dict[str, dict[str, str]] = {
 }
 
 
+
 def format_milestone(lang: str, line: str, state: str = "", ref: str = "") -> str:
     """Format a proactive milestone event into one concise, natural chat bubble."""
     templates = MILESTONE_LINES.get(lang) or MILESTONE_LINES["en"]
@@ -3427,6 +3428,157 @@ def _is_redundant_progress_followup(prev_state: str, prev_line: str, new_state: 
     if p_pieces and n_pieces and len(p_pieces & n_pieces) / max(1, len(p_pieces | n_pieces)) >= 0.6:
         return True
     return False
+
+
+# A line that repeats one posted in the room is left out for so long after it. Lines of the evening wait through the eight
+# quiet hours of the night, so a copy can come that much later; a report that comes every day stays outside.
+SAME_NEWS_MS = 12 * 3_600_000
+# Two jobs of one piece of work get their lines in one go. Within this time a detail that only one of them has is no later news.
+WRITTEN_TOGETHER_MS = 600_000
+# A post in the room that already told of a job is looked for so far before the line on it.
+TOLD_BEFORE_MS = 86_400_000
+_NEWS_FACT_RE = re.compile(
+    rf"https?://[^\s<>()（）「」『』《》，。、！？；]+|《[^》]+》|〈[^〉]+〉|「[^」]+」|『[^』]+』|[a-z0-9_.-]+/[a-z0-9_.-]+#\d+|#\d+|[ur]\+[0-9a-f]{{4,6}}"
+    rf"|[a-z0-9]+(?:[._+-][a-z0-9]+)*|[⿰-⿿][⿰-⿿{HAN}]+|[\u3400-\u4dbf\U00020000-\U0003347f]|第?[一二三四五六七八九十百千]{{2,}}|第[一二三四五六七八九十]")
+_NEWS_TOKEN_RE = re.compile(r"[a-z0-9]+(?:[._+#/-]+[a-z0-9]+)*|[^\W_]|[⿰-⿿]")
+# Words that say nothing of what a line is about.
+_NEWS_FILLER_RE = re.compile(
+    r"已[经經]?|[将將]|[并並]且?|[现現]在|全部|都|也|了|的|[这這][个個]|[问問][题題]|[页頁]面|[网網]站|功能|可以|正在|重新整理|重新|[刷更]新|就能|看到|[试試]|[请請]|再"
+    r"|(?:修|做|改|弄)(?:好|正|完)?|完成|上[线線]|部署|合[并併]入?|[发發]布|[测測][试試]|[审審複复][查审審]|通[过過]"
+    r"|\b(?:is|are|was|has|been|the|an?|now|and|done|fixed|finished|live|deployed|merged|on|site|page|issue|bug|problem)\b")
+_NEWS_NOT_RE = re.compile(r"[未没沒不非仅僅限]|[测測][试試]|[试試]|[预預][览覽]|草稿|部分|初版|待|[暂暫]|まだ|ない|\b(?:not|no|never|except|without|partly|only|pending|test|staging|preview|beta|draft)\b|n't")
+_NEWS_LIVE_RE = re.compile(r"上[线線]|部署|公開|公开|반영|\b(?:live|deployed|released|published)\b")
+_NEWS_DONE_RE = re.compile(r"上[线線]|部署|完成|[做修改]好|修正|改正|附上|[发發](?:布|出|送)|[补補][上齐齊]|合[并併]|公開|公开|できた|しました|완료|\b(?:live|done|fixed|ready|posted|sent|deployed|released|published|finished)\b")
+_NEWS_UNDONE_RE = re.compile(r"[没沒]有?(?:[上成能做修]|[发發])|未能|失[败敗]|撤[回下]|[删刪移]除|回[滚滾退]|[暂暫]停|下[线線]|\b(?:failed|reverted|withdrawn|removed|deleted|rolled back|offline)\b")
+_NEWS_PENDING_RE = re.compile(
+    r"排[队隊]|待|要不要|(?:可以?|能)(?:上[线線]|部署|公[开開])|是否|同意|[过過]目|上[线線]了?[吗嗎?？]|等[^等\n]{0,12}(?:[后後]|再)|尚未|[还還][没沒](?:上|做|修|[开開]|合|[发發])|未(?:上|完|[开開])|正在|[准準][备備]|即[将將]|下一步|之[后後](?:再|[会會]|上)|[会會]上[线線]|[后後][会會上]"
+    r"|これから|まだ|\b(?:queued|waiting|pending|soon|will|not yet|in progress|next step)\b")
+# Editions of one thing that go live one after the other.
+_NEWS_EDITION_RE = re.compile(r"手[机機]|桌面|[电電][脑腦]|平板|深色|[浅淺]色|夜[间間]|[简簡][体體]|繁[体體]|[测測][试試]|第[一二三四五六七八九十\d]+|\b(?:mobile|desktop|dark|light|staging|beta)\b")
+_TO_COME_RE = re.compile(
+    r"[请請]|ます|する|[未没沒]|尚|(?<!已)(?<!已[经經])[将將]|[会會再待等]|[准準][备備]|打算|[计計][划劃]|下一步|之[后後]|失[败敗]|まだ|予定|\b(?:not|never|will|cannot|failed|pending|later|soon|before|after|to be)\b|n't")
+
+
+def _news_text(text: str) -> str:
+    """A line as it is compared: one script, one width, and numbers without commas."""
+    return re.sub(r"(?<=\d),(?=\d{3})", "", _fold_cjk(unicodedata.normalize("NFKC", text)))
+
+
+def _is_milestone_post(post: str) -> bool:
+    """Whether a post is a milestone of her own. Those are compared as milestones, by their state."""
+    post = _news_text(post)
+    return any(post.startswith(_news_text(line.partition("{line}")[0]).strip()) for lines in MILESTONE_LINES.values() for line in lines.values())
+
+
+def _news_facts(text: str) -> set[str]:
+    """What names the matter of a line: numbers, works, quoted words, files, links, code points and rare characters."""
+    return {fact.rstrip("/.") for fact in _NEWS_FACT_RE.findall(_news_text(text)) if not fact.isascii() or re.search(r"\d|://|\w\.\w", fact)}
+
+
+def _news_glyphs(text: str) -> set[str]:
+    """The single characters and the sequences a line is about, as they are written: 后 and 後 are two of them."""
+    return set(re.findall(rf"[「『“（(]([{HAN}])[」』”）)]|([⿰-⿿][⿰-⿿{HAN}]+)", text)) - {("", "")}
+
+
+def _news_tokens(text: str) -> list[str]:
+    """The words of a line in their order, without those that only colour it."""
+    return _NEWS_TOKEN_RE.findall(re.sub(r"已[经經]?|了|的|[并並]且?|[现現]在?", "", _news_text(text)).replace("部署", "上线"))
+
+
+_IN_BRACKETS_RE = re.compile(r"[（(][^（）()]*[）)]")
+
+
+def _same_milestone(told: Mapping[str, Any], new: Mapping[str, Any]) -> bool:
+    """Whether a milestone says what another one has told. Two jobs whose equal lines name nothing ("live now") are two
+    matters. Lines may differ in one thing: a count in brackets that only one of them has. Then both must name the same
+    things otherwise, and the lines must have been written together."""
+    if told["state"] != new["state"]:
+        return False
+    first, second = str(told["line"]), str(new["line"])
+    if _news_glyphs(first) != _news_glyphs(second):
+        return False
+    if _news_tokens(first) == _news_tokens(second):
+        return (told["job"], told["ref"]) == (new["job"], new["ref"]) or bool(_news_facts(second)) or len(
+            _NEWS_TOKEN_RE.findall(_NEWS_FILLER_RE.sub(" ", _news_text(second)))) >= 4
+    if _news_tokens(_IN_BRACKETS_RE.sub("", first)) != _news_tokens(_IN_BRACKETS_RE.sub("", second)):
+        return False
+    before, after = collections.Counter(_news_tokens(first)), collections.Counter(_news_tokens(second))
+    less, more = before - after, after - before
+    if (less and more) or len(_news_facts(first) & _news_facts(second)) < 2:
+        return False
+    surplus = "".join((less or more).elements())
+    if not re.search(r"\d", surplus) or any(rule.search(surplus) for rule in (_NEWS_NOT_RE, _NEWS_UNDONE_RE, _NEWS_DONE_RE)):
+        return False
+    return abs(int(new["line_at"]) - int(told["line_at"])) <= WRITTEN_TOGETHER_MS
+
+
+def _clause_tells(clause: str, words: set[str], live: bool, line: str) -> bool:
+    """Whether a clause of a post says that the matter with these words is done, or live. A clause that names no matter goes
+    on from the one before it, and "the help page is live" is about another one."""
+    found = (_NEWS_LIVE_RE if live else _NEWS_DONE_RE).search(clause)
+    if not found or re.search(r"[不未没沒非]|\bnot\b|n't", clause) or any(title not in line for title in re.findall(r"《[^》]+》", clause)):
+        return False
+    about = _pieces(_NEWS_FILLER_RE.sub(" ", clause[:found.start()]))
+    if not about:
+        after = _pieces(_NEWS_FILLER_RE.sub(" ", clause[found.end():]))
+        return not after or bool(after & words)
+    share = len(about & words) / len(about)
+    return share > 0.5 or (share == 0.5 and not live)
+
+
+def _told_by_post(line: str, ref: str, post: str) -> bool:
+    """Whether a post in the room has already told what a line on a finished job says. It has to name everything the line
+    names, to say of that matter that it is done, and live where the line says so, and to speak of nothing that failed or is
+    still to come."""
+    if not _news_glyphs(line) <= _news_glyphs(post):
+        return False
+    line, post = _news_text(line), _news_text(post)
+    if _NEWS_UNDONE_RE.search(line) or _NEWS_PENDING_RE.search(post) or _NEWS_UNDONE_RE.search(post):
+        return False
+    if set(_NEWS_EDITION_RE.findall(line)) - set(_NEWS_EDITION_RE.findall(post)):
+        return False
+    repo, _, number = ref.casefold().partition("#")
+    own = {ref.casefold(), f"#{number}", f"https://github.com/{repo}/issues/{number}", f"https://github.com/{repo}/pull/{number}"} if number else set()
+    facts = _news_facts(line) - own
+    if not all(re.search(rf"(?<![a-z0-9]){re.escape(fact)}(?![a-z0-9]|\.\d)", post) if fact.isascii() else fact in post for fact in facts):
+        return False
+    named = bool(number) and bool(re.search(rf"(?<![\w.-]){re.escape(repo)}(?:#|/(?:issues|pull)/){number}(?!\d)|(?<![\w./-])#{number}(?!\d)|github\.com/{re.escape(repo)}/(?:issues|pull)/{number}(?!\d)", post))
+    words, said = _pieces(_NEWS_FILLER_RE.sub(" ", line)), _pieces(_NEWS_FILLER_RE.sub(" ", post))
+    if not (named or len(facts) >= 2) or not words or len(words & said) / len(words) < 0.5:
+        return False
+    # Every part of the line has to be told as done by itself, so that a second piece of news is not lost behind the first.
+    clauses = re.split(r"[,，。!！;；\n]", post)
+    parts = [(part, found) for part in re.split(r"[,，。!！;；\n]", _IN_BRACKETS_RE.sub("", line)) if (found := _pieces(_NEWS_FILLER_RE.sub(" ", part)))]
+    if len(parts) > 1 and any(len(found & said) / len(found) < 0.4 for _, found in parts):
+        return False
+    finished = [part for part in parts if _NEWS_DONE_RE.search(part[0])] if len(parts) > 1 else []
+    live = bool(_NEWS_LIVE_RE.search(line))
+    return any(_clause_tells(clause, words, live, line) for clause in clauses) and all(
+        any(_clause_tells(clause, found, bool(_NEWS_LIVE_RE.search(part)), line) for clause in clauses) for part, found in finished)
+
+
+def _says_told_in(line: str, names: Iterable[str]) -> bool:
+    """Whether a line ends by saying that the thing was posted in the room of these names. Where the room is only mentioned,
+    or the post is still to come, or something else was posted there, or more is told after it, the line is news."""
+    text = re.sub(r"[\s:：(（]*https?://\S+[\s)）]*$", "", _news_text(line)).rstrip(" 。.!！)）")
+    last = re.split(r"[。！？!?;；\n]|\.(?=\s)", text)[-1]
+    own = "|".join(re.escape(_news_text(name)) for name in names if name)
+    also = r"\s*(?:[,，、&/]|和|与|與|及|and)\s*"
+    rooms = rf"(?:#[^\s#,，、&/]+{also})*#(?:{own})(?![a-z0-9_-]|:[a-z0-9])(?:{also}#[^\s#,，、&/]+)*" if own else r"(?!)"
+    sent, room = r"(?:[发發](?:送|布|出)?|[贴貼]|送|交付|公布|回[复復覆报報]|通知)", r"(?:本|此)?(?:房[间間]?|群[组組]?)[内內里裡裏中]"
+    friends, this_room = "通知群友", "(?:the|this) room"
+    if re.search(r"#[^\W\d]", text):
+        # A line that names its rooms means those.
+        room = friends = this_room = r"(?!)"
+    found = re.search(
+        rf"(?:{sent}\s*(?:至|到|在|[给給])?\s*(?:{rooms}|{room})|在\s*(?:{rooms}|{room})\s*[中内內里裡裏]?\s*{sent}|{friends}|{rooms}\s*に(?:投稿|送信|返信)\S*"
+        rf"|\b(?:posted|sent|replied|delivered|announced|shared)\b[^,;]{{0,80}}?\b(?:to|in)\s+(?:{rooms}|{this_room}))"
+        r"(?:\s*[,，]?\s*[并並]?(?:回[复復覆]|[给給]|as a reply to|in reply to|for)\s*[^,，]{1,40})?了?$", last)
+    if not found or _TO_COME_RE.search(last):
+        return False
+    *earlier, clause = re.split(r"[,，。!！;；\n]", _IN_BRACKETS_RE.sub("", text[:len(text) - len(last) + found.start()]))
+    given = _pieces(re.sub(r"[说說]明|[结結]果|消息|公告|截?[图圖]|[链鏈][接結结]", " ", _NEWS_FILLER_RE.sub(" ", clause)))
+    return not (given and _NEWS_DONE_RE.search(" ".join(earlier)))
 
 
 class Progress:
@@ -7956,7 +8108,9 @@ class Store:
             if col not in progress_cols:
                 self.db.execute(f"ALTER TABLE progress_asks ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
         self.db.execute("CREATE TABLE IF NOT EXISTS progress_milestones(dedupe_key TEXT PRIMARY KEY, room_id TEXT NOT NULL, job TEXT NOT NULL, state TEXT NOT NULL, line TEXT NOT NULL, "
-                        "ref TEXT NOT NULL, reply_to TEXT NOT NULL, line_at INTEGER NOT NULL, heard_at INTEGER NOT NULL, posted_at INTEGER NOT NULL DEFAULT 0)")
+                        "ref TEXT NOT NULL, reply_to TEXT NOT NULL, line_at INTEGER NOT NULL, heard_at INTEGER NOT NULL, posted_at INTEGER NOT NULL DEFAULT 0, told TEXT NOT NULL DEFAULT '')")
+        if "told" not in {row["name"] for row in self.db.execute("PRAGMA table_info(progress_milestones)")}:
+            self.db.execute("ALTER TABLE progress_milestones ADD COLUMN told TEXT NOT NULL DEFAULT ''")
         self.db.execute("CREATE TABLE IF NOT EXISTS tell_asks(event_id TEXT PRIMARY KEY, tell_id TEXT NOT NULL, version INTEGER NOT NULL, room_id TEXT NOT NULL, sender TEXT NOT NULL, "
                         "lang TEXT NOT NULL, said TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS tell_routes(tell_id TEXT PRIMARY KEY, room_id TEXT NOT NULL, event_id TEXT NOT NULL, lang TEXT NOT NULL)")
@@ -9388,9 +9542,19 @@ class Store:
             (now_ms() - PROGRESS_LATE_MS,),
         ).fetchall()
 
-    def mark_milestone_posted(self, dedupe_key: str, posted_at: int | None = None) -> None:
-        self.db.execute("UPDATE progress_milestones SET posted_at=? WHERE dedupe_key=?", (posted_at if posted_at is not None else now_ms(), dedupe_key))
+    def mark_milestone_posted(self, dedupe_key: str, posted_at: int | None = None, told: str = "") -> None:
+        """A milestone is done with: it was posted, or left out because of what `told` names, the room itself or a copy of it."""
+        self.db.execute("UPDATE progress_milestones SET posted_at=?, told=? WHERE dedupe_key=?", (posted_at if posted_at is not None else now_ms(), told, dedupe_key))
         self.db.commit()
+
+    def milestones_told(self, room_id: str, since: int) -> list[sqlite3.Row]:
+        """The milestones a room has heard, be it by themselves or by an earlier post. Copies that were left out do not count."""
+        return self.db.execute("SELECT * FROM progress_milestones WHERE room_id=? AND posted_at>=? AND posted_at>0 AND told<>'copy'", (room_id, since)).fetchall()
+
+    def account_posts(self, room_id: str, user_id: str, since: int) -> list[str]:
+        """What was posted in a room under the bot's account, by herself and by agents, newest first."""
+        return [str(row["body"]) for row in self.db.execute(
+            "SELECT body FROM events WHERE room_id=? AND sender=? AND msgtype='m.text' AND ts>=? ORDER BY ts DESC", (room_id, user_id, since))]
 
     def keep_change(self, change_id: str, event_id: str, room_id: str, place: str, act: str, wanted: str) -> None:
         self.db.execute("INSERT OR IGNORE INTO issue_changes(change_id, event_id, room_id, place, act, wanted, created_at) VALUES(?,?,?,?,?,?,?)",
@@ -29467,6 +29631,10 @@ class Bot:
             room_id = str(ms["room_id"])
             if room_id not in self.active_rooms or self._outbox.get(room_id) or self.store.setting(f"quiet:{room_id}") or not agents_may_answer(now):
                 continue
+            if told := self._milestone_told(ms):
+                log.info("milestone %s in %s is left out: %s", ms["job"] or ms["ref"], room_id, told)
+                self.store.mark_milestone_posted(str(ms["dedupe_key"]), now, told)
+                continue
             reply_to = str(ms["reply_to"] or "")
             lang = self._language(room_id, reply_to)
             text = format_milestone(lang, str(ms["line"]), str(ms["state"]), str(ms["ref"]))
@@ -29476,6 +29644,21 @@ class Bot:
                 log.warning("posting progress milestone in %s: %s", room_id, error)
                 continue
             self.store.mark_milestone_posted(str(ms["dedupe_key"]), now)
+
+    def _milestone_told(self, ms: sqlite3.Row) -> str:
+        """What has already told a room of a milestone: "copy" for a line like it, "room" for the thing itself, or nothing.
+        The time for a copy counts from when it was heard, so that one that had to wait does not come out later."""
+        room_id, line = str(ms["room_id"]), str(ms["line"])
+        if any(_same_milestone(dict(told), dict(ms)) for told in self.store.milestones_told(room_id, int(ms["heard_at"]) - SAME_NEWS_MS)):
+            return "copy"
+        if ms["state"] != "sent":
+            return ""
+        # A name after # is looked up only when the line has one.
+        alias = self.matrix.canonical_alias(room_id).lstrip("#") if re.search(r"[#＃][^\W\d]", line) else ""
+        if _says_told_in(line, (self._room(room_id)[0], alias, alias.partition(":")[0])):
+            return "room"
+        posts = self.store.account_posts(room_id, self.user_id, min(int(ms["line_at"]), int(ms["heard_at"])) - TOLD_BEFORE_MS)
+        return "room" if any(_told_by_post(line, str(ms["ref"]), post) for post in posts if not _is_milestone_post(post)) else ""
 
     @property
     def tells(self) -> Tells | None:
