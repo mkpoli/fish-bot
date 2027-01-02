@@ -45,7 +45,7 @@ def test_the_logged_list_says_once_what_was_done(room):  # noqa: F811
     here.call()
     first, *names = here.said[0].removesuffix(" 🐳").splitlines()
     assert "一共 2 件" in first and names == ["1. R+272D：已新增条目", "2. 修正 R+272D 紅框"]
-    here.go_on()
+    here.go_on(2)
     assert here.said[-1].removesuffix(" 🐳").splitlines() == ["2 件都做完了 🐳", f"1. R+272D：已新增条目 {RARE}R+272D", f"2. 修正 R+272D 紅框 {RARE}R+272D"]
 
 
