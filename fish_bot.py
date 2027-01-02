@@ -2322,6 +2322,52 @@ def _misnamed_projects(text: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+_FOREIGN_WORD_RE = re.compile(r"[\u0590-\u05ff\u0600-\u06ff\u0400-\u04ff\u0900-\u097f\u0e00-\u0e7f]{2,}")
+
+
+def stray_words(text: str, known: str) -> list[str]:
+    """Words in Arabic, Hebrew, Cyrillic, Thai or Devanagari letters that stand in a Chinese sentence like its own words:
+    in no bracket or quotation, and neither in what was read nor in what the member wrote."""
+    text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
+    if len(re.findall(f"[{HAN}]", text)) <= sum(map(len, _FOREIGN_WORD_RE.findall(text))) or re.search(r"[\u3040-\u30ff\uac00-\ud7af]", text) and not mostly_chinese(text):
+        return []
+    open_text = re.sub(r"‘[^’]*’|'[^']*'|`[^`]*`|\[[^\]]*\]|[（(][^（）()]*[)）]|[《〈「『“\"][^》〉」』”\"]*[》〉」』”\"]", " ", text)
+    return [word for word in dict.fromkeys(_FOREIGN_WORD_RE.findall(open_text)) if word not in known]
+
+
+_WU_RE = re.compile(r"[搿弗嘸渠佢畀撥勒浪搭儕哉許]|[^一-十百千萬两兩幾几這这那每]個(?![人月字])")
+_MANDARIN_RE = re.compile(r"[的這这們们了]")
+
+
+def stray_wu(text: str, request: str) -> bool:
+    """Whether a Mandarin sentence ends in 爻, the particle of the Wu that some members ask for."""
+    own = _QUOTED_RE.sub("", text)
+    return bool("爻" not in request and re.search(r"[\u4e00-\u9fff]爻(?=[，。：:！!～~\s]|$)", own) and len(_MANDARIN_RE.findall(own)) >= 2 and not _WU_RE.search(own) and not _WU_RE.search(request)
+                and not re.search(r"卦|陰|阴|陽|阳|部件|偏旁|聲符|声符|[⿰-⿻]|[初上一二三四五六]爻|[是為为作]爻|字形|古文字", own)
+                and not re.search(r"易[經经]|卦|周易|什[麼么]字|哪[個个]字", request))
+
+
+def with_whole_name(text: str, names: Iterable[str], others: Iterable[str] = ()) -> str:
+    """The name of the member she answers, written whole where it breaks off inside a word: 「Ro老师」 is Roysama. A name that
+    belongs to somebody, that may be short for another member, or that stands in a quotation stays."""
+    names = [name for name in names if name]
+    known = {name.casefold() for name in (*names, *others) if name}
+    for name in names:
+        whole = re.match(r"[A-Za-z]{4,}", name)
+        if not whole:
+            continue
+        own = {name.casefold() for name in names}
+
+        def write(found: re.Match[str]) -> str:
+            part = (found["name"] or "").casefold()
+            if not part or part in known or len(part) >= len(whole[0]) or not whole[0].casefold().startswith(part) or any(one.startswith(part) for one in known - own):
+                return found[0]
+            return whole[0]
+
+        text = re.sub(rf"{_QUOTED_RE.pattern}|(?<![A-Za-z0-9_])(?P<name>[A-Za-z]{{2,}})(?=\s?(?:老[師师]|桑|さん|님))", write, text)
+    return text
+
+
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
     """What a reply says that its turn does not bear out, each fault with what to do about it."""
     faults: list[str] = []
@@ -2500,6 +2546,11 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append("You say that everything someone sent is in use, and chat lines do not show that. List what they sent "
                       "with list_received_files, look up the issue or pull request of each file with the GitHub tools or "
                       "site_state, and name which ones you found in use and which you could not confirm.")
+    if strays := stray_words(text, "\n".join([request, shown, *map(str, getattr(lookup, "evidence", None) or ())])):
+        faults.append(f"A word in the letters of another language stands in your sentence: {', '.join(strays[:REPLY_FAULTS_SHOWN])}. Say it in the language of the sentence. "
+                      "A name in its original letters goes in brackets behind its Chinese form.")
+    if stray_wu(text, request):
+        faults.append("爻 is the particle of a dialect that one member asked for, and it stands in a Mandarin reply. Use 了, or write the whole reply in the dialect when this member wants it.")
     unfinished = list(dict.fromkeys(getattr(lookup, "searches_unfinished", [])))
     if unfinished and "珍" in own and _says_missing(_QUOTED_RE.sub("", _unchecked_part(text, getattr(lookup, "forms_looked_up", set())))):
         faults.append("You say something is not in 珍字集覽, but the search did not cover every record or failed for: "
@@ -6071,6 +6122,22 @@ def _is_english(text: str) -> bool:
     return known > 0 and (known >= 4 or known >= 0.4 * len(words))
 
 
+# Words that Chinese has and Japanese does not write so.
+_CHINESE_WORD_RE = re.compile(r"[呢嗎吗麼么哪這这們们沒没还說说對对您你她吧啊嘛啥咋搿弗嘸]")
+
+
+# A particle behind a Chinese word makes the sentence Japanese or Korean.
+_OTHER_GRAMMAR_RE = re.compile(r"[\u4e00-\u9fff」』](?:[のはがをにでともへや]|い(?=[。、！？\s]|$)|의|은|는|이|가|을|를|에|로|도|와|과)|です|ます|ください|[가-힣]{2,}(?:요|다|까)")
+
+
+def mostly_chinese(text: str) -> bool:
+    """Whether a text is Chinese that quotes a word of Japanese or Korean: 「哪來こころ」, 「실呢」."""
+    plain = _QUOTED_RE.sub(lambda quoted: quoted[0][-1], _URL_RE.sub("", text))
+    han, other = len(re.findall(f"[{HAN}]", plain)), len(re.findall(r"[\u3040-\u30ff\uac00-\ud7af]", plain))
+    words = len(_CHINESE_WORD_RE.findall(plain))
+    return bool(words and han >= other and not _OTHER_GRAMMAR_RE.search(plain)) or han >= 20 and han >= 6 * other
+
+
 def _line_language(line: str, aliases: Iterable[str] = (), *, chinese: bool = False) -> str:
     """The language a line is written in, "latin" for Latin letters that are not clearly English, or nothing when it
     does not show, as with a picture, a link or a word or two that several languages write alike. `chinese` says that
@@ -6085,7 +6152,7 @@ def _line_language(line: str, aliases: Iterable[str] = (), *, chinese: bool = Fa
     han, words = len(re.findall(f"[{HAN}]", cleaned)), len(re.findall(r"[^\W\d_\u3040-\U0003ffff]{2,}", cleaned))
     # A Chinese sentence may name a book in Vietnamese, and a Vietnamese one a book in Chinese.
     more = han > words if chinese or not VIETNAMESE.search(cleaned) else han >= 3 * words
-    if more and not re.search("[\u3040-\u30ff\uac00-\ud7af]", cleaned):
+    if more and (not re.search("[\u3040-\u30ff\uac00-\ud7af]", cleaned) or mostly_chinese(cleaned)) or mostly_chinese(cleaned) and re.search("[\uac00-\ud7af\u3040-\u30ff]", cleaned):
         own = _own_part(cleaned)
         return chinese_scripts().script(own) or ("zh-Hans" if SIMPLIFIED.search(own) else "zh" if han > 4 else "")
     language = language_of(cleaned)
@@ -26529,6 +26596,12 @@ class Bot:
     def _language(self, room_id: str, event_id: str, line: str | None = None) -> str:
         """The language of what she answers to a message."""
         row = self.store.db.execute("SELECT sender, ts, body FROM events WHERE event_id=?", (event_id,)).fetchone()
+        if line is None:
+            # What is added to a reply of hers is in the language of that reply.
+            said = [str(item["content"].get("body") or "") for item in self._outbox.get(room_id, []) if item.get("answers") == event_id or item.get("held") and self._awaiting.get(room_id) == event_id]
+            said += [str(post["body"]) for post in self.store.db.execute("SELECT body FROM events WHERE room_id=? AND sender=? AND reply_to=?", (room_id, self.user_id, event_id))]
+            if any(len(re.findall(f"[{HAN}]", text)) >= 4 and mostly_chinese(text) for text in said) and not language_of(str(row["body"]) if row else "").startswith("zh"):
+                line = "\n".join(said)
         line = line if line is not None else str(row["body"]) if row else ""
         earlier = self._earlier_lines(room_id, str(row["sender"]), int(row["ts"])) if row else ()
         return _reply_language(line, room_name=self._room(room_id)[0], aliases=self.config.aliases, earlier=earlier)
@@ -27721,6 +27794,11 @@ class Bot:
                 log.info("a reply in %s goes out without its word on whose accounts are whose", room_id)
                 lang = self._language(room_id, event_id, called_line)
                 act = dataclasses.replace(act, say=(NO_GUESS_LINES.get(lang) or NO_GUESS_LINES["en"],))
+            if trigger is not None and trigger < len(events) and act.say:
+                writer = str(events[trigger]["sender"])
+                heard = self.store.find_identity(writer)
+                called = [names.get(writer, ""), *((heard or {}).get("aliases") or ())]
+                act = dataclasses.replace(act, say=tuple(with_whole_name(line, called, self.store.names_heard()) for line in act.say))
             act = self._without_repeats(room_id, act, trigger, str(events[trigger]["sender"]) if trigger is not None and trigger < len(events) else "")
             if any(says_cannot_comment(line) for line in act.say) and trigger is not None and trigger < len(events) and self.github is not None:
                 log.info("a reply in %s goes out without the word that she cannot write on GitHub", room_id)
