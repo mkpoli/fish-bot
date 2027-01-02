@@ -21,7 +21,7 @@ RESTS_ON = (
     ("appends a single model-specific emoji at the end",),
     ("Answer with the printed `--reply-to` command", "means 大肥魚 leaves this one to you and the member was told it was passed on"),
     ("One clear yes from a member who has been in the rooms for", "as long as no objection is open", "Bots and agents never count, and an unclear answer is not a yes", "The user's own answer decides at once",
-     "Silence is never a yes", "QQ members can only answer by reply"),
+     "No answer at all is never a yes", "decides after 4 active hours without an objection", "each later answer starts that time anew", "QQ members can only answer by reply"),
     ("Deleting data, sign-in, permissions, secrets, billing, licences and rights, making a repository public, the bots and fish-say itself, and PRs on hold.",),
     ("none between 00:00 and 08:00 JST", "Between 23:50 and 08:00 JST she hands nothing over"),
     ("A room with one language", "include all four languages in the order **ZH > KR > JA > EN**"),
@@ -48,6 +48,7 @@ def test_the_votes_are_set_as_the_rules_say():
     votes = tomllib.loads(VOTES.read_text())
     assert (votes["yes_needed"], votes["objection_minutes"], votes["quiet_from"], votes["quiet_until"]) == (1, 0, 0, 8)
     assert any(f"been in the rooms for {votes['active_days']} days is enough" in rule for rule in fish_bot.PARTNER_RULES)
+    assert any(f"decides after {votes['consent_hours']} active hours without an objection" in rule for rule in fish_bot.PARTNER_RULES)
 
 
 def test_the_rules_are_in_every_prompt_and_hold_nothing_internal():

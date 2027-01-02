@@ -13843,8 +13843,8 @@ def test_an_issue_the_desk_never_settles_is_told_and_logged_once(tmp_path, caplo
 
 
 @pytest.mark.parametrize("say", [
-    "收到，Roysama 老师～本鲸这就把注释挂到 #3342：书里提到的避讳字目前还没补全 🐳",
-    "这栏条目太多本鲸没法自己一次性重写。本鲸把这条已经补进 #3374 给殿下了 🐳",
+    "收到，Roysama 老师～本鲸这就把注释挂到 #42：书里提到的避讳字目前还没补全 🐳",
+    "这栏条目太多本鲸没法自己一次性重写。本鲸把这条已经补进 #42 给殿下了 🐳",
     "收到 Roysama 老师，U+662B 昫 已经编码（⿰日句），本鲸这就把这条码位记进 issue 交给殿下她们补上 🐳",
 ])
 def test_a_reply_waits_for_the_link_of_the_issue_it_speaks_of(tmp_path, say):
