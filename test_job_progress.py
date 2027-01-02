@@ -451,3 +451,220 @@ def test_linked_pr_detail_stops_immediately_on_rate_limit(room):
     room.ask(ref="a/b#98")
     # One call for _closed_issue(98) + at most ONE failed detail call (stopped on first GitHubError).
     assert len([n for _, n in hub.read if n != 98]) == 1
+
+
+# #zh, 2 January 2027: the files went out at 06:30, two jobs got their lines at 06:41, and both lines were posted at 08:00.
+ERRATA = "已將校正後的 USourceData-18.0.0.txt 勘誤（935 條／614 項，含 .xlsx 與 .pdf）發送至 #zh 回覆 Roysama"
+ERRATA_MORE = "已將校正後的 USourceData-18.0.0.txt 勘誤（935 條／614 項，剔除 17 條 UAX #45 允許項目，含 .xlsx 與 .pdf）發送至 #zh 回覆 Roysama"
+ERRATA_POST = ("@Roysama老师，您要的 USourceData-18.0.0.txt 的勘误表做好了，Excel 和 PDF 各一份，内容相同 🐳\n\n3689 条全部用程序核过，共列出 935 处，涉及 614 个条目。例如：\n"
+               "· IDS 残缺或多出部件：8 处（UK-01545 𰻜 只写了「⿺辶」）\n\n这些是程序挑出来的，还没有逐条人工确认。\n\n表只在群里校对用，没有寄给任何人。 ✴️")
+ELSEWHERE = "!elsewhere:example"
+
+
+@pytest.fixture
+def news(room, monkeypatch):
+    """Report milestones and give what was posted for them, by room."""
+    monkeypatch.setattr(fish_bot, "agents_may_answer", lambda now: True)
+    room.store.set_room(ROOM, "中文", "")
+    room.store.set_room(ELSEWHERE, "Glyph Atlas", "")
+    room.bot.active_rooms.add(ELSEWHERE)
+    room.matrix.canonical_alias = lambda room_id: {ROOM: "#zh:example", ELSEWHERE: "#atlas:example"}.get(room_id, "")
+
+    class News:
+        posts = 0
+
+        def hear(self, line, ref="mkpoli/ids-input#1410", state="sent", room_id=ROOM, at=0, **more):
+            room.progress.hear(room_id, {"type": fish_bot.PROGRESS_STATE_TYPE, "sender": USER, "origin_server_ts": fish_bot.now_ms(), "content": {
+                "news": "milestone", "job": ref, "state": state, "line": line, "ref": ref, "at": at or room.now, **more}})
+
+        def agent(self, body, room_id=ROOM, ago=11 * MINUTE, relay=True):
+            self.posts += 1
+            room.store.add_event(f"$post{self.posts}", room_id, USER, room.now - ago, body, "m.text", backfilled=False)
+            if relay:
+                room.store.add_relay_post(f"$post{self.posts}")
+
+        def told(self, room_id=ROOM):
+            room.bot.tell_progress()
+            return [content["body"] for where, content, *_ in room.matrix.sent if where == room_id]
+
+    return News()
+
+
+def test_the_two_lines_on_files_already_in_the_room_stay_out(room, news):
+    news.agent(ERRATA_POST)
+    news.hear(ERRATA_MORE)
+    news.hear(ERRATA, "mkpoli/han-input#800", at=room.now + 1000)
+    assert news.told() == []
+    assert room.store.milestones_pending() == []
+    # A restart reads the events again, and nothing comes back.
+    room.store.db.execute("DELETE FROM events")
+    news.hear(ERRATA_MORE)
+    news.hear(ERRATA, "mkpoli/han-input#800", at=room.now + 1000)
+    assert news.told() == []
+
+
+@pytest.mark.parametrize("line", [
+    "已將校正後的 USourceData-18.0.0.txt 勘誤（935 條／614 項）整理成表",
+    "USourceData-18.0.0.txt 勘誤表做好了，共 935 處、614 個條目",
+])
+def test_a_post_in_the_room_shows_that_it_was_delivered(news, line):
+    news.agent(ERRATA_POST)
+    news.hear(line)
+    assert news.told() == []
+
+
+@pytest.mark.parametrize("line", [
+    ERRATA, "表已做好，已發到 #zh。", "原圖已核對，結果記於 #3630 並回覆 #中文。", "常春州5首已合併部署至 https://han.mkpo.li/thanh-hoa 並在房內回報。",
+    "《廣韻》35 條已上線，說明已發到 #zh", "Retagged 27 records, and replied in #atlas & #zh.", "Posted the errata to #zh", "Posted the errata to #zh:example",
+])
+def test_a_line_that_names_this_room_as_the_receiver_is_enough(news, line):
+    news.hear(line)
+    assert news.told() == []
+
+
+@pytest.mark.parametrize("line", [
+    "發送至 #zh 的圖片現在都附說明，已上線", "#zh 的回覆規則已修好並上線", "修好後會發到 #zh", "還沒發到 #zh", "尚未發送至 #zh", "未能發到 #zh",
+    "聲韻圖已發到群裡了。現在也可以直接叫大肥魚把某一頁的表格發成一張圖。", "圖已發到 #zh-archive", "《廣韻》35 條已上線，舊版勘誤已發到 #zh", "《廣韻》的字頭索引已修好，索引的錯誤截圖已發到 #zh", "《廣韻》35 條已上線，《廣韻》舊版勘誤已發到 #zh", "已將《字貫》勘誤 41 條發送至 #atlas，並通知群友", "《廣韻》35 條，請發到 #zh", "《廣韻》35 条、#zh に投稿します", "Posted the errata to #zh:other.example", "Not yet posted to #zh", "Will be posted to #zh",
+])
+def test_a_line_that_only_mentions_the_room_is_posted(news, line):
+    news.hear(line)
+    assert len(news.told()) == 1
+
+
+def test_a_delivery_to_another_room_silences_only_that_room(news):
+    news.agent(ERRATA_POST, room_id=ELSEWHERE)
+    news.hear("USourceData-18.0.0.txt 勘誤表做好了，共 935 處、614 個條目")
+    news.hear("已將《字貫》勘誤 41 條發送至 #atlas", "mkpoli/ids-input#7")
+    assert len(news.told()) == 2
+    news.hear("已將《字貫》勘誤 41 條發送至 #zh", "mkpoli/ids-input#7", room_id=ELSEWHERE)
+    assert len(news.told(ELSEWHERE)) == 1
+
+
+@pytest.mark.parametrize("post", [
+    "",
+    "《廣韻》的 35 條避諱字做好了，等合併後上線（#820）",   # made, and not live yet
+    "《廣韻》的 35 條避諱字做好了（#820）",                # says nothing of going live
+    "《廣韻》的 24 條避諱字已上線（#820）",                # other numbers
+    "《集韻》的 35 條避諱字已上線（#819）",                # another book
+    "《廣韻》的 35 條避諱字排隊中，《集韻》已上線（#820）",
+    "【要不要上線？】《廣韻》的 35 條避諱字做好了（#820），可以就回覆「可以」",
+    "《廣韻》的 35 條避諱字沒有上線，部署失敗了（#820）",
+    "《廣韻》的 35 條避諱字已做好，《集韻》已上線（#820）",
+    "《廣韻》的 35 條避諱字已做好，首頁已上線（#820）",
+    "《廣韻》的 35 條避諱字還不能上線（#820）",
+    "《廣韻》的 35 條避諱字可以上線了（#820）",
+    "《廣韻》的 35 條避諱字已做好，《廣韻》的 24 條反切已上線（#820）",
+    "《廣韻》的 35 條避諱字已做好，已部署首頁（#820）",
+    "《廣韻》的 35 條避諱字已做好，避諱字說明頁已上線（#820）",
+    "《廣韻》的 35 條反切已上線（#819）",                  # another matter of the same book
+])
+def test_a_fix_that_went_live_and_was_not_announced_is_posted(news, post):
+    if post:
+        news.agent(post)
+    news.hear("《廣韻》的 35 條避諱字已上線", "mkpoli/han-input#820")
+    (said,) = news.told()
+    assert "35" in said
+
+
+def test_a_fix_that_was_announced_as_live_is_not_posted_again(news):
+    news.agent("@甲老師，《廣韻》的 35 條避諱字上線了，謝謝您 https://github.com/mkpoli/han-input/issues/820")
+    news.hear("《廣韻》的 35 條避諱字已上線", "mkpoli/han-input#820")
+    assert news.told() == []
+
+
+@pytest.mark.parametrize("post, line", [
+    ("《廣韻》的 35 條避諱字已上線（#820）", "《廣韻》的 35 條避諱字已上線，手機版的顯示也已修好"),
+    ("《廣韻》的 35 條避諱字已上線，手機版的顯示仍有錯誤（#820）", "《廣韻》的 35 條避諱字已上線，手機版的顯示也已修好"),
+    ("《廣韻》的 35 條避諱字已上線（#820）", "《廣韻》的 35 條避諱字已撤回"),
+    ("《廣韻》的 35 條避諱字已上線（#820）", "《廣韻》的 35 條避諱字已刪除"),
+    ("《廣韻》的 35 條避諱字桌面版已上線（#820）", "《廣韻》的 35 條避諱字手機版已上線"),
+    ("35 records are not live (#820)", "35 records are live"),
+])
+def test_what_an_earlier_post_did_not_tell_is_posted(news, post, line):
+    news.agent(post)
+    news.hear(line, "mkpoli/han-input#820")
+    assert len(news.told()) == 1
+
+
+def test_her_own_line_that_it_is_ready_does_not_hide_that_it_is_live(news):
+    news.hear("《廣韻》的 35 條避諱字已做好", "mkpoli/han-input#820", state="ready")
+    (said,) = news.told()
+    news.agent(said, relay=False, ago=0)
+    news.hear("《廣韻》的 35 條避諱字已做好", "mkpoli/han-input#820", state="sent")
+    assert len(news.told()) == 2
+
+
+TWIN = "USourceData-18.0.0.txt 勘誤表共 935 處、614 個條目，說明頁已上線"
+TWIN_MORE = "USourceData-18.0.0.txt 勘誤表共 935 處、614 個條目（剔除 17 條允許項目），說明頁已上線"
+
+
+@pytest.mark.parametrize("first, second", [(TWIN, TWIN_MORE), (TWIN_MORE, TWIN), (TWIN, TWIN), (TWIN, TWIN.replace("已上線", "上線了")), (TWIN, TWIN.replace("上線", "部署")), (TWIN, "USourceData-18.0.0.txt 勘误表共 935 处、614 个条目，说明页已上线。")])
+@pytest.mark.parametrize("together", [True, False])
+def test_near_copies_of_two_jobs_are_posted_once(room, news, first, second, together):
+    news.hear(first)
+    if not together:
+        assert len(news.told()) == 1
+    news.hear(second, "mkpoli/han-input#800", at=room.now + 1000)
+    assert len(news.told()) == 1
+    assert room.store.milestones_pending() == []
+    # Long after the window the second one still stays out.
+    room.store.db.execute("UPDATE progress_milestones SET posted_at=posted_at-?", (fish_bot.SAME_NEWS_MS * 2,))
+    news.hear(second, "mkpoli/han-input#800", at=room.now + 1000)
+    assert len(news.told()) == 1
+
+
+@pytest.mark.parametrize("first, second", [
+    ("《廣韻》的 35 條避諱字已上線", "《廣韻》的 24 條避諱字已上線"),
+    ("《廣韻》的 35 條避諱字已上線", "《集韻》的 35 條避諱字已上線"),
+    ("說文的字頭索引已改正並上線，手機上也能正常顯示", "玉篇的字頭索引已改正並上線，手機上也能正常顯示"),
+    ("「㮺」的切圖已補上並上線", "「楍」的切圖已補上並上線"),
+    ("方言字 23 條已上線", "方言字第二批 23 條已上線"),
+    ("避諱字表的手機版已上線", "避諱字表已上線"),
+    ("《廣韻》35 條、《集韻》24 條避諱字已上線", "《廣韻》35 條、《集韻》24 條避諱字未上線"),
+    ("已修好並上線", "已修好並上線"),
+    ("《廣韻》35 條避諱字已做好", "《廣韻》35 條避諱字已做好並上線"),
+    ("《廣韻》35 條避諱字已上線", "《廣韻》35 條避諱字已上線，撤回 2 條"),
+    ("《廣韻》35 條避諱字已上線", "《廣韻》35 條避諱字（撤回 2 條）已上線"),
+    ("「後」的切圖已補上並上線", "「后」的切圖已補上並上線"),
+    ("《廣韻》35 條避諱字（測試站）已上線", "《廣韻》35 條避諱字已上線"),
+    ("《廣韻》35 條避諱字（僅限管理員）已上線", "《廣韻》35 條避諱字已上線"),
+    ("《字彙》3 條的 ⿰亻後 已上線", "《字彙》3 條的 ⿰亻后 已上線"),
+])
+def test_lines_that_share_words_and_differ_in_substance_are_both_posted(room, news, first, second):
+    news.hear(first)
+    news.hear(second, "mkpoli/han-input#800", at=room.now + 1000)
+    assert len(news.told()) == 2
+
+
+def test_another_state_or_another_room_is_news(room, news):
+    news.hear(TWIN, state="ready")
+    news.hear(TWIN, state="sent", at=room.now + 1000)
+    news.hear(TWIN, state="sent", room_id=ELSEWHERE)
+    assert len(news.told()) == 2 and len(news.told(ELSEWHERE)) == 1
+
+
+def test_a_number_that_comes_later_is_news_and_so_is_the_line_of_the_next_day(room, news):
+    news.hear(TWIN)
+    assert len(news.told()) == 1
+    news.hear(TWIN_MORE, at=room.now + 60 * MINUTE)
+    assert len(news.told()) == 2
+    room.store.db.execute("UPDATE progress_milestones SET posted_at=posted_at-?", (fish_bot.SAME_NEWS_MS + MINUTE,))
+    news.hear(TWIN, "mkpoli/han-input#800", at=room.now + 24 * 60 * MINUTE)
+    assert len(news.told()) == 3
+
+
+def test_a_copy_waits_for_the_first_to_go_out(room, news, monkeypatch):
+    """A line that could not be sent does not count as told."""
+    send, tries = room.matrix.send, []
+
+    def refuse_once(*args, **more):
+        tries.append(args)
+        if len(tries) == 1:
+            raise fish_bot.MatrixError(500, "no")
+        return send(*args, **more)
+
+    monkeypatch.setattr(room.matrix, "send", refuse_once)
+    news.hear(TWIN)
+    news.hear(TWIN, "mkpoli/han-input#800")
+    assert len(news.told()) == 1
+    assert len(news.told()) == 1 and room.store.milestones_pending() == []
