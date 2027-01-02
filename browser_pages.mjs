@@ -258,6 +258,8 @@ export async function guardTab({ cdp, check }) {
   await cdp.send('Network.setCacheDisabled', { cacheDisabled: true })
   await cdp.send('Network.setBypassServiceWorker', { bypass: true })
   await cdp.send('Emulation.setDocumentCookieDisabled', { disabled: true })
+  // A page made ready ahead of time would load in a tab of its own, past this check.
+  await cdp.send('Page.setPrerenderingAllowed', { isAllowed: false })
   await cdp.send('Fetch.enable', {
     patterns: [{ urlPattern: '*', requestStage: 'Request' }, { urlPattern: '*', resourceType: 'Document', requestStage: 'Response' }],
   })

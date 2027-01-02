@@ -19737,7 +19737,7 @@ class Lookup:
                                                 ),
                                             }
                                     if self.page_browser_url and re.search(r"answered (?:403|406)$", str(primary_err)):
-                                        page = {"title": "", "content": ""}
+                                        page = {"title": "", "content": "", "rendered": True}
                                     elif re.search(r"answered (?:401|403)$", str(primary_err)):
                                         return {"url": url, "error": str(primary_err), "note": REFUSED_PAGE_NOTE}
                                     else:
@@ -19755,8 +19755,9 @@ class Lookup:
                             page = seen
                     except BrowserPageError as browser_err:
                         if unread:
+                            refuses = browser_err.code == "human_check" or re.search(r"answered (?:401|403|406)$", str(browser_err))
                             return {"url": url, "error": f"the page could not be opened: {browser_err}",
-                                    "note": REFUSED_PAGE_NOTE if browser_err.code == "human_check" else UNOPENED_PAGE_NOTE}
+                                    "note": REFUSED_PAGE_NOTE if refuses else UNOPENED_PAGE_NOTE}
                 if shows_human_check(page):
                     return {"url": url, "error": "the site shows a check for humans in place of the page", "note": REFUSED_PAGE_NOTE}
             except (ModelError, TimeoutError) as fetch_err:

@@ -65,6 +65,11 @@ def test_a_page_that_stays_shut_is_said_to_be_shut(tmp_path, monkeypatch, code, 
     assert found["note"] == note and "text" not in found
 
 
+def test_a_site_that_refuses_the_browser_too_is_passed_on(tmp_path, monkeypatch):
+    found, _ = read(tmp_path, monkeypatch, fish_bot.ModelError(f"{URL} answered 403"), fish_bot.BrowserPageError("the site answered 403", "http"))
+    assert found["note"] == fish_bot.REFUSED_PAGE_NOTE and "text" not in found
+
+
 def test_a_shell_with_some_words_stays_when_the_browser_fails(tmp_path, monkeypatch):
     found, _ = read(tmp_path, monkeypatch, {"title": "", "content": "Loading... 字典"}, fish_bot.BrowserPageError("gone", "no_browser"))
     assert found["text"] == "Loading... 字典"

@@ -138,6 +138,7 @@ test('the tab only fetches, without cookies, and only what a text needs', async 
   const sent = new Map(browser.log.sent)
   assert.deepEqual(sent.get('Emulation.setDocumentCookieDisabled'), { disabled: true })
   assert.deepEqual(sent.get('Network.setBypassServiceWorker'), { bypass: true })
+  assert.deepEqual(sent.get('Page.setPrerenderingAllowed'), { isAllowed: false })
   const policy = sent.get('Fetch.continueResponse').responseHeaders.at(-1)
   assert.deepEqual(policy, { name: 'Content-Security-Policy', value: PAGE_POLICY })
   for (const allowed of ['allow-forms', 'allow-popups', 'allow-downloads', 'allow-top-navigation', 'allow-modals']) assert.ok(!PAGE_POLICY.includes(allowed))
