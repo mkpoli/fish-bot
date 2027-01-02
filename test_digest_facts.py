@@ -98,3 +98,14 @@ def test_a_name_is_not_explained_by_itself(tmp_path, text, left):
     assert matrix.sent[-1][1]["body"].startswith(left)
     bot._post(ROOM, "原文是「漢字苑（漢字苑）」。", "k2", reply_to="$t")
     assert "漢字苑（漢字苑）" in matrix.sent[-1][1]["body"]
+
+
+def test_a_count_before_a_version_is_a_count():
+    changes = [{"repo": "x/y", "merged": [{"title": "feat: add 1200 Unicode 16.0 characters", "about": ""}], "released": []}]
+    assert fish_bot.digest_faults("Hello!\nAdded 1200 characters.", changes, "English") == []
+
+
+def test_a_romanized_name_from_a_room_stays():
+    text = "안녕하세요!\n《Jusong Guangyun》 이야기를 나눴어요."
+    assert fish_bot.digest_faults(text, [], "Korean")
+    assert fish_bot.digest_faults(text, [], "Korean", '{"messages": ["I read Jusong Guangyun"]}') == []

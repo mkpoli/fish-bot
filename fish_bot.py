@@ -10684,8 +10684,8 @@ _YEAR_COUNTED = r"\s*(?:余|餘|多)?\s*(?:[條条個个種种件字頁页項项
 _NAMED_BOOK_RE = re.compile(r"[『《]([^『』《》\n]{2,30})[』》]\s*([（(][^（）()\n]*[)）])?")
 
 
-def digest_faults(text: str, changes: Iterable[Mapping[str, Any]], language: str) -> list[str]:
-    """What in a digest goes against the day's changes or the rooms it is for."""
+def digest_faults(text: str, changes: Iterable[Mapping[str, Any]], language: str, shown: str = "") -> list[str]:
+    """What in a digest goes against the day's changes or the rooms it is for. `shown` is the whole message it was written from."""
     faults = []
     first = text.strip().split("\n")[0]
     if _TIME_GREETING_RE.search(first):
@@ -10693,13 +10693,13 @@ def digest_faults(text: str, changes: Iterable[Mapping[str, Any]], language: str
     given = "\n".join(f"{one.get('title') or ''}\n{one.get('about') or ''}" for change in changes for one in change.get("merged") or [] if isinstance(one, Mapping))
     years = {year for found in _DATED_NAME_RE.findall(given) for year in found if year}
     for year in sorted(years):
-        if re.search(rf"(?<!\d){year} (?:[A-Z]\w+ )?(?:[a-z]+ )?(?:forms|entries|characters|glyphs|rows|records)\b", given):
+        if re.search(rf"(?<!\d){year} (?:[A-Z]\w+ )?(?:v?\d+(?:\.\d+)+ )?(?:[a-z]+ )?(?:forms|entries|characters|glyphs|rows|records)\b", given):
             # "1200 Unicode characters" is a count.
             continue
         if re.search(rf"(?<!\d){year[:-3]},?{year[-3:]}{_YEAR_COUNTED}", text):
             faults.append(f"{year} is the year of a book, and the digest counts with it. Take the count from \"about\", or give none.")
     if language.casefold() in ("korean", "vietnamese"):
-        read = [found[1] for found in _NAMED_BOOK_RE.finditer(text) if not re.search(r"[\u3400-\u9fff]", found[0]) and found[1] not in given]
+        read = [found[1] for found in _NAMED_BOOK_RE.finditer(text) if not re.search(r"[\u3400-\u9fff]", found[0]) and found[1] not in given and found[1] not in shown]
         if read:
             faults.append(f"These books are named by a reading of yours: {', '.join(dict.fromkeys(read))}. Write the name in Chinese characters inside 《》, as the message gives it.")
     return faults
@@ -12214,7 +12214,7 @@ class DeepSeek(Model):
                 text = _json_object(content).get("text") if content.strip() else None
                 if not isinstance(text, str) or not text.strip():
                     raise TypeError("the digest has no text")
-                if faults := digest_faults(text, changes, language):
+                if faults := digest_faults(text, changes, language, user):
                     log.warning("a digest in %s has faults: %s", language, faults)
                     if first and len(faults) > worst:
                         return first
@@ -12971,7 +12971,7 @@ class Gemini(Model):
                 text = _json_object(content).get("text") if content.strip() else None
                 if not isinstance(text, str) or not text.strip():
                     raise TypeError("the digest has no text")
-                if faults := digest_faults(text, changes, language):
+                if faults := digest_faults(text, changes, language, user):
                     log.warning("a digest in %s has faults: %s", language, faults)
                     if first and len(faults) > worst:
                         return first
