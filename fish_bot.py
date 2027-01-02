@@ -11460,7 +11460,7 @@ def with_digest_fixes(text: str, fixes: Any, changes: Sequence[Any], language: s
 
 _REFERENCE = r"(?:(?:PRs?|pull requests?)\s*[#＃]?\s*\d{1,6}|(?:issues?|議題|议题)\s*[#＃]\s*\d{1,6}|(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?[#＃]\d{1,5})(?![0-9A-Za-z])"
 _REFERENCES_RE = re.compile(rf"\s*[（(]\s*{_REFERENCE}(?:\s*(?:[,，、·・]|and|和|と)\s*(?:{_REFERENCE}|\d{{1,6}}))*\s*[）)]|\s?(?<![A-Za-z0-9_&/#.-]){_REFERENCE}(?:\s*[,，、·・]\s*{_REFERENCE})*", re.IGNORECASE)
-_ADDRESS_RE = re.compile(r"\s*https?://[^\s<>()（）「」『』《》，。、！？；]+")
+_NOTED_ADDRESS_RE = re.compile(r"\s*https?://[^\s<>()（）「」『』《》，。、！？；]+")
 
 
 def without_references(text: str) -> str:
@@ -11471,7 +11471,7 @@ def without_references(text: str) -> str:
 
 def _plain_note(text: str) -> str:
     """A note for the writer of a digest, without addresses and references."""
-    return without_references(_ADDRESS_RE.sub("", text)).strip()
+    return without_references(_NOTED_ADDRESS_RE.sub("", text)).strip()
 
 
 def _told_changes(changes: Iterable[Any]) -> list[dict[str, Any]]:
