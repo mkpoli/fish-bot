@@ -3440,12 +3440,12 @@ PROGRESS_ASKS_PER_HOUR = 6
 _PRIVATE_LINE_RE = re.compile(r"(?<![A-Za-z0-9_:/.])(?:~|\.{1,2})?/(?:[A-Za-z0-9_.-]+/)+|(?<=[=:：])/(?!/)[\w.-]+/|~/|/(?:home|etc|var|opt|root|tmp|mnt|usr|srv)/|(?<![A-Za-z0-9])w\d+[0-9A-Z]*:p\w+|(?<![A-Za-z])(?:token|secret|password|api[-_ ]?key)(?![A-Za-z])|[$¥￥€£]\s?\d|\d\s?(?:USD|JPY|dollars?|美元|美金|円)", re.IGNORECASE)
 _NOT_MADE_RE = re.compile(r"(?:[還还]|根本|都)?(?:[沒没]有?|未|尚未)(?:人)?(?:做|[開开]始|[動动](?:工|手|(?![静靜作向])))|まだ(?:作られて(?:い)?(?:ない|ませ)|作って(?:い)?ない|始ま(?:って(?:い)?な|らな)|始めて(?:い)?な)|(?:not|n[’']t) (?:been )?(?:made|started|done|begun)|시작(?:하지|도) (?:않|안)", re.IGNORECASE)
 PROGRESS_LINES = {
-    "zh-Hans": {"answered": "刚才问的进度：{line}（{at}）", "silent": "那件事还没问到新消息，手头最后的记录是：{line}（{at}，还没确认）", "nothing": "那件事还没问到消息，有了再跟您说～"},
-    "zh-Hant": {"answered": "剛才問的進度：{line}（{at}）", "silent": "那件事還沒問到新消息，手頭最後的記錄是：{line}（{at}，還沒確認）", "nothing": "那件事還沒問到消息，有了再跟您說～"},
-    "ja": {"answered": "さっきの進み具合だよ：{line}（{at}）", "silent": "新しい返事はまだ来てないの。最後の記録は：{line}（{at}、未確認）", "nothing": "まだ返事が来てないの。来たら知らせるね～"},
-    "ko": {"answered": "아까 물어보신 진행 상황이에요: {line} ({at})", "silent": "새 소식은 아직 없어요. 마지막 기록은 {line} ({at}, 미확인)", "nothing": "아직 답이 없어요. 오면 알려 드릴게요~"},
-    "vi": {"answered": "Tiến độ vừa hỏi: {line} ({at})", "silent": "Chưa có tin mới. Ghi chép cuối: {line} ({at}, chưa xác nhận)", "nothing": "Chưa có tin, có mình báo nha~"},
-    "en": {"answered": "How far it is: {line} ({at})", "silent": "No fresh word yet. The last note says: {line} ({at}, not confirmed)", "nothing": "No word on that yet, I'll say when there is~"},
+    "zh-Hans": {"answered": "刚才问的进度：{line}（{at}）", "later": "负责的伙伴回话了，以这条为准：{line}（{at}）", "silent": "那件事还没问到新消息，手头最后的记录是：{line}（{at}，还没确认）", "nothing": "那件事还没问到消息，有了再跟您说～"},
+    "zh-Hant": {"answered": "剛才問的進度：{line}（{at}）", "later": "負責的夥伴回話了，以這條為準：{line}（{at}）", "silent": "那件事還沒問到新消息，手頭最後的記錄是：{line}（{at}，還沒確認）", "nothing": "那件事還沒問到消息，有了再跟您說～"},
+    "ja": {"answered": "さっきの進み具合だよ：{line}（{at}）", "later": "担当の仲間から返事が来たよ。こちらが正しいの：{line}（{at}）", "silent": "新しい返事はまだ来てないの。最後の記録は：{line}（{at}、未確認）", "nothing": "まだ返事が来てないの。来たら知らせるね～"},
+    "ko": {"answered": "아까 물어보신 진행 상황이에요: {line} ({at})", "later": "맡은 동료가 답했어요. 이쪽이 맞아요: {line} ({at})", "silent": "새 소식은 아직 없어요. 마지막 기록은 {line} ({at}, 미확인)", "nothing": "아직 답이 없어요. 오면 알려 드릴게요~"},
+    "vi": {"answered": "Tiến độ vừa hỏi: {line} ({at})", "later": "Bạn phụ trách vừa trả lời, tin này mới đúng: {line} ({at})", "silent": "Chưa có tin mới. Ghi chép cuối: {line} ({at}, chưa xác nhận)", "nothing": "Chưa có tin, có mình báo nha~"},
+    "en": {"answered": "How far it is: {line} ({at})", "later": "The one who works on it has answered, and this is what holds: {line} ({at})", "silent": "No fresh word yet. The last note says: {line} ({at}, not confirmed)", "nothing": "No word on that yet, I'll say when there is~"},
 }
 MILESTONE_LINES: dict[str, dict[str, str]] = {
     "zh-Hans": {"default": "报一下进度：{line}", "ready": "报一下进度（待合入/上线）：{line}", "sent": "有新进展：{line}"},
@@ -3655,6 +3655,35 @@ def _says_told_in(line: str, names: Iterable[str]) -> bool:
     *earlier, clause = re.split(r"[,，。!！;；\n]", _IN_BRACKETS_RE.sub("", text[:len(text) - len(last) + found.start()]))
     given = _pieces(re.sub(r"[说說]明|[结結]果|消息|公告|截?[图圖]|[链鏈][接結结]", " ", _NEWS_FILLER_RE.sub(" ", clause)))
     return not (given and _NEWS_DONE_RE.search(" ".join(earlier)))
+
+
+_WAITS_RE = re.compile(_PASSIVE_PROGRESS_RE.pattern + r"|待っ|待ち|まだ始|未着手|대기|기다리|아직 시작|đang chờ|chưa bắt đầu|xếp hàng", re.IGNORECASE)
+_MOVED_RE = re.compile(
+    r"完成|做好|通[过過]|合[并併入]|[并併]入|上[线線]|[发發][布佈出]|取消|停止|失[败敗]|生成|完了|済み|できた|公開|中止|완료|끝났|올라갔|취소|xong|hoàn thành|đã (?:gộp|lên|hủy)"
+    r"|\b(?:completed?|done|finished|merged|deployed|shipped|released|passed|failed|cancell?ed|stopped|ready|live)\b", re.IGNORECASE)
+
+
+def _line_key(text: str) -> str:
+    """A line without its marks, in one script, to tell whether another one is the same."""
+    return re.sub(r"\W+", "", in_traditional(text)).casefold()
+
+
+def _adds_nothing(line: str, answer: str) -> bool:
+    """Whether the word of an agent says no more than her own answer did: both wait, nothing moved, and every number was given."""
+    moved = {word.casefold() for word in _MOVED_RE.findall(in_traditional(line))} - {word.casefold() for word in _MOVED_RE.findall(in_traditional(answer))}
+    return bool(_WAITS_RE.search(line) and _WAITS_RE.search(answer) and not moved
+                and not collections.Counter(re.findall(r"\d+", line)) - collections.Counter(re.findall(r"\d+", answer)))
+
+
+def _is_same_report(line: str, post: str) -> bool:
+    """Whether a post of hers was this very line of an agent, as `PROGRESS_LINES` words it."""
+    for lines in PROGRESS_LINES.values():
+        for kind in ("answered", "later"):
+            before = lines[kind].partition("{line}")[0]
+            for start in (before, in_traditional(before)):
+                if post.startswith(start):
+                    return _line_key(post[len(start):]).startswith(_line_key(line))
+    return False
 
 
 class Progress:
@@ -8482,6 +8511,11 @@ class Store:
             "SELECT e.ts, e.body, (SELECT a.sender FROM events a WHERE a.event_id=e.reply_to LIMIT 1) AS receiver_id, (SELECT p.display_name FROM events a JOIN people p ON p.room_id=a.room_id AND p.user_id=a.sender WHERE a.event_id=e.reply_to LIMIT 1) AS receiver "
             "FROM events e WHERE e.room_id=? AND e.sender=? AND e.msgtype='m.text' AND e.event_id NOT IN (SELECT event_id FROM relay_posts) ORDER BY e.ts DESC LIMIT ?",
             (room_id, user_id, limit)).fetchall()
+
+    def posts_since(self, room_id: str, user_id: str, since_ms: int) -> list[sqlite3.Row]:
+        """What the bot itself wrote in a room since then, newest first, with the message each post answers."""
+        return self.db.execute("SELECT body, reply_to, ts FROM events WHERE room_id=? AND sender=? AND ts>=? AND msgtype='m.text' AND event_id NOT IN (SELECT event_id FROM relay_posts) "
+                               "ORDER BY ts DESC", (room_id, user_id, since_ms)).fetchall()
 
     def own_posts(self, room_id: str, user_id: str, limit: int = 12) -> list[sqlite3.Row]:
         """What the bot itself wrote last in a room, newest first; what others post under its account is left out."""
@@ -29890,7 +29924,7 @@ class Bot:
         """Give the answers of the agents under the questions, and after ten minutes without one the last line, once."""
         if self.progress is None:
             return
-        now = now_ms()
+        now, told = now_ms(), set()
         for row in self.store.progress_open():
             event_id, room_id = str(row["event_id"]), str(row["room_id"])
             state = "answered" if row["state"] == "answered" else "silent" if row["said"] in ("", "asked") and (
@@ -29901,13 +29935,31 @@ class Bot:
                     and _is_redundant_progress_followup(str(row["prev_state"] or ""), str(row["prev_line"] or ""), str(row["job_state"] or ""), str(row["line"] or ""))):
                 self.store.set_progress(event_id, said="answered")
                 continue
+            line, kind = str(row["line"] or ""), state if row["line"] and row["line_at"] else "nothing"
+            if kind == "answered":
+                asker = self.store.sender_of(event_id)
+                posts = self.store.posts_since(room_id, self.user_id, min(int(row["asked_at"]), now - 3_600_000))
+                answers = [str(post["body"]) for post in posts if str(post["reply_to"] or "") == event_id]
+                # Two messages of one member about one job bring the same line twice.
+                again = (room_id, asker, _line_key(line)) in told or any(
+                    _is_same_report(line, str(post["body"])) for post in posts if post["reply_to"] and self.store.sender_of(str(post["reply_to"])) == asker)
+                if again or any(_adds_nothing(line, answer) for answer in answers):
+                    self.store.set_progress(event_id, said="answered")
+                    continue
+                # She has said how it stands, and now somebody who knows says it.
+                kind = "later" if answers else kind
+                repo, _, number = str(row["ref"] or "").partition("#")
+                if number and not re.search(rf"(?<![\w./-])#{number}(?!\d)|{re.escape(repo.rpartition('/')[2])}(?: ?#|/(?:issues|pull)/){number}(?!\d)", line):
+                    line = f"{line.rstrip('。. ')}（{repo.rpartition('/')[2]} #{number}）" if str(row["lang"]) in ("zh-Hans", "zh-Hant", "ja") else f"{line} ({repo.rpartition('/')[2]} #{number})"
             lines = PROGRESS_LINES.get(str(row["lang"])) or PROGRESS_LINES["en"]
-            text = lines[state if row["line"] and row["line_at"] else "nothing"].format(line=row["line"], at=stamp(int(row["line_at"])))
+            text = lines[kind].format(line=line, at=stamp(int(row["line_at"])))
             try:
                 self._post(room_id, text, f"fish-pg-{hashlib.sha256(f'{state} {event_id}'.encode()).hexdigest()[:40]}", reply_to=event_id)
             except MatrixError as error:
                 log.warning("saying how far a job is in %s: %s", room_id, error)
                 continue
+            if state == "answered":
+                told.add((room_id, self.store.sender_of(event_id), _line_key(str(row["line"] or ""))))
             self.store.set_progress(event_id, said=state)
         for ms in self.store.milestones_pending():
             room_id = str(ms["room_id"])
