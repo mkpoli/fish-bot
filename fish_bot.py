@@ -4348,6 +4348,54 @@ PICTURES_NEAR_MS = 180_000
 TALK_MS = 900_000
 EARLIER_TALK = re.compile(r"昨[天日晚]|前[天日幾几]|上次|上回|之前|以前|先前|きのう|この前|先日|yesterday|last time|earlier|the other day", re.I)
 
+# "The four pictures above": how many are meant, or that several are, for a request that answers no message.
+_COUNT = r"(\d{1,2}|[一二两兩三四五六七八九十]{1,3}|hai|ba|bốn|năm|two|three|four|five|six|seven|eight|두|세|네|다섯)"
+_COUNT_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "hai": 2, "ba": 3, "bốn": 4, "năm": 5,
+                "두": 2, "세": 3, "네": 4, "다섯": 5}
+_ZH_ABOVE = r"(?:以上|上面|上[邊边頭头方]|前面|[剛刚]才|[剛刚][發发傳传]?)"
+_ZH_PICTURE = r"(?:[圖图](?![書书])|[畫画][片像]|照片|相片|截[圖图]|影像)"
+_PICTURES_ABOVE_RES = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    rf"{_ZH_ABOVE}(?:的|[這这那]|[發发]的|共|全部|所有){{0,3}}{_COUNT}(?:[張张幅枚](?!口)|[個个]?{_ZH_PICTURE})",
+    rf"(?:[這这]){_COUNT}(?:[張张幅枚][^，,。！？\n]{{0,2}}|[個个]?){_ZH_PICTURE}",
+    rf"{_ZH_ABOVE}(?:的|[這这那]|[發发]的)*(?:[幾几些]|所有|全部)(?:[張张幅枚])?的?{_ZH_PICTURE}|以上{_ZH_PICTURE}片?(?:均|都|全)",
+    rf"(?:上|さっき|先ほど|この)(?:の|にある)?{_COUNT}\s?枚|(?:上|さっき|先ほど)の(?:画像|写真)\s?{_COUNT}\s?枚",
+    rf"위(?:의|에 있는)?\s?(?:(?:사진|그림|이미지)\s?)?{_COUNT}\s?장",
+    rf"{_COUNT} (?:bức |tấm |cái )?(?:ảnh|hình)(?: ở)? (?:phía |bên )?trên",
+    rf"\b{_COUNT} (?:pictures?|photos?|images?|scans?) (?:right |just )?above\b|\b(?:above|last|previous) {_COUNT} (?:pictures|photos|images|scans)\b",
+    r"\b(?:all )?(?:the|these|those) (?:pictures|photos|images|scans) above\b|\bthe above (?:pictures|photos|images|scans)\b",
+))
+
+
+def pictures_pointed_at(text: str) -> int:
+    """How many of the pictures above a message points at: a number, -1 for several without a number, 0 for none."""
+    text = _QUOTED_RE.sub("", _own_lines(text))
+    if EARLIER_TALK.search(text):
+        return 0
+    for pattern in _PICTURES_ABOVE_RES:
+        if match := pattern.search(text):
+            given = next((one for one in match.groups() if one), "").casefold()
+            if not given:
+                return -1
+            return _COUNT_WORDS.get(given) or _han_number(given.translate({ord("两"): "二", ord("兩"): "二"}))
+    return 0
+
+
+# A note that says of its own picture that the character is not in it.
+_NO_GLYPH_RE = re.compile(
+    r"(?:[圖图畫画]|照片|相片)[^，,。；;]{0,6}?[並并]?(?:[沒没]有?|[無无])(?:任何|[寫写]|出[現现]|[這这此該该本])*(?:文?字|字形)(?=[，,。；;、.）)」]|$)"
+    r"|[並并]?(?:不|未|[沒没]有?)(?:[寫写含帶带]|[顯显]示|出[現现]|[見见])(?:有|出|任何|[這这此該该本])*(?:文?字|字形)(?=[，,。；;、.）)」]|$)"
+    r"|\b(?:shows?|contains?|has|with) no (?:characters?|writing|text|glyphs?)\b|\bdoes(?: not|n['’]t) (?:show|contain) (?:the|this|any) (?:character|glyph)"
+    r"|字(?:は|が)(?:写って|書かれて|見え)(?:い)?ない", re.IGNORECASE)
+NO_GLYPH_NOTE = ("not written: your own note says that the picture shows no character, so it is no evidence for a record. Leave this picture out, also when the member "
+                 "asked for it, and say in one short line which picture shows no character. If it does show the character, mark the place and correct the note.")
+
+
+def without_glyph(args: dict[str, Any]) -> bool:
+    """Whether a sighting to be written has pictures, no mark on any, and a note that says they show no character."""
+    given = args.get("sightings") if isinstance(args.get("sightings"), list) else [args.get("sighting") or args]
+    return any(isinstance(one, dict) and _has_compendium_pictures({"sighting": one}) and _NO_GLYPH_RE.search(str(one.get("note") or ""))
+               and not any(isinstance(picture, dict) and picture.get("marks") for picture in one["pictures"]) for one in given)
+
 
 def keep_pictures(value: Any, keep: Callable[[str], bool]) -> Any:
     """What a record tool is asked to write, with only the chat pictures that `keep` allows. A list that loses
@@ -5360,6 +5408,8 @@ MEMBER_COVERAGE = ("Counts and lists come from Matrix. Every QQ person here has 
 # homeserver's thumbnails.
 IMAGES_CALLED = 4
 IMAGES_VISIT = 2
+# A call that points at the pictures above gets that many of them.
+IMAGES_POINTED_AT = 8
 # Pictures a stretch of chat sends to memory, the newest ones people posted in it.
 IMAGES_MEMORY = 4
 # Fetches a memory call may make for pictures not cached yet, so a stalled media server holds up the
@@ -8584,7 +8634,7 @@ class Store:
         """A room's newest lines, oldest first, each with the message it replies to when that is
         in the log: its ID, sender and the start of its text. Consecutive unthreaded m.image bursts
         from the same sender are collapsed so a large forwarded image dump cannot evict recent text
-        messages from the context window."""
+        messages from the context window. The pictures that a line points at all stay."""
         if limit <= 0:
             return []
         raw_limit = min(max(limit * 4, limit + 60), 250)
@@ -8604,6 +8654,7 @@ class Store:
         run_sender = ""
         run_images = 0
         at_tail = True
+        pointed = 0
         for row in rows:
             is_unthreaded_image = (
                 str(row["msgtype"] or "") == "m.image"
@@ -8618,13 +8669,15 @@ class Store:
                         at_tail = False
                     run_sender = sender
                     run_images = 1
-                max_run = 4 if at_tail else 2
+                max_run = max(4 if at_tail else 2, pointed)
                 if run_images > max_run:
                     continue
             else:
                 at_tail = False
                 run_sender = ""
                 run_images = 0
+                if str(row["msgtype"] or "") == "m.text" and not str(row["reply_to"] or "") and (many := pictures_pointed_at(str(row["body"]))):
+                    pointed = min(many, IMAGES_POINTED_AT) if many > 0 else IMAGES_POINTED_AT
             selected.append(row)
             if len(selected) >= limit:
                 break
@@ -8725,7 +8778,8 @@ class Store:
         """The pictures that belong to a request: those of its messages, of the messages they answer or link, and
         those the same person sent together with one of them. Unless it answers a picture, the asker's own lines
         of the last minutes count too, and for one that answers nothing also the last picture somebody posted
-        before it; neither holds for a request about an earlier day."""
+        before it; neither holds for a request about an earlier day. One that points at the pictures above means
+        those, and what the asker sent since."""
         def lines(where: str, *values: Any) -> list[sqlite3.Row]:
             return self.db.execute("SELECT event_id, sender, ts, body, media, reply_to FROM events WHERE room_id=? AND " + where,
                                    (room_id, *values)).fetchall()
@@ -8756,6 +8810,9 @@ class Store:
         belong: list[str] = []
         for row in [row for one in dict.fromkeys(event_ids) if one for row in lines("event_id=?", one)]:
             sender, at = str(row["sender"]), int(row["ts"])
+            if above := self.pictures_above(room_id, str(row["event_id"]), bot_user_id):
+                belong += [*above, *together(sender, at, at + TALK_MS)]
+                continue
             # What the asker wrote since, such as the link to the source, is part of the request.
             found = of([row, *lines("sender=? AND ts BETWEEN ? AND ? ORDER BY ts LIMIT 12", sender, at, at + TALK_MS)])
             on_picture = any(one["media"] for one in lines("event_id=?", row["reply_to"])) if row["reply_to"] else False
@@ -8767,6 +8824,40 @@ class Store:
                     found += together(str(last["sender"]), int(last["ts"]) - PICTURES_NEAR_MS, at)
             belong += found
         return list(dict.fromkeys(belong))
+
+    def pictures_above(self, room_id: str, event_id: str, bot_user_id: str = "") -> list[str]:
+        """The pictures right above a message that points at them, whoever posted them, oldest first. Stickers and the
+        pictures of bots do not count. With fewer there than the message names, nobody can tell which are meant."""
+        row = self.db.execute("SELECT ts, body, reply_to FROM events WHERE room_id=? AND event_id=?", (room_id, event_id)).fetchone()
+        wanted = pictures_pointed_at(str(row["body"])) if row is not None and not row["reply_to"] else 0
+        if not wanted:
+            return []
+        bots: dict[str, bool] = {}
+        runs: list[list[sqlite3.Row]] = []  # Pictures that one person posted together, the newest first.
+        for one in self.db.execute("SELECT sender, ts, media FROM events WHERE room_id=? AND ts BETWEEN ? AND ? AND event_id<>? "
+                                   "AND msgtype='m.image' AND media<>'' ORDER BY ts DESC, rowid DESC LIMIT 60",
+                                   (room_id, int(row["ts"]) - TALK_MS, int(row["ts"]), event_id)):
+            sender = str(one["sender"])
+            if sender not in bots:
+                bots[sender] = sender == bot_user_id or _looks_like_bot(sender, self.any_display_name(sender) or "")
+            if bots[sender]:
+                continue
+            if runs and runs[-1][-1]["sender"] == sender and int(runs[-1][-1]["ts"]) - int(one["ts"]) <= PICTURES_NEAR_MS:
+                runs[-1].append(one)
+            else:
+                runs.append([one])
+        newest = [one for run in runs for one in run]
+        if wanted < 0:
+            meant = runs[0] if runs else []
+        else:
+            # Four posted together are the four that are meant, also when a single other one came after them.
+            skipped, meant = 0, newest[:wanted]
+            for run in runs:
+                if len(run) == wanted or skipped >= wanted:
+                    meant = run if len(run) == wanted and skipped < wanted else meant
+                    break
+                skipped += len(run)
+        return [str(one["media"]) for one in reversed(meant)] if len(meant) >= wanted else []
 
     def quoted_lines(self, room_id: str, quote: str) -> list[sqlite3.Row]:
         """The messages of a room that hold a quoted passage, oldest first. Too short a passage finds nothing."""
@@ -10374,7 +10465,7 @@ How posts under your account work. You know this well: a question about a sign, 
 PERSONA_PROMPT = PERSONA_CORE + """
 
 What you see:
-- Pictures and stickers people posted come after the JSON as "The picture in message N (by SENDER, …)"; you can see those. A message marked "image": "not shown" has a picture you cannot see, so say so rather than guess ONLY when the caller is actually asking about that picture — NEVER mention or apologize for unseen "image": "not shown" pictures from unrelated senders or `other_thread` messages when `trigger_message` and `active_thread` are about text or wordplay rather than those pictures. Describe what you actually see. Name a person, character or work only when you clearly recognize it, and otherwise say what it looks like; look closely at glyphs and scans before you name a character, and say when you cannot read one. Pay close attention to WHO sent each picture and how long before the question it was posted: never force an unrelated meme or an older picture from a different topic to answer a glyph/image question (like "这个字像什么" or "看这个图"); if the character or picture they mean is not clearly shown, briefly ask them to send or reply to it directly. Something blue-haired is not you unless it is drawn as you (your stickers).
+- Pictures and stickers people posted come after the JSON as "The picture in message N (by SENDER, …)"; you can see those. A message marked "image": "not shown" has a picture you cannot see, so say so rather than guess ONLY when the caller is actually asking about that picture — NEVER mention or apologize for unseen "image": "not shown" pictures from unrelated senders or `other_thread` messages when `trigger_message` and `active_thread` are about text or wordplay rather than those pictures. Describe what you actually see. Name a person, character or work only when you clearly recognize it, and otherwise say what it looks like; look closely at glyphs and scans before you name a character, and say when you cannot read one. Pay close attention to WHO sent each picture and how long before the question it was posted: never force an unrelated meme or an older picture from a different topic to answer a glyph/image question (like "这个字像什么" or "看这个图"); if the character or picture they mean is not clearly shown, briefly ask them to send or reply to it directly. When they count or point at the pictures above (「以上四张」), the attached ones are those, whoever posted them. Something blue-haired is not you unless it is drawn as you (your stickers).
 
 What you remember:
 - "memory" in the user message is what you remember from before, maybe from other rooms: notes about people, the community and yourself, and summaries of earlier talks with their dates. Bring it up the way a friend remembers, only when it fits, without reciting it or saying you looked it up. It can be out of date; when the chat says otherwise, the chat wins. Never claim to remember anything that is not there.
@@ -18918,8 +19009,10 @@ class Lookup:
             args, foreign, theirs = self._own_pictures(args)
             if foreign and theirs and not _has_compendium_pictures(args) and not self.foreign_pictures_told:
                 self.foreign_pictures_told = True
-                return {"error": f"not written: {', '.join(foreign)} was posted in another talk and does not belong to this request. "
+                return {"error": f"not written: {', '.join(foreign)} is not among the pictures of this request. "
                                  f"The pictures of the request are {', '.join(theirs)}. Use the one that shows this source, or none"}
+            if name in ("add_record", "add_sighting") and without_glyph(args):
+                return {"error": NO_GLYPH_NOTE}
             if name == "add_record":
                 own = bool(_OWN_INVENTION_RE.search(_QUOTED_RE.sub("", _own_lines(self.asked))))
                 if lacks_publication(args, own=own):
@@ -18996,7 +19089,7 @@ class Lookup:
                 if any(_SHAPED_RE.search(str(ids)) for ids in args.get("ids") or ()):
                     answer = {**answer, **self._show_card(answer)}
                 if foreign:
-                    answer = {"left_out": f"{', '.join(foreign)} was posted in another talk, so it was not put on the record. "
+                    answer = {"left_out": f"{', '.join(foreign)} is not among the pictures of this request, so it was not put on the record. "
                                           + ("The other pictures were added." if _has_compendium_pictures(args) else
                                              "Tell the member in one short line that no picture was added, and that a reply to the right "
                                              "picture with this request adds it."), **answer}
@@ -28078,6 +28171,17 @@ class Bot:
         fetches_left = [fetches]
         trig_sender = str(events[trigger]["sender"]) if trigger is not None and 0 <= trigger < len(events) else ""
 
+        if stop_at_bot and count > 0 and trigger is not None and trig_sender and not reply_to and (above := self._pictures_above(events[trigger])):
+            # The caller names these, so older pictures and stickers of their own take no place from them.
+            most = IMAGES_POINTED_AT if count > 1 else 1
+            fetches_left = [max(fetches, most)]
+            place = {_media(row): index for index, row in enumerate(events[:trigger]) if _media(row)}
+            for index in [place[media] for media in above if media in place][-most:]:
+                if url := self._picture_for_row(events[index], fetches_left):
+                    found.append((index, url))
+            if found:
+                return found
+
         if reply_to and count > 0:
             ref_idx = next(
                 (i for i, row in enumerate(events) if str(_column(row, "event_id") or "") == reply_to),
@@ -28211,6 +28315,10 @@ class Bot:
             seen_indices.add(index)
         found.sort(key=lambda item: item[0])
         return found
+
+    def _pictures_above(self, call: sqlite3.Row) -> list[str]:
+        here = self.store.db.execute("SELECT room_id, event_id FROM events WHERE event_id=?", (_column(call, "event_id"),)).fetchone()
+        return self.store.pictures_above(str(here["room_id"]), str(here["event_id"]), self.user_id) if here is not None else []
 
     def _earlier_pictures(self, call: sqlite3.Row, reply_to: str) -> list[sqlite3.Row]:
         """Pictures of people that a reply to a text may be about, the best guess first: the caller's newest of the
