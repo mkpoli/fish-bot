@@ -4013,6 +4013,7 @@ def _saved_entry(tool: str, args: dict[str, Any], result: dict[str, Any]) -> dic
     if tool.startswith("rare_"):
         found = re.search(r'sighting\\*"\s*:\s*(\d+)', text)
         entry["part"] = str(args.get("sighting") if isinstance(args.get("sighting"), (int, str)) else found[1] if found else "")
+        entry["wide"] = bool(args.get("sync_linked"))
         # Restoring puts back what was removed, or takes back an edit.
         entry["moves"] = {"rare_add_sighting": "up", "rare_remove_sighting": "down", "rare_restore_revision": "up" if args.get("put_back") else ""}.get(tool, "")
     return {**entry, **_roadmap_edition(tool, args, result)} if tool in ROADMAP_WRITE_TOOLS else entry
@@ -4029,11 +4030,14 @@ def _by_record(saved: Iterable[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     for entries in groups.values():
         for part in {entry.get("part") for entry in entries} - {"", None}:
             steps = [entry for entry in entries if entry.get("part") == part]
-            moves = [entry["moves"] for entry in steps if entry["moves"]]
-            if len(moves) > 1 and moves[0] != moves[-1]:
-                # What was there before and is there again may still have been edited.
-                gone = [entry for entry in steps if moves[0] == "up" or entry["moves"]]
-                entries = [entry for entry in entries if entry not in gone]
+            moves = [entry for entry in steps if entry["moves"]]
+            if len(moves) < 2:
+                continue
+            gone = moves[:-1]
+            if moves[0]["moves"] != moves[-1]["moves"]:
+                # It stands as it did before. Edits still count on evidence that was there, and where they reached other records.
+                gone = [entry for entry in steps if entry["moves"] or moves[0]["moves"] == "up" and entry["tool"] == "rare_edit_sighting" and not entry["wide"]]
+            entries = [entry for entry in entries if not any(entry is one for one in gone)]
         if entries:
             told.append(entries)
     return told
