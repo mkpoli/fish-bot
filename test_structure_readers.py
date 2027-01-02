@@ -92,7 +92,7 @@ def test_the_answer_stays_when_a_claim_goes():
     left = fish_bot.without_write_claims(("这个字是 ⿱宜小，上面的「宜」很清楚。R+0322 已更新。",), set(), seen_codes={"R+0322"}, context_codes=set())
     assert left == ("这个字是 ⿱宜小，上面的「宜」很清楚。",)
     assert fish_bot.without_write_claims(("⿱宜小。R+0322 已更新。",), set(), seen_codes={"R+0322"}, context_codes=set()) == ("⿱宜小。",)
-    for more in ("I saved it to the database.", "已经存进去了。", "データベースに追加しました。"):
+    for more in ("I saved it to the database.", "I successfully saved it to the database.", "已经存进去了。", "データベースに追加しました。"):
         assert fish_bot.without_write_claims((f"这个字是⿱宜小。R+0322 已更新。{more}",), set(), seen_codes={"R+0322"}, context_codes=set()) == ()
     assert fish_bot.without_write_claims(("R+0322 已更新。",), set(), seen_codes={"R+0322"}, context_codes=set()) == ()
     assert fish_bot.without_write_claims(("见 R+9999，结构相同。",), set(), seen_codes={"R+0322"}, context_codes=set()) == ()
@@ -119,3 +119,8 @@ def test_the_reading_is_offered_with_the_second_reader_alone(tmp_path):
     _, _, store = make_bot(tmp_path)
     lookup = fish_bot.Lookup(None, None, store, owner="mkpoli", codex_vision_url="http://127.0.0.1:2")
     assert any(spec["name"] == "han2ids_read" for spec in lookup.specs())
+
+
+@pytest.mark.parametrize("say", ["R+0322 已更新。老师您好。", "R+0322 已更新，结构是⿱宜小。其他部分没把握的就不报了。"])
+def test_what_is_left_has_to_be_an_answer(say):
+    assert fish_bot.without_write_claims((say,), set(), seen_codes={"R+0322"}, context_codes=set()) == ()

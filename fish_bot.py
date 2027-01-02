@@ -660,7 +660,7 @@ def _detect_unverified_rcc_write_claims(
 # Any other word for having written something, once the record it speaks of has gone with the sentence before.
 _WROTE_RE = re.compile(
     r"(?:已[经經]?|[剛刚]|都|[幫帮替][您你])?(?:[写寫存加收补補登]|[录錄記记]|更新|[添新]增|修改|[创創]建)(?:[进進入好上到]|完|下[来來])[^，。！？\n]{0,10}[了啦]|(?:已[经經]?|[剛刚])(?:[写寫存加收补補登]|更新|修改|[创創]建|[录錄])"
-    r"|\b(?:I|I['’]ve|I have|it['’]s|it is|has been|have been|was|now)\s+(?:just |now |also |been )*(?:saved?|added|updated|wrote|written|created|recorded|edited|changed)\b"
+    r"|\b(?:I|I['’]ve|I have|it['’]s|it is|has been|have been|was|now)\s+(?:just |now |also |been |\w+ly )*(?:saved?|added|updated|wrote|written|created|recorded|edited|changed)\b"
     r"|(?:書|追加|更新|登録|保存)[^。\n]{0,4}(?:いた|きました|しました|した|済み)|(?:추가|저장|수정|등록)(?:했|됐|되었|해 ?뒀)|đã (?:thêm|lưu|ghi|cập nhật|sửa)", re.IGNORECASE)
 
 
@@ -670,7 +670,12 @@ def without_write_claims(say: Sequence[str], written: set[str], *, seen_codes: s
         return bool(_detect_unverified_rcc_write_claims((text,), written, seen_codes=seen_codes, context_codes=context_codes))
 
     left = tuple(filter(None, ("".join(part for part in _sentences(text) if not claims(part) and not _RCC_WRITE_CLAIM_RE.search(_without_held(part))).strip() for text in say)))
-    if not any(len(re.findall(r"[\w\u2ff0-\u2fff]", line)) >= 3 for line in left) or any(map(_WROTE_RE.search, left)) or _detect_unverified_rcc_write_claims(left, written, seen_codes=seen_codes, context_codes=context_codes):
+    rest = re.sub(r"[^，。！？\n]{0,12}(?:老[師师]|さん|님)(?:[您你]好|早|好)?|大家好|[您你]好|こんにちは|안녕하세요|\b(?:hello|hi|dear \w+)\b", "", "\n".join(left), flags=re.IGNORECASE)
+    parts = re.compile(r"[\u2ff0-\u2fff]")
+    if len(re.findall(r"[\w\u2ff0-\u2fff]", rest)) < 3 or parts.search("".join(say)) and not parts.search(rest):
+        # Only a greeting is left, or the structure went with the claim.
+        return ()
+    if any(map(_WROTE_RE.search, left)) or _detect_unverified_rcc_write_claims(left, written, seen_codes=seen_codes, context_codes=context_codes):
         return ()
     return left
 
