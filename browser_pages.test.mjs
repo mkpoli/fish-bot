@@ -234,7 +234,7 @@ test('nothing is opened while the home network is unknown', async () => {
   assert.equal(browser.log.tabs, 0)
 })
 
-test('the home network is read from Windows and asked anew each minute', async () => {
+test('the home network is read from Windows and asked anew after ten seconds, once for all', async () => {
   let runs = 0
   let time = 0
   const own = homeNetwork({ now: () => time, resolver: { resolve4: async () => ['8.8.4.4'] },
@@ -242,8 +242,8 @@ test('the home network is read from Windows and asked anew each minute', async (
   assert.deepEqual(await own(), { v4: ['8.8.4.4'], v6: ['2400:cafe:1:2::5'] })
   await own()
   assert.equal(runs, 1)
-  time = 60_000
-  await own()
+  time = 10_000
+  await Promise.all([own(), own()])
   assert.equal(runs, 2)
 })
 
@@ -307,11 +307,12 @@ test('the proxy opens nothing for a browser that has gone, and ends a silent con
   }, { mute: true, silence: 20 })
 })
 
-function fakeChromium({ fails = false, stuck = false, never = false, endless = false } = {}) {
+function fakeChromium({ fails = false, stuck = false, never = false, endless = false, slow = 0 } = {}) {
   const log = { started: [], ended: 0, contexts: 0 }
   const launch = async (options) => {
     if (fails) throw new Error('no such file')
     log.started.push(options)
+    await rest(slow)
     let on = true
     return {
       isConnected: () => on,
@@ -364,6 +365,18 @@ test('a Vivaldi that opens no tab is ended, and one that does not end takes the 
   await (await endless.newTab()).close()
   await endless.stop()
   assert.equal(stuck, 1)
+})
+
+test('a page given up during the start leaves one browser, and it still ends when idle', async () => {
+  const chromium = fakeChromium({ slow: 40 })
+  const vivaldi = new OwnVivaldi({ chromium, proxy: 'p', idle: 20 })
+  const late = vivaldi.newTab().then((tab) => tab.close())
+  await rest(5)
+  await (await vivaldi.newTab()).close()
+  await late
+  assert.deepEqual([chromium.log.started.length, vivaldi.tabs], [1, 0])
+  await rest(50)
+  assert.equal(chromium.log.ended, 1)
 })
 
 test('a Vivaldi that does not start is said to be missing', async () => {

@@ -38,11 +38,18 @@ export class OwnVivaldi {
     onStuck = () => process.exit(1) }) {
     Object.assign(this, { chromium, proxy, executablePath, idle, longest, closing, opening, now, onStuck })
     this.browser = null
+    this.starting = null
     this.timer = null
     this.tabs = 0
   }
 
-  async #start() {
+  /** One start at a time: a page that was given up during it leaves the browser to the next page. */
+  #start() {
+    this.starting ??= this.#launch().finally(() => { this.starting = null })
+    return this.starting
+  }
+
+  async #launch() {
     if (this.browser?.isConnected() && (this.tabs > 0 || this.now() - this.since < this.longest)) return this.browser
     await this.stop()
     try {
@@ -105,21 +112,27 @@ export class OwnVivaldi {
   }
 }
 
-/** The public addresses of the home network. They can change, so they are kept for a minute only. */
+/** The public addresses of the home network. They can change, so they are kept for seconds only. */
 export function homeNetwork({ run = promisify(execFile), resolver, now = Date.now } = {}) {
   let kept = null
-  return async () => {
-    if (kept && now() - kept.at < 60_000) return kept.own
+  let asking = null
+  const ask = async () => {
     try {
       const { stdout } = await run(IPCONFIG, [], { timeout: 8_000 })
       const v6 = [...stdout.matchAll(/[0-9a-f:]*:[0-9a-f:]+/gi)].map(([ip]) => ip).filter((ip) => isIPv6(ip) && isPublicAddress(ip))
       const dns = resolver ?? new Resolver({ timeout: 3_000, tries: 2 })
       if (!resolver) dns.setServers(['208.67.222.222', '208.67.220.220'])
-      kept = { at: now(), own: { v4: await dns.resolve4('myip.opendns.com'), v6: [...new Set(v6)] } }
+      const at = now()
+      kept = { at, own: { v4: await dns.resolve4('myip.opendns.com'), v6: [...new Set(v6)] } }
     } catch {
       throw new PageError('failed', 'the home network is not known, so nothing is opened')
     }
     return kept.own
+  }
+  return async () => {
+    if (kept && now() - kept.at < 10_000) return kept.own
+    asking ??= ask().finally(() => { asking = null })
+    return asking
   }
 }
 

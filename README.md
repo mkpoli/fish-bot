@@ -35,7 +35,7 @@ With `[page_browser]` set, a page is read once more by `browser_page_bridge.mjs`
 
 The members choose the addresses, so `browser_pages.mjs` holds these limits:
 
-- Every connection of the browser goes through a proxy. It looks the name up, refuses it when one of its addresses is not public, and connects to the addresses it checked. The public addresses of the home network, asked anew each minute, count as private.
+- Every connection of the browser goes through a proxy. It looks the name up, refuses it when one of its addresses is not public, and connects to the addresses it checked. The public addresses of the home network count as private; they are asked anew every ten seconds, so a changed one is unknown for that long.
 - Only GET goes out of a page. Frames, workers, sockets, forms, new windows and downloads are blocked, and nothing is clicked or typed.
 - A check for humans ends the reading. The browser keeps its own name (`HeadlessChrome`), so a site can tell it from a person and refuse it.
 - One page at a time, 50 seconds for a page once its turn has come, 30 pages an hour, 8 of them from one site. An answer is kept for ten minutes.
