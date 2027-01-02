@@ -753,10 +753,20 @@ _QUOTED_RE = re.compile(r"「[^」]*」|『[^』]*』|“[^”]*”|《[^》]*�
 _CLAUSE_RE = re.compile(r"[^。！？!?；;\n，,～~]+[。！？!?；;\n，,～~]?")
 # A clause that offers, asks, denies or supposes is no statement that something was done.
 _NOT_A_CLAIM_RE = re.compile(
-    r"[？?]|可以|能不能|要不要|需要|如果|要是|若|的[话話]|[吗嗎]|[没沒]|未|别|別|不[会會能用必]|不[亂乱](?![说說])|[誰谁](?:叫|[讓让])|之前|上次|昨天"
+    r"[？?]|可以|能不能|要不要|要勿要|嘸|弗[曾要會会]|[头頭]回|まだ|[てで]い?ない|ません|なかった|\b(?:chưa|không)\b|않|못 |需要|如果|要是|若|[的個][话話]|[吗嗎]|[没沒]|未|别|別|不[会會能用必]|不[亂乱](?![说說])|[誰谁](?:叫|[讓让])|之前|上次|昨天"
     r"|[请請](?!求)|麻[烦煩]|[您你](?:可|把|自己|直接)|ください|\bplease\b"
     r"|\b(?:can|could|if|would|should|not|never|shall)\b|n't", re.IGNORECASE)
+# 「本鯨記勒 #805 裡向」, 「一併添到 #742 裏去」: she writes to an issue, whatever small word of whatever dialect stands between. Somebody
+# else's record (「吏讀記勒 #833」) names what was recorded first.
+_TO_ISSUE = (
+    r"(?:(?:本[鲸鯨]|我)[^，。！？\n#]{0,12}?|^|[，,：:、\s]|一[并並併齊齐起]|[顺順][带帶便]|也|再|已[经經]?|先|就)[记記添加补補写寫挂掛并並併][^，。！？\n#]{0,4}#\d{2,}(?!\d)"
+    r"|(?:本[鲸鯨]|我)[^，。！？\n#]{0,8}[在到往]\s*#\d{2,}[^，。！？\n#]{0,6}[记記添加补補写寫]"
+    r"|#\d{2,}[^。！？!?\n]{0,12}(?:に|へ)[^。！？!?\n]{0,10}(?:書い|書き|残し|追記|メモし|記録し|伝え|渡し)"
+    r"|#\d{2,}\s?에(?:도|다가?)?[^.!?\n]{0,10}(?:적어|적었|남겨|남겼|전달|기록)|\b(?:ghi|thêm|chuyển)\b[^.!?\n]{0,16}#\d{2,}"
+    r"|\bI(?:['’](?:ve|ll|m))?(?: (?:have|will|am|just|also|already|now)){0,3} (?:not(?:ed?|ing)|add(?:ed|ing)?|put(?:ting)?|record(?:ed|ing)?|pass(?:ed|ing)?)\b[^.!?\n]{0,40}#\d{2,}")
+_TO_ISSUE_RE = re.compile(_TO_ISSUE, re.IGNORECASE)
 _HANDOVER_RE = re.compile(
+    _TO_ISSUE + "|"
     r"(?:[记記][下录錄]?|[报報]|[转轉]|[反][馈饋]|[补補]|提交|交)(?:[来來]|[进進]|到|成)?[给給][^，。！？\n]{0,6}(?:殿下|[维維][护護])"
     r"|(?:[记記]|[写寫]|[补補]|[录錄]|加|[开開]|建|提)(?:[进進]|[开開]|好|到|成|了|[个個]|一|[条條]|\s){0,4}\s*(?:issue|[遗遺][书書])"
     r"|(?:[挂掛补補记記写寫贴貼]|加)(?:[到进進上在入]|好|[给給])[^，。！？\n]{0,10}#\d{2,}"
@@ -772,12 +782,14 @@ _TO_AGENT_RE = re.compile(
     r"(?:更新|[处處]理|[补補]|改|核[对對]|接手|跟[进進]|[录錄]入|[挂掛]|搬|[确確][认認]|[检檢]查|修正|[审審]核|看一下|整理)"
     r"|(?:[转轉]告|[转轉][达達]給?|通知|告[诉訴知]|提醒|(?:[转轉]交?|交|整理|[传傳發发]|[报報]|[记記])(?:好|一下|[来來]|[过過]去)?[给給])"
     rf"[^，。！？\n]{{0,36}}{_AGENTS}"
+    rf"|(?:移|[转轉])?交(?:代|[撥拨]|畀)?(?:[给給])?[^，。！？\n]{{0,16}}{_AGENTS}"
+    r"|担当(?:の人|者)?(?:さん)?に[^。！？\n]{0,12}(?:伝え|渡し|お願い|頼ん)"
     r"|本[鲸鯨][^，。！？\n]{0,20}(?:整理|[转轉]交?|交|[传傳發发])好?[给給][他她]"
     r"|\b(?:passed|handed|forwarded|sent|told|asked)\b[^.!?\n]{0,40}\bagents?\b"
     r"|(?:仲間|エージェント|agent)に[^。！？\n]{0,12}(?:伝え|渡し|お願い|頼ん)|(?:동료|에이전트)(?:에게|한테)[^.!?\n]{0,12}(?:전했|전해|전달|넘겼|넘길)", re.IGNORECASE)
 # Here a 請 asks the agent. A question, a condition, advice, a habit or a refusal keeps the clause from being a promise.
 _NOT_TO_AGENT_RE = re.compile(
-    r"[？?吗嗎]|可以|能不能|要不要|如果|要是|(?<![说說])的[话話]|怎[么麼]|哪些|通常|平[时時]|一般|一向|[这這]類|建[议議]|最好|就好|直接|各位|新[夥伙]伴|之前|上次|昨天|前天"
+    r"[？?吗嗎]|ください|てね|ない|ません|可以|能不能|要不要|如果|要是|(?<![说說])的[话話]|怎[么麼]|哪些|通常|平[时時]|一般|一向|[这這]類|建[议議]|最好|就好|直接|各位|新[夥伙]伴|之前|上次|昨天|前天"
     r"|(?:不|(?<![区區特分错錯识識类類个個级級])[别別]|勿|[無无]|[没沒]有?|未)[^，。！？\n]{0,4}(?:[请請]|麻[烦煩]|[转轉]|交|通知|告|提醒|整理|[传傳發发]|[让讓叫])"
     r"|(?:[请請]|麻[烦煩])?[您你][^，。！？\n]{0,4}(?:[转轉]|交|通知|告|提醒|[请請])|\b(?:if|can|could|would|should|not|never)\b|n['’]t", re.IGNORECASE)
 # 「這張表請負責的夥伴來更新，可以嗎？」 offers in its first clause what it asks in its last.
@@ -789,8 +801,18 @@ _NO_ISSUE_RE = re.compile(
     r"|(?:issue|イシュー)[^。！!?？\n]{0,8}(?:いらない|不要|必要(?:は|も)?(?:ない|ありません))"
     r"|\b(?:no need|(?:do|does)(?: not|n['’]t) need)\b[^.!?\n]{0,30}\b(?:an? issue|(?:file|track) (?:it|this|that))\b", re.IGNORECASE)
 _NOTED_RE = re.compile(
-    r"[记記]下(?:[来來]?了|啦|[来來])|(?:本[鲸鯨]|我)[^，。！？\n]{0,6}(?:已[经經]?|先)(?:把[^，。！？\n]{0,8})?(?:[记記]下|[记記][录錄][了在到])|(?:本[鲸鯨]|我)[^，。！？：:\n]{0,6}[记記]下[：:]|\bnoted (?:it|this|that) (?:down\b|(?:in|on|under) [^.!?\n]{0,20}#\d)"
+    r"[记記]下(?:[来來]?了|啦|[来來])|[记記][落下][来來]?[爻哉]|(?:本[鲸鯨]|我)[^，。！？\n]{0,6}(?:已[经經]?|先)(?:把[^，。！？\n]{0,8})?(?:[记記]下|[记記][录錄][了在到])|(?:本[鲸鯨]|我)[^，。！？：:\n]{0,6}[记記]下[：:]|\bnoted (?:it|this|that) (?:down\b|(?:in|on|under) [^.!?\n]{0,20}#\d)"
     r"|(?:本[鲸鯨]|我)[^，。！？\n]{0,4}#\d+[^，。！？\n]{0,14}(?:[注註]明|[写寫]明|[补補]充|[补補加添]上)[^，。！？\n]{0,3}了", re.IGNORECASE)
+# Work she sets out to do in the chat, where nothing but a write or an issue brings it about.
+_SETS_OUT_RE = re.compile(
+    r"[这這]就(?:去|[来來])?[^，。！？\n]{0,12}(?:[改修换換][^，。！？\n]{0,3}|[补補][上充]|更正)[！!。，,～~\s]*$|本[鲸鯨][^，。！？\n]{0,2}把[^，。！？\n]{1,10}(?:改|[换換])(?:[过過][来來]|掉|成)")
+# Work of her own told as just done or half done.
+_OWN_DEED_RE = re.compile(
+    r"(?:^|(?:本[鲸鯨]|我)[^，。！？\n您你他她]{0,8})(?:改|做|修|核|[寫写]|[录錄]|[讀读])到一半"
+    r"|(?:^|(?:本[鲸鯨]|我|[时時候])[^，。！？\n您你他她]{0,3})[剛刚](?:[剛刚才])?(?:把[^，。！？\n您你]{1,12})?(?:翻|[讀读]|改|修|核|校|[寫写]|[录錄]|切|整理|[補补])[完好](?![^，。！？\n]*[您你])"
+    r"|(?:本[鲸鯨]|我)[^，。！？\n您你他她]{0,4}正(?:在|忙[着著])(?:改|修|核|校|[录錄]|切|整理|[補补]|做)|\bI(?:['’]m| am) (?:still |now |just )?(?:working on|fixing|editing)\b", re.IGNORECASE)
+# What may run in any turn and shows nothing of a work.
+_IDLE_TOOLS = frozenset({"random_draw", "calculate", "learn_memory"})
 _DONE = (r"(?:已[经經]?[^，。！？\n]{0,8}(?:改|更正|修正|加|添|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)"
          r"|(?:改|加|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)(?:好|上|[进進]去?|完)[^，。！？\n]{0,6}[了啦])")
 _ROADMAP_DONE_RE = re.compile(
@@ -1038,6 +1060,23 @@ def _agrees_to_name(text: str) -> bool:
     return any(_NAME_AGREED_RE.search(clause) and not _NAME_REFUSED_RE.search(clause) for clause in _CLAUSE_RE.findall(text))
 
 
+def without_other_issues(text: str, numbers: set[str]) -> str:
+    """A reply without the clauses that say she wrote to an issue that is none of these. The number behind the verb counts,
+    so that "from #1 to #2" is about #2."""
+    kept = ""
+    for clause in re.findall(rf"{_CLAUSE_RE.pattern}|[\s\S]", text):
+        found = _TO_ISSUE_RE.search(clause)
+        if not found or _NOT_A_CLAIM_RE.search(clause) or re.findall(r"#(\d{2,})", found[0])[-1] in numbers:
+            kept += clause
+        elif clause[-1] in "。！!；;\n" and kept[-1:] in ("，", ","):
+            kept = kept[:-1] + clause[-1]
+    return kept.strip()
+
+
+# The places a turn can write to, as the lookup counts them.
+WRITERS = ("library", "roadmap", "han_input", "compendium", "local")
+
+
 def says_noted(text: str) -> bool:
     """Whether a reply says that it noted something."""
     return _claims(_NOTED_RE, _QUOTED_RE.sub("", text))
@@ -1273,6 +1312,10 @@ def poem_verdict(act: Act, request: str) -> verse.Verdict:
         return verse.Verdict("對句", (verse.Fault("form", "請儘可能合韻：write a rhyming 絕句 (or 律詩/古詩) by 《廣韻》; use unrhymed 對句 only when explicitly asked for 對句/對聯"),))
     return verse.check(act.poem_form, in_traditional(act.poem), in_traditional(act.poem_reading) if act.poem_form == "集句" else act.poem_reading,
                        meant=in_traditional(act.poem_meant))
+
+
+# 「漢字苑（汉字苑）」 says both forms of a name, and in one script it says the same twice.
+_SAME_TWICE_RE = re.compile(r"([\u3400-\u9fff]{3,})\s?[（(]\1[)）]")
 
 
 def in_traditional(text: str) -> str:
@@ -2323,6 +2366,52 @@ def _misnamed_projects(text: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+_FOREIGN_WORD_RE = re.compile(r"[\u0590-\u05ff\u0600-\u06ff\u0400-\u04ff\u0900-\u097f\u0e00-\u0e7f]{2,}")
+
+
+def stray_words(text: str, known: str) -> list[str]:
+    """Words in Arabic, Hebrew, Cyrillic, Thai or Devanagari letters that stand in a Chinese sentence like its own words:
+    in no bracket or quotation, and neither in what was read nor in what the member wrote."""
+    text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
+    if len(re.findall(f"[{HAN}]", text)) <= sum(map(len, _FOREIGN_WORD_RE.findall(text))) or re.search(r"[\u3040-\u30ff\uac00-\ud7af]", text) and not mostly_chinese(text):
+        return []
+    open_text = re.sub(r"‘[^’]*’|'[^']*'|`[^`]*`|\[[^\]]*\]|[（(][^（）()]*[)）]|[《〈「『“\"][^》〉」』”\"]*[》〉」』”\"]", " ", text)
+    return [word for word in dict.fromkeys(_FOREIGN_WORD_RE.findall(open_text)) if word not in known]
+
+
+_WU_RE = re.compile(r"[搿弗嘸渠佢畀撥勒浪搭儕哉許]|[^一-十百千萬两兩幾几這这那每]個(?![人月字])")
+_MANDARIN_RE = re.compile(r"[的這这們们了]")
+
+
+def stray_wu(text: str, request: str) -> bool:
+    """Whether a Mandarin sentence ends in 爻, the particle of the Wu that some members ask for."""
+    own = _QUOTED_RE.sub("", text)
+    return bool("爻" not in request and re.search(r"[\u4e00-\u9fff]爻(?=[，。：:！!～~\s]|$)", own) and len(_MANDARIN_RE.findall(own)) >= 2 and not _WU_RE.search(own) and not _WU_RE.search(request)
+                and not re.search(r"卦|陰|阴|陽|阳|部件|偏旁|聲符|声符|[⿰-⿻]|[初上一二三四五六]爻|[是為为作]爻|字形|古文字", own)
+                and not re.search(r"易[經经]|卦|周易|什[麼么]字|哪[個个]字", request))
+
+
+def with_whole_name(text: str, names: Iterable[str], others: Iterable[str] = ()) -> str:
+    """The name of the member she answers, written whole where it breaks off inside a word: 「Ro老师」 is Roysama. A name that
+    belongs to somebody, that may be short for another member, or that stands in a quotation stays."""
+    names = [name for name in names if name]
+    known = {name.casefold() for name in (*names, *others) if name}
+    for name in names:
+        whole = re.match(r"[A-Za-z]{4,}", name)
+        if not whole:
+            continue
+        own = {name.casefold() for name in names}
+
+        def write(found: re.Match[str]) -> str:
+            part = (found["name"] or "").casefold()
+            if not part or part in known or len(part) >= len(whole[0]) or not whole[0].casefold().startswith(part) or any(one.startswith(part) for one in known - own):
+                return found[0]
+            return whole[0]
+
+        text = re.sub(rf"{_QUOTED_RE.pattern}|(?<![A-Za-z0-9_])(?P<name>[A-Za-z]{{2,}})(?=\s?(?:老[師师]|桑|さん|님))", write, text)
+    return text
+
+
 # 「好的，這就算您一票」: an opinion counted aloud.
 _COUNTED_RE = re.compile(
     r"(?:贊成|赞成|反對|反对|同意|支持)票\s?(?:加|[+＋])\s?[一1１]"
@@ -2515,12 +2604,16 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if not (act.issue or act.feedback or act.proposal == "file" or told
             or getattr(lookup, "bookget_issues_created", None)) and (
             promises_handover(act.say)
+            or (_claims(_SETS_OUT_RE, _QUOTED_RE.sub("", own)) and not any(getattr(lookup, f"{name}_writes_succeeded", None) for name in WRITERS if name != "local"))
             or (says_noted(own) and (not getattr(lookup, "local_writes_succeeded", None)
                                      or _NOTED_THING_RE.search(own)
                                      or (_NOTED_THING_RE.search(asked) and not _TEACHES_RE.search(asked))))):
         faults.append('You say something was noted, filed or passed to 殿下 or an agent, but nothing is recorded, and no agent reads this chat for it. For a picture, a correction, a '
                       'missing entry or a fault, set "issue" to true: the reply then goes out with the number of the issue. '
                       "learn_memory keeps only what someone taught you, and nobody works from it. Otherwise drop the claim.")
+    if not set(ran) - _IDLE_TOOLS and _claims(_OWN_DEED_RE, _QUOTED_RE.sub("", own)):
+        faults.append("You tell of work that you just did or are in the middle of, and nothing ran in this turn. Say only what a tool, the log or an issue shows. "
+                      "Asked what you are doing, call job_progress or say that you are here and reading along.")
     if vows(own) and (not getattr(lookup, "local_writes_succeeded", None) or _admits_mistake(text)):
         faults.append("You promise how you will behave from now on, and a sentence in the chat changes nothing in how you work. Say what "
                       "was wrong and what is right now, without a promise. When someone taught you something, save it with learn_memory and say that.")
@@ -2532,6 +2625,20 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append("You say that everything someone sent is in use, and chat lines do not show that. List what they sent "
                       "with list_received_files, look up the issue or pull request of each file with the GitHub tools or "
                       "site_state, and name which ones you found in use and which you could not confirm.")
+    theirs = getattr(lookup, "their_jobs", None)
+    if theirs is not None and asks_own_jobs(request):
+        told = [(repo.casefold(), number) for found in _ISSUE_NAMED_RE.findall(text) for repo, number in (found[:2] if found[1] else found[2:],)]
+        known = {tuple(str(one["ref"]).casefold().rpartition("#")[::2]) for one in theirs if one["ref"]}
+        if told and not _OF_OTHERS_RE.search(own) and not any((repo, number) in known if "/" in repo else number in {one for _, one in known} for repo, number in told):
+            faults.append("They ask about what they gave you to do, and you tell of other work: none of "
+                          f"{', '.join(dict.fromkeys('#' + number for _, number in told[:REPLY_FAULTS_SHOWN]))} came from them. "
+                          + (f"Theirs are {', '.join(str(one['ref']) for one in theirs[:8] if one['ref'])} (`room.jobs_of_this_member`)." if known else
+                             "Nothing is on record for them: say so, and ask which matter they mean."))
+    if strays := stray_words(text, "\n".join([request, shown, *map(str, getattr(lookup, "evidence", None) or ())])):
+        faults.append(f"A word in the letters of another language stands in your sentence: {', '.join(strays[:REPLY_FAULTS_SHOWN])}. Say it in the language of the sentence. "
+                      "A name in its original letters goes in brackets behind its Chinese form.")
+    if stray_wu(text, request):
+        faults.append("爻 is the particle of a dialect that one member asked for, and it stands in a Mandarin reply. Use 了, or write the whole reply in the dialect when this member wants it.")
     unfinished = list(dict.fromkeys(getattr(lookup, "searches_unfinished", [])))
     if unfinished and "珍" in own and _says_missing(_QUOTED_RE.sub("", _unchecked_part(text, getattr(lookup, "forms_looked_up", set())))):
         faults.append("You say something is not in 珍字集覽, but the search did not cover every record or failed for: "
@@ -3389,6 +3496,26 @@ BOARD_OFF_MS = 7 * 3_600_000
 PROGRESS_WAIT_MS, PROGRESS_LATE_MS = 600_000, 86_400_000
 PROGRESS_PAUSES = (1.0, 1.0, 2.0, 2.0)
 _JOB_ENDS = ("sent", "stopped")
+# What a member asked for: how far back it is looked up, how many are told, and in how many repositories their state is read.
+THEIR_JOBS_MS, THEIR_JOBS, THEIR_JOBS_REPOS = 21 * 86_400_000, 20, 5
+THEIR_JOBS_NOTE = ("This is what the member who speaks asked for, newest first. Tell of these and of nobody else's, the newest and the ones still open first. An issue that is closed "
+                   "may have been closed without all they wanted, and closed or merged is not live. An empty list means that nothing is on record for them: say so, and ask which matter they mean.")
+# 「前幾天讓你做的事怎麼樣了」, 「我讓你辦那幾樁呢」: what they gave her to do, and no new request.
+_OWN_JOBS_RE = re.compile(
+    r"(?<![他她它誰谁人])[要讓让叫托請请][你妳您魚鱼][^，。！？\n]{0,4}?[做辦办弄搞](?:的|個|个|過的|过的|那|许|許)[^，。！？\n]{0,4}(?:事|活|[樁桩件]|任[务務])"
+    r"|(?:我|我[們们])[^，。！？\n]{0,4}(?:[交給给]你|提|開|开)[過过]?(?:的|那)[^，。！？\n]{0,6}(?:事|活|[樁桩件]|任[务務]|issues?|[單单])"
+    r"|\b(?:how|what|any|where|status|progress|news)\b[^.!?\n]{0,40}\bmy (?:jobs|tasks|requests|issues)\b|\b(?:what|things?|jobs?|tasks?|stuff) (?:that )?I(?:'ve| have)? (?:asked|gave|given) (?:you|for)\b"
+    r"|(?:頼んだ|お願いした)[^。！？\n]{0,4}(?:件|こと|やつ|もの)|(?:부탁한|맡긴) ?(?:일|것|거)|việc (?:tôi|mình|tớ|em|anh|chị) (?:đã )?(?:nhờ|giao)", re.IGNORECASE)
+
+
+# An issue as a reply names it: by link, or by number with or without its repository.
+_ISSUE_NAMED_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)|((?:[\w.-]+/[\w.-]+)?)#(\d{2,})(?!\d)", re.ASCII)
+_OF_OTHERS_RE = re.compile(r"[別别]人|[別别]的成[員员]|其他(?:人|成[員员])|他人|ほかの(?:人|方)|다른 (?:분|사람)|người khác|\b(?:another|other) (?:member|person|people)|\bsomeone else", re.IGNORECASE)
+
+
+def asks_own_jobs(line: str) -> bool:
+    """Whether a member asks about what they gave her to do."""
+    return bool(_OWN_JOBS_RE.search(_QUOTED_RE.sub("", _own_lines(line))))
 JOB_STATES = ("waiting", "running", "ready", *_JOB_ENDS)
 # So many questions of one room are passed on in an hour.
 PROGRESS_ASKS_PER_HOUR = 6
@@ -3396,12 +3523,12 @@ PROGRESS_ASKS_PER_HOUR = 6
 _PRIVATE_LINE_RE = re.compile(r"(?<![A-Za-z0-9_:/.])(?:~|\.{1,2})?/(?:[A-Za-z0-9_.-]+/)+|(?<=[=:：])/(?!/)[\w.-]+/|~/|/(?:home|etc|var|opt|root|tmp|mnt|usr|srv)/|(?<![A-Za-z0-9])w\d+[0-9A-Z]*:p\w+|(?<![A-Za-z])(?:token|secret|password|api[-_ ]?key)(?![A-Za-z])|[$¥￥€£]\s?\d|\d\s?(?:USD|JPY|dollars?|美元|美金|円)", re.IGNORECASE)
 _NOT_MADE_RE = re.compile(r"(?:[還还]|根本|都)?(?:[沒没]有?|未|尚未)(?:人)?(?:做|[開开]始|[動动](?:工|手|(?![静靜作向])))|まだ(?:作られて(?:い)?(?:ない|ませ)|作って(?:い)?ない|始ま(?:って(?:い)?な|らな)|始めて(?:い)?な)|(?:not|n[’']t) (?:been )?(?:made|started|done|begun)|시작(?:하지|도) (?:않|안)", re.IGNORECASE)
 PROGRESS_LINES = {
-    "zh-Hans": {"answered": "刚才问的进度：{line}（{at}）", "silent": "那件事还没问到新消息，手头最后的记录是：{line}（{at}，还没确认）", "nothing": "那件事还没问到消息，有了再跟您说～"},
-    "zh-Hant": {"answered": "剛才問的進度：{line}（{at}）", "silent": "那件事還沒問到新消息，手頭最後的記錄是：{line}（{at}，還沒確認）", "nothing": "那件事還沒問到消息，有了再跟您說～"},
-    "ja": {"answered": "さっきの進み具合だよ：{line}（{at}）", "silent": "新しい返事はまだ来てないの。最後の記録は：{line}（{at}、未確認）", "nothing": "まだ返事が来てないの。来たら知らせるね～"},
-    "ko": {"answered": "아까 물어보신 진행 상황이에요: {line} ({at})", "silent": "새 소식은 아직 없어요. 마지막 기록은 {line} ({at}, 미확인)", "nothing": "아직 답이 없어요. 오면 알려 드릴게요~"},
-    "vi": {"answered": "Tiến độ vừa hỏi: {line} ({at})", "silent": "Chưa có tin mới. Ghi chép cuối: {line} ({at}, chưa xác nhận)", "nothing": "Chưa có tin, có mình báo nha~"},
-    "en": {"answered": "How far it is: {line} ({at})", "silent": "No fresh word yet. The last note says: {line} ({at}, not confirmed)", "nothing": "No word on that yet, I'll say when there is~"},
+    "zh-Hans": {"answered": "刚才问的进度：{line}（{at}）", "later": "负责的伙伴回话了，以这条为准：{line}（{at}）", "silent": "那件事还没问到新消息，手头最后的记录是：{line}（{at}，还没确认）", "nothing": "那件事还没问到消息，有了再跟您说～"},
+    "zh-Hant": {"answered": "剛才問的進度：{line}（{at}）", "later": "負責的夥伴回話了，以這條為準：{line}（{at}）", "silent": "那件事還沒問到新消息，手頭最後的記錄是：{line}（{at}，還沒確認）", "nothing": "那件事還沒問到消息，有了再跟您說～"},
+    "ja": {"answered": "さっきの進み具合だよ：{line}（{at}）", "later": "担当の仲間から返事が来たよ。こちらが正しいの：{line}（{at}）", "silent": "新しい返事はまだ来てないの。最後の記録は：{line}（{at}、未確認）", "nothing": "まだ返事が来てないの。来たら知らせるね～"},
+    "ko": {"answered": "아까 물어보신 진행 상황이에요: {line} ({at})", "later": "맡은 동료가 답했어요. 이쪽이 맞아요: {line} ({at})", "silent": "새 소식은 아직 없어요. 마지막 기록은 {line} ({at}, 미확인)", "nothing": "아직 답이 없어요. 오면 알려 드릴게요~"},
+    "vi": {"answered": "Tiến độ vừa hỏi: {line} ({at})", "later": "Bạn phụ trách vừa trả lời, tin này mới đúng: {line} ({at})", "silent": "Chưa có tin mới. Ghi chép cuối: {line} ({at}, chưa xác nhận)", "nothing": "Chưa có tin, có mình báo nha~"},
+    "en": {"answered": "How far it is: {line} ({at})", "later": "The one who works on it has answered, and this is what holds: {line} ({at})", "silent": "No fresh word yet. The last note says: {line} ({at}, not confirmed)", "nothing": "No word on that yet, I'll say when there is~"},
 }
 MILESTONE_LINES: dict[str, dict[str, str]] = {
     "zh-Hans": {"default": "报一下进度：{line}", "ready": "报一下进度（待合入/上线）：{line}", "sent": "有新进展：{line}"},
@@ -3411,6 +3538,7 @@ MILESTONE_LINES: dict[str, dict[str, str]] = {
     "vi": {"default": "Báo tiến độ nha: {line}", "ready": "Báo tiến độ (chờ lên trang): {line}", "sent": "Có tin mới nha: {line}"},
     "en": {"default": "Quick progress update: {line}", "ready": "Progress update (ready for review/deploy): {line}", "sent": "Update: {line}"},
 }
+
 
 
 def format_milestone(lang: str, line: str, state: str = "", ref: str = "") -> str:
@@ -3458,6 +3586,186 @@ def _is_redundant_progress_followup(prev_state: str, prev_line: str, new_state: 
     p_pieces, n_pieces = _pieces(prev_line), _pieces(new_line)
     if p_pieces and n_pieces and len(p_pieces & n_pieces) / max(1, len(p_pieces | n_pieces)) >= 0.6:
         return True
+    return False
+
+
+# A line that repeats one posted in the room is left out for so long after it. Lines of the evening wait through the eight
+# quiet hours of the night, so a copy can come that much later; a report that comes every day stays outside.
+SAME_NEWS_MS = 12 * 3_600_000
+# Two jobs of one piece of work get their lines in one go. Within this time a detail that only one of them has is no later news.
+WRITTEN_TOGETHER_MS = 600_000
+# A post in the room that already told of a job is looked for so far before the line on it.
+TOLD_BEFORE_MS = 86_400_000
+_NEWS_FACT_RE = re.compile(
+    rf"https?://[^\s<>()（）「」『』《》，。、！？；]+|《[^》]+》|〈[^〉]+〉|「[^」]+」|『[^』]+』|[a-z0-9_.-]+/[a-z0-9_.-]+#\d+|#\d+|[ur]\+[0-9a-f]{{4,6}}"
+    rf"|[a-z0-9]+(?:[._+-][a-z0-9]+)*|[⿰-⿿][⿰-⿿{HAN}]+|[\u3400-\u4dbf\U00020000-\U0003347f]|第?[一二三四五六七八九十百千]{{2,}}|第[一二三四五六七八九十]")
+_NEWS_TOKEN_RE = re.compile(r"[a-z0-9]+(?:[._+#/-]+[a-z0-9]+)*|[^\W_]|[⿰-⿿]")
+# Words that say nothing of what a line is about.
+_NEWS_FILLER_RE = re.compile(
+    r"已[经經]?|[将將]|[并並]且?|[现現]在|全部|都|也|了|的|[这這][个個]|[问問][题題]|[页頁]面|[网網]站|功能|可以|正在|重新整理|重新|[刷更]新|就能|看到|[试試]|[请請]|再"
+    r"|(?:修|做|改|弄)(?:好|正|完)?|完成|上[线線]|部署|合[并併]入?|[发發]布|[测測][试試]|[审審複复][查审審]|通[过過]"
+    r"|\b(?:is|are|was|has|been|the|an?|now|and|done|fixed|finished|live|deployed|merged|on|site|page|issue|bug|problem)\b")
+_NEWS_NOT_RE = re.compile(r"[未没沒不非仅僅限]|[测測][试試]|[试試]|[预預][览覽]|草稿|部分|初版|待|[暂暫]|まだ|ない|\b(?:not|no|never|except|without|partly|only|pending|test|staging|preview|beta|draft)\b|n't")
+_NEWS_LIVE_RE = re.compile(r"上[线線]|部署|公開|公开|반영|\b(?:live|deployed|released|published)\b")
+_NEWS_DONE_RE = re.compile(r"上[线線]|部署|完成|[做修改]好|修正|改正|附上|[发發](?:布|出|送)|[补補][上齐齊]|合[并併]|公開|公开|できた|しました|완료|\b(?:live|done|fixed|ready|posted|sent|deployed|released|published|finished)\b")
+_NEWS_UNDONE_RE = re.compile(r"[没沒]有?(?:[上成能做修]|[发發])|未能|失[败敗]|撤[回下]|[删刪移]除|回[滚滾退]|[暂暫]停|下[线線]|\b(?:failed|reverted|withdrawn|removed|deleted|rolled back|offline)\b")
+_NEWS_PENDING_RE = re.compile(
+    r"排[队隊]|待|要不要|(?:可以?|能)(?:上[线線]|部署|公[开開])|是否|同意|[过過]目|上[线線]了?[吗嗎?？]|等[^等\n]{0,12}(?:[后後]|再)|尚未|[还還][没沒](?:上|做|修|[开開]|合|[发發])|未(?:上|完|[开開])|正在|[准準][备備]|即[将將]|下一步|之[后後](?:再|[会會]|上)|[会會]上[线線]|[后後][会會上]"
+    r"|これから|まだ|\b(?:queued|waiting|pending|soon|will|not yet|in progress|next step)\b")
+# Editions of one thing that go live one after the other.
+_NEWS_EDITION_RE = re.compile(r"手[机機]|桌面|[电電][脑腦]|平板|深色|[浅淺]色|夜[间間]|[简簡][体體]|繁[体體]|[测測][试試]|第[一二三四五六七八九十\d]+|\b(?:mobile|desktop|dark|light|staging|beta)\b")
+_TO_COME_RE = re.compile(
+    r"[请請]|ます|する|[未没沒]|尚|(?<!已)(?<!已[经經])[将將]|[会會再待等]|[准準][备備]|打算|[计計][划劃]|下一步|之[后後]|失[败敗]|まだ|予定|\b(?:not|never|will|cannot|failed|pending|later|soon|before|after|to be)\b|n't")
+
+
+def _news_text(text: str) -> str:
+    """A line as it is compared: one script, one width, and numbers without commas."""
+    return re.sub(r"(?<=\d),(?=\d{3})", "", _fold_cjk(unicodedata.normalize("NFKC", text)))
+
+
+def _is_milestone_post(post: str) -> bool:
+    """Whether a post is a milestone of her own. Those are compared as milestones, by their state."""
+    post = _news_text(post)
+    return any(post.startswith(_news_text(line.partition("{line}")[0]).strip()) for lines in MILESTONE_LINES.values() for line in lines.values())
+
+
+def _news_facts(text: str) -> set[str]:
+    """What names the matter of a line: numbers, works, quoted words, files, links, code points and rare characters."""
+    return {fact.rstrip("/.") for fact in _NEWS_FACT_RE.findall(_news_text(text)) if not fact.isascii() or re.search(r"\d|://|\w\.\w", fact)}
+
+
+def _news_glyphs(text: str) -> set[str]:
+    """The single characters and the sequences a line is about, as they are written: 后 and 後 are two of them."""
+    return set(re.findall(rf"[「『“（(]([{HAN}])[」』”）)]|([⿰-⿿][⿰-⿿{HAN}]+)", text)) - {("", "")}
+
+
+def _news_tokens(text: str) -> list[str]:
+    """The words of a line in their order, without those that only colour it."""
+    return _NEWS_TOKEN_RE.findall(re.sub(r"已[经經]?|了|的|[并並]且?|[现現]在?", "", _news_text(text)).replace("部署", "上线"))
+
+
+_IN_BRACKETS_RE = re.compile(r"[（(][^（）()]*[）)]")
+
+
+def _same_milestone(told: Mapping[str, Any], new: Mapping[str, Any]) -> bool:
+    """Whether a milestone says what another one has told. Two jobs whose equal lines name nothing ("live now") are two
+    matters. Lines may differ in one thing: a count in brackets that only one of them has. Then both must name the same
+    things otherwise, and the lines must have been written together."""
+    if told["state"] != new["state"]:
+        return False
+    first, second = str(told["line"]), str(new["line"])
+    if _news_glyphs(first) != _news_glyphs(second):
+        return False
+    if _news_tokens(first) == _news_tokens(second):
+        return (told["job"], told["ref"]) == (new["job"], new["ref"]) or bool(_news_facts(second)) or len(
+            _NEWS_TOKEN_RE.findall(_NEWS_FILLER_RE.sub(" ", _news_text(second)))) >= 4
+    if _news_tokens(_IN_BRACKETS_RE.sub("", first)) != _news_tokens(_IN_BRACKETS_RE.sub("", second)):
+        return False
+    before, after = collections.Counter(_news_tokens(first)), collections.Counter(_news_tokens(second))
+    less, more = before - after, after - before
+    if (less and more) or len(_news_facts(first) & _news_facts(second)) < 2:
+        return False
+    surplus = "".join((less or more).elements())
+    if not re.search(r"\d", surplus) or any(rule.search(surplus) for rule in (_NEWS_NOT_RE, _NEWS_UNDONE_RE, _NEWS_DONE_RE)):
+        return False
+    return abs(int(new["line_at"]) - int(told["line_at"])) <= WRITTEN_TOGETHER_MS
+
+
+def _clause_tells(clause: str, words: set[str], live: bool, line: str) -> bool:
+    """Whether a clause of a post says that the matter with these words is done, or live. A clause that names no matter goes
+    on from the one before it, and "the help page is live" is about another one."""
+    found = (_NEWS_LIVE_RE if live else _NEWS_DONE_RE).search(clause)
+    if not found or re.search(r"[不未没沒非]|\bnot\b|n't", clause) or any(title not in line for title in re.findall(r"《[^》]+》", clause)):
+        return False
+    about = _pieces(_NEWS_FILLER_RE.sub(" ", clause[:found.start()]))
+    if not about:
+        after = _pieces(_NEWS_FILLER_RE.sub(" ", clause[found.end():]))
+        return not after or bool(after & words)
+    share = len(about & words) / len(about)
+    return share > 0.5 or (share == 0.5 and not live)
+
+
+def _told_by_post(line: str, ref: str, post: str) -> bool:
+    """Whether a post in the room has already told what a line on a finished job says. It has to name everything the line
+    names, to say of that matter that it is done, and live where the line says so, and to speak of nothing that failed or is
+    still to come."""
+    if not _news_glyphs(line) <= _news_glyphs(post):
+        return False
+    line, post = _news_text(line), _news_text(post)
+    if _NEWS_UNDONE_RE.search(line) or _NEWS_PENDING_RE.search(post) or _NEWS_UNDONE_RE.search(post):
+        return False
+    if set(_NEWS_EDITION_RE.findall(line)) - set(_NEWS_EDITION_RE.findall(post)):
+        return False
+    repo, _, number = ref.casefold().partition("#")
+    own = {ref.casefold(), f"#{number}", f"https://github.com/{repo}/issues/{number}", f"https://github.com/{repo}/pull/{number}"} if number else set()
+    facts = _news_facts(line) - own
+    if not all(re.search(rf"(?<![a-z0-9]){re.escape(fact)}(?![a-z0-9]|\.\d)", post) if fact.isascii() else fact in post for fact in facts):
+        return False
+    named = bool(number) and bool(re.search(rf"(?<![\w.-]){re.escape(repo)}(?:#|/(?:issues|pull)/){number}(?!\d)|(?<![\w./-])#{number}(?!\d)|github\.com/{re.escape(repo)}/(?:issues|pull)/{number}(?!\d)", post))
+    words, said = _pieces(_NEWS_FILLER_RE.sub(" ", line)), _pieces(_NEWS_FILLER_RE.sub(" ", post))
+    if not (named or len(facts) >= 2) or not words or len(words & said) / len(words) < 0.5:
+        return False
+    # Every part of the line has to be told as done by itself, so that a second piece of news is not lost behind the first.
+    clauses = re.split(r"[,，。!！;；\n]", post)
+    parts = [(part, found) for part in re.split(r"[,，。!！;；\n]", _IN_BRACKETS_RE.sub("", line)) if (found := _pieces(_NEWS_FILLER_RE.sub(" ", part)))]
+    if len(parts) > 1 and any(len(found & said) / len(found) < 0.4 for _, found in parts):
+        return False
+    finished = [part for part in parts if _NEWS_DONE_RE.search(part[0])] if len(parts) > 1 else []
+    live = bool(_NEWS_LIVE_RE.search(line))
+    return any(_clause_tells(clause, words, live, line) for clause in clauses) and all(
+        any(_clause_tells(clause, found, bool(_NEWS_LIVE_RE.search(part)), line) for clause in clauses) for part, found in finished)
+
+
+def _says_told_in(line: str, names: Iterable[str]) -> bool:
+    """Whether a line ends by saying that the thing was posted in the room of these names. Where the room is only mentioned,
+    or the post is still to come, or something else was posted there, or more is told after it, the line is news."""
+    text = re.sub(r"[\s:：(（]*https?://\S+[\s)）]*$", "", _news_text(line)).rstrip(" 。.!！)）")
+    last = re.split(r"[。！？!?;；\n]|\.(?=\s)", text)[-1]
+    own = "|".join(re.escape(_news_text(name)) for name in names if name)
+    also = r"\s*(?:[,，、&/]|和|与|與|及|and)\s*"
+    rooms = rf"(?:#[^\s#,，、&/]+{also})*#(?:{own})(?![a-z0-9_-]|:[a-z0-9])(?:{also}#[^\s#,，、&/]+)*" if own else r"(?!)"
+    sent, room = r"(?:[发發](?:送|布|出)?|[贴貼]|送|交付|公布|回[复復覆报報]|通知)", r"(?:本|此)?(?:房[间間]?|群[组組]?)[内內里裡裏中]"
+    friends, this_room = "通知群友", "(?:the|this) room"
+    if re.search(r"#[^\W\d]", text):
+        # A line that names its rooms means those.
+        room = friends = this_room = r"(?!)"
+    found = re.search(
+        rf"(?:{sent}\s*(?:至|到|在|[给給])?\s*(?:{rooms}|{room})|在\s*(?:{rooms}|{room})\s*[中内內里裡裏]?\s*{sent}|{friends}|{rooms}\s*に(?:投稿|送信|返信)\S*"
+        rf"|\b(?:posted|sent|replied|delivered|announced|shared)\b[^,;]{{0,80}}?\b(?:to|in)\s+(?:{rooms}|{this_room}))"
+        r"(?:\s*[,，]?\s*[并並]?(?:回[复復覆]|[给給]|as a reply to|in reply to|for)\s*[^,，]{1,40})?了?$", last)
+    if not found or _TO_COME_RE.search(last):
+        return False
+    *earlier, clause = re.split(r"[,，。!！;；\n]", _IN_BRACKETS_RE.sub("", text[:len(text) - len(last) + found.start()]))
+    given = _pieces(re.sub(r"[说說]明|[结結]果|消息|公告|截?[图圖]|[链鏈][接結结]", " ", _NEWS_FILLER_RE.sub(" ", clause)))
+    return not (given and _NEWS_DONE_RE.search(" ".join(earlier)))
+
+
+_WAITS_RE = re.compile(_PASSIVE_PROGRESS_RE.pattern + r"|待っ|待ち|まだ始|未着手|대기|기다리|아직 시작|đang chờ|chưa bắt đầu|xếp hàng", re.IGNORECASE)
+_MOVED_RE = re.compile(
+    r"完成|做好|通[过過]|合[并併入]|[并併]入|上[线線]|[发發][布佈出]|取消|停止|失[败敗]|生成|完了|済み|できた|公開|中止|완료|끝났|올라갔|취소|xong|hoàn thành|đã (?:gộp|lên|hủy)"
+    r"|\b(?:completed?|done|finished|merged|deployed|shipped|released|passed|failed|cancell?ed|stopped|ready|live)\b", re.IGNORECASE)
+
+
+def _line_key(text: str) -> str:
+    """A line without its marks, in one script, to tell whether another one is the same."""
+    return re.sub(r"\W+", "", in_traditional(text)).casefold()
+
+
+def _adds_nothing(line: str, answer: str) -> bool:
+    """Whether the word of an agent says no more than her own answer did: both wait, nothing moved, and every number was given."""
+    moved = {word.casefold() for word in _MOVED_RE.findall(in_traditional(line))} - {word.casefold() for word in _MOVED_RE.findall(in_traditional(answer))}
+    return bool(_WAITS_RE.search(line) and _WAITS_RE.search(answer) and not moved
+                and not collections.Counter(re.findall(r"\d+", line)) - collections.Counter(re.findall(r"\d+", answer)))
+
+
+def _is_same_report(line: str, post: str) -> bool:
+    """Whether a post of hers was this very line of an agent, as `PROGRESS_LINES` words it."""
+    for lines in PROGRESS_LINES.values():
+        for kind in ("answered", "later"):
+            before = lines[kind].partition("{line}")[0]
+            for start in (before, in_traditional(before)):
+                if post.startswith(start):
+                    return _line_key(post[len(start):]).startswith(_line_key(line))
     return False
 
 
@@ -6103,6 +6411,22 @@ def _is_english(text: str) -> bool:
     return known > 0 and (known >= 4 or known >= 0.4 * len(words))
 
 
+# Words that Chinese has and Japanese does not write so.
+_CHINESE_WORD_RE = re.compile(r"[呢嗎吗麼么哪這这們们沒没还說说對对您你她吧啊嘛啥咋搿弗嘸]")
+
+
+# A particle behind a Chinese word makes the sentence Japanese or Korean.
+_OTHER_GRAMMAR_RE = re.compile(r"[\u4e00-\u9fff」』](?:[のはがをにでともへや]|い(?=[。、！？\s]|$)|의|은|는|이|가|을|를|에|로|도|와|과)|です|ます|ください|[가-힣]{2,}(?:요|다|까)")
+
+
+def mostly_chinese(text: str) -> bool:
+    """Whether a text is Chinese that quotes a word of Japanese or Korean: 「哪來こころ」, 「실呢」."""
+    plain = _QUOTED_RE.sub(lambda quoted: quoted[0][-1], _URL_RE.sub("", text))
+    han, other = len(re.findall(f"[{HAN}]", plain)), len(re.findall(r"[\u3040-\u30ff\uac00-\ud7af]", plain))
+    words = len(_CHINESE_WORD_RE.findall(plain))
+    return bool(words and han >= other and not _OTHER_GRAMMAR_RE.search(plain)) or han >= 20 and han >= 6 * other
+
+
 def _line_language(line: str, aliases: Iterable[str] = (), *, chinese: bool = False) -> str:
     """The language a line is written in, "latin" for Latin letters that are not clearly English, or nothing when it
     does not show, as with a picture, a link or a word or two that several languages write alike. `chinese` says that
@@ -6117,7 +6441,7 @@ def _line_language(line: str, aliases: Iterable[str] = (), *, chinese: bool = Fa
     han, words = len(re.findall(f"[{HAN}]", cleaned)), len(re.findall(r"[^\W\d_\u3040-\U0003ffff]{2,}", cleaned))
     # A Chinese sentence may name a book in Vietnamese, and a Vietnamese one a book in Chinese.
     more = han > words if chinese or not VIETNAMESE.search(cleaned) else han >= 3 * words
-    if more and not re.search("[\u3040-\u30ff\uac00-\ud7af]", cleaned):
+    if more and (not re.search("[\u3040-\u30ff\uac00-\ud7af]", cleaned) or mostly_chinese(cleaned)) or mostly_chinese(cleaned) and re.search("[\uac00-\ud7af\u3040-\u30ff]", cleaned):
         own = _own_part(cleaned)
         return chinese_scripts().script(own) or ("zh-Hans" if SIMPLIFIED.search(own) else "zh" if han > 4 else "")
     language = language_of(cleaned)
@@ -6841,6 +7165,8 @@ class Decision:
     # The issue of `elsewhere` this belongs on, and whether it is a subject of its own although the member wants one issue.
     extends: str = ""
     separate: bool = False
+    # A further thing to make, beyond what the issue it follows asks for: "own" gets an issue, "here" stays on that one because the member wants it there.
+    further: str = ""
 
 
 NO_DECISION = Decision(open=False, confidence=0.0, title="", body="", labels=(), reply="", reason="", duplicate_of=None)
@@ -7988,7 +8314,9 @@ class Store:
             if col not in progress_cols:
                 self.db.execute(f"ALTER TABLE progress_asks ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
         self.db.execute("CREATE TABLE IF NOT EXISTS progress_milestones(dedupe_key TEXT PRIMARY KEY, room_id TEXT NOT NULL, job TEXT NOT NULL, state TEXT NOT NULL, line TEXT NOT NULL, "
-                        "ref TEXT NOT NULL, reply_to TEXT NOT NULL, line_at INTEGER NOT NULL, heard_at INTEGER NOT NULL, posted_at INTEGER NOT NULL DEFAULT 0)")
+                        "ref TEXT NOT NULL, reply_to TEXT NOT NULL, line_at INTEGER NOT NULL, heard_at INTEGER NOT NULL, posted_at INTEGER NOT NULL DEFAULT 0, told TEXT NOT NULL DEFAULT '')")
+        if "told" not in {row["name"] for row in self.db.execute("PRAGMA table_info(progress_milestones)")}:
+            self.db.execute("ALTER TABLE progress_milestones ADD COLUMN told TEXT NOT NULL DEFAULT ''")
         self.db.execute("CREATE TABLE IF NOT EXISTS tell_asks(event_id TEXT PRIMARY KEY, tell_id TEXT NOT NULL, version INTEGER NOT NULL, room_id TEXT NOT NULL, sender TEXT NOT NULL, "
                         "lang TEXT NOT NULL, said TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS tell_routes(tell_id TEXT PRIMARY KEY, room_id TEXT NOT NULL, event_id TEXT NOT NULL, lang TEXT NOT NULL)")
@@ -8282,6 +8610,11 @@ class Store:
             "SELECT e.ts, e.body, (SELECT a.sender FROM events a WHERE a.event_id=e.reply_to LIMIT 1) AS receiver_id, (SELECT p.display_name FROM events a JOIN people p ON p.room_id=a.room_id AND p.user_id=a.sender WHERE a.event_id=e.reply_to LIMIT 1) AS receiver "
             "FROM events e WHERE e.room_id=? AND e.sender=? AND e.msgtype='m.text' AND e.event_id NOT IN (SELECT event_id FROM relay_posts) ORDER BY e.ts DESC LIMIT ?",
             (room_id, user_id, limit)).fetchall()
+
+    def posts_since(self, room_id: str, user_id: str, since_ms: int) -> list[sqlite3.Row]:
+        """What the bot itself wrote in a room since then, newest first, with the message each post answers."""
+        return self.db.execute("SELECT body, reply_to, ts FROM events WHERE room_id=? AND sender=? AND ts>=? AND msgtype='m.text' AND event_id NOT IN (SELECT event_id FROM relay_posts) "
+                               "ORDER BY ts DESC", (room_id, user_id, since_ms)).fetchall()
 
     def own_posts(self, room_id: str, user_id: str, limit: int = 12) -> list[sqlite3.Row]:
         """What the bot itself wrote last in a room, newest first; what others post under its account is left out."""
@@ -9323,6 +9656,16 @@ class Store:
         ).fetchone()
         return int(row["number"]) if row is not None else None
 
+    def asked_for_by(self, accounts: Sequence[str], since_ms: int) -> list[sqlite3.Row]:
+        """The issues that were opened for these accounts since then, and those that got a comment for them, newest first, with their own line."""
+        marks = ",".join("?" * len(accounts))
+        return self.db.execute(
+            "SELECT i.repo || '#' || i.number AS place, i.title, i.room_id, i.event_id, i.created_at, e.body AS line FROM issues i JOIN events e ON e.event_id=i.event_id "
+            f"WHERE e.sender IN ({marks}) AND i.created_at>=? UNION ALL "
+            "SELECT x.repo, '', x.room_id, x.event_id, x.created_at, e.body FROM elsewhere x JOIN events e ON e.event_id=x.event_id "
+            f"WHERE e.sender IN ({marks}) AND x.created_at>=? AND x.state='opened' AND instr(x.repo, '#')>0 ORDER BY created_at DESC",
+            (*accounts, since_ms, *accounts, since_ms)).fetchall()
+
     def talk_issues(self, room_id: str, since_ms: int) -> list[sqlite3.Row]:
         """The issues opened from a room since then, oldest first, with who wrote the line each came from."""
         return self.db.execute(
@@ -9420,9 +9763,19 @@ class Store:
             (now_ms() - PROGRESS_LATE_MS,),
         ).fetchall()
 
-    def mark_milestone_posted(self, dedupe_key: str, posted_at: int | None = None) -> None:
-        self.db.execute("UPDATE progress_milestones SET posted_at=? WHERE dedupe_key=?", (posted_at if posted_at is not None else now_ms(), dedupe_key))
+    def mark_milestone_posted(self, dedupe_key: str, posted_at: int | None = None, told: str = "") -> None:
+        """A milestone is done with: it was posted, or left out because of what `told` names, the room itself or a copy of it."""
+        self.db.execute("UPDATE progress_milestones SET posted_at=?, told=? WHERE dedupe_key=?", (posted_at if posted_at is not None else now_ms(), told, dedupe_key))
         self.db.commit()
+
+    def milestones_told(self, room_id: str, since: int) -> list[sqlite3.Row]:
+        """The milestones a room has heard, be it by themselves or by an earlier post. Copies that were left out do not count."""
+        return self.db.execute("SELECT * FROM progress_milestones WHERE room_id=? AND posted_at>=? AND posted_at>0 AND told<>'copy'", (room_id, since)).fetchall()
+
+    def account_posts(self, room_id: str, user_id: str, since: int) -> list[str]:
+        """What was posted in a room under the bot's account, by herself and by agents, newest first."""
+        return [str(row["body"]) for row in self.db.execute(
+            "SELECT body FROM events WHERE room_id=? AND sender=? AND msgtype='m.text' AND ts>=? ORDER BY ts DESC", (room_id, user_id, since))]
 
     def keep_change(self, change_id: str, event_id: str, room_id: str, place: str, act: str, wanted: str) -> None:
         self.db.execute("INSERT OR IGNORE INTO issue_changes(change_id, event_id, room_id, place, act, wanted, created_at) VALUES(?,?,?,?,?,?,?)",
@@ -9985,6 +10338,7 @@ def _decision_from_dict(data: dict[str, Any]) -> Decision:
         if isinstance(data.get("notes"), dict) else (),
         extends=str(data.get("extends") or "").strip(),
         separate=data.get("separate") is True,
+        further=data["further"] if data.get("further") in ("own", "here") else "",
     )
 
 
@@ -10137,9 +10491,14 @@ def similar_title(left: str, right: str) -> bool:
     return jaccard >= 0.6 or ratio >= 0.8
 
 
-def find_duplicate(title: str, issues: Iterable[IssueRef]) -> IssueRef | None:
+def same_request(title: str, known: str, *, further: bool = False) -> bool:
+    """Whether two titles ask for the same. A further item of a series has nearly the title of the last one, so only the very same title counts for it."""
+    return normalize_title(title) == normalize_title(known) != "" if further else similar_title(title, known)
+
+
+def find_duplicate(title: str, issues: Iterable[IssueRef], *, further: bool = False) -> IssueRef | None:
     for issue in issues:
-        if similar_title(title, issue.title):
+        if same_request(title, issue.title, further=further):
             return issue
     return None
 
@@ -10253,9 +10612,9 @@ Open an issue only when all of these hold:
   3. **Bug report (`bug`):** `## Symptom` (page/book/crop/platform) + `## Expected Behavior` + `## Evidence` (exact error text, URL, or up to 3 short quotes).
   4. **Feature / UX request (`enhancement`):** `## Goal` + `## Proposed Behavior` (concrete details from the discussion).
 
-Do not open an issue for questions already answered in the log, casual chat, links without a request, something described as already done or planned elsewhere, personal disputes, moderation matters, or a duplicate of an open issue (give its number in duplicate_of). When an open issue already tracks the topic (duplicate_of is set) AND the discussion adds concrete new requirements, edge cases, repro steps, or explicitly asks to append details to that issue, set "open": false, set "duplicate_of" to that issue number, and put the concise new details in "comment" so the bot posts a follow-up comment on it; leave "comment" empty when nothing new should be appended. When the discussion confirms an open issue from open_issues is already resolved, fixed, or implemented on the live site/roadmap, or explicitly asks to close it as no longer needed, set "open": false, set "close_issue" to that open issue number, set "close_reason" to "completed" (or "not_planned"), and put a concise English Markdown closing note summarizing the community feedback in "comment". Never close an issue unless the log clearly confirms it is already resolved or explicitly requested to be closed.
+Do not open an issue for questions already answered in the log, casual chat, links without a request, something described as already done or planned elsewhere, personal disputes, moderation matters, or a duplicate of an open issue (give its number in duplicate_of). When an open issue already tracks the topic (duplicate_of is set) AND the discussion adds details to the very thing it asks for (requirements, edge cases, repro steps, a correction, a source), or explicitly asks to append to that issue, set "open": false, set "duplicate_of" to that issue number, and put the concise new details in "comment" so the bot posts a follow-up comment on it; leave "comment" empty when nothing new should be appended. When the discussion confirms an open issue from open_issues is already resolved, fixed, or implemented on the live site/roadmap, or explicitly asks to close it as no longer needed, set "open": false, set "close_issue" to that open issue number, set "close_reason" to "completed" (or "not_planned"), and put a concise English Markdown closing note summarizing the community feedback in "comment". Never close an issue unless the log clearly confirms it is already resolved or explicitly requested to be closed.
 
-"issues_elsewhere" lists open issues of the other repositories, and any issue of ours that fits when the caller speaks of one without its number. One marked "(closed)" is closed: choose it only when the caller wants something added to that one. When the caller wants something added to an issue that is there and none of the given ones is it, open nothing and ask in "reply" which one is meant. When one of them covers the subject, or the wish adds a further item to it (another dynasty for the same table, another case of the same fault), do not open a second issue: set "open" false, "extends" to its "issue" value, and put what is new in "comment" as English Markdown, with the member's words as evidence. When "call"."one_issue" is given, the member asked to keep this talk in that one issue: put every further item there the same way. Only when the wish is about another subject altogether, open an issue and set "separate" to true. Do not put access tokens, passwords, private contact details, @mentions, HTML or images in the issue or comment; quote only short lines from the log.
+"issues_elsewhere" lists open issues of the other repositories, and any issue of ours that fits when the caller speaks of one without its number. One marked "(closed)" is closed: choose it only when the caller wants something added to that one. When the caller wants something added to an issue that is there and none of the given ones is it, open nothing and ask in "reply" which one is meant. When one of them covers the very thing asked for, or the wish adds a detail to it (a source, a correction, another case of the same fault), do not open a second issue: set "open" false, "extends" to its "issue" value, and put what is new in "comment" as English Markdown, with the member's words as evidence. A further item (another character or dynasty for a table, another source, another page) is work of its own, and whoever finishes the first issue closes it without reading what came later: set "open" true with a title and a body that stand alone, "further" to "own", and the issue it follows in "extends", or in "duplicate_of" when it is one of open_issues. Several further items of one message make one issue. When the member wants it on that very issue, comment there as above with "further" set to "here". When "call"."one_issue" is given, the member asked to keep this talk in that one issue: put every further item there the same way, with "further" set to "here". Only when the wish is about another subject altogether, open an issue and set "separate" to true. Do not put access tokens, passwords, private contact details, @mentions, HTML or images in the issue or comment; quote only short lines from the log.
 
 When "call"."mode" is "auto", 大肥魚 has already taken the request in the chat. Open the issue whenever the log says what should change; an open question for the maintainer to decide is a fine issue too. When you are not sure whether the person wants an issue, set "open" true with "confidence" below 0.7; when a detail is missing without which nobody could act on it, set "open" false. In both cases "reply" is one short, natural question that settles it, and never says that anything was filed. When "call"."request" says they confirmed the issue, open it.
 
@@ -10283,6 +10642,7 @@ Return only JSON with this shape:
   "repo": "" or "owner/name from allowed_repos — the project the wish is about. How the chat bot 大肥魚 or its agents behave = mkpoli/fish-bot, whatever page the example shows. Otherwise a link in the talk to one of our sites decides first. Then the subject: topic pages, tables and charts (樂譜, 度量衡, 避諱, 族名, 聲韻, 方言字, 訓讀, 諧聲, 本字, 略字, 部首, the converter, anything under han.mkpo.li, and a new page or chart of that kind) = mkpoli/han-input; records and search of 珍字集覽/珍字/rare.glyphatlas.org = mkpoli/unencoded-db; IDS lookup and IDS工坊/IDS Workshop/ids.mkpo.li = mkpoli/ids-input; 組字器 and how a composed glyph is drawn = mkpoli/han-compose; mkpoli/writing-fails for Writing fails/文字事故集/글자 참사집/writing-fails.mkpo.li, mkpoli/matrix-relay-hub for QQ/Discord/Telegram/WeCom bridges & parenbot, mkpoli/glyph-cutter for 切圖器, mkpoli/han2ids for han2ids, mkpoli/tangut-input or khitan-input or jurchen-input for those IMEs; leave empty ONLY when it belongs to {repo}: glyphatlas.org itself, its roadmap, books and crops, and ids-bot",
   "extends": "" or the "issue" value from issues_elsewhere, or call.one_issue, that this belongs on,
   "separate": true only when call.one_issue is given and this is another subject altogether,
+  "further": "" or, when this asks for a thing beyond what the issue in extends or duplicate_of asks for, "own" for an issue of its own or "here" when the member wants it on that one,
   "close_issue": null or an integer open issue number to close,
   "close_reason": "" or "completed" or "not_planned"
 }"""
@@ -10682,12 +11042,62 @@ def format_recap(episodes: list[dict[str, str]], notes: list[str], request: str)
     return json.dumps({"request": request[-500:], "episodes": episodes, "notes": notes}, ensure_ascii=False)
 
 
+_PULL_SUMMARY_RE = re.compile(r"^\W*TL;?DR\b\W*(.+)$", re.IGNORECASE | re.MULTILINE)
+
+
+def pull_summary(body: str) -> str:
+    """The line that says what a pull request does. A title alone reads "1169 Jusong Guangyun forms", and nobody can tell that 1169 is a year."""
+    found = _PULL_SUMMARY_RE.search(body)
+    return " ".join(found[1].replace("*", "").replace("`", "").split())[:400] if found else ""
+
+
+# What the repositories are called in front of readers.
+PROJECT_NAMES = {
+    "glyph-atlas": "字形大圖譜 (Glyph Atlas)", "han-compose": "組字器 (han-compose)", "ids-input": "IDS工坊 (IDS Workshop)", "unencoded-db": "珍字集覽",
+    "han-input": "漢字苑 (Han Input)", "tangut-input": "西夏文輸入法 (Tangut Input)", "khitan-input": "契丹文輸入法 (Khitan Input)", "jurchen-input": "女真文輸入法 (Jurchen Input)",
+}
+
 DIGEST_TASK = """Write today's community digest for the room in the user message, as 大肥魚. Write every line in {language}: the greeting, your name for yourself and the closing line too. The other rooms talk in other languages, so put what you take from them into {language}.
-- First, what changed in our projects since yesterday: the merged pull requests and releases in "changes", grouped by project, each in plain words a non-programmer follows. Name the significant ones; fold small fixes into a few words. Keep a PR number where it helps; no URLs except at most one per project.
+- First, what changed in our projects since yesterday: the merged pull requests and releases in "changes", grouped by project, each in plain words a non-programmer follows. Name the significant ones; fold small fixes into a few words. "title" and "about" both say what a change is, and "about" has the real counts. Each change belongs to the "project" it stands under, and to no other. Keep a PR number where it helps; no URLs except at most one per project.
 - Then, briefly, what the other rooms talked about ("other_rooms"), one short line per lively room. Mention no one by name and quote nothing private. Never inflate a handful of test posts or single-topic images into a lively group debate; summarize them plainly or omit quiet rooms.
+- A year before the name of a book ("1169 Jusong Guangyun", a print of 1169) is its date and never a count.
+- Write the name of an old book in Chinese characters as "about" or the rooms give it, inside 《》, in every language: no reading of it in Hangul or in Vietnamese. When only a romanized name is given, keep that.
 - Leave out a part with nothing in it. Use only facts in the message; never guess what a change does beyond its title. When writing in Chinese, translate "locale" / "i18n" as 語言/界面語言/語言版本 — never 語系/语系 (which means language family).
-- 4 to 12 short lines, plain text, one item per line; open with a cute one-line greeting and end with a short cheerful line. Readers live in many time zones, so the greeting fits any time of day.
+- 4 to 12 short lines, plain text, one item per line; open with a cute one-line greeting and end with a short cheerful line. Readers live in many time zones, so the greeting names no time of day: no "good morning", 早, おはよう, 좋은 아침 or chào buổi sáng, and no "good evening" either.
 Return only json: {{"text": "the digest"}}"""
+
+
+_TIME_GREETING_RE = re.compile(
+    r"(?:大家|各位[^，。！\n]{0,4}|老[师師][们們]?|^)[，, ]?早(?:[呀啊安上哦喔！!，,～~]|$)|早安|早上好|晚上好|晚安|おはよう|こんばん[はわ]|좋은 (?:아침|저녁)|good (?:morning|evening)|chào buổi (?:sáng|tối)", re.IGNORECASE)
+_DATED_NAME_RE = re.compile(r"(?<![\d#.,])(1[0-9]\d\d|[6-9]\d\d|20\d\d)(?=\s+(?:[A-Z][a-z]|[《\u3400-\u9fff]))|[（(](1[0-9]\d\d|[6-9]\d\d|20\d\d)[)）]")
+_YEAR_COUNTED = r"\s*(?:余|餘|多)?\s*(?:[條条個个種种件字頁页項项点點組组]|개|종|건|자\b|가지|점|(?:[a-z]+ ){0,2}?(?:forms|entries|characters|glyphs|rows|records)\b|(?:hình|chữ|mục|dạng|bản)\b)"
+_NAMED_BOOK_RE = re.compile(r"[『《]([^『』《》\n]{2,30})[』》]\s*([（(][^（）()\n]*[)）])?")
+
+
+def digest_faults(text: str, changes: Iterable[Mapping[str, Any]], language: str, shown: str = "") -> list[str]:
+    """What in a digest goes against the day's changes or the rooms it is for. `shown` is the whole message it was written from."""
+    faults = []
+    first = text.strip().split("\n")[0]
+    if _TIME_GREETING_RE.search(first):
+        faults.append("The greeting names a time of day. Readers live in many time zones, so greet without one.")
+    given = "\n".join(f"{one.get('title') or ''}\n{one.get('about') or ''}" for change in changes for one in change.get("merged") or [] if isinstance(one, Mapping))
+    years = {year for found in _DATED_NAME_RE.findall(given) for year in found if year}
+    for year in sorted(years):
+        if re.search(rf"(?<!\d){year} (?:[A-Z]\w+ )?(?:v?\d+(?:\.\d+)+ )?(?:[a-z]+ )?(?:forms|entries|characters|glyphs|rows|records)\b", given):
+            # "1200 Unicode characters" is a count.
+            continue
+        if re.search(rf"(?<!\d){year[:-3]},?{year[-3:]}{_YEAR_COUNTED}", text):
+            faults.append(f"{year} is the year of a book, and the digest counts with it. Take the count from \"about\", or give none.")
+    if language.casefold() in ("korean", "vietnamese"):
+        read = [found[1] for found in _NAMED_BOOK_RE.finditer(text) if not re.search(r"[\u3400-\u9fff]", found[0]) and found[1] not in given and found[1] not in shown]
+        if read:
+            faults.append(f"These books are named by a reading of yours: {', '.join(dict.fromkeys(read))}. Write the name in Chinese characters inside 《》, as the message gives it.")
+    return faults
+
+
+def digest_again(faults: Sequence[str]) -> str:
+    """What is added to the request when a digest goes back."""
+    return "\n\nYour last digest had these faults. Write it again without them:\n" + "\n".join(f"- {fault}" for fault in faults)
 
 
 def format_digest(room_name: str, changes: list[dict[str, Any]], other_rooms: dict[str, list[sqlite3.Row]]) -> str:
@@ -10703,7 +11113,8 @@ def format_digest(room_name: str, changes: list[dict[str, Any]], other_rooms: di
     payload = {
         "room": room_name[:200],
         "date": local_day(now_ms()),
-        "changes": [change for change in changes if change["merged"] or change["released"]],
+        "changes": [{"project": PROJECT_NAMES.get(str(change.get("repo") or "").rpartition("/")[2], str(change.get("repo") or "")), **change}
+                    for change in changes if change["merged"] or change["released"]],
         "other_rooms": others,
     }
     return json.dumps(payload, ensure_ascii=False)
@@ -12184,25 +12595,40 @@ class DeepSeek(Model):
                other_rooms: dict[str, list[sqlite3.Row]]) -> str:
         """Fallback daily digest using DeepSeek when Gemini is unavailable."""
         system = f"{PERSONA_CORE}\n\n{DIGEST_TASK.format(language=language)}"
-        user = format_digest(room_name, changes, other_rooms)
+        user = asked = format_digest(room_name, changes, other_rooms)
+        first, worst = "", 0
         last: Exception | None = None
-        for _ in range(2):
+        for attempt in range(2):
             try:
-                content = self._ask(system, user, [], kind="digest", timeout=MEMORY_TIMEOUT)
+                content = self._ask(system, asked, [], kind="digest", timeout=MEMORY_TIMEOUT)
                 text = _json_object(content).get("text") if content.strip() else None
                 if not isinstance(text, str) or not text.strip():
                     raise TypeError("the digest has no text")
+                if faults := digest_faults(text, changes, language, user):
+                    log.warning("a digest in %s has faults: %s", language, faults)
+                    if first and len(faults) > worst:
+                        return first
+                    if attempt == 0:
+                        worst = len(faults)
+                        first, asked = text.strip()[:MAX_REPLY], user + digest_again(faults)
+                        continue
                 return text.strip()[:MAX_REPLY]
             except SpendError:
+                if first:
+                    return first
                 raise
             except (TypeError, ValueError, ModelError) as error:
                 if isinstance(error, ModelError) and (
                     error.status in (429, 502, 503, 504)
                     or "circuit breaker" in str(error).lower()
                 ):
+                    if first:
+                        return first
                     raise
                 last = error
                 log.warning("DeepSeek digest answer unusable: %s", error)
+        if first:
+            return first
         raise ModelError(str(last or "no digest"))
 
     def recap(self, language: str, episodes: list[dict[str, str]], notes: list[str], request: str = "") -> str:
@@ -12926,24 +13352,40 @@ class Gemini(Model):
             "store": False,
         }
         last: Exception | None = None
-        for _ in range(2):
+        first, worst = "", 0
+        user = body["input"]
+        for attempt in range(2):
             try:
                 answer = self._post(body, timeout=MEMORY_TIMEOUT, kind="digest")
                 content = _interaction_text(answer)
                 text = _json_object(content).get("text") if content.strip() else None
                 if not isinstance(text, str) or not text.strip():
                     raise TypeError("the digest has no text")
+                if faults := digest_faults(text, changes, language, user):
+                    log.warning("a digest in %s has faults: %s", language, faults)
+                    if first and len(faults) > worst:
+                        return first
+                    if attempt == 0:
+                        worst = len(faults)
+                        first, body["input"] = text.strip()[:MAX_REPLY], user + digest_again(faults)
+                        continue
                 return text.strip()[:MAX_REPLY]
             except SpendError:
+                if first:
+                    return first
                 raise
             except (TypeError, ValueError, ModelError) as error:
                 if isinstance(error, ModelError) and (
                     error.status in (429, 502, 503, 504)
                     or "circuit breaker" in str(error).lower()
                 ):
+                    if first:
+                        return first
                     raise
                 last = error
                 log.warning("digest answer unusable: %s", error)
+        if first:
+            return first
         raise ModelError(str(last or "no digest"))
 
     def recap(self, language: str, episodes: list[dict[str, str]], notes: list[str], request: str = "") -> str:
@@ -13169,7 +13611,7 @@ class GitHub:
         reason = state_reason if state_reason in ("completed", "not_planned") else "completed"
         comment_url = ""
         if body.strip():
-            comment_url = self.comment_issue(number, body, repo=target)
+            comment_url = self.comment_issue(number, f"{CLOSING_MARK}\n{body}", repo=target)
         try:
             answer = self._call("PATCH", f"/repos/{target}/issues/{number}", {
                 "state": "closed",
@@ -13188,7 +13630,7 @@ class GitHub:
             at = pull.get("merged_at") if isinstance(pull, dict) else None
             if isinstance(at, str) and datetime.datetime.fromisoformat(at) >= since:
                 merged.append({"number": pull.get("number"), "title": str(pull.get("title") or "")[:200],
-                               "url": pull.get("html_url")})
+                               "about": pull_summary(str(pull.get("body") or "")), "url": pull.get("html_url")})
         released = []
         releases = self._call("GET", f"/repos/{repo}/releases?per_page=10")
         for release in releases if isinstance(releases, list) else []:
@@ -18047,6 +18489,8 @@ class Lookup:
         self.nothing_asked = ""
         self.unasked_with = None
         self.caller = ""
+        # What the member asked for, once it was looked up in this turn; None before.
+        self.their_jobs: list[dict[str, Any]] | None = None
         self.told = False
         self._library_told = False
         self.library_writes_succeeded: set[str] = set()
@@ -18583,6 +19027,7 @@ class Lookup:
                 {
                     "about": {"type": "string", "description": "What the job is about, in the words the talk has for it: the book, the page, the feature."},
                     "ref": {"type": "string", "description": "The issue or pull request, such as mkpoli/glyph-atlas#12, when the talk names one."},
+                    "mine": {"type": "boolean", "description": "True when the member asks about everything they gave you to do and names no single job: the answer lists what they asked for, and only that."},
                 },
                 ["about"],
             ))
@@ -19950,7 +20395,9 @@ class Lookup:
             number = args.get("number")
             if not isinstance(number, int) or isinstance(number, bool) or number <= 0:
                 raise ValueError("number must be a positive integer")
-            return self.github.item(target, number)
+            found = self.github.item(target, number)
+            later = asked_later(found)
+            return {**found, "asked_later_note": ASKED_LATER_NOTE, "asked_later": later} if later else found
         raise ValueError(f"no tool named {name}")
 
     def _change_issue(self, repo: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -23136,7 +23583,8 @@ class Lookup:
         merged = {True: "merged", False: "closed without being merged"}
         ended = merged.get(item.get("merged"), "closed") if item["pull_request"] else item["closed_as"] or "closed"
         return {"title": item["title"], "ref": place, "url": item["url"], "github": ended, **({"closed": item["closed"]} if item["closed"] else {}),
-                "last_comments": [comment["body"] for comment in item["comments"] if not comment["author"].endswith("[bot]")][-2:]}
+                "last_comments": [comment["body"] for comment in item["comments"] if not comment["author"].endswith("[bot]")][-2:],
+                **({"asked_later": later, "asked_later_note": ASKED_LATER_NOTE} if (later := asked_later(item)) else {})}
 
     def _linked_prs(self, place: str) -> list[dict[str, Any]]:
         """Open or merged pull requests in the same repository referencing an issue."""
@@ -23204,9 +23652,59 @@ class Lookup:
                 break
         return prs
 
+    def jobs_of(self, user_id: str, room_id: str) -> list[dict[str, Any]]:
+        """What a member has asked for in the last three weeks, newest first, with how it stands. What began in a
+        room that is none of the community's is told only there."""
+        if self.progress is None or not user_id:
+            return []
+        board = [job for job in self.progress.board().get("jobs", []) if job["room_id"] in ("", room_id) or self.progress.shared(job["room_id"])]
+        shown: dict[str, dict[str, Any]] = {}
+        by_ref = {job["ref"].casefold(): job for job in board if job["ref"]}
+        accounts = self.store.accounts_of(user_id)
+        for row in self.store.asked_for_by(accounts, now_ms() - THEIR_JOBS_MS):
+            place = str(row["place"])
+            if str(row["room_id"]) != room_id and not self.progress.shared(str(row["room_id"])):
+                continue
+            one = shown.setdefault(place.casefold(), {"ref": place, "title": "", "their_words": " ".join(_own_lines(str(row["line"])).split())[:120], "asked": stamp(int(row["created_at"])), "_at": int(row["created_at"]), "_issue": True})
+            one["title"] = one["title"] or str(row["title"])
+        # A job may have begun with their line and have no issue.
+        for job in board:
+            if job["event_id"] and job["ref"].casefold() not in shown:
+                line = self.store.db.execute("SELECT sender, body, ts FROM events WHERE event_id=?", (job["event_id"],)).fetchone()
+                if line is not None and line["sender"] in accounts and int(line["ts"]) >= now_ms() - THEIR_JOBS_MS:
+                    shown[job["ref"].casefold() or job["id"]] = {"ref": job["ref"], "title": job["title"], "their_words": " ".join(_own_lines(str(line["body"])).split())[:120],
+                                                                 "asked": stamp(int(line["ts"])), "_at": int(line["ts"]), "_job": job}
+        found = sorted(shown.values(), key=lambda one: -one["_at"])[:THEIR_JOBS]
+        opened: dict[str, dict[int, str]] = {}
+        # One list for each repository. After a failure nothing more is read, since an answer waits for this.
+        for repo in dict.fromkeys(one["ref"].partition("#")[0] for one in found if one.get("_issue")):
+            if self.github is None or len(opened) >= THEIR_JOBS_REPOS:
+                break
+            try:
+                opened[repo] = dict(self.github.open_in(repo))
+            except GitHubError as error:
+                log.warning("how the jobs of a member stand in %s: %s", repo, error)
+                break
+        for one in found:
+            del one["_at"]
+            job = one.pop("_job", None) or by_ref.get(one["ref"].casefold())
+            if job:
+                one["title"] = one["title"] or job["title"]
+                one |= {name: job[name] for name in ("state", "line") if job[name]} | ({"line_written": stamp(job["at"])} if job["line"] and job["at"] else {})
+            repo, _, number = one["ref"].partition("#")
+            if one.pop("_issue", False):
+                titles = opened.get(repo)
+                # The list ends after five pages.
+                one["issue"] = "unknown" if titles is None or int(number) not in titles and len(titles) >= 400 else "open" if int(number) in titles else "closed"
+                one["title"] = one["title"] or (titles or {}).get(int(number), "")
+        return found
+
     def _job_progress(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.progress is None or not self.here or not self.asked_in:
             raise ValueError("nobody can be asked from here")
+        if args.get("mine") is True:
+            self.their_jobs = self.jobs_of(self.caller, self.here)
+            return {"jobs_of_this_member": self.their_jobs, "note": THEIR_JOBS_NOTE}
         about, ref = _one_line(args.get("about"), 200), str(args.get("ref") or "").strip()
         if ref and not re.fullmatch(r"[\w.-]+/[\w.-]+#\d{1,7}", ref):
             ref = ""
@@ -23223,7 +23721,7 @@ class Lookup:
             if job["state"] in _JOB_ENDS or now - job["at"] < LINE_FRESH_MS:
                 if linked := self._linked_prs(place):
                     known["linked_prs"] = linked
-                return {**known, "confirmed": True, "note": "Say it in your own words with the time of the line. Merged is not live, and only \"sent\" means it is there. Promise no date."}
+                return {**known, "confirmed": True, "note": "Say it in your own words with the time of the line. Merged is not live, and only \"sent\" means it is there, for what the line names and nothing else. Promise no date."}
         if closed := self._closed_issue(place):
             if not (job and job["line"]):
                 # Nobody wrote about it, and the board calls it waiting for want of a line. GitHub knows how it ended.
@@ -24082,6 +24580,30 @@ def issue_body(decision: Decision, room_id: str, room_name: str, events: list[sq
     if footer.strip() not in body:
         body = body[:max(0, MAX_BODY - len(footer))].rstrip() + footer
     return body[:MAX_BODY]
+
+
+# Whoever works on an issue reads its text and may close it with what that asks. These stand on a wish that came later.
+FURTHER_MARK = "**This asks for more than the issue did before.** Please keep the issue open until this is made too, or open one for it first."
+
+
+def further_note(text: str) -> str:
+    """A wish that is written on an issue for something else, with the request to keep that issue open for it."""
+    return text if not text.strip() or FURTHER_MARK in text else f"{FURTHER_MARK}\n\n{text.strip()}"
+
+
+def asked_later(item: Mapping[str, Any]) -> list[str]:
+    """What members had written on an issue that is closed by now. Her closing notes open with a mark of their own."""
+    if item.get("state") != "closed" or item.get("pull_request"):
+        return []
+    return [str(comment["body"]).removeprefix(COMMENT_OPENING).strip()[:300] for comment in item.get("comments") or []
+            if str(comment.get("body") or "").startswith(COMMENT_OPENING)]
+
+
+_FOLLOWS_RE = re.compile(r"\n\nFollows on \S+#\d+, which can be closed without this\.")
+# Stands before a note of hers that closes an issue, so that it is not taken for a wish.
+CLOSING_MARK = "<!-- closing note -->"
+ASKED_LATER_NOTE = ("asked_later is what members had written on the issue after it was opened. That it is closed does not show that a wish among them was made: "
+                    "never call such a wish done, and say that it is not confirmed.")
 
 
 # The account belongs to the project, so its name does not tell a reader who wrote a comment.
@@ -26563,6 +27085,12 @@ class Bot:
     def _language(self, room_id: str, event_id: str, line: str | None = None) -> str:
         """The language of what she answers to a message."""
         row = self.store.db.execute("SELECT sender, ts, body FROM events WHERE event_id=?", (event_id,)).fetchone()
+        if line is None:
+            # What is added to a reply of hers is in the language of that reply.
+            said = [str(item["content"].get("body") or "") for item in self._outbox.get(room_id, []) if item.get("answers") == event_id or item.get("held") and self._awaiting.get(room_id) == event_id]
+            said += [str(post["body"]) for post in self.store.db.execute("SELECT body FROM events WHERE room_id=? AND sender=? AND reply_to=?", (room_id, self.user_id, event_id))]
+            if any(len(re.findall(f"[{HAN}]", text)) >= 4 and mostly_chinese(text) for text in said) and not language_of(str(row["body"]) if row else "").startswith("zh"):
+                line = "\n".join(said)
         line = line if line is not None else str(row["body"]) if row else ""
         earlier = self._earlier_lines(room_id, str(row["sender"]), int(row["ts"])) if row else ()
         return _reply_language(line, room_name=self._room(room_id)[0], aliases=self.config.aliases, earlier=earlier)
@@ -26635,6 +27163,8 @@ class Bot:
         called = self._resolve_mentions(room_id, text) if as_dianxia(text) != text else []
         text = self._in_writers_script(room_id, answers or reply_to or "", [text])[0]
         text = _replace_idc_table_headers(text)
+        if (extra_content or {}).get("org.glyphatlas.digest"):
+            text = _SAME_TWICE_RE.sub(r"\1", text)
         for number, part in enumerate(_split_for_sign(text)):
             signed = with_own_sign(part)
             content: dict[str, Any] = {**(extra_content or {}), "msgtype": "m.text", "body": signed}
@@ -27271,6 +27801,10 @@ class Bot:
                 facts = {**facts, "issues_not_open_yet": waiting[-5:]}
             if self.lookup is not None:
                 self.lookup.elsewhere, self.lookup.changes, self.lookup.asked_in = self.elsewhere, self.changes, event_id
+                self.lookup.their_jobs = None
+                if trigger is not None and trigger < len(events) and asks_own_jobs(str(events[trigger]["body"])) and self.progress is not None:
+                    self.lookup.their_jobs = self.lookup.jobs_of(str(events[trigger]["sender"]), room_id)
+                    facts = {**facts, "jobs_of_this_member": self.lookup.their_jobs, "jobs_of_this_member_note": THEIR_JOBS_NOTE}
             if self.tells is not None:
                 self.lookup.told_before = any(row["room_id"] == room_id and row["sent_version"] >= row["version"] for row in self.store.tells(now_ms() - TELL_OPEN_MS))
             if self.tells is not None and (told := [row for row in self.store.tells(now_ms() - TELL_OPEN_MS) if row["room_id"] == room_id]):
@@ -27755,6 +28289,11 @@ class Bot:
                 log.info("a reply in %s goes out without its word on whose accounts are whose", room_id)
                 lang = self._language(room_id, event_id, called_line)
                 act = dataclasses.replace(act, say=(NO_GUESS_LINES.get(lang) or NO_GUESS_LINES["en"],))
+            if trigger is not None and trigger < len(events) and act.say:
+                writer = str(events[trigger]["sender"])
+                heard = self.store.find_identity(writer)
+                called = [names.get(writer, ""), *((heard or {}).get("aliases") or ())]
+                act = dataclasses.replace(act, say=tuple(with_whole_name(line, called, self.store.names_heard()) for line in act.say))
             act = self._without_repeats(room_id, act, trigger, str(events[trigger]["sender"]) if trigger is not None and trigger < len(events) else "")
             if any(says_cannot_comment(line) for line in act.say) and trigger is not None and trigger < len(events) and self.github is not None:
                 log.info("a reply in %s goes out without the word that she cannot write on GitHub", room_id)
@@ -28867,10 +29406,12 @@ class Bot:
             elif left := self._left_place(event_id):
                 place = left if left.partition("#")[0] == repo else ""
             elif repo != home:
-                place = next((place for place, title in elsewhere if place.partition("#")[0] == repo and similar_title(decision.title, title)), "")
+                place = next((place for place, title in elsewhere if place.partition("#")[0] == repo and same_request(decision.title, title, further=decision.further == "own")), "")
         note, taken = "", bool(place)
         if place:
-            note = f"**{decision.title.strip()}**\n\n{decision.body.strip()}" if decision.open else decision.comment.strip()
+            further = decision.open or bool(decision.further)
+            note = f"**{decision.title.strip()}**\n\n{_FOLLOWS_RE.sub('', decision.body).strip()}" if decision.open else decision.comment.strip()
+            note = further_note(note) if further else note
         line = self.store.db.execute("SELECT body, reply_to FROM events WHERE event_id=?", (wish or event_id,)).fetchone()
         told = self._doubles_told()
         fresh = [number for number in doubles if f"{keeper}{number}" not in told and self._still_open(f"{keeper.partition('#')[0]}{number}")]
@@ -28965,6 +29506,11 @@ class Bot:
         box = self._outbox.get(room_id, [])
         held = [item for item in box if item.get("held")]
         linked = bool(_ISSUE_LINK_RE.search(text))
+        if linked:
+            # The desk chose the issue after the reply was written, so the reply can name another one.
+            numbers = {link.rsplit("/", 1)[1] for link in _ISSUE_LINK_RE.findall(text)}
+            for item in held:
+                item["content"]["body"] = without_other_issues(item["content"]["body"], numbers)
         if not linked:
             box[:] = [item for item in box if not item.get("noted")]
             for item in held:
@@ -29168,6 +29714,7 @@ class Bot:
                 log.warning("%s issue desk unavailable, falling back to %s: %s",
                             prov_name, decide_cands[idx + 1][0], error)
         assert decision is not None
+        decision = self._followed(decision, call)
         after_chat = getattr(self, "_after_chat_event", "") == event_id
         if (decision.open or decision.title or decision.comment or decision.note or decision.notes or decision.extends) and self._kept_private(
                 room_id, event_id, decision, quiet=quiet):
@@ -29176,6 +29723,7 @@ class Bot:
             own = dict(decision.notes)
             notes = [(place, text) for place in call.linked if (text := own.get(place) or decision.note)]
             if notes:
+                notes = [(place, further_note(text) if decision.further else text) for place, text in notes]
                 asked = dataclasses.replace(decision, open=False, duplicate_of=None, close_issue=None, extends=notes[0][0], comment=notes[0][1])
                 if len(notes) > 1 or not self._on_the_one_issue(room_id, event_id, asked, names, ((notes[0][0], ""),)):
                     self._notes_on(room_id, event_id, notes, names)
@@ -29189,6 +29737,16 @@ class Bot:
                                  after_chat=after_chat, direct=direct, promised=promised)
             return
         self._decide(room_id, event_id, call, decision, events, names, open_issues, after_chat=after_chat, owed=owed)
+
+    def _followed(self, decision: Decision, call: Call) -> Decision:
+        """A further wish as an issue of its own that names the one it follows, or as a comment that asks to keep that one open when it has to stay there."""
+        before = decision.extends or (f"{self.github.repo}#{decision.duplicate_of}" if decision.duplicate_of is not None and self.github is not None else "")
+        if not decision.further or not before or decision.close_issue is not None:
+            return decision
+        if decision.further == "own" and decision.open and not call.one_issue:
+            return dataclasses.replace(decision, extends="", duplicate_of=None, comment="",
+                                       body=f"{decision.body.strip()}\n\nFollows on {before}, which can be closed without this.")
+        return dataclasses.replace(decision, comment=further_note(decision.comment))
 
     def _decide_quietly(self, room_id: str, event_id: str, decision: Decision, events: list[sqlite3.Row],
                         names: dict[str, str], open_issues: list[IssueRef], *,
@@ -29215,7 +29773,7 @@ class Bot:
                 return
         duplicate = next((item for item in open_issues if item.number == decision.duplicate_of), None)
         if duplicate is None and decision.open:
-            duplicate = find_duplicate(decision.title, open_issues)
+            duplicate = find_duplicate(decision.title, open_issues, further=decision.further == "own")
         if duplicate is not None:
             if decision.comment.strip() and self.github is not None:
                 url = self._comment_here(room_id, event_id, duplicate.number, decision.comment, names)
@@ -29281,7 +29839,7 @@ class Bot:
                 return
         duplicate = next((item for item in open_issues if item.number == decision.duplicate_of), None)
         if duplicate is None and decision.open:
-            duplicate = find_duplicate(decision.title, open_issues)
+            duplicate = find_duplicate(decision.title, open_issues, further=decision.further == "own")
         if duplicate is not None:
             if decision.comment.strip() and self.github is not None:
                 url = self._comment_here(room_id, event_id, duplicate.number, decision.comment, names)
@@ -29458,7 +30016,7 @@ class Bot:
         body = re.sub(r"(\nFrom the Matrix discussion in [^\n]*?) Participants: [^\n]*$", r"\1", body)
         # A second line on a matter whose issue is still on its way is no second issue. The first line keeps its own number.
         kept = next((one for one in self.store.elsewheres(room_id) if one["repo"] == repo and one["event_id"] != event_id
-                     and one["state"] != "refused" and similar_title(decision.title, str(one["title"]))), None)
+                     and one["state"] != "refused" and same_request(decision.title, str(one["title"]), further=decision.further == "own")), None)
         row = kept or self.elsewhere.open(room_id, event_id, repo, decision.title, body, lang, names=names.values())
         if kept is None:
             self.store.set_elsewhere(event_id, repo, told={"opened": "number", "refused": "given up"}.get(row["state"], "later"))
@@ -29478,7 +30036,7 @@ class Bot:
         """Give the answers of the agents under the questions, and after ten minutes without one the last line, once."""
         if self.progress is None:
             return
-        now = now_ms()
+        now, told = now_ms(), set()
         for row in self.store.progress_open():
             event_id, room_id = str(row["event_id"]), str(row["room_id"])
             state = "answered" if row["state"] == "answered" else "silent" if row["said"] in ("", "asked") and (
@@ -29489,17 +30047,39 @@ class Bot:
                     and _is_redundant_progress_followup(str(row["prev_state"] or ""), str(row["prev_line"] or ""), str(row["job_state"] or ""), str(row["line"] or ""))):
                 self.store.set_progress(event_id, said="answered")
                 continue
+            line, kind = str(row["line"] or ""), state if row["line"] and row["line_at"] else "nothing"
+            if kind == "answered":
+                asker = self.store.sender_of(event_id)
+                posts = self.store.posts_since(room_id, self.user_id, min(int(row["asked_at"]), now - 3_600_000))
+                answers = [str(post["body"]) for post in posts if str(post["reply_to"] or "") == event_id]
+                # Two messages of one member about one job bring the same line twice.
+                again = (room_id, asker, _line_key(line)) in told or any(
+                    _is_same_report(line, str(post["body"])) for post in posts if post["reply_to"] and self.store.sender_of(str(post["reply_to"])) == asker)
+                if again or any(_adds_nothing(line, answer) for answer in answers):
+                    self.store.set_progress(event_id, said="answered")
+                    continue
+                # She has said how it stands, and now somebody who knows says it.
+                kind = "later" if answers else kind
+                repo, _, number = str(row["ref"] or "").partition("#")
+                if number and not re.search(rf"(?<![\w./-])#{number}(?!\d)|{re.escape(repo.rpartition('/')[2])}(?: ?#|/(?:issues|pull)/){number}(?!\d)", line):
+                    line = f"{line.rstrip('。. ')}（{repo.rpartition('/')[2]} #{number}）" if str(row["lang"]) in ("zh-Hans", "zh-Hant", "ja") else f"{line} ({repo.rpartition('/')[2]} #{number})"
             lines = PROGRESS_LINES.get(str(row["lang"])) or PROGRESS_LINES["en"]
-            text = lines[state if row["line"] and row["line_at"] else "nothing"].format(line=row["line"], at=stamp(int(row["line_at"])))
+            text = lines[kind].format(line=line, at=stamp(int(row["line_at"])))
             try:
                 self._post(room_id, text, f"fish-pg-{hashlib.sha256(f'{state} {event_id}'.encode()).hexdigest()[:40]}", reply_to=event_id)
             except MatrixError as error:
                 log.warning("saying how far a job is in %s: %s", room_id, error)
                 continue
+            if state == "answered":
+                told.add((room_id, self.store.sender_of(event_id), _line_key(str(row["line"] or ""))))
             self.store.set_progress(event_id, said=state)
         for ms in self.store.milestones_pending():
             room_id = str(ms["room_id"])
             if room_id not in self.active_rooms or self._outbox.get(room_id) or self.store.setting(f"quiet:{room_id}") or not agents_may_answer(now):
+                continue
+            if told := self._milestone_told(ms):
+                log.info("milestone %s in %s is left out: %s", ms["job"] or ms["ref"], room_id, told)
+                self.store.mark_milestone_posted(str(ms["dedupe_key"]), now, told)
                 continue
             reply_to = str(ms["reply_to"] or "")
             lang = self._language(room_id, reply_to)
@@ -29510,6 +30090,21 @@ class Bot:
                 log.warning("posting progress milestone in %s: %s", room_id, error)
                 continue
             self.store.mark_milestone_posted(str(ms["dedupe_key"]), now)
+
+    def _milestone_told(self, ms: sqlite3.Row) -> str:
+        """What has already told a room of a milestone: "copy" for a line like it, "room" for the thing itself, or nothing.
+        The time for a copy counts from when it was heard, so that one that had to wait does not come out later."""
+        room_id, line = str(ms["room_id"]), str(ms["line"])
+        if any(_same_milestone(dict(told), dict(ms)) for told in self.store.milestones_told(room_id, int(ms["heard_at"]) - SAME_NEWS_MS)):
+            return "copy"
+        if ms["state"] != "sent":
+            return ""
+        # A name after # is looked up only when the line has one.
+        alias = self.matrix.canonical_alias(room_id).lstrip("#") if re.search(r"[#＃][^\W\d]", line) else ""
+        if _says_told_in(line, (self._room(room_id)[0], alias, alias.partition(":")[0])):
+            return "room"
+        posts = self.store.account_posts(room_id, self.user_id, min(int(ms["line_at"]), int(ms["heard_at"])) - TOLD_BEFORE_MS)
+        return "room" if any(_told_by_post(line, str(ms["ref"]), post) for post in posts if not _is_milestone_post(post)) else ""
 
     @property
     def tells(self) -> Tells | None:
@@ -29628,7 +30223,7 @@ class Bot:
             if decision.duplicate_of is not None:
                 duplicate = next((item for item in open_issues if item.number == decision.duplicate_of), None)
             if duplicate is None:
-                duplicate = find_duplicate(decision.title, open_issues)
+                duplicate = find_duplicate(decision.title, open_issues, further=decision.further == "own")
             if duplicate is not None:
                 link = f"#{duplicate.number}: {duplicate.url}"
                 lang = self._language(room_id, event_id)
