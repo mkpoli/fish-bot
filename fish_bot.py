@@ -15855,13 +15855,15 @@ class BrowserPageError(ModelError):
         self.code = code
 
 
-def _fetch_browser_page(endpoint: str, token: str, url: str, *, timeout: float = 65.0) -> dict[str, Any]:
+def _fetch_browser_page(endpoint: str, token: str, url: str, *, timeout: float = 75.0) -> dict[str, Any]:
     """Read a page through browser_page_bridge.mjs, which opens it in a Vivaldi with an empty profile."""
     safe_url = _encode_url(url)
     try:
         _assert_public_url(safe_url)
     except ValueError as err:
         raise BrowserPageError(str(err), "refused_address") from None
+    except ModelError as err:
+        raise BrowserPageError(str(err), "unreachable") from None
     request = urllib.request.Request(
         endpoint.rstrip("/") + "/page", data=json.dumps({"url": safe_url}).encode("utf-8"), method="POST",
         headers={"Content-Type": "application/json", "User-Agent": USER_AGENT, "Authorization": f"Bearer {token}"})
@@ -19683,6 +19685,7 @@ class Lookup:
             )
             try:
                 twitter_page = None
+                refusal = ""  # what the site answered to the plain fetch when it turned it away
                 with contextlib.suppress(ModelError):
                     twitter_page = _fetch_twitter_status_detail(url)
                 if twitter_page is not None:
@@ -19691,7 +19694,12 @@ class Lookup:
                     try:
                         page = _fetch_rendered_page(url)
                     except ModelError:
-                        page = _fetch_page_text(url)
+                        try:
+                            page = _fetch_page_text(url)
+                        except ModelError as plain_err:
+                            if not self.page_browser_url or not re.search(r"answered (?:403|406)$", str(plain_err)):
+                                raise
+                            refusal, page = str(plain_err), {"title": "", "content": "", "rendered": True}
                 else:
                     page = None
                     for _, prov_model in fetch_cands:
@@ -19744,7 +19752,7 @@ class Lookup:
                                                 ),
                                             }
                                     if self.page_browser_url and re.search(r"answered (?:403|406)$", str(primary_err)):
-                                        page = {"title": "", "content": "", "rendered": True}
+                                        refusal, page = str(primary_err), {"title": "", "content": "", "rendered": True}
                                     elif re.search(r"answered (?:401|403)$", str(primary_err)):
                                         return {"url": url, "error": str(primary_err), "note": REFUSED_PAGE_NOTE}
                                     else:
@@ -19756,17 +19764,17 @@ class Lookup:
                                 page = rendered
                 # What a page fills in by script is missing from its plain text, though the rest of it reads well.
                 lacks = bool(find_q) and not _page_holds(page, find_q)
-                if self.page_browser_url and twitter_page is None and (shows_human_check(page) or _looks_like_js_shell(url, page) or lacks):
+                if self.page_browser_url and twitter_page is None and ((shell := shows_human_check(page) or _looks_like_js_shell(url, page)) or lacks):
                     unread = shows_human_check(page) or not str(page.get("content") or "").strip()
                     try:
                         seen = _fetch_browser_page(self.page_browser_url, self.page_browser_token, url)
-                        if unread or len(seen["content"]) > len(page["content"]) or (lacks and _page_holds(seen, find_q)):
+                        if shell or len(seen["content"]) > len(page["content"]) or (lacks and _page_holds(seen, find_q)):
                             page = seen
                         if lacks and not _page_holds(page, find_q):
                             page = {**page, "note": f"{page.get('note') or ''} The page does not hold “{find_q}”, in the browser either.".strip()}
                     except BrowserPageError as browser_err:
                         if unread:
-                            refuses = browser_err.code == "human_check" or re.search(r"answered (?:401|403|406)$", str(browser_err))
+                            refuses = refusal or browser_err.code == "human_check" or re.search(r"answered (?:401|403|406)$", str(browser_err))
                             return {"url": url, "error": f"the page could not be opened: {browser_err}",
                                     "note": REFUSED_PAGE_NOTE if refuses else UNOPENED_PAGE_NOTE}
                         if lacks:

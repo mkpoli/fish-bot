@@ -124,7 +124,12 @@ const HOP_HEADERS = /^(?:connection|proxy-.*|keep-alive|te|trailer|transfer-enco
  * A proxy for the browser. It looks each name up itself and connects to the very addresses it checked, so a name cannot
  * lead elsewhere a moment later. `getCheck()` gives an AddressCheck. `reach` is for the tests.
  */
-export function guardProxy({ getCheck, reach = dial }) {
+export function guardProxy({ getCheck, reach = dial, silence = 60_000 }) {
+  // A connection that says nothing for a minute is ended, whether it ever came about or not.
+  const open = (options) => {
+    const onward = reach(options)
+    return onward.setTimeout(silence, () => onward.destroy(new Error('silent')))
+  }
   const checked = async (address) => {
     const found = await (await getCheck()).addresses(address)
     return (_host, options, done) => (options.all ? done(null, found) : done(null, found[0].address, found[0].family))
@@ -138,11 +143,13 @@ export function guardProxy({ getCheck, reach = dial }) {
       if (request.method !== 'GET' || !/^http:/i.test(request.url)) return end(403)
       const url = new URL(request.url)
       const lookup = await checked(url.href)
+      // The browser may have gone while the name was looked up.
+      if (answer.destroyed || request.socket.destroyed) return
       const headers = Object.fromEntries(Object.entries(request.headers).filter(([name]) => !HOP_HEADERS.test(name)))
       const onward = http.get({
         host: url.hostname.replace(/^\[|\]$/g, ''), port: url.port || 80, path: url.pathname + url.search, headers: { ...headers, host: url.host },
         // Without an agent, or Node would make the connection itself and look the name up anew.
-        createConnection: (options) => reach({ host: options.host, port: options.port, lookup }),
+        createConnection: (options) => open({ host: options.host, port: options.port, lookup }),
       }, (found) => {
         answer.writeHead(found.statusCode, Object.fromEntries(Object.entries(found.headers).filter(([name]) => !HOP_HEADERS.test(name))))
         found.on('error', () => answer.destroy())
@@ -156,14 +163,23 @@ export function guardProxy({ getCheck, reach = dial }) {
   })
   proxy.on('connect', async (request, socket, head) => {
     socket.on('error', () => {})
+    // Read from the start, since only a socket that is read tells that the other side has gone.
+    const early = [head]
+    const keep = (part) => early.push(part)
+    const leave = () => socket.destroy()
+    socket.on('data', keep)
+    socket.on('end', leave)
     try {
       const url = new URL(`https://${request.url}`)
       if (url.host !== request.url.toLowerCase().replace(/:443$/, '')) throw refused('this is no name and port')
       const lookup = await checked(url.href)
-      const onward = reach({ host: url.hostname.replace(/^\[|\]$/g, ''), port: Number(url.port || 443), lookup })
+      if (socket.destroyed) return
+      const onward = open({ host: url.hostname.replace(/^\[|\]$/g, ''), port: Number(url.port || 443), lookup })
       onward.on('connect', () => {
         socket.write('HTTP/1.1 200 Connection established\r\n\r\n')
-        onward.write(head)
+        socket.off('data', keep)
+        socket.off('end', leave)
+        onward.write(Buffer.concat(early))
         onward.pipe(socket)
         socket.pipe(onward)
       })
@@ -336,32 +352,45 @@ export class PageReader {
    * `newTab()` gives `{ page, cdp, close() }` with nothing kept from earlier pages, and starts the browser when it is
    * off. `getCheck()` gives an AddressCheck.
    */
-  constructor({ newTab, getCheck, now = Date.now, timeout = 50_000, perHour = 30, perSite = 8, waiting = 3,
+  constructor({ newTab, getCheck, now = Date.now, timeout = 50_000, perHour = 30, perSite = 8, waiting = 3, patience = 12_000,
     keep = 600_000, closing = 5_000, settle }) {
-    Object.assign(this, { newTab, getCheck, now, timeout, perHour, perSite, waiting, keep, closing, settle })
+    Object.assign(this, { newTab, getCheck, now, timeout, perHour, perSite, waiting, patience, keep, closing, settle })
     this.cache = new Map()
     this.opened = []
     this.queued = 0
     this.turn = Promise.resolve()
   }
 
-  async read(address) {
+  /** `signal` ends the reading when nobody waits for it any more. */
+  async read(address, { signal } = {}) {
     const { url } = parseAddress(address)
     if (this.queued > this.waiting) throw new PageError('busy', 'the browser is busy with other pages')
     this.queued += 1
     const before = this.turn
     let release
     this.turn = new Promise((resolve) => { release = resolve })
+    // A turn that comes too late is not taken. The line goes on only when the page before is done.
+    const start = async () => {
+      let timer
+      const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new PageError('busy', 'the browser is busy with other pages')), this.patience) })
+      await Promise.race([before, late, gone]).finally(() => clearTimeout(timer))
+      return this.#readNow(url, gone)
+    }
+    const gone = new Promise((_, reject) => {
+      const leave = () => reject(new PageError('gone', 'nobody waits for the page'))
+      if (signal?.aborted) leave()
+      signal?.addEventListener('abort', leave, { once: true })
+    })
+    gone.catch(() => {})
     try {
-      await before
-      return await this.#readNow(url)
+      return await start()
     } finally {
       this.queued -= 1
-      release()
+      void before.then(release)
     }
   }
 
-  async #readNow(url) {
+  async #readNow(url, gone) {
     const now = this.now()
     for (const [key, { at }] of this.cache) if (now - at >= this.keep) this.cache.delete(key)
     const kept = this.cache.get(url.href)
@@ -372,18 +401,18 @@ export class PageReader {
       throw new PageError('limit', 'the browser has opened enough pages of this site for this hour')
     }
     this.opened.push({ at: now, host: url.hostname })
-    const page = await this.#open(url.href)
+    const page = await this.#open(url.href, gone)
     this.cache.set(url.href, { at: now, page })
     return page
   }
 
-  async #open(address) {
+  async #open(address, gone) {
     let timer
     const late = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new PageError('timeout', 'the page took too long')), this.timeout)
     })
     late.catch(() => {})
-    const inTime = (work) => Promise.race([work, late])
+    const inTime = (work) => Promise.race([work, late, gone])
     let opening
     try {
       const check = await inTime(this.getCheck())

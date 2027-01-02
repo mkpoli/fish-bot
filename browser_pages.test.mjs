@@ -6,6 +6,7 @@ import { homeNetwork, makeServer, OwnVivaldi } from './browser_page_bridge.mjs'
 import { AddressCheck, guardProxy, isHumanCheck, isPublicAddress, ownNetworkList, PAGE_POLICY, PageReader, parseAddress } from './browser_pages.mjs'
 
 const PUBLIC = '93.184.215.14'
+const rest = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const settle = { every: 1, quiet: 2, most: 60 }
 const code = (wanted) => (error) => error.code === wanted || assert.fail(`${error.code}: ${error.message}`)
 
@@ -184,6 +185,30 @@ test('one page at a time, and not too many in line', async () => {
   assert.equal(browser.log.most, 1)
 })
 
+test('a page that nobody waits for is given up, in line and in the browser', async () => {
+  const browser = fakeBrowser({ hang: true })
+  const pages = reader(browser)
+  const [first, second] = [new AbortController(), new AbortController()]
+  const both = [pages.read('https://a.example/', { signal: first.signal }), pages.read('https://b.example/', { signal: second.signal })].map((page) => assert.rejects(page, code('gone')))
+  await rest(10)
+  second.abort()
+  await both[1]
+  assert.deepEqual([browser.log.tabs, browser.log.closed], [1, 0])
+  first.abort()
+  await both[0]
+  assert.deepEqual([browser.log.tabs, browser.log.closed], [1, 1])
+})
+
+test('a turn that comes too late is not taken, and the next still waits for the page before', async () => {
+  const browser = fakeBrowser({ hang: true })
+  const pages = reader(browser, { timeout: 60, patience: 20 })
+  const first = assert.rejects(pages.read('https://a.example/'), code('timeout'))
+  await assert.rejects(pages.read('https://b.example/'), code('busy'))
+  await assert.rejects(pages.read('https://c.example/'), code('busy'))
+  await first
+  assert.deepEqual([browser.log.tabs, browser.log.most], [1, 1])
+})
+
 test('a page is kept for a while, and an hour has its limits', async () => {
   const browser = fakeBrowser()
   let time = 0
@@ -209,26 +234,32 @@ test('nothing is opened while the home network is unknown', async () => {
   assert.equal(browser.log.tabs, 0)
 })
 
-test('the home network is read from Windows and asked once an hour', async () => {
+test('the home network is read from Windows and asked anew each minute', async () => {
   let runs = 0
-  const own = homeNetwork({ now: () => 0, resolver: { resolve4: async () => ['8.8.4.4'] },
+  let time = 0
+  const own = homeNetwork({ now: () => time, resolver: { resolve4: async () => ['8.8.4.4'] },
     run: async () => ({ stdout: `IPv6 : 2400:cafe:1:2::5\r\n Link-local : fe80::1%12\r\n IPv4 : 192.168.1.2 ${++runs}` }) })
   assert.deepEqual(await own(), { v4: ['8.8.4.4'], v6: ['2400:cafe:1:2::5'] })
   await own()
   assert.equal(runs, 1)
+  time = 60_000
+  await own()
+  assert.equal(runs, 2)
 })
 
 /** The proxy, with the internet played by one local server. `reached` lists the addresses that it was led to. */
-async function withProxy(run) {
+async function withProxy(run, { slow = 0, mute = false, silence = 1_000 } = {}) {
   const reached = []
+  const onward = []
   const site = http.createServer((request, answer) => answer.end(`${request.method} ${request.headers.host} ${request.url}`))
   await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve))
   const reach = ({ host, port, lookup }) => {
     if (net.isIP(host)) reached.push([host, port])
     else lookup(host, { all: true }, (_, found) => reached.push([...found.map(({ address }) => address), Number(port)]))
-    return net.connect(site.address().port, '127.0.0.1')
+    onward.push(mute ? new net.Socket() : net.connect(site.address().port, '127.0.0.1'))
+    return onward.at(-1)
   }
-  const proxy = guardProxy({ getCheck, reach })
+  const proxy = guardProxy({ getCheck: async () => { await rest(slow); return getCheck() }, reach, silence })
   await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve))
   const say = (text) => new Promise((resolve) => {
     let all = ''
@@ -238,7 +269,7 @@ async function withProxy(run) {
     setTimeout(() => socket.end(), 80)
   })
   try {
-    await run({ say, reached })
+    await run({ say, reached, onward })
   } finally {
     proxy.close()
     site.close()
@@ -263,7 +294,20 @@ test('the proxy lets nothing inside, and sends nothing', () => withProxy(async (
   assert.deepEqual(reached, [])
 }))
 
-function fakeChromium({ fails = false, stuck = false } = {}) {
+test('the proxy opens nothing for a browser that has gone, and ends a silent connection', async () => {
+  const asks = ['GET http://a.example/ HTTP/1.1\r\nHost: a\r\n\r\n', 'CONNECT a.example:443 HTTP/1.1\r\nHost: a\r\n\r\n']
+  await withProxy(async ({ say, reached }) => {
+    await Promise.all(asks.map(say))
+    await rest(200)
+    assert.deepEqual(reached, [])
+  }, { slow: 200 })
+  await withProxy(async ({ say, onward }) => {
+    await Promise.all(asks.map(say))
+    assert.deepEqual(onward.map(({ destroyed }) => destroyed), [true, true])
+  }, { mute: true, silence: 20 })
+})
+
+function fakeChromium({ fails = false, stuck = false, never = false, endless = false } = {}) {
   const log = { started: [], ended: 0, contexts: 0 }
   const launch = async (options) => {
     if (fails) throw new Error('no such file')
@@ -271,13 +315,12 @@ function fakeChromium({ fails = false, stuck = false } = {}) {
     let on = true
     return {
       isConnected: () => on,
-      newContext: async () => { log.contexts += 1; return { newPage: async () => ({}), newCDPSession: async () => ({}), close: () => (stuck ? new Promise(() => {}) : Promise.resolve()) } },
-      close: async () => { on = false; log.ended += 1 },
+      newContext: async () => { log.contexts += 1; if (never) await new Promise(() => {}); return { newPage: async () => ({}), newCDPSession: async () => ({}), close: () => (stuck ? new Promise(() => {}) : Promise.resolve()) } },
+      close: async () => { on = false; log.ended += 1; if (endless) await new Promise(() => {}) },
     }
   }
   return { launch, log }
 }
-const rest = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 test('Vivaldi starts when it is wanted, without window, port or old profile, and ends when idle', async () => {
   const chromium = fakeChromium()
@@ -309,6 +352,18 @@ test('Vivaldi is started anew after an hour, and when a tab is stuck', async () 
   const hung = fakeChromium({ stuck: true })
   await (await new OwnVivaldi({ chromium: hung, proxy: 'p', closing: 10 }).newTab()).close()
   assert.equal(hung.log.ended, 1)
+})
+
+test('a Vivaldi that opens no tab is ended, and one that does not end takes the service with it', async () => {
+  const never = fakeChromium({ never: true })
+  const vivaldi = new OwnVivaldi({ chromium: never, proxy: 'p', opening: 10, closing: 10 })
+  await assert.rejects(vivaldi.newTab(), code('no_browser'))
+  assert.deepEqual([never.log.ended, vivaldi.tabs], [1, 0])
+  let stuck = 0
+  const endless = new OwnVivaldi({ chromium: fakeChromium({ endless: true }), proxy: 'p', closing: 10, onStuck: () => { stuck += 1 } })
+  await (await endless.newTab()).close()
+  await endless.stop()
+  assert.equal(stuck, 1)
 })
 
 test('a Vivaldi that does not start is said to be missing', async () => {

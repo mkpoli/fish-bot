@@ -33,8 +33,10 @@ const within = (work, ms) => {
 
 /** Starts Vivaldi when a page is wanted, and ends it after some idle minutes. Its profile goes with it. */
 export class OwnVivaldi {
-  constructor({ chromium, proxy, executablePath = VIVALDI, idle = 300_000, longest = 3_600_000, closing = 4_000, now = Date.now }) {
-    Object.assign(this, { chromium, proxy, executablePath, idle, longest, closing, now })
+  constructor({ chromium, proxy, executablePath = VIVALDI, idle = 300_000, longest = 3_600_000, closing = 4_000, opening = 15_000, now = Date.now,
+    // A browser that does not end takes the service with it. systemd ends what is left and starts the service again.
+    onStuck = () => process.exit(1) }) {
+    Object.assign(this, { chromium, proxy, executablePath, idle, longest, closing, opening, now, onStuck })
     this.browser = null
     this.timer = null
     this.tabs = 0
@@ -67,11 +69,11 @@ export class OwnVivaldi {
     clearTimeout(this.timer)
     const browser = await this.#start()
     this.tabs += 1
-    let context
+    let making
     const close = async () => {
       this.tabs -= 1
       try {
-        if (context) await within(context.close(), this.closing)
+        await within(Promise.resolve(making).then((context) => context?.close()), this.closing)
       } catch {
         await this.stop()
       }
@@ -79,9 +81,12 @@ export class OwnVivaldi {
       if (!this.tabs) this.timer = setTimeout(() => void this.stop(), this.idle).unref()
     }
     try {
-      context = await browser.newContext({ acceptDownloads: false, serviceWorkers: 'block' })
-      const page = await context.newPage()
-      return { page, cdp: await context.newCDPSession(page), close }
+      return await within((async () => {
+        making = browser.newContext({ acceptDownloads: false, serviceWorkers: 'block' })
+        const context = await making
+        const page = await context.newPage()
+        return { page, cdp: await context.newCDPSession(page), close }
+      })(), this.opening)
     } catch {
       await close()
       throw new PageError('no_browser', 'the browser opened no tab')
@@ -92,15 +97,19 @@ export class OwnVivaldi {
     const { browser } = this
     this.browser = null
     clearTimeout(this.timer)
-    await browser?.close().catch(() => {})
+    try {
+      if (browser) await within(browser.close(), this.closing)
+    } catch {
+      this.onStuck()
+    }
   }
 }
 
-/** The public addresses of the home network, asked once an hour. */
+/** The public addresses of the home network. They can change, so they are kept for a minute only. */
 export function homeNetwork({ run = promisify(execFile), resolver, now = Date.now } = {}) {
   let kept = null
   return async () => {
-    if (kept && now() - kept.at < 3_600_000) return kept.own
+    if (kept && now() - kept.at < 60_000) return kept.own
     try {
       const { stdout } = await run(IPCONFIG, [], { timeout: 8_000 })
       const v6 = [...stdout.matchAll(/[0-9a-f:]*:[0-9a-f:]+/gi)].map(([ip]) => ip).filter((ip) => isIPv6(ip) && isPublicAddress(ip))
@@ -125,6 +134,8 @@ export function makeServer({ reader, token }) {
     if (request.method === 'GET' && request.url === '/health') return send(200, { ok: true })
     if (request.method !== 'POST' || request.url !== '/page') return send(404, { error: 'not found' })
     const given = Buffer.from(request.headers.authorization ?? '')
+    const gone = new AbortController()
+    answer.on('close', () => gone.abort())
     if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) return send(401, { error: 'unauthorized' })
     try {
       let raw = ''
@@ -137,7 +148,7 @@ export function makeServer({ reader, token }) {
         ({ url } = JSON.parse(raw))
       } catch { /* answered below */ }
       if (typeof url !== 'string') return send(400, { error: 'url is required' })
-      send(200, await reader.read(url))
+      send(200, await reader.read(url, { signal: gone.signal }))
     } catch (error) {
       const known = error instanceof PageError
       if (!known) console.error(error)

@@ -13,7 +13,7 @@ URL = "http://dict.example.org/search?q=⿱山能"
 BLANK = {"title": "字海网", "content": "", "links": []}
 
 
-def read(tmp_path, monkeypatch, plain, browser=None, *, url=URL, rendered=None, endpoint="http://bridge.example:8794", find=None):
+def read(tmp_path, monkeypatch, plain, browser=None, *, url=URL, render=False, rendered=None, endpoint="http://bridge.example:8794", find=None):
     asked = []
 
     def give(answer):
@@ -28,7 +28,7 @@ def read(tmp_path, monkeypatch, plain, browser=None, *, url=URL, rendered=None, 
     monkeypatch.setattr(fish_bot, "_fetch_rendered_page", lambda url, **_: give(rendered or fish_bot.ModelError("no render")))
     monkeypatch.setattr(fish_bot, "_fetch_browser_page", open_page)
     lookup = fish_bot.Lookup(None, None, fish_bot.Store(tmp_path / "s.sqlite3"), owner="mkpoli", page_browser_url=endpoint, page_browser_token="t")
-    return lookup.run("read_page", json.dumps({"url": url, **({"find": find} if find else {})})), asked
+    return lookup.run("read_page", json.dumps({"url": url, **({"find": find} if find else {}), **({"render": True} if render else {})})), asked
 
 
 SEEN = {"title": "组字查字", "content": "⿱山能 的字", "links": [], "rendered": True}
@@ -42,9 +42,8 @@ SEEN = {"title": "组字查字", "content": "⿱山能 的字", "links": [], "re
     fish_bot.ModelError(f"{URL} answered 406"),
 ])
 def test_a_page_that_a_plain_fetch_cannot_show_is_read_in_the_browser_once(tmp_path, monkeypatch, plain):
-    seen = {**SEEN, "content": SEEN["content"] * 10}
-    found, asked = read(tmp_path, monkeypatch, plain, seen)
-    assert found["text"] == seen["content"] and found["rendered"] is True
+    found, asked = read(tmp_path, monkeypatch, plain, SEEN)
+    assert found["text"] == SEEN["content"] and found["rendered"] is True
     assert asked == [("http://bridge.example:8794", "t", URL)]
 
 
@@ -63,6 +62,16 @@ def test_a_page_that_stays_shut_is_said_to_be_shut(tmp_path, monkeypatch, code, 
     found, _ = read(tmp_path, monkeypatch, BLANK, fish_bot.BrowserPageError("the browser is not there", code))
     assert found["error"] == "the page could not be opened: the browser is not there"
     assert found["note"] == note and "text" not in found
+
+
+def test_a_forced_reading_that_is_turned_away_reaches_the_browser(tmp_path, monkeypatch):
+    found, asked = read(tmp_path, monkeypatch, fish_bot.ModelError(f"{URL} answered 403"), SEEN, render=True)
+    assert found["text"] == SEEN["content"] and len(asked) == 1
+
+
+def test_a_refusal_stays_a_refusal_while_the_browser_is_away(tmp_path, monkeypatch):
+    found, _ = read(tmp_path, monkeypatch, fish_bot.ModelError(f"{URL} answered 403"), fish_bot.BrowserPageError("the browser is not there", "no_browser"))
+    assert found["note"] == fish_bot.REFUSED_PAGE_NOTE
 
 
 def test_a_site_that_refuses_the_browser_too_is_passed_on(tmp_path, monkeypatch):
@@ -133,6 +142,15 @@ def test_faults_of_the_bridge_are_named(monkeypatch, result, code):
     with pytest.raises(fish_bot.BrowserPageError) as caught:
         fish_bot._fetch_browser_page("http://bridge.example:8794", "secret", URL)
     assert caught.value.code == code
+
+
+def test_a_name_without_an_address_is_a_fault_of_the_page(monkeypatch):
+    def no_name(url):
+        raise fish_bot.ModelError("could not resolve")
+    monkeypatch.setattr(fish_bot, "_assert_public_url", no_name)
+    with pytest.raises(fish_bot.BrowserPageError) as caught:
+        fish_bot._fetch_browser_page("http://bridge.example:8794", "secret", URL)
+    assert caught.value.code == "unreachable"
 
 
 def test_private_addresses_never_leave_the_bot(monkeypatch):
