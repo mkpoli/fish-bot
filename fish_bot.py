@@ -3995,7 +3995,10 @@ def _saved_entry(tool: str, args: dict[str, Any], result: dict[str, Any]) -> dic
     text = json.dumps(result, ensure_ascii=False, default=str)
     codes = [code.upper() for code in _RCC_CODE_RE.findall(json.dumps(args, ensure_ascii=False, default=str) + text)]
     if tool.startswith("rare_") and codes:
-        link, title = f"https://rare.glyphatlas.org/zh-Hant/{codes[0]}", codes[0]
+        # A new record has its number from the answer; what was sent names only records that it is related to.
+        own = _RCC_CODE_RE.findall(text if tool == "rare_add_record" else str(args.get("record") or ""))
+        title = own[0].upper() if own else codes[0]
+        link = f"https://rare.glyphatlas.org/zh-Hant/{title}"
     else:
         link = next((str(value) for value in (result.get("html_url"), result.get("url"), args.get("url"))
                      if str(value or "").startswith("https://") and not _KEYED_URL_RE.search(str(value))), "")
@@ -4007,7 +4010,62 @@ def _saved_entry(tool: str, args: dict[str, Any], result: dict[str, Any]) -> dic
         patch = args.get("patch") if isinstance(args.get("patch"), dict) else {}
         title = " ".join(str(part).strip() for part in (args.get("work_title"), patch.get("edition")) if part)[:120]
     entry = {"tool": tool, "title": title, "link": link, "page": str(result.get("roadmap_url") or ""), "result": text[:400]}
+    if tool.startswith("rare_"):
+        found = re.search(r'sighting\\*"\s*:\s*(\d+)', text)
+        entry["part"] = str(args.get("sighting") if isinstance(args.get("sighting"), (int, str)) else found[1] if found else "")
+        # Restoring puts back what was removed, or takes back an edit.
+        entry["moves"] = {"rare_add_sighting": "up", "rare_remove_sighting": "down", "rare_restore_revision": "up" if args.get("put_back") else ""}.get(tool, "")
     return {**entry, **_roadmap_edition(tool, args, result)} if tool in ROADMAP_WRITE_TOOLS else entry
+
+
+def _by_record(saved: Iterable[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """The writes of a turn as the jobs they are told as: all on one record together, and each other one by itself.
+    What was put up and taken down again, or the other way round, left nothing behind and is not told."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for number, entry in enumerate(saved):
+        on_record = entry["tool"].startswith("rare_") and entry["title"]
+        groups.setdefault(entry["title"] if on_record else f"{number} {entry['tool']}", []).append(entry)
+    told = []
+    for entries in groups.values():
+        for part in {entry.get("part") for entry in entries} - {"", None}:
+            steps = [entry for entry in entries if entry.get("part") == part]
+            moves = [entry["moves"] for entry in steps if entry["moves"]]
+            if len(moves) > 1 and moves[0] != moves[-1]:
+                # What was there before and is there again may still have been edited.
+                gone = [entry for entry in steps if moves[0] == "up" or entry["moves"]]
+                entries = [entry for entry in entries if entry not in gone]
+        if entries:
+            told.append(entries)
+    return told
+
+
+# What was done to a record, for a line that has no other words for it.
+DEED_LINES: dict[str, dict[str, str]] = {
+    "zh-Hant": {"add_record": "已新增條目", "edit_record": "已修改條目", "add_sighting": "已加證據", "edit_sighting": "已修改證據",
+                "remove_sighting": "已撤下證據", "restore_revision": "已恢復", "add_comment": "已留言", "": "已更新"},
+    "zh-Hans": {"add_record": "已新增条目", "edit_record": "已修改条目", "add_sighting": "已加证据", "edit_sighting": "已修改证据",
+                "remove_sighting": "已撤下证据", "restore_revision": "已恢复", "add_comment": "已留言", "": "已更新"},
+    "ja": {"add_record": "項目を追加済み", "edit_record": "項目を修正済み", "add_sighting": "用例を追加済み", "edit_sighting": "用例を修正済み",
+           "remove_sighting": "用例を取り下げ済み", "restore_revision": "元に戻し済み", "add_comment": "コメント済み", "": "更新済み"},
+    "ko": {"add_record": "항목 추가됨", "edit_record": "항목 수정됨", "add_sighting": "용례 추가됨", "edit_sighting": "용례 수정됨",
+           "remove_sighting": "용례 내림", "restore_revision": "되돌림", "add_comment": "댓글 남김", "": "업데이트됨"},
+    "vi": {"add_record": "đã thêm mục", "edit_record": "đã sửa mục", "add_sighting": "đã thêm dẫn chứng", "edit_sighting": "đã sửa dẫn chứng",
+           "remove_sighting": "đã gỡ dẫn chứng", "restore_revision": "đã khôi phục", "add_comment": "đã bình luận", "": "đã cập nhật"},
+    "en": {"add_record": "record added", "edit_record": "record edited", "add_sighting": "evidence added", "edit_sighting": "evidence edited",
+           "remove_sighting": "evidence removed", "restore_revision": "restored", "add_comment": "comment added", "": "updated"},
+}
+
+
+def _deeds(job: sqlite3.Row, lang: str) -> list[str]:
+    """What was done to the record of a job that was finished before the list began and is named by its number alone."""
+    if job["task"]:
+        return []
+    words = DEED_LINES.get(lang, DEED_LINES["en"])
+    done = [entry["tool"].removeprefix("rare_") for entry in json.loads(job["saved"]) if entry["tool"].startswith("rare_") and entry["title"]]
+    if "add_record" in done:
+        # Its first evidence and the marks on it belong to the new record.
+        done = [one for one in done if one not in ("edit_record", "add_sighting", "edit_sighting")]
+    return list(dict.fromkeys(words.get(one, words[""]) for one in done))
 
 
 # A sentence that asks people to call the bot again so it can finish.
@@ -4206,8 +4264,10 @@ def job_report(jobs: Sequence[sqlite3.Row], lang: str) -> str:
         editions = _edition_lines(job, entries, text)
         # The writes to the Roadmap are told by their editions, and all others by title and link.
         others = [entry for entry in entries if "edition" not in entry]
-        titles = [title for title in dict.fromkeys(entry["title"].removeprefix(name).strip() for entry in others) if title]
-        notes = ([text["exists"]] if job["state"] == "exists" else []) + titles[:3] + (editions if len(editions) == 1 else [])
+        # A record number that the name of the job has already is not said again.
+        titles = [title for title in dict.fromkeys(entry["title"].removeprefix(name).strip() for entry in others)
+                  if title and not (_RCC_CODE_RE.fullmatch(title) and title in name.upper())]
+        notes = ([text["exists"]] if job["state"] == "exists" else []) + titles[:3] + _deeds(job, lang) + (editions if len(editions) == 1 else [])
         links = list(dict.fromkeys(entry["link"] for entry in others if entry["link"]))
         if len(editions) == 1 and editions[0].startswith("https://"):
             links.insert(0, notes.pop())
@@ -27831,14 +27891,14 @@ class Bot:
             if desk and _DESK_ORDER.index(desk) >= _DESK_ORDER.index(kept_desk if kept_desk in _DESK_ORDER else ""):
                 self.store.set_job_desk(str(kept["event_id"]), desk, event_id)
             say = act.say if not put_off else ()
-            return dataclasses.replace(act, say=say or (self._job_names(str(kept["event_id"]), "waiting") or text["off"],), jobs=jobs)
+            return dataclasses.replace(act, say=say or (self._job_names(str(kept["event_id"]), lang, "waiting") or text["off"],), jobs=jobs)
         new = [job for job in jobs if isinstance(job, Job)]
         if not new:
             return dataclasses.replace(act, jobs=None)
         self.store.open_jobs(event_id, room_id, sender)
         self.store.set_job_desk(event_id, desk, event_id)
-        for entry in self.lookup.saved:
-            self.store.add_job(event_id, entry["title"] or entry["tool"], "", state="done", saved=[entry])
+        for entries in _by_record(self.lookup.saved):
+            self.store.add_job(event_id, entries[0]["title"] or entries[0]["tool"], "", state="done", saved=entries)
         for job in new[:JOBS_MAX]:
             self.store.add_job(event_id, job.name, job.task)
         log.info("took %d job(s) for %s in %s", len(new[:JOBS_MAX]), event_id, room_id)
@@ -27849,16 +27909,17 @@ class Bot:
         if len(stored_jobs) == 1 and not new[JOBS_MAX:]:
             say = text["start_one"].format(name=stored_jobs[0]["name"])
         else:
-            say = text["start"].format(count=len(stored_jobs)) + "\n" + self._job_names(event_id)
+            say = text["start"].format(count=len(stored_jobs)) + "\n" + self._job_names(event_id, lang)
             if new[JOBS_MAX:]:
                 say += "\n" + text["over"].format(limit=JOBS_MAX, names=text["comma"].join(job.name for job in new[JOBS_MAX:]))
         return dataclasses.replace(act, say=(say,), jobs=jobs)
 
-    def _job_names(self, event_id: str, state: str = "") -> str:
+    def _job_names(self, event_id: str, lang: str, state: str = "") -> str:
         matching = [job for job in self.store.jobs(event_id) if not state or job["state"] == state]
         if len(matching) == 1:
             return str(matching[0]["name"])
-        lines = [f"{job['number']}. {job['name']}" for job in matching]
+        text = JOB_LINES.get(lang, JOB_LINES["en"])
+        lines = [f"{job['number']}. {job['name']}" + (text["colon"] + text["comma"].join(deeds) if (deeds := _deeds(job, lang)) else "") for job in matching]
         return "\n".join([*lines[:JOBS_NAMED], *(["…"] if len(lines) > JOBS_NAMED else [])])
 
     def _change_jobs(self, event_id: str, jobs: Sequence[int | Job], source: str) -> None:
@@ -27889,8 +27950,8 @@ class Bot:
         lang = self._language(room_id, event_id)
         list_id = event_id if kept is None else str(kept["event_id"])
         self.store.open_jobs(list_id, room_id, sender)
-        for entry in self.lookup.saved:
-            self.store.add_job(list_id, entry["title"] or entry["tool"], "", state="done", saved=[entry], source=event_id)
+        for entries in _by_record(self.lookup.saved):
+            self.store.add_job(list_id, entries[0]["title"] or entries[0]["tool"], "", state="done", saved=entries, source=event_id)
         saved = "; ".join(entry["title"] or entry["result"] for entry in self.lookup.saved)[:300]
         self.store.add_job(list_id, JOB_LINES.get(lang, JOB_LINES["en"])["rest"],
                            f"Do what this message asks for and is not saved yet: {body[:300]} (saved so far: {saved})",
