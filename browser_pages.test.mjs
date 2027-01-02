@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chooseVivaldi, homeNetwork, makeServer } from './browser_page_bridge.mjs'
-import { isHumanCheck, isPublicAddress, PAGE_POLICY, PageReader, parseAddress } from './browser_pages.mjs'
+import http from 'node:http'
+import net from 'node:net'
+import { homeNetwork, makeServer, OwnVivaldi } from './browser_page_bridge.mjs'
+import { AddressCheck, guardProxy, isHumanCheck, isPublicAddress, ownNetworkList, PAGE_POLICY, PageReader, parseAddress } from './browser_pages.mjs'
 
 const PUBLIC = '93.184.215.14'
 const settle = { every: 1, quiet: 2, most: 60 }
@@ -9,8 +11,9 @@ const code = (wanted) => (error) => error.code === wanted || assert.fail(`${erro
 
 /** A browser whose tab asks for the given requests, as the real one tells them. */
 function fakeBrowser({ hops = [{}], requests = [], content = { title: 't', text: 'the text', links: [] }, hang = false, stuck = false, later = [] } = {}) {
-  const log = { sent: [], closed: 0, tabs: 0, disconnected: 0, atOnce: 0, most: 0, failed: [], continued: [] }
-  const connect = async () => {
+  const log = { sent: [], closed: 0, tabs: 0, atOnce: 0, most: 0, failed: [], continued: [] }
+  const newTab = async () => {
+    log.tabs += 1
     log.most = Math.max(log.most, ++log.atOnce)
     const handlers = {}
     const emit = (name, event) => (handlers[name] ?? []).forEach((f) => f(event))
@@ -33,13 +36,13 @@ function fakeBrowser({ hops = [{}], requests = [], content = { title: 't', text:
         return {}
       },
     }
-    const ask = (event) => paused({ resourceType: 'XHR', ...event, request: { method: 'GET', headers: { Cookie: 'sid=1', Accept: '*/*' }, ...event.request } })
-    const visit = async (address, { ip = PUBLIC, status = 200, headers = [] } = {}) => {
+    const ask = (event) => paused({ resourceType: 'XHR', ...event, request: { method: 'GET', headers: {}, ...event.request } })
+    const visit = async (address, { status = 200, headers = [] } = {}) => {
       const sent = await ask({ resourceType: 'Document', request: { url: address } })
       if (!sent.ok) throw new Error('net::ERR_BLOCKED_BY_CLIENT')
       const answered = await paused({ resourceType: 'Document', request: { url: address, method: 'GET' }, responseStatusCode: status, responseHeaders: headers })
       if (!answered.ok) throw new Error('net::ERR_BLOCKED_BY_CLIENT')
-      emit('Network.responseReceived', { type: 'Document', frameId: 'main', response: { url: address, status, remoteIPAddress: ip } })
+      emit('Network.responseReceived', { type: 'Document', frameId: 'main', response: { url: address, status } })
       url = address
     }
     const page = {
@@ -53,25 +56,24 @@ function fakeBrowser({ hops = [{}], requests = [], content = { title: 't', text:
         for (const next of later.splice(0)) await visit(next).catch(() => {})
         return content
       },
-      async close() { log.closed += 1; if (stuck) await new Promise(() => {}) },
     }
-    return { async newTab() { log.tabs += 1; return { page, cdp } }, async close() { log.disconnected += 1; log.atOnce -= 1 } }
+    return { page, cdp, async close() { log.closed += 1; log.atOnce -= 1; if (stuck) await new Promise(() => {}) } }
   }
-  return { connect, log }
+  return { newTab, log }
 }
 
-const reader = (browser, more = {}) => new PageReader({
-  connect: browser.connect, ownNetwork: async () => ({ v4: ['8.8.4.4'], v6: ['2400:cafe:1:2::5'] }), settle,
-  lookup: async (host) => ({ 'rebound.example': [{ address: PUBLIC }, { address: '10.0.0.5' }], 'home.example': [{ address: '2400:cafe:1:9::1' }],
-    'router.example': [{ address: '8.8.4.4' }], 'nowhere.example': [] })[host] ?? [{ address: PUBLIC }],
-  ...more,
+const NAMES = { 'rebound.example': ['10.0.0.5', PUBLIC], 'home.example': ['2400:cafe:1:9::1'], 'router.example': ['8.8.4.4'], 'nowhere.example': [] }
+const getCheck = async () => new AddressCheck({
+  own: ownNetworkList({ v4: ['8.8.4.4'], v6: ['2400:cafe:1:2::5'] }),
+  lookup: async (host) => (NAMES[host] ?? [PUBLIC]).map((address) => ({ address })),
 })
+const reader = (browser, more = {}) => new PageReader({ newTab: browser.newTab, getCheck, settle, ...more })
 
 test('a page is read, in a tab that is closed', async () => {
   const browser = fakeBrowser()
   const page = await reader(browser).read('http://dict.example/search?q=⿱山能')
   assert.equal(page.text, 'the text')
-  assert.deepEqual([browser.log.tabs, browser.log.closed, browser.log.disconnected], [1, 1, 1])
+  assert.deepEqual([browser.log.tabs, browser.log.closed], [1, 1])
 })
 
 test('only public addresses are public', () => {
@@ -85,13 +87,10 @@ test('addresses that are refused by their look', () => {
   for (const address of ['file:///etc/passwd', 'chrome://settings', 'vivaldi://settings', 'javascript:alert(1)', 'data:text/html,x', 'about:blank', 'ftp://a.example/',
     'view-source:http://a.example/', 'chrome-extension://abc/x.html', 'nonsense', 'http://localhost/', 'http://LOCALHOST.:80/', 'http://a.localhost/', 'http://nas/', 'http://127.1/',
     'http://2130706433/', 'http://0x7f.0.0.1/', 'http://0177.0.0.1/', 'http://１２７.0.0.1/', 'http://[::1]/', 'http://[::ffff:10.0.0.1]/', 'http://pc.tail1234.ts.net/', 'http://pc.ts.net./',
-    'http://printer.local/', 'http://router.lan/', 'http://10.0.0.1.nip.io/', 'http://user:pw@a.example/', 'http://a.example@127.0.0.1/',
-    'https://github.com/mkpoli', 'https://GitHub.com./', 'https://api.github.com/', 'https://mail.google.com/', 'https://www.google.co.jp/', 'https://dash.cloudflare.com/', 'https://discord.com/',
-    'https://web.telegram.org/', 'https://app.element.io/', 'https://matrix.org/', 'https://x.com/a', 'https://www.amazon.co.jp/', 'https://www.rakuten-bank.co.jp/', 'https://ebank.example/',
-    'https://rare.glyphatlas.org/admin', 'https://han.mkpo.li/', 'https://mail.uni.example/', 'https://login.uni.example/']) {
+    'http://printer.local/', 'http://router.lan/', 'http://10.0.0.1.nip.io/', 'http://user:pw@a.example/', 'http://a.example@127.0.0.1/']) {
     assert.throws(() => parseAddress(address), code('refused_address'), address)
   }
-  for (const address of ['http://yedict.com/search/ids?q=⿱山能', 'https://books.google.com/books?id=1', 'https://treebank.example/', 'https://notgithub.com/', 'http://8.8.8.8/']) parseAddress(address)
+  for (const address of ['http://yedict.com/search/ids?q=⿱山能', 'https://github.com/', 'http://8.8.8.8/']) parseAddress(address)
 })
 
 test('a name that leads inside is refused before a tab is opened', async () => {
@@ -104,10 +103,10 @@ test('a name that leads inside is refused before a tab is opened', async () => {
 })
 
 test('every redirect is checked again, and the tab is closed', async () => {
-  for (const url of ['http://192.168.1.1/', 'http://rebound.example/', 'https://github.com/', 'file:///etc/passwd']) {
+  for (const url of ['http://192.168.1.1/', 'http://rebound.example/', 'file:///etc/passwd']) {
     const browser = fakeBrowser({ hops: [{}, { url }] })
     await assert.rejects(reader(browser).read('https://a.example/'), code('refused_address'), url)
-    assert.deepEqual([browser.log.closed, browser.log.disconnected, browser.log.continued.length], [1, 1, 1])
+    assert.deepEqual([browser.log.closed, browser.log.continued.length], [1, 1])
   }
 })
 
@@ -116,28 +115,17 @@ test('a page that leads inside by script gives no text', async () => {
   await assert.rejects(reader(browser).read('https://a.example/'), code('refused_address'))
 })
 
-test('the address the browser in fact reached is checked', async () => {
-  for (const ip of ['192.168.1.1', '[::1]', '8.8.4.4', '[2400:cafe:1:77::1]', '', '127.0.0.1']) {
-    await assert.rejects(reader(fakeBrowser({ hops: [{ ip }] })).read('https://a.example/'), code('refused_address'), ip)
-  }
-})
-
-test('the tab only fetches, without cookies, and only what a text needs', async () => {
+test('the tab only fetches, and only what a text needs', async () => {
   const request = (url, more = {}) => ({ ...more, request: { url, method: more.method ?? 'GET' } })
   const browser = fakeBrowser({ requests: [
     request('https://a.example/api'), request('https://a.example/api', { method: 'POST' }), request('https://a.example/api', { method: 'DELETE' }),
-    request('http://192.168.1.1/x'), request('https://api.github.com/user'), request('https://a.example/p.png', { resourceType: 'Image' }),
+    request('http://192.168.1.1/x'), request('http://router.example/'), request('https://a.example/p.png', { resourceType: 'Image' }),
     request('https://a.example/beacon', { resourceType: 'Ping' }), request('https://a.example/frame', { resourceType: 'Document', frameId: 'inner' }),
   ] })
   await reader(browser).read('https://a.example/')
   assert.equal(browser.log.failed.length, 7)
   assert.equal(browser.log.continued.length, 2)
-  for (const { headers } of browser.log.continued) {
-    assert.deepEqual(headers.filter(({ name }) => name.toLowerCase() === 'cookie'), [{ name: 'Cookie', value: '' }])
-  }
   const sent = new Map(browser.log.sent)
-  assert.deepEqual(sent.get('Emulation.setDocumentCookieDisabled'), { disabled: true })
-  assert.deepEqual(sent.get('Network.setBypassServiceWorker'), { bypass: true })
   assert.deepEqual(sent.get('Page.setPrerenderingAllowed'), { isAllowed: false })
   const policy = sent.get('Fetch.continueResponse').responseHeaders.at(-1)
   assert.deepEqual(policy, { name: 'Content-Security-Policy', value: PAGE_POLICY })
@@ -169,20 +157,22 @@ test('an error of the site and an empty page are named', async () => {
 test('a page that hangs is given up and closed', async () => {
   const browser = fakeBrowser({ hang: true })
   await assert.rejects(reader(browser, { timeout: 30 }).read('https://a.example/'), code('timeout'))
-  assert.deepEqual([browser.log.closed, browser.log.disconnected], [1, 1])
+  assert.equal(browser.log.closed, 1)
 })
 
-test('a tab that does not close still ends the connection', async () => {
+test('a tab that does not close holds nobody up', async () => {
   const browser = fakeBrowser({ stuck: true })
-  await reader(browser, { closing: 10 }).read('https://a.example/')
-  assert.equal(browser.log.disconnected, 1)
+  const pages = reader(browser, { closing: 10 })
+  await pages.read('https://a.example/')
+  await pages.read('https://b.example/')
+  assert.equal(browser.log.closed, 2)
 })
 
-test('a browser that comes too late is closed as well', async () => {
+test('a tab that comes too late is closed as well', async () => {
   const browser = fakeBrowser()
-  const slow = { ...browser, connect: () => new Promise((resolve) => setTimeout(() => resolve(browser.connect()), 60)) }
-  await assert.rejects(reader(slow, { timeout: 20 }).read('https://a.example/'), code('timeout'))
-  assert.deepEqual([browser.log.tabs, browser.log.disconnected], [0, 1])
+  const newTab = () => new Promise((resolve) => setTimeout(() => resolve(browser.newTab()), 60))
+  await assert.rejects(reader({ newTab }, { timeout: 20 }).read('https://a.example/'), code('timeout'))
+  assert.deepEqual([browser.log.tabs, browser.log.closed], [1, 1])
 })
 
 test('one page at a time, and not too many in line', async () => {
@@ -215,7 +205,7 @@ test('a page is kept for a while, and an hour has its limits', async () => {
 test('nothing is opened while the home network is unknown', async () => {
   const browser = fakeBrowser()
   const ownNetwork = homeNetwork({ run: async () => { throw new Error('no ipconfig') } })
-  await assert.rejects(reader(browser, { ownNetwork }).read('https://a.example/'), code('failed'))
+  await assert.rejects(reader(browser, { getCheck: async () => new AddressCheck({ own: ownNetworkList(await ownNetwork()) }) }).read('https://a.example/'), code('failed'))
   assert.equal(browser.log.tabs, 0)
 })
 
@@ -228,11 +218,101 @@ test('the home network is read from Windows and asked once an hour', async () =>
   assert.equal(runs, 1)
 })
 
-test('the Chrome with an account is never chosen', () => {
-  const vivaldi = { id: 'v', browser: 'Chrome', email: '' }
-  const chrome = { id: 'c', browser: 'Chrome', email: 'someone@example.org' }
-  assert.equal(chooseVivaldi([chrome, vivaldi]), vivaldi)
-  for (const browsers of [[], [chrome], [vivaldi, { ...vivaldi, id: 'w' }]]) assert.throws(() => chooseVivaldi(browsers), code('no_browser'))
+/** The proxy, with the internet played by one local server. `reached` lists the addresses that it was led to. */
+async function withProxy(run) {
+  const reached = []
+  const site = http.createServer((request, answer) => answer.end(`${request.method} ${request.headers.host} ${request.url}`))
+  await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve))
+  const reach = ({ host, port, lookup }) => {
+    if (net.isIP(host)) reached.push([host, port])
+    else lookup(host, { all: true }, (_, found) => reached.push([...found.map(({ address }) => address), Number(port)]))
+    return net.connect(site.address().port, '127.0.0.1')
+  }
+  const proxy = guardProxy({ getCheck, reach })
+  await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve))
+  const say = (text) => new Promise((resolve) => {
+    let all = ''
+    const socket = net.connect(proxy.address().port, '127.0.0.1', () => socket.write(text))
+    socket.on('data', (part) => { all += part })
+    socket.on('close', () => resolve(all))
+    setTimeout(() => socket.end(), 80)
+  })
+  try {
+    await run({ say, reached })
+  } finally {
+    proxy.close()
+    site.close()
+  }
+}
+
+test('the proxy connects to the addresses it checked', () => withProxy(async ({ say, reached }) => {
+  assert.match(await say('GET http://a.example/x?y=1 HTTP/1.1\r\nHost: other.example\r\n\r\n'), /^HTTP\/1\.1 200[^]*GET a\.example \/x\?y=1/)
+  assert.match(await say('CONNECT a.example:443 HTTP/1.1\r\nHost: a.example:443\r\n\r\nGET / HTTP/1.1\r\nHost: in.example\r\n\r\n'), /^HTTP\/1\.1 200 Connection[^]*GET in\.example \//)
+  assert.match(await say('CONNECT 9.9.9.9:8443 HTTP/1.1\r\nHost: x\r\n\r\n'), /^HTTP\/1\.1 200/)
+  assert.deepEqual(reached, [[PUBLIC, 80], [PUBLIC, 443], ['9.9.9.9', 8443]])
+}))
+
+test('the proxy lets nothing inside, and sends nothing', () => withProxy(async ({ say, reached }) => {
+  for (const to of ['127.0.0.1:8790', 'localhost:80', '[::1]:443', '192.168.1.1:443', '2130706433:80', 'rebound.example:443', 'router.example:443', 'home.example:443',
+    'pc.ts.net:443', 'nowhere.example:443', 'a.example@127.0.0.1:443', 'a.example:443/x', '/', '']) {
+    assert.doesNotMatch(await say(`CONNECT ${to} HTTP/1.1\r\nHost: a.example\r\n\r\n`), / 200 /, to)
+  }
+  for (const line of ['GET http://127.0.0.1:8790/', 'GET http://rebound.example/', 'GET http://localhost/', 'POST http://a.example/', 'GET /', 'GET ftp://a.example/', 'GET https://a.example/']) {
+    assert.match(await say(`${line} HTTP/1.1\r\nHost: a.example\r\nContent-Length: 0\r\n\r\n`), /^HTTP\/1\.1 403/, line)
+  }
+  assert.deepEqual(reached, [])
+}))
+
+function fakeChromium({ fails = false, stuck = false } = {}) {
+  const log = { started: [], ended: 0, contexts: 0 }
+  const launch = async (options) => {
+    if (fails) throw new Error('no such file')
+    log.started.push(options)
+    let on = true
+    return {
+      isConnected: () => on,
+      newContext: async () => { log.contexts += 1; return { newPage: async () => ({}), newCDPSession: async () => ({}), close: () => (stuck ? new Promise(() => {}) : Promise.resolve()) } },
+      close: async () => { on = false; log.ended += 1 },
+    }
+  }
+  return { launch, log }
+}
+const rest = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+test('Vivaldi starts when it is wanted, without window, port or old profile, and ends when idle', async () => {
+  const chromium = fakeChromium()
+  const vivaldi = new OwnVivaldi({ chromium, proxy: 'http://127.0.0.1:1', idle: 30 })
+  assert.equal(chromium.log.started.length, 0)
+  await (await vivaldi.newTab()).close()
+  await (await vivaldi.newTab()).close()
+  assert.deepEqual([chromium.log.started.length, chromium.log.contexts, chromium.log.ended], [1, 2, 0])
+  const [options] = chromium.log.started
+  assert.deepEqual([options.headless, options.chromiumSandbox, options.proxy], [true, true, { server: 'http://127.0.0.1:1', bypass: '<-loopback>' }])
+  assert.ok(!('DISPLAY' in options.env) && !('WAYLAND_DISPLAY' in options.env) && options.env.HOME !== process.env.HOME)
+  assert.ok(!options.args.some((arg) => /remote-debugging-port|user-data-dir|no-sandbox/.test(arg)))
+  await rest(60)
+  assert.equal(chromium.log.ended, 1)
+  await (await vivaldi.newTab()).close()
+  assert.equal(chromium.log.started.length, 2)
+  await vivaldi.stop()
+})
+
+test('Vivaldi is started anew after an hour, and when a tab is stuck', async () => {
+  const chromium = fakeChromium()
+  let time = 0
+  const vivaldi = new OwnVivaldi({ chromium, proxy: 'p', now: () => time, longest: 100 })
+  await (await vivaldi.newTab()).close()
+  time = 100
+  await (await vivaldi.newTab()).close()
+  assert.deepEqual([chromium.log.started.length, chromium.log.ended], [2, 1])
+  await vivaldi.stop()
+  const hung = fakeChromium({ stuck: true })
+  await (await new OwnVivaldi({ chromium: hung, proxy: 'p', closing: 10 }).newTab()).close()
+  assert.equal(hung.log.ended, 1)
+})
+
+test('a Vivaldi that does not start is said to be missing', async () => {
+  await assert.rejects(new OwnVivaldi({ chromium: fakeChromium({ fails: true }), proxy: 'p' }).newTab(), code('no_browser'))
 })
 
 test('the bridge needs its token', async () => {

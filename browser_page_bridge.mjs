@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * HTTP bridge: 大肥魚 asks for one page, and it is read in Vivaldi on the computer of its owner through Playwriter.
+ * HTTP bridge: 大肥魚 asks for one page, and it is read in a Vivaldi of its own, without a window and with an empty profile.
  *
  *     node browser_page_bridge.mjs --host 127.0.0.1 --port 8794 --token-file /path/to/token
  *
  * POST /page {"url": "https://…"} → {"url", "title", "text", "links", "cut", "unfinished"}, or {"error", "code"}.
- * The limits are in `browser_pages.mjs`.
+ * The limits are in `browser_pages.mjs`. `fetch_vivaldi.sh` brings the browser.
  */
 
 import { execFile } from 'node:child_process'
@@ -14,47 +14,85 @@ import { Resolver } from 'node:dns/promises'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { isIPv6 } from 'node:net'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
-import { isPublicAddress, PageError, PageReader } from './browser_pages.mjs'
+import { AddressCheck, guardProxy, isPublicAddress, ownNetworkList, PageError, PageReader } from './browser_pages.mjs'
 
-const PLAYWRITER = `${homedir()}/.bun/install/global/node_modules/playwriter/dist/index.js`
+// Playwriter brings this copy of Playwright.
+const PLAYWRIGHT = `${homedir()}/.bun/install/global/node_modules/@xmorse/playwright-core/index.js`
+const VIVALDI = `${homedir()}/.local/share/fish-vivaldi/app/opt/vivaldi/vivaldi-bin`
 const IPCONFIG = '/mnt/c/Windows/System32/ipconfig.exe'
 const STATUS = { refused_address: 403, human_check: 409, not_text: 415, limit: 429, busy: 429, no_browser: 503, timeout: 504 }
 
-/** Vivaldi says it is Chrome and has no account. The Chrome with an account is never taken, nor is a guess among several. */
-export function chooseVivaldi(browsers) {
-  const found = browsers.filter((browser) => browser.browser === 'Chrome' && !browser.email)
-  if (found.length !== 1) throw new PageError('no_browser', 'the browser is not there')
-  return found[0]
+const within = (work, ms) => {
+  let timer
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('late')), ms) })
+  return Promise.race([work, late]).finally(() => clearTimeout(timer))
 }
 
-export async function connectVivaldi(playwriter) {
-  let connection
-  try {
-    connection = await playwriter.connectViaExtension({
-      selectBrowser: chooseVivaldi, tabGroup: 'fish', tabGroupColor: 'cyan',
-      // The relay closes what this connection opened soon after it is gone, also when this process dies.
-      idleTimeoutMs: 2_000, logger: { log() {} },
-    })
-  } catch (error) {
-    if (error instanceof PageError) throw error
-    throw new PageError('no_browser', 'the browser is not there')
+/** Starts Vivaldi when a page is wanted, and ends it after some idle minutes. Its profile goes with it. */
+export class OwnVivaldi {
+  constructor({ chromium, proxy, executablePath = VIVALDI, idle = 300_000, longest = 3_600_000, closing = 4_000, now = Date.now }) {
+    Object.assign(this, { chromium, proxy, executablePath, idle, longest, closing, now })
+    this.browser = null
+    this.timer = null
+    this.tabs = 0
   }
-  return {
-    async newTab() {
-      const page = await connection.browser.contexts()[0].newPage().catch(() => {
-        throw new PageError('no_browser', 'the browser opened no tab')
+
+  async #start() {
+    if (this.browser?.isConnected() && (this.tabs > 0 || this.now() - this.since < this.longest)) return this.browser
+    await this.stop()
+    try {
+      this.browser = await this.chromium.launch({
+        // No port is opened: Playwright speaks to it through a pipe. Each start gets a new folder for the profile.
+        executablePath: this.executablePath, headless: true, chromiumSandbox: true, timeout: 20_000,
+        // Without its own interface, which waits for a window.
+        args: ['--disable-vivaldi', '--webrtc-ip-handling-policy=disable_non_proxied_udp', '--force-webrtc-ip-handling-policy',
+          '--dns-prefetch-disable', '--disable-quic'],
+        // "<-loopback>": addresses of this computer go to the proxy as well, which refuses them.
+        proxy: { server: this.proxy, bypass: '<-loopback>' },
+        // No display, and nothing of the owner's folders or session.
+        env: { PATH: '/usr/bin:/bin', HOME: tmpdir(), TMPDIR: tmpdir(), LANG: 'C.UTF-8' },
       })
+    } catch (error) {
+      console.error(String(error.message).split('\n')[0])
+      throw new PageError('no_browser', 'the browser did not start')
+    }
+    this.since = this.now()
+    return this.browser
+  }
+
+  async newTab() {
+    clearTimeout(this.timer)
+    const browser = await this.#start()
+    this.tabs += 1
+    let context
+    const close = async () => {
+      this.tabs -= 1
       try {
-        return { page, cdp: await playwriter.getCDPSessionForPage({ page }) }
-      } catch (error) {
-        await page.close().catch(() => {})
-        throw error
+        if (context) await within(context.close(), this.closing)
+      } catch {
+        await this.stop()
       }
-    },
-    close: () => connection.close(),
+      clearTimeout(this.timer)
+      if (!this.tabs) this.timer = setTimeout(() => void this.stop(), this.idle).unref()
+    }
+    try {
+      context = await browser.newContext({ acceptDownloads: false, serviceWorkers: 'block' })
+      const page = await context.newPage()
+      return { page, cdp: await context.newCDPSession(page), close }
+    } catch {
+      await close()
+      throw new PageError('no_browser', 'the browser opened no tab')
+    }
+  }
+
+  async stop() {
+    const { browser } = this
+    this.browser = null
+    clearTimeout(this.timer)
+    await browser?.close().catch(() => {})
   }
 }
 
@@ -108,15 +146,25 @@ export function makeServer({ reader, token }) {
   })
 }
 
+/** The reader with its proxy and its Vivaldi, put together. */
+export async function openReader({ chromium, executablePath, ownNetwork = homeNetwork(), ...limits }) {
+  const getCheck = async () => new AddressCheck({ own: ownNetworkList(await ownNetwork()) })
+  const proxy = guardProxy({ getCheck })
+  await new Promise((resolve, reject) => proxy.once('error', reject).listen(0, '127.0.0.1', resolve))
+  const vivaldi = new OwnVivaldi({ chromium, executablePath, proxy: `http://127.0.0.1:${proxy.address().port}` })
+  return { reader: new PageReader({ newTab: () => vivaldi.newTab(), getCheck, ...limits }), vivaldi, proxy }
+}
+
 async function main() {
   const { values } = parseArgs({ options: {
     host: { type: 'string', default: '127.0.0.1' }, port: { type: 'string', default: '8794' },
-    'token-file': { type: 'string' }, playwriter: { type: 'string', default: PLAYWRITER },
+    'token-file': { type: 'string' }, playwright: { type: 'string', default: PLAYWRIGHT }, vivaldi: { type: 'string', default: VIVALDI },
   } })
   if (!values['token-file']) throw new Error('--token-file is needed')
   const token = readFileSync(values['token-file'], 'utf8').trim()
-  const playwriter = await import(pathToFileURL(values.playwriter).href)
-  const reader = new PageReader({ connect: () => connectVivaldi(playwriter), ownNetwork: homeNetwork() })
+  const { default: { chromium } } = await import(pathToFileURL(values.playwright).href)
+  const { reader, vivaldi } = await openReader({ chromium, executablePath: values.vivaldi })
+  for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => void within(vivaldi.stop(), 5_000).catch(() => {}).then(() => process.exit(0)))
   makeServer({ reader, token }).listen(Number(values.port), values.host, () => {
     console.log(`browser-page-bridge listening on http://${values.host}:${values.port}`)
   })

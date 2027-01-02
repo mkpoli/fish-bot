@@ -1,11 +1,12 @@
 /**
- * Reads one public web page in a browser that belongs to a person. Members of the chat choose the addresses, so every
- * request of the tab passes `AddressCheck`, carries no cookies, and only fetches. The browser itself is passed in:
- * `browser_page_bridge.mjs` gives the real one, the tests give a fake.
+ * Reads one public web page in a browser of its own. Members of the chat choose the addresses, so the browser starts
+ * with an empty profile, every connection goes through `guardProxy`, and a tab only fetches. The browser itself is
+ * passed in: `browser_page_bridge.mjs` starts the real one, the tests give a fake.
  */
 
 import { lookup as dnsLookup } from 'node:dns/promises'
-import { BlockList, isIP } from 'node:net'
+import http from 'node:http'
+import { BlockList, connect as dial, isIP } from 'node:net'
 
 export class PageError extends Error {
   constructor(code, message) {
@@ -56,42 +57,6 @@ const LOCAL_NAMES = [
 // Names that lead to whatever address is written in them.
 const ADDRESS_NAMES = ['nip.io', 'sslip.io', 'xip.io', 'localtest.me', 'lvh.me', 'traefik.me']
 
-// Sites where the owner of the browser may be signed in. The tab sends no cookies; this list is the second lock.
-const SIGNED_IN_SITES = [
-  // our own sites, with their admin pages
-  'glyphatlas.org', 'mkpo.li', 'aynu.org', 'workers.dev', 'pages.dev',
-  // mail, documents, accounts
-  'gmail.com', 'outlook.com', 'live.com', 'office.com', 'office365.com', 'microsoftonline.com', 'microsoft.com', 'proton.me',
-  'protonmail.com', 'fastmail.com', 'icloud.com', 'apple.com', 'zoho.com', 'mail.ru', 'yandex.ru', 'yandex.com', 'qq.com', '163.com',
-  '126.com', 'yahoo.com', 'yahoo.co.jp', 'notion.so', 'notion.site', 'notion.com', 'dropbox.com', 'box.com', 'todoist.com',
-  '1password.com', 'bitwarden.com', 'lastpass.com', 'okta.com', 'auth0.com',
-  // code, hosting, AI
-  'github.com', 'github.dev', 'gitlab.com', 'bitbucket.org', 'cloudflare.com', 'amazonaws.com', 'azure.com', 'vercel.com', 'netlify.com',
-  'digitalocean.com', 'hetzner.com', 'hetzner.cloud', 'npmjs.com', 'pypi.org', 'openai.com', 'chatgpt.com', 'claude.ai', 'anthropic.com', 'claude.com',
-  'deepseek.com', 'x.ai', 'playwriter.dev', 'tailscale.net', 'openrouter.ai',
-  // chat and social networks
-  'matrix.org', 'element.io', 'discord.com', 'discord.gg', 'discordapp.com', 'telegram.org', 't.me', 'telegram.me', 'whatsapp.com', 'line.me',
-  'signal.org', 'slack.com', 'zulipchat.com', 'zoom.us', 'x.com', 'twitter.com', 'facebook.com', 'messenger.com', 'instagram.com',
-  'threads.net', 'threads.com', 'linkedin.com', 'reddit.com', 'tiktok.com', 'bsky.app', 'mastodon.social', 'weibo.com', 'weibo.cn', 'douban.com',
-  'xiaohongshu.com', 'bilibili.com', 'youtube.com', 'twitch.tv', 'pixiv.net', 'vk.com', 'pinterest.com', 'tumblr.com', 'quora.com',
-  // shops and payment
-  'ebay.com', 'rakuten.co.jp', 'rakuten.com', 'mercari.com', 'taobao.com', 'tmall.com', 'jd.com', 'aliexpress.com', 'alipay.com',
-  'alibaba.com', 'kongfz.com', 'kojodan.jp', 'kosho.or.jp', 'booth.pm', 'etsy.com', 'steampowered.com', 'steamcommunity.com', 'paypal.com', 'stripe.com', 'wise.com',
-  'revolut.com', 'paypay.ne.jp', 'patreon.com', 'ko-fi.com', 'coinbase.com', 'binance.com',
-  // banks, cards, offices
-  'mufg.jp', 'smbc.co.jp', 'smbc-card.com', 'mizuhobank.co.jp', 'resonabank.co.jp', 'japanpost.jp', 'netbk.co.jp', 'sonybank.jp', 'sonybank.net',
-  'sbisec.co.jp', 'sbishinseibank.co.jp', 'jibunbank.co.jp', 'jcb.co.jp', 'saisoncard.co.jp', 'americanexpress.com', 'visa.com', 'mastercard.com',
-  'icbc.com.cn', 'ccb.com', 'boc.cn', 'abchina.com', 'cmbchina.com', 'bankcomm.com', 'hsbc.com', 'chase.com', 'citi.com',
-  'bankofamerica.com', 'wellsfargo.com', 'myna.go.jp', 'e-tax.nta.go.jp',
-]
-// Names with one site per country, and banks by the shape of the name.
-const SIGNED_IN_PATTERNS = [
-  /(?:^|\.)google\.(?:[a-z]{2,3}|com?\.[a-z]{2})$/, /(?:^|\.)amazon\.(?:[a-z]{2,3}|com?\.[a-z]{2})$/,
-  /(?:^|\.)ebay\.(?:[a-z]{2,3}|com?\.[a-z]{2})$/, /(?:^|[.-])(?:net|e|i|online)?bank(?:ing)?\./, /\.bank$/,
-  /^(?:web|roundcube|open)?mail\d*\./, /^(?:admin|sso|login|signin|accounts?|auth|idp|vpn|remote|intranet)\./,
-]
-const OPEN_SITES = [/^books\.google\.(?:[a-z]{2,3}|com?\.[a-z]{2})$/]
-
 const under = (host, names) => names.some((name) => host === name || host.endsWith(`.${name}`))
 
 /** The parsed address, or a PageError. Without the network: the name alone. */
@@ -112,9 +77,6 @@ export function parseAddress(raw) {
   if (!host.includes('.') || under(host, LOCAL_NAMES) || under(host, ADDRESS_NAMES)) {
     throw refused('the address is not on the public internet')
   }
-  if (!OPEN_SITES.some((open) => open.test(host)) && (under(host, SIGNED_IN_SITES) || SIGNED_IN_PATTERNS.some((p) => p.test(host)))) {
-    throw refused('a site where the owner of the browser may be signed in is not opened')
-  }
   return { url, host }
 }
 
@@ -133,12 +95,13 @@ export class AddressCheck {
     }
   }
 
-  async assert(raw) {
-    const { url, host } = parseAddress(raw)
+  /** The addresses a connection may go to: all of the name, when each of them is public. */
+  async addresses(raw) {
+    const { host } = parseAddress(raw)
     const literal = host.replace(/^\[|\]$/g, '')
     if (isIP(literal)) {
       this.assertPublicIP(literal)
-      return url
+      return [{ address: literal, family: isIP(literal) }]
     }
     if (!this.names.has(host)) this.names.set(host, this.lookup(host))
     let found
@@ -149,8 +112,69 @@ export class AddressCheck {
     }
     if (!found.length) throw new PageError('unreachable', `no address was found for ${host}`)
     for (const { address } of found) this.assertPublicIP(address)
-    return url
+    return found.map(({ address }) => ({ address, family: isIP(address) }))
   }
+}
+
+// ---- The only way out ----------------------------------------------------------------------------------------------
+
+const HOP_HEADERS = /^(?:connection|proxy-.*|keep-alive|te|trailer|transfer-encoding|upgrade)$/i
+
+/**
+ * A proxy for the browser. It looks each name up itself and connects to the very addresses it checked, so a name cannot
+ * lead elsewhere a moment later. `getCheck()` gives an AddressCheck. `reach` is for the tests.
+ */
+export function guardProxy({ getCheck, reach = dial }) {
+  const checked = async (address) => {
+    const found = await (await getCheck()).addresses(address)
+    return (_host, options, done) => (options.all ? done(null, found) : done(null, found[0].address, found[0].family))
+  }
+  const proxy = http.createServer(async (request, answer) => {
+    const end = (status) => {
+      if (!answer.headersSent) answer.writeHead(status)
+      answer.end()
+    }
+    try {
+      if (request.method !== 'GET' || !/^http:/i.test(request.url)) return end(403)
+      const url = new URL(request.url)
+      const lookup = await checked(url.href)
+      const headers = Object.fromEntries(Object.entries(request.headers).filter(([name]) => !HOP_HEADERS.test(name)))
+      const onward = http.get({
+        host: url.hostname.replace(/^\[|\]$/g, ''), port: url.port || 80, path: url.pathname + url.search, headers: { ...headers, host: url.host },
+        // Without an agent, or Node would make the connection itself and look the name up anew.
+        createConnection: (options) => reach({ host: options.host, port: options.port, lookup }),
+      }, (found) => {
+        answer.writeHead(found.statusCode, Object.fromEntries(Object.entries(found.headers).filter(([name]) => !HOP_HEADERS.test(name))))
+        found.on('error', () => answer.destroy())
+        found.pipe(answer)
+      })
+      onward.on('error', () => end(502))
+      answer.on('close', () => onward.destroy())
+    } catch {
+      end(403)
+    }
+  })
+  proxy.on('connect', async (request, socket, head) => {
+    socket.on('error', () => {})
+    try {
+      const url = new URL(`https://${request.url}`)
+      if (url.host !== request.url.toLowerCase().replace(/:443$/, '')) throw refused('this is no name and port')
+      const lookup = await checked(url.href)
+      const onward = reach({ host: url.hostname.replace(/^\[|\]$/g, ''), port: Number(url.port || 443), lookup })
+      onward.on('connect', () => {
+        socket.write('HTTP/1.1 200 Connection established\r\n\r\n')
+        onward.write(head)
+        onward.pipe(socket)
+        socket.pipe(onward)
+      })
+      onward.on('error', () => socket.destroy())
+      onward.on('close', () => socket.destroy())
+      socket.on('close', () => onward.destroy())
+    } catch {
+      socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+    }
+  })
+  return proxy
 }
 
 // ---- One tab -------------------------------------------------------------------------------------------------------
@@ -164,13 +188,6 @@ const TEXT_TYPE = /^(?:text\/(?:html|plain|xml)|application\/(?:xhtml\+xml|json|
 // Without allow-forms, allow-popups, allow-downloads and allow-top-navigation the page can do none of these.
 export const PAGE_POLICY = "sandbox allow-scripts allow-same-origin; form-action 'none'; frame-src 'none'; worker-src 'none'; "
   + "object-src 'none'; connect-src http: https: data: blob:; webrtc 'block'"
-
-const withoutIdentity = (headers) => [
-  ...Object.entries(headers).filter(([name]) => !/^(?:cookie|authorization|proxy-authorization)$/i.test(name))
-    .map(([name, value]) => ({ name, value: String(value) })),
-  // An empty Cookie header takes the place of the one the browser would add.
-  { name: 'Cookie', value: '' },
-]
 
 /** Puts every request of the tab through the check. Returns what was seen; `seen.fault` ends the reading. */
 export async function guardTab({ cdp, check }) {
@@ -198,12 +215,12 @@ export async function guardTab({ cdp, check }) {
     if (++seen.requests > MAX_REQUESTS) return refuse(new PageError('failed', 'the page asks for too much'))
     if (page && ++seen.navigations > MAX_NAVIGATIONS) return refuse(new PageError('failed', 'the page leads on and on'))
     try {
-      await check.assert(event.request.url)
+      await check.addresses(event.request.url)
     } catch (error) {
       return refuse(error)
     }
     if (event.networkId && !page) seen.open.add(event.networkId)
-    await cdp.send('Fetch.continueRequest', { requestId: event.requestId, headers: withoutIdentity(event.request.headers) })
+    await cdp.send('Fetch.continueRequest', { requestId: event.requestId })
   }
 
   const response = async (event) => {
@@ -227,17 +244,6 @@ export async function guardTab({ cdp, check }) {
     })
   }
 
-  // The browser looks a name up by itself. What it in fact reached is checked once more before any text is used.
-  const reached = (answer, page) => {
-    if (!/^https?:/i.test(answer.url)) return
-    try {
-      if (answer.remoteIPAddress) check.assertPublicIP(answer.remoteIPAddress)
-      else if (page) throw refused('it is not known which address answered')
-    } catch (error) {
-      fault(error)
-    }
-  }
-
   cdp.on('Fetch.requestPaused', (event) => {
     const answered = event.responseStatusCode !== undefined || event.responseErrorReason !== undefined
     Promise.resolve(answered ? response(event) : request(event)).catch(async (error) => {
@@ -245,19 +251,12 @@ export async function guardTab({ cdp, check }) {
       await Promise.resolve(cdp.send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'Failed' })).catch(() => {})
     })
   })
-  cdp.on('Network.requestWillBeSent', (event) => {
-    if (event.redirectResponse) reached(event.redirectResponse, isPage(event))
-  })
   cdp.on('Network.responseReceived', (event) => {
-    reached(event.response, isPage(event))
     if (isPage(event)) seen.status = event.response.status
   })
   for (const done of ['Network.loadingFinished', 'Network.loadingFailed']) cdp.on(done, (event) => seen.open.delete(event.requestId))
 
   await cdp.send('Network.enable')
-  await cdp.send('Network.setCacheDisabled', { cacheDisabled: true })
-  await cdp.send('Network.setBypassServiceWorker', { bypass: true })
-  await cdp.send('Emulation.setDocumentCookieDisabled', { disabled: true })
   // A page made ready ahead of time would load in a tab of its own, past this check.
   await cdp.send('Page.setPrerenderingAllowed', { isAllowed: false })
   await cdp.send('Fetch.enable', {
@@ -266,40 +265,7 @@ export async function guardTab({ cdp, check }) {
   return seen
 }
 
-/** Runs in the page before its own scripts: nothing kept for the site is shown to it, and no line past the check is open. */
 /* c8 ignore start */
-export function emptyStores() {
-  const store = () => {
-    const kept = new Map()
-    return {
-      getItem: (key) => kept.get(String(key)) ?? null, setItem: (key, value) => void kept.set(String(key), String(value)),
-      removeItem: (key) => void kept.delete(String(key)), clear: () => kept.clear(),
-      key: (index) => [...kept.keys()][index] ?? null, get length() { return kept.size },
-    }
-  }
-  const put = (name, value) => {
-    try {
-      Object.defineProperty(globalThis, name, { value, configurable: false, writable: false })
-    } catch { /* the page does without it */ }
-  }
-  put('localStorage', store())
-  put('sessionStorage', store())
-  for (const name of ['indexedDB', 'caches', 'RTCPeerConnection', 'webkitRTCPeerConnection', 'WebSocket', 'WebTransport', 'open', 'print',
-    'cookieStore', 'BroadcastChannel', 'SharedWorker', 'webkitRequestFileSystem', 'webkitResolveLocalFileSystemURL']) put(name, undefined)
-  // On the prototypes, so that the getters cannot be fetched from there.
-  const drop = (owner, name) => {
-    try {
-      if (owner) Object.defineProperty(owner, name, { value: undefined, configurable: false, writable: false })
-    } catch { /* the browser has none */ }
-  }
-  for (const name of ['storage', 'serviceWorker', 'credentials', 'locks', 'webkitPersistentStorage', 'webkitTemporaryStorage']) {
-    drop(globalThis.Navigator?.prototype, name)
-  }
-  for (const name of ['getDirectory', 'persist', 'estimate']) drop(globalThis.StorageManager?.prototype, name)
-  for (const name of ['get', 'getAll', 'set', 'delete']) drop(globalThis.CookieStore?.prototype, name)
-  for (const name of ['cookieStore', 'localStorage', 'sessionStorage', 'indexedDB', 'caches']) drop(globalThis.Window?.prototype, name)
-}
-
 function readDocument(limit) {
   const marks = ['#challenge-form', '#challenge-running', '#challenge-stage', '.cf-turnstile', '#px-captcha', '#ddv1-captcha-container',
     '#sec-cpt-if', '.g-recaptcha', '.h-captcha', 'iframe[src*="challenges.cloudflare.com"]', 'script[src*="/cdn-cgi/challenge-platform/"]',
@@ -315,19 +281,19 @@ function readDocument(limit) {
 /* c8 ignore stop */
 
 const CHECK_TITLE = /^(?:just a moment|attention required! \| cloudflare|access denied|安全验证|安全驗證|人机验证|人機驗證|verify(?:ing)? you are human)/i
-const CHECK_TEXT = /verify(?:ing)? (?:that )?you are (?:a )?human|checking your browser|performing security verification|are you a robot|i'?m not a robot|press (?:&|and) hold|完成(?:安全)?[验驗][证證]|[当當]前[环環]境[异異]常|[请請]完成安全[验驗][证證]|人[机機][验驗][证證]|ロボットではありません/i
+const CHECK_TEXT = /verify(?:ing)? (?:that )?you are (?:a )?human|checking your browser|performing security verification|checking the security of your connection|enter the characters (?:seen|you see)|unusual activity from your network|are you a robot|i'?m not a robot|press (?:&|and) hold|完成(?:安全)?[验驗][证證]|[当當]前[环環]境[异異]常|[请請]完成安全[验驗][证證]|人[机機][验驗][证證]|ロボットではありません/i
 
 export function isHumanCheck({ title = '', text = '', marked = false }) {
-  return text.length < 1500 && (marked || CHECK_TITLE.test(title.trim()) || CHECK_TEXT.test(text))
+  return text.length < 2000 && (marked || CHECK_TITLE.test(title.trim()) || CHECK_TEXT.test(text))
 }
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Opens the address in the given empty tab and returns its text. Never clicks, types or sends. */
 export async function readTab({ page, cdp, address, check, settle = { every: 400, quiet: 1200, most: 25_000 } }) {
-  const target = (await check.assert(address)).href
+  const target = parseAddress(address).url.href
+  await check.addresses(target)
   const seen = await guardTab({ cdp, check })
-  await page.addInitScript(emptyStores)
   page.on('download', (download) => void Promise.resolve(download.cancel()).catch(() => {}))
   page.on('dialog', (dialog) => void Promise.resolve(dialog.dismiss()).catch(() => {}))
   try {
@@ -354,7 +320,7 @@ export async function readTab({ page, cdp, address, check, settle = { every: 400
     }
     await pause(settle.every)
   }
-  await check.assert(page.url())
+  await check.addresses(page.url())
   if (seen.fault) throw seen.fault
   if (seen.status >= 400) throw new PageError('http', `the site answered ${seen.status}`)
   if (!found?.text.trim()) throw new PageError('empty', 'the page stayed empty in the browser too')
@@ -367,12 +333,12 @@ const HOUR = 3_600_000
 
 export class PageReader {
   /**
-   * `connect()` opens the browser and gives `{ newTab(): { page, cdp }, close() }`. `ownNetwork()` gives the public
-   * addresses of the home network; while they are unknown nothing is read.
+   * `newTab()` gives `{ page, cdp, close() }` with nothing kept from earlier pages, and starts the browser when it is
+   * off. `getCheck()` gives an AddressCheck.
    */
-  constructor({ connect, ownNetwork, lookup, now = Date.now, timeout = 50_000, perHour = 30, perSite = 8, waiting = 3,
-    keep = 600_000, closing = 3_000, settle }) {
-    Object.assign(this, { connect, ownNetwork, lookup, now, timeout, perHour, perSite, waiting, keep, closing, settle })
+  constructor({ newTab, getCheck, now = Date.now, timeout = 50_000, perHour = 30, perSite = 8, waiting = 3,
+    keep = 600_000, closing = 5_000, settle }) {
+    Object.assign(this, { newTab, getCheck, now, timeout, perHour, perSite, waiting, keep, closing, settle })
     this.cache = new Map()
     this.opened = []
     this.queued = 0
@@ -418,33 +384,20 @@ export class PageReader {
     })
     late.catch(() => {})
     const inTime = (work) => Promise.race([work, late])
-    let connecting, opening
+    let opening
     try {
-      const own = await inTime(this.ownNetwork())
-      const check = new AddressCheck({ lookup: this.lookup, own: ownNetworkList(own) })
-      await inTime(check.assert(address))
-      connecting = this.connect()
-      const browser = await inTime(connecting)
-      opening = browser.newTab()
+      const check = await inTime(this.getCheck())
+      await inTime(check.addresses(address))
+      opening = this.newTab()
       const tab = await inTime(opening)
       return await inTime(readTab({ ...tab, address, check, settle: this.settle }))
     } finally {
       clearTimeout(timer)
-      await this.#close(connecting, opening)
+      // Also a tab that arrives after the time was up is closed. `close` itself has an end.
+      if (opening) {
+        const closing = opening.then((tab) => tab.close(), () => {}).catch(() => {})
+        await Promise.race([closing, pause(this.closing)])
+      }
     }
-  }
-
-  /** Closes the tab and the connection, also when they arrive after the time was up. Nobody waits for it forever. */
-  async #close(connecting, opening) {
-    const closing = (async () => {
-      // A tab that does not close in time is left to the relay, which closes it once the connection is gone.
-      await Promise.race([pause(this.closing), (async () => {
-        const tab = await Promise.resolve(opening).catch(() => null)
-        await tab?.page.close().catch(() => {})
-      })()])
-      const browser = await Promise.resolve(connecting).catch(() => null)
-      await browser?.close().catch(() => {})
-    })()
-    await Promise.race([closing, pause(2 * this.closing)])
   }
 }

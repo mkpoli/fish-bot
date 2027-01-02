@@ -13,7 +13,7 @@ URL = "http://dict.example.org/search?q=⿱山能"
 BLANK = {"title": "字海网", "content": "", "links": []}
 
 
-def read(tmp_path, monkeypatch, plain, browser=None, *, url=URL, rendered=None, endpoint="http://bridge.example:8794"):
+def read(tmp_path, monkeypatch, plain, browser=None, *, url=URL, rendered=None, endpoint="http://bridge.example:8794", find=None):
     asked = []
 
     def give(answer):
@@ -28,7 +28,7 @@ def read(tmp_path, monkeypatch, plain, browser=None, *, url=URL, rendered=None, 
     monkeypatch.setattr(fish_bot, "_fetch_rendered_page", lambda url, **_: give(rendered or fish_bot.ModelError("no render")))
     monkeypatch.setattr(fish_bot, "_fetch_browser_page", open_page)
     lookup = fish_bot.Lookup(None, None, fish_bot.Store(tmp_path / "s.sqlite3"), owner="mkpoli", page_browser_url=endpoint, page_browser_token="t")
-    return lookup.run("read_page", json.dumps({"url": url})), asked
+    return lookup.run("read_page", json.dumps({"url": url, **({"find": find} if find else {})})), asked
 
 
 SEEN = {"title": "组字查字", "content": "⿱山能 的字", "links": [], "rendered": True}
@@ -68,6 +68,28 @@ def test_a_page_that_stays_shut_is_said_to_be_shut(tmp_path, monkeypatch, code, 
 def test_a_site_that_refuses_the_browser_too_is_passed_on(tmp_path, monkeypatch):
     found, _ = read(tmp_path, monkeypatch, fish_bot.ModelError(f"{URL} answered 403"), fish_bot.BrowserPageError("the site answered 403", "http"))
     assert found["note"] == fish_bot.REFUSED_PAGE_NOTE and "text" not in found
+
+
+MENU = {"title": "Quotes", "content": "Login\nNext page\nAbout the quotes of this site"}
+
+
+def test_a_page_without_the_word_looked_for_is_read_in_the_browser(tmp_path, monkeypatch):
+    found, asked = read(tmp_path, monkeypatch, MENU, {**SEEN, "content": "Albert  Einstein"}, find="albert einstein")
+    assert found["text"] == "Albert  Einstein" and len(asked) == 1 and "note" not in found
+
+
+def test_a_page_with_the_word_is_left_to_the_plain_fetch(tmp_path, monkeypatch):
+    assert read(tmp_path, monkeypatch, MENU, SEEN, find="ＱＵＯＴＥＳ")[1] == []
+
+
+def test_a_word_that_is_nowhere_is_said_to_be_nowhere(tmp_path, monkeypatch):
+    found, _ = read(tmp_path, monkeypatch, MENU, {**SEEN, "content": "x"}, find="鯨")
+    assert found["text"] == MENU["content"] and "in the browser either" in found["note"]
+
+
+def test_a_missing_word_is_no_proof_while_the_browser_is_away(tmp_path, monkeypatch):
+    found, _ = read(tmp_path, monkeypatch, MENU, fish_bot.BrowserPageError("the browser is not there", "no_browser"), find="鯨")
+    assert found["text"] == MENU["content"] and "do not say that the page lacks it" in found["note"]
 
 
 def test_a_shell_with_some_words_stays_when_the_browser_fails(tmp_path, monkeypatch):

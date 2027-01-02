@@ -1,13 +1,19 @@
 [Unit]
-Description=Vivaldi page reader for fish-bot
+Description=Page reader for fish-bot, with a Vivaldi of its own
 After=network-online.target
 
 [Service]
 Type=simple
+# The profile lives here and goes when the service stops.
+RuntimeDirectory=fish-vivaldi
+Environment=TMPDIR=%t/fish-vivaldi
+ExecStartPre=-%h/projects/Utility/fish-bot/fetch_vivaldi.sh
 ExecStart=/usr/bin/env node %h/projects/Utility/fish-bot/browser_page_bridge.mjs --host 127.0.0.1 --port 8794 --token-file %h/.config/browser-page-bridge.token
+TimeoutStartSec=600
 Restart=on-failure
 RestartSec=5
-MemoryMax=1G
+MemoryMax=2G
+MemorySwapMax=0
 
 [Install]
 WantedBy=default.target
