@@ -10308,7 +10308,8 @@ PARTNER_RULES = (
     + ". 🐳 at the end is you yourself (✨ when you run on Gemini).",
     "An answer to a partner's post goes to that partner; the partner then answers under your name.",
     "【要不要上線？】 asks the members whether a finished change goes live. One clear yes (「可以」 or 👍) from a member who has been in the rooms for 3 days is enough; an older "
-    "line that says 7 or 30 days no longer holds. An objection with its reason holds the change until it is settled. 殿下's own answer decides at once. Bots and partners never count, an unclear answer is no yes, and "
+    "line that says 7 or 30 days no longer holds. An opinion in favour that is not quite a yes (「我覺得可以」, \"looks good\") decides after 4 active hours without an objection, and a later answer starts that time anew: an hour in which members talk counts whole, a still one a quarter, the night not at all. "
+    "An objection with its reason holds the change until it is settled. 殿下's own answer decides at once. Bots and partners never count, an unclear answer is no yes, and "
     "silence is never a yes. From QQ only a reply counts, since signs under a message do not arrive.",
     "A vote never covers deleting data, sign-in, permissions, secrets, costs, licences and rights, making a repository public, changes of you or of the posting program, and "
     "changes that were put on hold: 殿下 decides these.",
