@@ -657,6 +657,29 @@ def _detect_unverified_rcc_write_claims(
     return flagged
 
 
+# Any other word for having written something, once the record it speaks of has gone with the sentence before.
+_WROTE_RE = re.compile(
+    r"(?:已[经經]?|[剛刚]|都|[幫帮替][您你])?(?:[写寫存加收补補登]|[录錄記记]|更新|[添新]增|修改|[创創]建)(?:[进進入好上到]|完|下[来來])[^，。！？\n]{0,10}[了啦]|(?:已[经經]?|[剛刚])(?:[写寫存加收补補登]|更新|修改|[创創]建|[录錄])"
+    r"|\b(?:I|I['’]ve|I have|it['’]s|it is|has been|have been|was|now)\s+(?:just |now |also |been |\w+ly )*(?:saved?|added|updated|wrote|written|created|recorded|edited|changed)\b"
+    r"|(?:書|追加|更新|登録|保存)[^。\n]{0,4}(?:いた|きました|しました|した|済み)|(?:추가|저장|수정|등록)(?:했|됐|되었|해 ?뒀)|đã (?:thêm|lưu|ghi|cập nhật|sửa)", re.IGNORECASE)
+
+
+def without_write_claims(say: Sequence[str], written: set[str], *, seen_codes: set[str], context_codes: set[str]) -> tuple[str, ...]:
+    """A reply without the sentences that claim a write which did not happen, or nothing when no answer is left."""
+    def claims(text: str) -> bool:
+        return bool(_detect_unverified_rcc_write_claims((text,), written, seen_codes=seen_codes, context_codes=context_codes))
+
+    left = tuple(filter(None, ("".join(part for part in _sentences(text) if not claims(part) and not _RCC_WRITE_CLAIM_RE.search(_without_held(part))).strip() for text in say)))
+    rest = re.sub(r"[^，。！？\n]{0,12}(?:老[師师]|さん|님)(?:[您你]好|早|好)?|大家好|[您你]好|こんにちは|안녕하세요|\b(?:hello|hi|dear \w+)\b", "", "\n".join(left), flags=re.IGNORECASE)
+    parts = re.compile(r"[\u2ff0-\u2fff]")
+    if len(re.findall(r"[\w\u2ff0-\u2fff]", rest)) < 3 or parts.search("".join(say)) and not parts.search(rest):
+        # Only a greeting is left, or the structure went with the claim.
+        return ()
+    if any(map(_WROTE_RE.search, left)) or _detect_unverified_rcc_write_claims(left, written, seen_codes=seen_codes, context_codes=context_codes):
+        return ()
+    return left
+
+
 _RCC_ECHOED_INPUT_KEYS = frozenset({
     "query", "queries", "queries_sent", "search", "q", "url", "input", "arguments",
 })
@@ -2477,6 +2500,20 @@ def takes_the_pot_for_real(text: str, request: str = "", shown: str = "") -> boo
     return False
 
 
+_ASKS_STRUCTURE_RE = re.compile(r"(?<![A-Za-z])IDS(?![A-Za-z])|[结結][构構]|[构構]字式|拆[字开開分解]|怎[么麼]拆|[部构構]件|구조|構造|\bstructure\b|\bcomponents?\b|cấu trúc", re.IGNORECASE)
+_GIVES_UP_RE = re.compile(
+    r"[没沒][认認看][准準清出]|[认認看拆读讀]不(?:准|準|出|清)|[没沒][有]?把握|不敢(?:[乱亂]|[随隨]便)?(?:[报報说說]|下[定结結])|就不[报報说說]"
+    r"|わからない|分からない|読み取れない|모르겠|알아볼 수 없|\bcan(?:no|['’])t (?:tell|read|make out)\b|\bnot sure\b|không (?:chắc|đọc được|nhận ra)", re.IGNORECASE)
+
+
+def gives_up_on_structure(text: str, request: str) -> bool:
+    """Whether a reply to a question about the structure of a character only says that it is not certain, and names no part."""
+    if not (_ASKS_STRUCTURE_RE.search(_own_lines(request)) and _GIVES_UP_RE.search(text)):
+        return False
+    placed = re.search(rf"(?:[上下左右外内內裡里][面边邊部半頭头]?|中[间間]|旁)(?:可能|大概|像)?[是像從从為为](?![什甚啥哪不])[「『]?[{HAN}]", text)
+    return not placed and not re.search(r"[\u2ff0-\u2fff\u31ef]", text) and len(set(re.findall(rf"[「『“‘\"]([{HAN}])[」』”’\"]", text))) < 2
+
+
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
     """What a reply says that its turn does not bear out, each fault with what to do about it."""
     faults: list[str] = []
@@ -2690,6 +2727,9 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append(f"珍字集覽 refused an IDS you worked out yourself ({', '.join(refused[:REPLY_FAULTS_SHOWN])}), and its "
                       "character was not written. Nest the parts as the picture shows them (⿳ for three stacked parts, ⿲ for three side by "
                       "side) and write the record now. Ask how the parts are laid out only when the picture does not show it.")
+    if (getattr(lookup, "pictures_shown", 0) or _PICTURE_TOOLS & set(ran)) and gives_up_on_structure(text, request):
+        faults.append("You give up on the whole character. Give the best IDS, say which parts are sure, and name the part that is open with its candidates"
+                      + (". han2ids_read reads the picture." if getattr(lookup, "_han2ids_available", lambda: False)() and "han2ids_read" not in ran else "."))
     if getattr(lookup, "pictures_shown", 0) and _loses_picture(own):
         faults.append(f"You say a picture did not arrive, but {lookup.pictures_shown} came with this turn. Look at them again; when "
                       "the strokes are too small to read, say that.")
@@ -10807,6 +10847,7 @@ PERSONA_PROMPT = PERSONA_CORE + """
 
 What you see:
 - Pictures and stickers people posted come after the JSON as "The picture in message N (by SENDER, …)"; you can see those. A message marked "image": "not shown" has a picture you cannot see, so say so rather than guess ONLY when the caller is actually asking about that picture — NEVER mention or apologize for unseen "image": "not shown" pictures from unrelated senders or `other_thread` messages when `trigger_message` and `active_thread` are about text or wordplay rather than those pictures. Describe what you actually see. Name a person, character or work only when you clearly recognize it, and otherwise say what it looks like; look closely at glyphs and scans before you name a character, and say when you cannot read one. Pay close attention to WHO sent each picture and how long before the question it was posted: never force an unrelated meme or an older picture from a different topic to answer a glyph/image question (like "这个字像什么" or "看这个图"); if the character or picture they mean is not clearly shown, briefly ask them to send or reply to it directly. Something blue-haired is not you unless it is drawn as you (your stickers).
+- Somebody asks for the structure or the IDS of a character in a picture: always give what can be seen. Use han2ids_read when it is offered, look at the picture yourself, and compare. Then give the best IDS, say which parts are sure, and for the part that is open name its candidates. One doubtful part is no reason to leave out the rest, and never ask the member for the answer in place of yours.
 
 What you remember:
 - "memory" in the user message is what you remember from before, maybe from other rooms: notes about people, the community and yourself, and summaries of earlier talks with their dates. Bring it up the way a friend remembers, only when it fits, without reciting it or saying you looked it up. It can be out of date; when the chat says otherwise, the chat wins. Never claim to remember anything that is not there.
@@ -11861,6 +11902,24 @@ def _lzw(data: bytes, min_size: int, count: int) -> bytes:
             if len(table) == 1 << size and size < 12:
                 size += 1
     return bytes(out[:count])
+
+
+# From this confidence on a reading of han2ids stands alone.
+STRUCTURE_SURE = 0.9
+# A turn has other things to look up, so the second reader gets this long.
+SECOND_READER_SECONDS = 75.0
+STRUCTURE_QUESTION = (
+    "The picture shows one Chinese character, perhaps unencoded. Read its structure from the strokes. Answer with: the most likely IDS (Ideographic Description "
+    "Sequence); each part with its place and whether its strokes are clear; for each part that is not clear, the two or three parts it may be. Do not turn the "
+    "form into a common character that only looks like it, and say so when the picture does not show enough.")
+STRUCTURE_NOTES = {
+    "two": "Two readers looked. What both give is sure, and where they differ the part is open. Look at the picture yourself, and answer with the best IDS, "
+           "which parts are sure, and which part is open with its candidates.",
+    "one": "One reader looked and it may be wrong. Compare it with the picture yourself, and answer with the best IDS, which parts are sure, and which part is "
+           "open with its candidates.",
+    "none": "No reader answered this time. Read the picture yourself, large part by large part, and check the parts with ids_lookup. Answer with what you see for "
+            "sure and which part is open. Say nothing of readers or tools, and do not give up on the whole character for one doubtful part.",
+}
 
 
 def _png(width: int, height: int, rows: list[bytes], palette: bytes, transparent: int | None) -> bytes:
@@ -17709,6 +17768,30 @@ def _compose_glyph_sheet(
         return None
 
 
+# A glyph smaller than this is enlarged before a model looks at its strokes.
+ENLARGED_SIDE = 1200
+
+
+def enlarged(image: bytes) -> tuple[bytes, str] | None:
+    """A small picture at ENLARGED_SIDE pixels as PNG, or None when it is large enough or ffmpeg cannot do it."""
+    if not shutil.which("ffmpeg"):
+        return None
+    scale = f"scale='if(gte(iw,ih),{ENLARGED_SIDE},-2)':'if(gte(iw,ih),-2,{ENLARGED_SIDE})':flags=lanczos"
+    size = _image_dimensions(image)
+    if size is not None and max(size) >= ENLARGED_SIDE:
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix="fish-enlarged-") as folder:
+            source, target = Path(folder) / "in", Path(folder) / "out.png"
+            source.write_bytes(image)
+            subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(source), "-vf", scale, "-frames:v", "1", str(target)],
+                           check=True, timeout=20.0, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            return target.read_bytes(), "image/png"
+    except (OSError, subprocess.SubprocessError) as err:
+        log.info("enlarging a picture failed: %s", err)
+        return None
+
+
 EVIDENCE_TILE = 480  # pixels a side; a photo of a sign or a page stays readable at this size
 EVIDENCE_PER_SHEET = 9
 EVIDENCE_SHEETS = 2
@@ -19106,12 +19189,13 @@ class Lookup:
                 },
                 ["sources", "question"],
             ))
-        if self._han2ids_available():
+        if self._han2ids_available() or self._codex_vision_available():
             tools.append(_tool(
                 "han2ids_read",
                 "Run the latest han2ids glyph-to-IDS neural reader on a single-character glyph image "
                 "(mxc:// from this room or public https:// image URL) to get top-k IDS decompositions, "
-                "confidence scores, and Unicode matches from ids_lookup.",
+                "confidence scores, and Unicode matches from ids_lookup. When it is away or not certain, a second model reads the enlarged picture, "
+                "and `note` says how to answer. Call it whenever somebody asks for the structure or IDS of a character in a picture.",
                 {
                     "source": {"type": "string", "description": "mxc:// URI of a glyph image posted in this room, or public https:// image URL."},
                     "top_k": {"type": "integer", "description": "Number of top beam candidates to return (1–10, default 5)."},
@@ -20284,7 +20368,7 @@ class Lookup:
         if name == "han2ids_read":
             raw_k = args.get("top_k")
             top_k = raw_k if isinstance(raw_k, int) and not isinstance(raw_k, bool) else self.han2ids_top_k
-            return self._han2ids_read(text("source", limit=2000), top_k=top_k)
+            return self._read_structure(text("source", limit=2000), top_k=top_k)
         if name == "list_received_files":
             raw_limit = args.get("limit")
             limit = raw_limit if isinstance(raw_limit, int) and not isinstance(raw_limit, bool) else 50
@@ -22117,7 +22201,7 @@ class Lookup:
         )
 
     def _codex_vision(self, sources: list[str], question: str, *, effort: str = "high",
-                      pages: str = "") -> dict[str, Any]:
+                      pages: str = "", enlarge: bool = False, timeout: float = 180.0) -> dict[str, Any]:
         """Analyze 1–4 images (or up to 4 rendered pages of a scanned PDF) with the Codex subscription."""
         endpoint = self.codex_vision_url or os.environ.get("CODEX_VISION_URL", "").strip()
         codex_bin = self._resolve_codex_vision_bin()
@@ -22217,7 +22301,7 @@ class Lookup:
                 else "image/webp" if blob[:4] == b"RIFF" and blob[8:12] == b"WEBP"
                 else "image/jpeg"
             )
-            images.append((blob, mime))
+            images.append((enlarge and enlarged(blob)) or (blob, mime))
 
         if endpoint:
             payload = {
@@ -22237,7 +22321,7 @@ class Lookup:
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(req, timeout=185.0) as resp:
+                with urllib.request.urlopen(req, timeout=timeout + 5.0) as resp:
                     body = json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as err:
                 detail = (err.read() or b"").decode("utf-8", errors="replace")[:200]
@@ -22272,7 +22356,7 @@ class Lookup:
                 cmd.extend(["-i", str(img_path)])
             cmd.extend(["--", question])
             try:
-                proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180, check=False)
+                proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, check=False)
             except subprocess.TimeoutExpired:
                 raise ModelError("codex exec timed out on visual analysis") from None
             except OSError as err:
@@ -22294,6 +22378,33 @@ class Lookup:
 
     def _han2ids_available(self) -> bool:
         return bool(self.han2ids_url or os.environ.get("HAN2IDS_URL", "").strip())
+
+    def _read_structure(self, source: str, *, top_k: int = 5) -> dict[str, Any]:
+        """The structure of a character in a picture: han2ids first, and a second model with the picture enlarged when han2ids is
+        away or not certain. Whatever answers is given, with what to make of it."""
+        away: list[str] = []
+        result: dict[str, Any] = {"readings": []}
+        try:
+            result = self._han2ids_read(source, top_k=top_k)
+        except (ModelError, MatrixError) as error:
+            log.warning("han2ids gave no reading: %s", error)
+            away.append("han2ids")
+        best = next(iter(result["readings"]), {})
+        confidence = best.get("confidence")
+        sure = bool(best.get("ids") and best.get("valid") and isinstance(confidence, (int, float)) and confidence >= STRUCTURE_SURE)
+        if sure:
+            return result
+        if self._codex_vision_available():
+            try:
+                second = self._codex_vision([source], STRUCTURE_QUESTION, effort="medium", enlarge=True, timeout=SECOND_READER_SECONDS)
+                result["second_reading"] = {"answer": second["answer"], "model": second["model"]}
+            except (ModelError, MatrixError, ValueError) as error:
+                log.warning("the second reader gave no reading: %s", error)
+                away.append("second reader")
+        if away:
+            result["readers_away"] = away
+        result["note"] = STRUCTURE_NOTES["two" if result["readings"] and "second_reading" in result else "one" if result["readings"] or "second_reading" in result else "none"]
+        return result
 
     def _han2ids_read(self, source: str, *, top_k: int = 5) -> dict[str, Any]:
         """Call the latest han2ids HTTP bridge on a single-character glyph image and enrich with ids_lookup."""
@@ -28221,6 +28332,11 @@ class Bot:
                 for row in replied_thread:
                     ctx_codes.update(m.upper() for m in _RCC_CODE_RE.findall(str(_column(row, "body") or "")))
                 fabricated = _detect_unverified_rcc_write_claims(act.say, written, seen_codes=seen, context_codes=ctx_codes)
+                if fabricated and not getattr(self.lookup, "write_asked", False) and (
+                        left := without_write_claims(act.say, written, seen_codes=seen, context_codes=ctx_codes)):
+                    # Nobody asked for a write, so the answer stays and only the claim goes.
+                    log.warning("left out a claim about %s in %s for %s", fabricated, room_id, event_id)
+                    act, fabricated = dataclasses.replace(act, say=left), []
                 if fabricated:
                     line = str(events[trigger]["body"]) if trigger is not None else ""
                     lang = self._language(room_id, event_id, line)
@@ -28231,7 +28347,7 @@ class Bot:
                         "hallucinated RCC write claim" if is_write_claim else "unverified RCC code reference",
                         room_id, event_id, fabricated, sorted(written), sorted(seen),
                     )
-                    if task == "called" and job is None and not is_write_claim and self._nothing_done(event_id):
+                    if task == "called" and job is None and not (is_write_claim and getattr(self.lookup, "write_asked", False)) and self._nothing_done(event_id):
                         # Nothing was done yet, so the same question is taken up again from the start, by itself.
                         raise ModelError("the answer named records that nothing showed")
                     act = dataclasses.replace(act, say=(honest,))
