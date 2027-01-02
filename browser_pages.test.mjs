@@ -8,7 +8,7 @@ const settle = { every: 1, quiet: 2, most: 60 }
 const code = (wanted) => (error) => error.code === wanted || assert.fail(`${error.code}: ${error.message}`)
 
 /** A browser whose tab asks for the given requests, as the real one tells them. */
-function fakeBrowser({ hops = [{}], requests = [], content = { title: 't', text: 'the text', links: [] }, hang = false, later = [] } = {}) {
+function fakeBrowser({ hops = [{}], requests = [], content = { title: 't', text: 'the text', links: [] }, hang = false, stuck = false, later = [] } = {}) {
   const log = { sent: [], closed: 0, tabs: 0, disconnected: 0, atOnce: 0, most: 0, failed: [], continued: [] }
   const connect = async () => {
     log.most = Math.max(log.most, ++log.atOnce)
@@ -53,7 +53,7 @@ function fakeBrowser({ hops = [{}], requests = [], content = { title: 't', text:
         for (const next of later.splice(0)) await visit(next).catch(() => {})
         return content
       },
-      async close() { log.closed += 1 },
+      async close() { log.closed += 1; if (stuck) await new Promise(() => {}) },
     }
     return { async newTab() { log.tabs += 1; return { page, cdp } }, async close() { log.disconnected += 1; log.atOnce -= 1 } }
   }
@@ -170,6 +170,12 @@ test('a page that hangs is given up and closed', async () => {
   const browser = fakeBrowser({ hang: true })
   await assert.rejects(reader(browser, { timeout: 30 }).read('https://a.example/'), code('timeout'))
   assert.deepEqual([browser.log.closed, browser.log.disconnected], [1, 1])
+})
+
+test('a tab that does not close still ends the connection', async () => {
+  const browser = fakeBrowser({ stuck: true })
+  await reader(browser, { closing: 10 }).read('https://a.example/')
+  assert.equal(browser.log.disconnected, 1)
 })
 
 test('a browser that comes too late is closed as well', async () => {

@@ -35,11 +35,18 @@ With `[page_browser]` set, a page that is blank, needs JavaScript, shows a check
 
 The members choose the addresses, so `browser_pages.mjs` holds these limits:
 
-- Every request of the tab, each redirect included, must go to a public http(s) address. The address the browser reached is checked again before any text is used. The public addresses of the home network count as private.
+- Every request that the page makes, each redirect included, must go to a public http(s) address. The address the browser reached is checked again before any text is used. The public addresses of the home network count as private.
 - Sites where the owner may be signed in are refused. Playwriter cannot open a separate profile, so the cookies are taken out of every request, and the page sees empty stores. Cookies that a site sets are still kept by the browser.
 - Only GET goes out. Frames, workers, sockets, forms, new windows and downloads are blocked, and nothing is clicked or typed.
 - A check for humans ends the reading.
 - One page at a time, 50 seconds for a page, 30 pages an hour, 8 of them from one site. An answer is kept for ten minutes.
+
+What these limits do not hold, since the tab lives in a signed-in profile and the browser makes the connections itself:
+
+- A name that changes its address between the check and the request can cause one GET to a private address. Its answer is thrown away.
+- A page can have the browser fetch pages of its own site ahead of time (speculation rules). By the sources of Chromium such a fetch passes the check and carries the cookies of that site.
+- A site can set or clear its own cookies and stored data (`Set-Cookie`, `Clear-Site-Data`).
+- Connecting through Playwriter changes the download settings of the other tabs that are attached to Playwriter.
 
 ## Posts by agents
 

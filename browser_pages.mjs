@@ -284,7 +284,20 @@ export function emptyStores() {
   }
   put('localStorage', store())
   put('sessionStorage', store())
-  for (const name of ['indexedDB', 'caches', 'RTCPeerConnection', 'webkitRTCPeerConnection', 'WebSocket', 'WebTransport', 'open', 'print']) put(name, undefined)
+  for (const name of ['indexedDB', 'caches', 'RTCPeerConnection', 'webkitRTCPeerConnection', 'WebSocket', 'WebTransport', 'open', 'print',
+    'cookieStore', 'BroadcastChannel', 'SharedWorker', 'webkitRequestFileSystem', 'webkitResolveLocalFileSystemURL']) put(name, undefined)
+  // On the prototypes, so that the getters cannot be fetched from there.
+  const drop = (owner, name) => {
+    try {
+      if (owner) Object.defineProperty(owner, name, { value: undefined, configurable: false, writable: false })
+    } catch { /* the browser has none */ }
+  }
+  for (const name of ['storage', 'serviceWorker', 'credentials', 'locks', 'webkitPersistentStorage', 'webkitTemporaryStorage']) {
+    drop(globalThis.Navigator?.prototype, name)
+  }
+  for (const name of ['getDirectory', 'persist', 'estimate']) drop(globalThis.StorageManager?.prototype, name)
+  for (const name of ['get', 'getAll', 'set', 'delete']) drop(globalThis.CookieStore?.prototype, name)
+  for (const name of ['cookieStore', 'localStorage', 'sessionStorage', 'indexedDB', 'caches']) drop(globalThis.Window?.prototype, name)
 }
 
 function readDocument(limit) {
@@ -358,8 +371,8 @@ export class PageReader {
    * addresses of the home network; while they are unknown nothing is read.
    */
   constructor({ connect, ownNetwork, lookup, now = Date.now, timeout = 50_000, perHour = 30, perSite = 8, waiting = 3,
-    keep = 600_000, settle }) {
-    Object.assign(this, { connect, ownNetwork, lookup, now, timeout, perHour, perSite, waiting, keep, settle })
+    keep = 600_000, closing = 3_000, settle }) {
+    Object.assign(this, { connect, ownNetwork, lookup, now, timeout, perHour, perSite, waiting, keep, closing, settle })
     this.cache = new Map()
     this.opened = []
     this.queued = 0
@@ -424,11 +437,14 @@ export class PageReader {
   /** Closes the tab and the connection, also when they arrive after the time was up. Nobody waits for it forever. */
   async #close(connecting, opening) {
     const closing = (async () => {
-      const tab = await Promise.resolve(opening).catch(() => null)
-      await tab?.page.close().catch(() => {})
+      // A tab that does not close in time is left to the relay, which closes it once the connection is gone.
+      await Promise.race([pause(this.closing), (async () => {
+        const tab = await Promise.resolve(opening).catch(() => null)
+        await tab?.page.close().catch(() => {})
+      })()])
       const browser = await Promise.resolve(connecting).catch(() => null)
       await browser?.close().catch(() => {})
     })()
-    await Promise.race([closing, pause(5_000)])
+    await Promise.race([closing, pause(2 * this.closing)])
   }
 }
