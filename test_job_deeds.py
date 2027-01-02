@@ -60,6 +60,7 @@ def test_a_new_record_goes_by_its_own_number():
     # What an edit changed on other records stays.
     ([wrote("restore_revision", "R+2028", 7, put_back=True), wrote("edit_sighting", "R+2028", 7, sync_linked=True), wrote("remove_sighting", "R+2028", 7)], [["edit_sighting"]]),
     ([wrote("remove_sighting", "R+2028", 7), wrote("restore_revision", "R+2028", 7, put_back=True), wrote("remove_sighting", "R+2028", 7)], [["remove_sighting"]]),
+    ([wrote("add_sighting", "R+2028", 7), wrote("remove_sighting", "R+2028", 7), wrote("restore_revision", "R+2028", 7, put_back=True)], [["add_sighting"]]),
     # An edit taken back is no piece of evidence put up, so its removal is told.
     ([wrote("restore_revision", "R+2028", 7), wrote("remove_sighting", "R+2028", 7)], [["restore_revision", "remove_sighting"]]),
     ([wrote("edit_record", "R+2028"), wrote("edit_record", "R+2029"), wrote("edit_record", "R+2028")], [["edit_record", "edit_record"], ["edit_record"]]),

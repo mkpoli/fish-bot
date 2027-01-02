@@ -4033,7 +4033,7 @@ def _by_record(saved: Iterable[dict[str, Any]]) -> list[list[dict[str, Any]]]:
             moves = [entry for entry in steps if entry["moves"]]
             if len(moves) < 2:
                 continue
-            gone = moves[:-1]
+            gone = moves[1:]
             if moves[0]["moves"] != moves[-1]["moves"]:
                 # It stands as it did before. Edits still count on evidence that was there, and where they reached other records.
                 gone = [entry for entry in steps if entry["moves"] or moves[0]["moves"] == "up" and entry["tool"] == "rare_edit_sighting" and not entry["wide"]]
