@@ -21,6 +21,7 @@ import base64
 import binascii
 import bisect
 import concurrent.futures
+import contextvars
 import contextlib
 import dataclasses
 import datetime
@@ -118,6 +119,46 @@ SITE_PAUSES = (10.0, 25.0)
 EDITS_PER_MESSAGE = 200
 GITHUB_API = "https://api.github.com"
 JST = datetime.timezone(datetime.timedelta(hours=9), "JST")
+BEIJING = datetime.timezone(datetime.timedelta(hours=8), "Beijing")
+# The zone in which a turn sees and gives times: that of its room.
+ROOM_ZONE: contextvars.ContextVar[datetime.timezone] = contextvars.ContextVar("room_zone", default=JST)
+ZONE_NAMES = {
+    BEIJING: {"zh-Hans": "北京时间", "zh-Hant": "北京時間", "ja": "北京時間", "ko": "베이징 시간", "vi": "giờ Bắc Kinh", "en": "Beijing time"},
+    JST: {"zh-Hans": "日本时间", "zh-Hant": "日本時間", "ja": "日本時間", "ko": "일본 시간", "vi": "giờ Nhật Bản", "en": "JST"},
+}
+ZONE_NOTES = {
+    BEIJING: "Every time shown here is Beijing time (UTC+8), and so are the times you give. Say so when you write in another language than Chinese, or when somebody asks. "
+             "A time inside a post or note of a partner, or in an older post of yours, may be Japan time, which is one hour ahead: give it as Beijing time.",
+    JST: "Every time shown here is Japan time (UTC+9). Readers live in many zones, so name the zone with each clock time you give, in the language of your line: "
+         "日本時間, 일본 시간, giờ Nhật Bản, Japan time.",
+}
+
+
+# For what is kept or goes to GitHub, whichever room it comes from.
+WRITTEN_ZONE_NOTE = "Every time shown here is Japan time (UTC+9). Write a clock time with its zone, such as 16:20 JST."
+
+
+def zone_of_room(room_name: str) -> datetime.timezone:
+    """Beijing time in a room for Chinese, Japan time everywhere else."""
+    chinese = bool(re.search(r"[\u3400-\u9fff]", room_name)) and not re.search(r"[A-Za-z\u3040-\u30ff\uac00-\ud7af]|日本[語语]", room_name)
+    return BEIJING if chinese else JST
+
+
+def zoned_stamp(milliseconds: int, lang: str, zone: datetime.timezone) -> str:
+    """A time with the name of its zone, for a line the program writes."""
+    names = ZONE_NAMES[zone]
+    return f"{names.get(lang) or names['en']} {stamp(milliseconds, zone)}"
+
+
+def _in_zone_of_room(method: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(method)
+    def run(self: Any, room_id: str, *args: Any, **kwargs: Any) -> Any:
+        token = ROOM_ZONE.set(zone_of_room(self._room(room_id)[0]))
+        try:
+            return method(self, room_id, *args, **kwargs)
+        finally:
+            ROOM_ZONE.reset(token)
+    return run
 
 # The timeline the bot reads. Room state and ephemeral events are of no use; 100 events leave room
 # for a burst without holding a sync request open for long.
@@ -2322,6 +2363,29 @@ def _misnamed_projects(text: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+_CLOCK_RE = re.compile(r"(?<![\d:：./])(?:[01]?\d|2[0-3])[:：][0-5]\d(?![\d:：])")
+_ZONE_NAMED_RE = re.compile(
+    r"日本(?:[標标][準准])?[時时](?:[間间])?|北京[時时][間间]|[時时][區区]|일본 ?(?:표준)?시|한국 ?(?:표준)?시|베이징 ?시간|현지 ?시간|giờ (?:Nhật|Bắc Kinh|Việt Nam)|(?<![A-Za-z])(?:JST|UTC|GMT|KST|CST)(?![A-Za-z])"
+    r"|\b(?:Japan|Japanese|Tokyo|Beijing|local|your) (?:standard )?time\b", re.IGNORECASE)
+# What is measured with a colon and is no time of the day.
+_MEASURED_RE = re.compile(r"比例|[寬宽長长高]比|[時时][長长]|[長长]度|比率|アスペクト|[长長]さ|再生時間|비율|길이|tỉ lệ|tỷ lệ|dài|\b(?:ratio|aspect|lasts|lasted|lasting|duration|length|long|runs for|minutes?|seconds?|verse|chapter)\b", re.IGNORECASE)
+
+
+def zone_fault(text: str, request: str, zone: datetime.timezone) -> str:
+    """What is wrong with the clock times of a reply for the readers of its room. Times the member gave need no zone."""
+    own = _URL_RE.sub(" ", _QUOTED_RE.sub(" ", text))
+    times = [found for sentence in _sentences(own) if not _MEASURED_RE.search(sentence) for found in _CLOCK_RE.findall(sentence) if found not in request]
+    if not times:
+        return ""
+    if zone is BEIJING:
+        if re.search(r"日本[時时][间間]|(?<![A-Za-z])JST(?![A-Za-z])|Japan time", own, re.IGNORECASE) and not re.search(r"北京[時时][间間]|Beijing time", own, re.IGNORECASE) and not re.search(r"日本|JST|[時时][區区差]", request, re.IGNORECASE):
+            return "You give Japan time in a Chinese room. Give Beijing time, one hour earlier, as the times in this turn are shown."
+        return ""
+    if not _ZONE_NAMED_RE.search(own):
+        return f"Readers live in many zones, and {', '.join(times[:3])} stands without one. Name it: the times shown to you are Japan time."
+    return ""
+
+
 def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "", shown: str = "") -> list[str]:
     """What a reply says that its turn does not bear out, each fault with what to do about it."""
     faults: list[str] = []
@@ -2342,6 +2406,8 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         return faults
     text = "\n".join(act.say)
     own = _QUOTED_RE.sub("", text)
+    if unzoned := zone_fault(text, request, ROOM_ZONE.get()):
+        faults.append(unzoned)
     miscoded = _miscoded(text)
     if miscoded:
         faults.append(f"A character and its code point do not match: {'; '.join(miscoded)}. Find out which one is right "
@@ -5848,8 +5914,8 @@ def now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def local_day(milliseconds: int) -> str:
-    return datetime.datetime.fromtimestamp(milliseconds / 1000, JST).strftime("%Y-%m-%d")
+def local_day(milliseconds: int, zone: datetime.timezone = JST) -> str:
+    return datetime.datetime.fromtimestamp(milliseconds / 1000, zone).strftime("%Y-%m-%d")
 
 
 def week_start(day: str) -> str:
@@ -5873,8 +5939,8 @@ def _gunzip(raw: bytes) -> bytes:
     return b"".join(out)
 
 
-def stamp(milliseconds: int) -> str:
-    return datetime.datetime.fromtimestamp(milliseconds / 1000, JST).strftime("%Y-%m-%d %H:%M")
+def stamp(milliseconds: int, zone: datetime.timezone | None = None) -> str:
+    return datetime.datetime.fromtimestamp(milliseconds / 1000, zone or ROOM_ZONE.get()).strftime("%Y-%m-%d %H:%M")
 
 
 def hub_time(value: Any) -> str:
@@ -9768,7 +9834,7 @@ class Store:
                 "content": self.normalize_aliases(str(r["content"])),
                 "kind": str(r["kind"]),
                 "taught_by": str(r["taught_by"]),
-                "since": local_day(int(r["updated_at"])),
+                "since": local_day(int(r["updated_at"]), ROOM_ZONE.get()),
             }
             for r in rows
         ]
@@ -9822,7 +9888,7 @@ class Store:
                 "kind": str(r["kind"]),
                 "content": self.normalize_aliases(str(r["content"])),
                 "taught_by": str(r["taught_by"]),
-                "since": local_day(int(r["updated_at"])),
+                "since": local_day(int(r["updated_at"]), ROOM_ZONE.get()),
             }
             for r in rows
         ]
@@ -10176,6 +10242,7 @@ def format_context(room_name: str, room_topic: str, events: list[sqlite3.Row],
         payload["issues_elsewhere"] = [{"issue": place, "title": title[:200]} for place, title in call.elsewhere]
     payload["messages"] = messages
     payload["call"] = call_obj
+    payload["time_zone"] = WRITTEN_ZONE_NOTE
     thread_msgs = []
     for row in replied_thread:
         eid = str(_column(row, "event_id") or "")
@@ -10546,6 +10613,7 @@ def format_memory(room_name: str, rows: list[sqlite3.Row], names: dict[str, str]
     payload = {
         "room": room_name[:200],
         "people": list(keys.values()),
+        "time_zone": WRITTEN_ZONE_NOTE,
         "messages": messages,
         "known": [{"id": int(fact["id"]), "about": labels.get(str(fact["subject"]), "community"),
                    "text": str(fact["text"])} for fact in known],
@@ -10920,6 +10988,7 @@ def format_chat(room_name: str, room_topic: str, events: list[sqlite3.Row], name
         **({"trigger_message": trigger_msg} if trigger_msg is not None else {}),
         "task": CHAT_TASKS[task].replace("{trigger}", str(trigger)).replace("{rooms}", rooms),
         "now": stamp(now_ms()),
+        "time_zone": ZONE_NOTES[ROOM_ZONE.get()],
     }
     return json.dumps(payload, ensure_ascii=False)
 
@@ -14229,7 +14298,7 @@ class Community:
             if event.get("type") == "m.room.canonical_alias" and isinstance(content.get("alias"), str):
                 facts["alias"] = content["alias"]
             if event.get("type") == "m.room.create" and isinstance(event.get("origin_server_ts"), int):
-                facts["created"] = local_day(event["origin_server_ts"])
+                facts["created"] = local_day(event["origin_server_ts"], ROOM_ZONE.get())
         return facts
 
     def _bridges(self, state: list[dict[str, Any]]) -> list[str]:
@@ -20153,7 +20222,7 @@ class Lookup:
             f"- Original file: `{picture}` (download it with the bot's Matrix account)",
             f"- SHA-256: `{digest}`",
             f"- Size: {size[0]} × {size[1]} px, {len(data)} bytes",
-            f"- Sent: {stamp(int(row['ts']))} (Japan time), [message]({_room_link(self.here)}/{urllib.parse.quote(str(row['event_id']), safe='')})",
+            f"- Sent: {stamp(int(row['ts']), JST)} (Japan time), [message]({_room_link(self.here)}/{urllib.parse.quote(str(row['event_id']), safe='')})",
             "", "## Source", "",
             f"- Book and edition: {told('book')}",
             f"- Page: {told('page')}",
@@ -23343,9 +23412,9 @@ class Lookup:
 
         out: dict[str, Any] = {
             "notes": [{"about": label(str(fact["subject"])), "note": self.store.normalize_aliases(str(fact["text"])),
-                       "since": local_day(int(fact["updated_at"]))} for fact in facts if not wishes_one_standard(str(fact["text"]))],
+                       "since": local_day(int(fact["updated_at"]), ROOM_ZONE.get())} for fact in facts if not wishes_one_standard(str(fact["text"]))],
             "earlier": [{"room": self.store.room(str(episode["room_id"]))[0] or "another room",
-                         "when": local_day(int(episode["end_ts"])),
+                         "when": local_day(int(episode["end_ts"]), ROOM_ZONE.get()),
                          "summary": without_script_rule(self.store.normalize_aliases(str(episode["summary"])))}
                         for episode in episodes],
         }
@@ -26357,10 +26426,10 @@ class Bot:
             memory["learned"] = learned
         if facts:
             memory["notes"] = [{"about": label(str(fact["subject"])), "note": self.store.normalize_aliases(str(fact["text"])),
-                                "since": local_day(int(fact["updated_at"]))} for fact in facts]
+                                "since": local_day(int(fact["updated_at"]), ROOM_ZONE.get())} for fact in facts]
         if episodes:
             memory["earlier"] = [{"room": self._room(str(episode["room_id"]))[0] or "another room",
-                                  "when": local_day(int(episode["end_ts"])),
+                                  "when": local_day(int(episode["end_ts"]), ROOM_ZONE.get()),
                                   "summary": without_script_rule(self.store.normalize_aliases(str(episode["summary"])))}
                                  for episode in episodes]
         return memory
@@ -27138,6 +27207,7 @@ class Bot:
                            if task == "visit" and interest == REACT_INTEREST else (None, ""))
         return Act(say=(), react_to=react_to, react=react, issue=False, interest=interest, feedback=feedback)
 
+    @_in_zone_of_room
     def turn(self, room_id: str, event_id: str, *, task: str, reply_to: str | None = None,
              rooms: str = "", asked: list[tuple[str, str]] | None = None, job: sqlite3.Row | None = None) -> Act | None:
         """Read the room, ask the model for one turn, and post what it says. Only a turn that owes
@@ -29456,7 +29526,7 @@ class Bot:
                 self.store.set_progress(event_id, said="answered")
                 continue
             lines = PROGRESS_LINES.get(str(row["lang"])) or PROGRESS_LINES["en"]
-            text = lines[state if row["line"] and row["line_at"] else "nothing"].format(line=row["line"], at=stamp(int(row["line_at"])))
+            text = lines[state if row["line"] and row["line_at"] else "nothing"].format(line=row["line"], at=zoned_stamp(int(row["line_at"]), str(row["lang"]), zone_of_room(self._room(room_id)[0])) if row["line_at"] else "")
             try:
                 self._post(room_id, text, f"fish-pg-{hashlib.sha256(f'{state} {event_id}'.encode()).hexdigest()[:40]}", reply_to=event_id)
             except MatrixError as error:
