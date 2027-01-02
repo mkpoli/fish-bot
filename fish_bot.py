@@ -3453,8 +3453,10 @@ _NEWS_UNDONE_RE = re.compile(r"[没沒]有?(?:[上成能做修]|[发發])|未能
 _NEWS_PENDING_RE = re.compile(
     r"排[队隊]|待|要不要|(?:可以?|能)(?:上[线線]|部署|公[开開])|是否|同意|[过過]目|上[线線]了?[吗嗎?？]|等[^等\n]{0,12}(?:[后後]|再)|尚未|[还還][没沒](?:上|做|修|[开開]|合|[发發])|未(?:上|完|[开開])|正在|[准準][备備]|即[将將]|下一步|之[后後](?:再|[会會]|上)|[会會]上[线線]|[后後][会會上]"
     r"|これから|まだ|\b(?:queued|waiting|pending|soon|will|not yet|in progress|next step)\b")
+# Editions of one thing that go live one after the other.
+_NEWS_EDITION_RE = re.compile(r"手[机機]|桌面|[电電][脑腦]|平板|深色|[浅淺]色|夜[间間]|[简簡][体體]|繁[体體]|[测測][试試]|第[一二三四五六七八九十\d]+|\b(?:mobile|desktop|dark|light|staging|beta)\b")
 _TO_COME_RE = re.compile(
-    r"[未没沒]|尚|(?<!已)(?<!已[经經])[将將]|[会會再待等]|[准準][备備]|打算|[计計][划劃]|下一步|之[后後]|失[败敗]|まだ|予定|\b(?:not|never|will|cannot|failed|pending|later|soon|before|after|to be)\b|n't")
+    r"[请請]|ます|する|[未没沒]|尚|(?<!已)(?<!已[经經])[将將]|[会會再待等]|[准準][备備]|打算|[计計][划劃]|下一步|之[后後]|失[败敗]|まだ|予定|\b(?:not|never|will|cannot|failed|pending|later|soon|before|after|to be)\b|n't")
 
 
 def _news_text(text: str) -> str:
@@ -3533,6 +3535,8 @@ def _told_by_post(line: str, ref: str, post: str) -> bool:
     line, post = _news_text(line), _news_text(post)
     if _NEWS_UNDONE_RE.search(line) or _NEWS_PENDING_RE.search(post) or _NEWS_UNDONE_RE.search(post):
         return False
+    if set(_NEWS_EDITION_RE.findall(line)) - set(_NEWS_EDITION_RE.findall(post)):
+        return False
     repo, _, number = ref.casefold().partition("#")
     own = {ref.casefold(), f"#{number}", f"https://github.com/{repo}/issues/{number}", f"https://github.com/{repo}/pull/{number}"} if number else set()
     facts = _news_facts(line) - own
@@ -3560,7 +3564,7 @@ def _says_told_in(line: str, names: Iterable[str]) -> bool:
     last = re.split(r"[。！？!?;；\n]|\.(?=\s)", text)[-1]
     own = "|".join(re.escape(_news_text(name)) for name in names if name)
     also = r"\s*(?:[,，、&/]|和|与|與|及|and)\s*"
-    rooms = rf"(?:#[^\s#,，、&/]+{also})*#(?:{own})(?![a-z0-9_-])(?:{also}#[^\s#,，、&/]+)*" if own else r"(?!)"
+    rooms = rf"(?:#[^\s#,，、&/]+{also})*#(?:{own})(?![a-z0-9_-]|:[a-z0-9])(?:{also}#[^\s#,，、&/]+)*" if own else r"(?!)"
     sent, room = r"(?:[发發](?:送|布|出)?|[贴貼]|送|交付|公布|回[复復覆报報]|通知)", r"(?:本|此)?(?:房[间間]?|群[组組]?)[内內里裡裏中]"
     friends, this_room = "通知群友", "(?:the|this) room"
     if re.search(r"#[^\W\d]", text):
@@ -9547,10 +9551,10 @@ class Store:
         """The milestones a room has heard, be it by themselves or by an earlier post. Copies that were left out do not count."""
         return self.db.execute("SELECT * FROM progress_milestones WHERE room_id=? AND posted_at>=? AND posted_at>0 AND told<>'copy'", (room_id, since)).fetchall()
 
-    def account_posts(self, room_id: str, user_id: str, since: int, limit: int = 300) -> list[str]:
+    def account_posts(self, room_id: str, user_id: str, since: int) -> list[str]:
         """What was posted in a room under the bot's account, by herself and by agents, newest first."""
         return [str(row["body"]) for row in self.db.execute(
-            "SELECT body FROM events WHERE room_id=? AND sender=? AND msgtype='m.text' AND ts>=? ORDER BY ts DESC LIMIT ?", (room_id, user_id, since, limit))]
+            "SELECT body FROM events WHERE room_id=? AND sender=? AND msgtype='m.text' AND ts>=? ORDER BY ts DESC", (room_id, user_id, since))]
 
     def keep_change(self, change_id: str, event_id: str, room_id: str, place: str, act: str, wanted: str) -> None:
         self.db.execute("INSERT OR IGNORE INTO issue_changes(change_id, event_id, room_id, place, act, wanted, created_at) VALUES(?,?,?,?,?,?,?)",
@@ -29650,8 +29654,8 @@ class Bot:
         if ms["state"] != "sent":
             return ""
         # A name after # is looked up only when the line has one.
-        alias = self.matrix.canonical_alias(room_id).lstrip("#").partition(":")[0] if re.search(r"[#＃][^\W\d]", line) else ""
-        if _says_told_in(line, (self._room(room_id)[0], alias)):
+        alias = self.matrix.canonical_alias(room_id).lstrip("#") if re.search(r"[#＃][^\W\d]", line) else ""
+        if _says_told_in(line, (self._room(room_id)[0], alias, alias.partition(":")[0])):
             return "room"
         posts = self.store.account_posts(room_id, self.user_id, min(int(ms["line_at"]), int(ms["heard_at"])) - TOLD_BEFORE_MS)
         return "room" if any(_told_by_post(line, str(ms["ref"]), post) for post in posts if not _is_milestone_post(post)) else ""

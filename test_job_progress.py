@@ -515,7 +515,7 @@ def test_a_post_in_the_room_shows_that_it_was_delivered(news, line):
 
 @pytest.mark.parametrize("line", [
     ERRATA, "表已做好，已發到 #zh。", "原圖已核對，結果記於 #3630 並回覆 #中文。", "常春州5首已合併部署至 https://han.mkpo.li/thanh-hoa 並在房內回報。",
-    "《廣韻》35 條已上線，說明已發到 #zh", "Retagged 27 records, and replied in #atlas & #zh.", "Posted the errata to #zh",
+    "《廣韻》35 條已上線，說明已發到 #zh", "Retagged 27 records, and replied in #atlas & #zh.", "Posted the errata to #zh", "Posted the errata to #zh:example",
 ])
 def test_a_line_that_names_this_room_as_the_receiver_is_enough(news, line):
     news.hear(line)
@@ -524,7 +524,7 @@ def test_a_line_that_names_this_room_as_the_receiver_is_enough(news, line):
 
 @pytest.mark.parametrize("line", [
     "發送至 #zh 的圖片現在都附說明，已上線", "#zh 的回覆規則已修好並上線", "修好後會發到 #zh", "還沒發到 #zh", "尚未發送至 #zh", "未能發到 #zh",
-    "聲韻圖已發到群裡了。現在也可以直接叫大肥魚把某一頁的表格發成一張圖。", "圖已發到 #zh-archive", "《廣韻》35 條已上線，舊版勘誤已發到 #zh", "《廣韻》的字頭索引已修好，索引的錯誤截圖已發到 #zh", "《廣韻》35 條已上線，《廣韻》舊版勘誤已發到 #zh", "已將《字貫》勘誤 41 條發送至 #atlas，並通知群友", "Not yet posted to #zh", "Will be posted to #zh",
+    "聲韻圖已發到群裡了。現在也可以直接叫大肥魚把某一頁的表格發成一張圖。", "圖已發到 #zh-archive", "《廣韻》35 條已上線，舊版勘誤已發到 #zh", "《廣韻》的字頭索引已修好，索引的錯誤截圖已發到 #zh", "《廣韻》35 條已上線，《廣韻》舊版勘誤已發到 #zh", "已將《字貫》勘誤 41 條發送至 #atlas，並通知群友", "《廣韻》35 條，請發到 #zh", "《廣韻》35 条、#zh に投稿します", "Posted the errata to #zh:other.example", "Not yet posted to #zh", "Will be posted to #zh",
 ])
 def test_a_line_that_only_mentions_the_room_is_posted(news, line):
     news.hear(line)
@@ -553,6 +553,7 @@ def test_a_delivery_to_another_room_silences_only_that_room(news):
     "《廣韻》的 35 條避諱字已做好，首頁已上線（#820）",
     "《廣韻》的 35 條避諱字還不能上線（#820）",
     "《廣韻》的 35 條避諱字可以上線了（#820）",
+    "《廣韻》的 35 條避諱字已做好，《廣韻》的 24 條反切已上線（#820）",
     "《廣韻》的 35 條避諱字已做好，已部署首頁（#820）",
     "《廣韻》的 35 條避諱字已做好，避諱字說明頁已上線（#820）",
     "《廣韻》的 35 條反切已上線（#819）",                  # another matter of the same book
@@ -576,6 +577,8 @@ def test_a_fix_that_was_announced_as_live_is_not_posted_again(news):
     ("《廣韻》的 35 條避諱字已上線，手機版的顯示仍有錯誤（#820）", "《廣韻》的 35 條避諱字已上線，手機版的顯示也已修好"),
     ("《廣韻》的 35 條避諱字已上線（#820）", "《廣韻》的 35 條避諱字已撤回"),
     ("《廣韻》的 35 條避諱字已上線（#820）", "《廣韻》的 35 條避諱字已刪除"),
+    ("《廣韻》的 35 條避諱字桌面版已上線（#820）", "《廣韻》的 35 條避諱字手機版已上線"),
+    ("35 records are not live (#820)", "35 records are live"),
 ])
 def test_what_an_earlier_post_did_not_tell_is_posted(news, post, line):
     news.agent(post)
