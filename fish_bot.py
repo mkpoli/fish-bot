@@ -11431,7 +11431,7 @@ def digest_to_read(text: str, changes: Iterable[Any]) -> str:
     return json.dumps({"post": text, "changes": _told_changes(changes)}, ensure_ascii=False)
 
 
-_FIXED_RE = re.compile(rf"[UR]\+[0-9A-Fa-f]+|\d+|[（(「『“\"'][{HAN}][）)」』”\"']|[\u2ff0-\u2fff\u31c0-\u31ef\u2e80-\u2eff\u3400-\u4dbf\U00020000-\U0003ffff]")
+_FIXED_RE = re.compile(rf"[UR]\+[0-9A-Fa-f]+|[-−+]?\d+(?:[.,:/-]\d+)*|(?<![{HAN}\u3040-\u30ff\uac00-\ud7a3])[{HAN}](?![{HAN}\u3040-\u30ff\uac00-\ud7a3])|[（(「『“\"'][{HAN}][）)」』”\"']|[\u2ff0-\u2fff\u31c0-\u31ef\u2e80-\u2eff\u3400-\u4dbf\U00020000-\U0003ffff]")
 
 
 def with_digest_fixes(text: str, fixes: Any, changes: Sequence[Any], language: str, shown: str = "") -> str:
@@ -11448,29 +11448,37 @@ def with_digest_fixes(text: str, fixes: Any, changes: Sequence[Any], language: s
         if _FIXED_RE.findall(fixed) != _FIXED_RE.findall(text):
             continue
         books, before = re.findall(r"《([^》]*)》", fixed), re.findall(r"《([^》]*)》", text)
-        if len(books) != len(before) or any(now != was and (re.search(rf"[{HAN}]", was) or now not in shown) for now, was in zip(books, before)):
+        if len(books) != len(before) or any(now != was and (was in shown or now not in shown) for now, was in zip(books, before)):
             continue
-        if set(digest_faults(fixed, changes, language, shown)) - set(digest_faults(text, changes, language, shown)):
+        # The names in a fault change with each book that is put right, so its kind is compared.
+        kinds = [{fault.partition(":")[0] for fault in digest_faults(one, changes, language, shown)} for one in (fixed, text)]
+        if kinds[0] - kinds[1]:
             continue
         text = fixed
     return text
 
 
-_REFERENCE = r"(?:(?:PRs?|pull requests?|issues?|議題|议题)\s*)?[#＃]\d{1,6}|\bPRs?\s*\d{1,6}"
-_REFERENCES_RE = re.compile(rf"\s*[（(]\s*(?:{_REFERENCE})(?:\s*(?:[,，、·・]|and|和|と)\s*(?:{_REFERENCE}|\d{{1,6}}))*\s*[）)]|\s?(?<![\w&/#])(?:{_REFERENCE})(?:\s*[,，、·・]\s*(?:{_REFERENCE}))*(?!\d)", re.IGNORECASE)
+_REFERENCE = r"(?:(?:PRs?|pull requests?)\s*[#＃]?\s*\d{1,6}|(?:issues?|議題|议题)\s*[#＃]\s*\d{1,6}|(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?[#＃]\d{1,5})(?![0-9A-Za-z])"
+_REFERENCES_RE = re.compile(rf"\s*[（(]\s*{_REFERENCE}(?:\s*(?:[,，、·・]|and|和|と)\s*(?:{_REFERENCE}|\d{{1,6}}))*\s*[）)]|\s?(?<![A-Za-z0-9_&/#.-]){_REFERENCE}(?:\s*[,，、·・]\s*{_REFERENCE})*", re.IGNORECASE)
+_ADDRESS_RE = re.compile(r"\s*https?://[^\s<>()（）「」『』《》，。、！？；]+")
 
 
 def without_references(text: str) -> str:
     """A text without the numbers of pull requests and issues, which tell a reader in a room nothing. Only what is written as
-    such a number goes: years and counts stay."""
+    such a number goes: years, counts and colours stay."""
     return _REFERENCES_RE.sub("", text)
+
+
+def _plain_note(text: str) -> str:
+    """A note for the writer of a digest, without addresses and references."""
+    return without_references(_ADDRESS_RE.sub("", text)).strip()
 
 
 def _told_changes(changes: Iterable[Any]) -> list[dict[str, Any]]:
     """The day's changes as the model gets them: under the name of each project, without numbers and addresses that no reader needs."""
     def plain(one: Any, name: str) -> str:
         text = str(one.get(name) or "") if isinstance(one, Mapping) else str(one) if name != "about" else ""
-        return without_references(re.sub(r"\s*https?://[^\s)）]+", "", text)).strip()
+        return _plain_note(text)
 
     return [{"project": PROJECT_NAMES.get(str(change.get("repo") or "").rpartition("/")[2], str(change.get("repo") or "")),
              "merged": [{"title": plain(one, "title"), "about": plain(one, "about")} for one in change["merged"]],
@@ -11488,7 +11496,7 @@ def format_digest(room_name: str, changes: list[dict[str, Any]], other_rooms: di
     others = []
     budget = MAX_CONTEXT_CHARS
     for name, rows in other_rooms.items():
-        lines = [without_references(str(row["body"])[:300]) for row in rows[-DIGEST_MESSAGES_PER_ROOM:]]
+        lines = [_plain_note(str(row["body"])[:300]) for row in rows[-DIGEST_MESSAGES_PER_ROOM:]]
         budget -= sum(len(line) for line in lines)
         if budget < 0:
             break

@@ -28,7 +28,7 @@ def test_the_model_gets_no_number_and_no_address():
     (SAID, PLAIN), ("Cut a book (PR #3607, #3600).", "Cut a book."), ("切圖（PR 3655、3607）好了", "切圖好了"), ("기능(#3607)과", "기능과"),
     # Years, counts and numbers of something else stay.
     ("《鉅宋廣韻》（1169）補了 3607 條", "《鉅宋廣韻》（1169）補了 3607 條"), ("The entry count (3607) is unchanged.", "The entry count (3607) is unchanged."),
-    ("&#3607;", "&#3607;"), ("U+4E00、R+2028", "U+4E00、R+2028"),
+    ("Fix owner/project#3607.", "Fix."), ("修好了#3607。", "修好了。"), ("Color #4E00FF and #123456", "Color #4E00FF and #123456"), ("issue 12 months", "issue 12 months"), ("&#3607;", "&#3607;"), ("U+4E00、R+2028", "U+4E00、R+2028"),
 ])
 def test_references_are_cut_and_other_numbers_stay(text, left):
     assert fish_bot.without_references(text) == left
@@ -36,10 +36,10 @@ def test_references_are_cut_and_other_numbers_stay(text, left):
 
 @pytest.mark.parametrize("old, new", [
     ("added 10 forms; Jurchen Input added 6", "added 6 forms; Jurchen Input added 10"), ("U+4E00 (一)", "U+4F00 (一)"), ("(一)", "(伀)"), ("𢪮", "扌"), ("⻌", "辶"),
-    ("《鉅宋廣韻》", "《広韻》"), ("Hello", "Good morning"), ("not there", "x"), ("o", "0"), ("Hello", "Hello\nmore"), ("Hello", ""), ("Hello", "Hello " * 20),
+    ("《鉅宋廣韻》", "《広韻》"), ("Hello", "Good morning"), ("not there", "x"), ("o", "0"), ("Hello", "Hello\nmore"), ("Hello", ""), ("Hello", "Hello " * 20), ("reach -10", "reach 10"), ("support for 一", "support for 伀"),
 ])
 def test_a_correction_of_anything_but_words_is_not_used(old, new):
-    text = "Hello everyone!\nHan Input added 10 forms; Jurchen Input added 6. U+4E00 (一), 𢪮, ⻌, 《鉅宋廣韻》."
+    text = "Hello everyone!\nHan Input added 10 forms; Jurchen Input added 6. U+4E00 (一), 𢪮, ⻌, 《鉅宋廣韻》. Offsets reach -10, support for 一."
     assert fish_bot.with_digest_fixes(text, [{"from": old, "to": new}], [], "English", text) == text
 
 
@@ -60,6 +60,15 @@ def test_a_book_gets_its_real_name():
     fix = [{"from": "《주송광운》", "to": "《鉅宋廣韻》"}]
     assert "《鉅宋廣韻》" in fish_bot.with_digest_fixes(text, fix, [], "Korean", "about: 鉅宋廣韻")
     assert fish_bot.with_digest_fixes(text, fix, [], "Korean", "about: nothing") == text
+    two = text.replace("의", "과 《태일대사전》의")
+    assert fish_bot.with_digest_fixes(two, fix, [], "Korean", "about: 鉅宋廣韻") == two.replace("주송광운", "鉅宋廣韻")
+    assert fish_bot.with_digest_fixes("《鉅宋廣運》", [{"from": "鉅宋廣運", "to": "鉅宋廣韻"}], [], "Japanese", "鉅宋廣韻") == "《鉅宋廣韻》"
+
+
+def test_what_stands_beside_an_address_stays():
+    change = [{"repo": "a/b", "released": [], "merged": [{"title": "x", "about": "詳見https://example.org。新增10個字。"}]}]
+    sent = fish_bot.format_digest("中文", change, {"Atlas": [{"body": "See https://github.com/o/p/pull/3607 now"}]})
+    assert "新增10個字" in sent and "See now" in sent and "github" not in sent and "example.org" not in sent
 
 
 @pytest.mark.parametrize("answer, posted", [(FIX, RIGHT), ([], PLAIN), (None, PLAIN), (fish_bot.ModelError("busy", status=503), PLAIN), (fish_bot.SpendError("empty"), PLAIN)])
