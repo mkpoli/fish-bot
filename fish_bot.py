@@ -753,10 +753,20 @@ _QUOTED_RE = re.compile(r"「[^」]*」|『[^』]*』|“[^”]*”|《[^》]*�
 _CLAUSE_RE = re.compile(r"[^。！？!?；;\n，,～~]+[。！？!?；;\n，,～~]?")
 # A clause that offers, asks, denies or supposes is no statement that something was done.
 _NOT_A_CLAIM_RE = re.compile(
-    r"[？?]|可以|能不能|要不要|需要|如果|要是|若|的[话話]|[吗嗎]|[没沒]|未|别|別|不[会會能用必]|不[亂乱](?![说說])|[誰谁](?:叫|[讓让])|之前|上次|昨天"
+    r"[？?]|可以|能不能|要不要|要勿要|嘸|弗[曾要會会]|[头頭]回|まだ|[てで]い?ない|ません|なかった|\b(?:chưa|không)\b|않|못 |需要|如果|要是|若|[的個][话話]|[吗嗎]|[没沒]|未|别|別|不[会會能用必]|不[亂乱](?![说說])|[誰谁](?:叫|[讓让])|之前|上次|昨天"
     r"|[请請](?!求)|麻[烦煩]|[您你](?:可|把|自己|直接)|ください|\bplease\b"
     r"|\b(?:can|could|if|would|should|not|never|shall)\b|n't", re.IGNORECASE)
+# 「本鯨記勒 #805 裡向」, 「一併添到 #742 裏去」: she writes to an issue, whatever small word of whatever dialect stands between. Somebody
+# else's record (「吏讀記勒 #833」) names what was recorded first.
+_TO_ISSUE = (
+    r"(?:(?:本[鲸鯨]|我)[^，。！？\n#]{0,12}?|^|[，,：:、\s]|一[并並併齊齐起]|[顺順][带帶便]|也|再|已[经經]?|先|就)[记記添加补補写寫挂掛并並併][^，。！？\n#]{0,4}#\d{2,}(?!\d)"
+    r"|(?:本[鲸鯨]|我)[^，。！？\n#]{0,8}[在到往]\s*#\d{2,}[^，。！？\n#]{0,6}[记記添加补補写寫]"
+    r"|#\d{2,}[^。！？!?\n]{0,12}(?:に|へ)[^。！？!?\n]{0,10}(?:書い|書き|残し|追記|メモし|記録し|伝え|渡し)"
+    r"|#\d{2,}\s?에(?:도|다가?)?[^.!?\n]{0,10}(?:적어|적었|남겨|남겼|전달|기록)|\b(?:ghi|thêm|chuyển)\b[^.!?\n]{0,16}#\d{2,}"
+    r"|\bI(?:['’](?:ve|ll|m))?(?: (?:have|will|am|just|also|already|now)){0,3} (?:not(?:ed?|ing)|add(?:ed|ing)?|put(?:ting)?|record(?:ed|ing)?|pass(?:ed|ing)?)\b[^.!?\n]{0,40}#\d{2,}")
+_TO_ISSUE_RE = re.compile(_TO_ISSUE, re.IGNORECASE)
 _HANDOVER_RE = re.compile(
+    _TO_ISSUE + "|"
     r"(?:[记記][下录錄]?|[报報]|[转轉]|[反][馈饋]|[补補]|提交|交)(?:[来來]|[进進]|到|成)?[给給][^，。！？\n]{0,6}(?:殿下|[维維][护護])"
     r"|(?:[记記]|[写寫]|[补補]|[录錄]|加|[开開]|建|提)(?:[进進]|[开開]|好|到|成|了|[个個]|一|[条條]|\s){0,4}\s*(?:issue|[遗遺][书書])"
     r"|(?:[挂掛补補记記写寫贴貼]|加)(?:[到进進上在入]|好|[给給])[^，。！？\n]{0,10}#\d{2,}"
@@ -772,12 +782,14 @@ _TO_AGENT_RE = re.compile(
     r"(?:更新|[处處]理|[补補]|改|核[对對]|接手|跟[进進]|[录錄]入|[挂掛]|搬|[确確][认認]|[检檢]查|修正|[审審]核|看一下|整理)"
     r"|(?:[转轉]告|[转轉][达達]給?|通知|告[诉訴知]|提醒|(?:[转轉]交?|交|整理|[传傳發发]|[报報]|[记記])(?:好|一下|[来來]|[过過]去)?[给給])"
     rf"[^，。！？\n]{{0,36}}{_AGENTS}"
+    rf"|(?:移|[转轉])?交(?:代|[撥拨]|畀)?(?:[给給])?[^，。！？\n]{{0,16}}{_AGENTS}"
+    r"|担当(?:の人|者)?(?:さん)?に[^。！？\n]{0,12}(?:伝え|渡し|お願い|頼ん)"
     r"|本[鲸鯨][^，。！？\n]{0,20}(?:整理|[转轉]交?|交|[传傳發发])好?[给給][他她]"
     r"|\b(?:passed|handed|forwarded|sent|told|asked)\b[^.!?\n]{0,40}\bagents?\b"
     r"|(?:仲間|エージェント|agent)に[^。！？\n]{0,12}(?:伝え|渡し|お願い|頼ん)|(?:동료|에이전트)(?:에게|한테)[^.!?\n]{0,12}(?:전했|전해|전달|넘겼|넘길)", re.IGNORECASE)
 # Here a 請 asks the agent. A question, a condition, advice, a habit or a refusal keeps the clause from being a promise.
 _NOT_TO_AGENT_RE = re.compile(
-    r"[？?吗嗎]|可以|能不能|要不要|如果|要是|(?<![说說])的[话話]|怎[么麼]|哪些|通常|平[时時]|一般|一向|[这這]類|建[议議]|最好|就好|直接|各位|新[夥伙]伴|之前|上次|昨天|前天"
+    r"[？?吗嗎]|ください|てね|ない|ません|可以|能不能|要不要|如果|要是|(?<![说說])的[话話]|怎[么麼]|哪些|通常|平[时時]|一般|一向|[这這]類|建[议議]|最好|就好|直接|各位|新[夥伙]伴|之前|上次|昨天|前天"
     r"|(?:不|(?<![区區特分错錯识識类類个個级級])[别別]|勿|[無无]|[没沒]有?|未)[^，。！？\n]{0,4}(?:[请請]|麻[烦煩]|[转轉]|交|通知|告|提醒|整理|[传傳發发]|[让讓叫])"
     r"|(?:[请請]|麻[烦煩])?[您你][^，。！？\n]{0,4}(?:[转轉]|交|通知|告|提醒|[请請])|\b(?:if|can|could|would|should|not|never)\b|n['’]t", re.IGNORECASE)
 # 「這張表請負責的夥伴來更新，可以嗎？」 offers in its first clause what it asks in its last.
@@ -789,8 +801,18 @@ _NO_ISSUE_RE = re.compile(
     r"|(?:issue|イシュー)[^。！!?？\n]{0,8}(?:いらない|不要|必要(?:は|も)?(?:ない|ありません))"
     r"|\b(?:no need|(?:do|does)(?: not|n['’]t) need)\b[^.!?\n]{0,30}\b(?:an? issue|(?:file|track) (?:it|this|that))\b", re.IGNORECASE)
 _NOTED_RE = re.compile(
-    r"[记記]下(?:[来來]?了|啦|[来來])|(?:本[鲸鯨]|我)[^，。！？\n]{0,6}(?:已[经經]?|先)(?:把[^，。！？\n]{0,8})?(?:[记記]下|[记記][录錄][了在到])|(?:本[鲸鯨]|我)[^，。！？：:\n]{0,6}[记記]下[：:]|\bnoted (?:it|this|that) (?:down\b|(?:in|on|under) [^.!?\n]{0,20}#\d)"
+    r"[记記]下(?:[来來]?了|啦|[来來])|[记記][落下][来來]?[爻哉]|(?:本[鲸鯨]|我)[^，。！？\n]{0,6}(?:已[经經]?|先)(?:把[^，。！？\n]{0,8})?(?:[记記]下|[记記][录錄][了在到])|(?:本[鲸鯨]|我)[^，。！？：:\n]{0,6}[记記]下[：:]|\bnoted (?:it|this|that) (?:down\b|(?:in|on|under) [^.!?\n]{0,20}#\d)"
     r"|(?:本[鲸鯨]|我)[^，。！？\n]{0,4}#\d+[^，。！？\n]{0,14}(?:[注註]明|[写寫]明|[补補]充|[补補加添]上)[^，。！？\n]{0,3}了", re.IGNORECASE)
+# Work she sets out to do in the chat, where nothing but a write or an issue brings it about.
+_SETS_OUT_RE = re.compile(
+    r"[这這]就(?:去|[来來])?[^，。！？\n]{0,12}(?:[改修换換][^，。！？\n]{0,3}|[补補][上充]|更正)[！!。，,～~\s]*$|本[鲸鯨][^，。！？\n]{0,2}把[^，。！？\n]{1,10}(?:改|[换換])(?:[过過][来來]|掉|成)")
+# Work of her own told as just done or half done.
+_OWN_DEED_RE = re.compile(
+    r"(?:^|(?:本[鲸鯨]|我)[^，。！？\n您你他她]{0,8})(?:改|做|修|核|[寫写]|[录錄]|[讀读])到一半"
+    r"|(?:^|(?:本[鲸鯨]|我|[时時候])[^，。！？\n您你他她]{0,3})[剛刚](?:[剛刚才])?(?:把[^，。！？\n您你]{1,12})?(?:翻|[讀读]|改|修|核|校|[寫写]|[录錄]|切|整理|[補补])[完好](?![^，。！？\n]*[您你])"
+    r"|(?:本[鲸鯨]|我)[^，。！？\n您你他她]{0,4}正(?:在|忙[着著])(?:改|修|核|校|[录錄]|切|整理|[補补]|做)|\bI(?:['’]m| am) (?:still |now |just )?(?:working on|fixing|editing)\b", re.IGNORECASE)
+# What may run in any turn and shows nothing of a work.
+_IDLE_TOOLS = frozenset({"random_draw", "calculate", "learn_memory"})
 _DONE = (r"(?:已[经經]?[^，。！？\n]{0,8}(?:改|更正|修正|加|添|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)"
          r"|(?:改|加|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)(?:好|上|[进進]去?|完)[^，。！？\n]{0,6}[了啦])")
 _ROADMAP_DONE_RE = re.compile(
@@ -1036,6 +1058,23 @@ def names_somebody_else(text: str) -> bool:
 
 def _agrees_to_name(text: str) -> bool:
     return any(_NAME_AGREED_RE.search(clause) and not _NAME_REFUSED_RE.search(clause) for clause in _CLAUSE_RE.findall(text))
+
+
+def without_other_issues(text: str, numbers: set[str]) -> str:
+    """A reply without the clauses that say she wrote to an issue that is none of these. The number behind the verb counts,
+    so that "from #1 to #2" is about #2."""
+    kept = ""
+    for clause in re.findall(rf"{_CLAUSE_RE.pattern}|[\s\S]", text):
+        found = _TO_ISSUE_RE.search(clause)
+        if not found or _NOT_A_CLAIM_RE.search(clause) or re.findall(r"#(\d{2,})", found[0])[-1] in numbers:
+            kept += clause
+        elif clause[-1] in "。！!；;\n" and kept[-1:] in ("，", ","):
+            kept = kept[:-1] + clause[-1]
+    return kept.strip()
+
+
+# The places a turn can write to, as the lookup counts them.
+WRITERS = ("library", "roadmap", "han_input", "compendium", "local")
 
 
 def says_noted(text: str) -> bool:
@@ -2483,12 +2522,16 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if not (act.issue or act.feedback or act.proposal == "file" or told
             or getattr(lookup, "bookget_issues_created", None)) and (
             promises_handover(act.say)
+            or (_claims(_SETS_OUT_RE, _QUOTED_RE.sub("", own)) and not any(getattr(lookup, f"{name}_writes_succeeded", None) for name in WRITERS if name != "local"))
             or (says_noted(own) and (not getattr(lookup, "local_writes_succeeded", None)
                                      or _NOTED_THING_RE.search(own)
                                      or (_NOTED_THING_RE.search(asked) and not _TEACHES_RE.search(asked))))):
         faults.append('You say something was noted, filed or passed to 殿下 or an agent, but nothing is recorded, and no agent reads this chat for it. For a picture, a correction, a '
                       'missing entry or a fault, set "issue" to true: the reply then goes out with the number of the issue. '
                       "learn_memory keeps only what someone taught you, and nobody works from it. Otherwise drop the claim.")
+    if not set(ran) - _IDLE_TOOLS and _claims(_OWN_DEED_RE, _QUOTED_RE.sub("", own)):
+        faults.append("You tell of work that you just did or are in the middle of, and nothing ran in this turn. Say only what a tool, the log or an issue shows. "
+                      "Asked what you are doing, call job_progress or say that you are here and reading along.")
     if vows(own) and (not getattr(lookup, "local_writes_succeeded", None) or _admits_mistake(text)):
         faults.append("You promise how you will behave from now on, and a sentence in the chat changes nothing in how you work. Say what "
                       "was wrong and what is right now, without a promise. When someone taught you something, save it with learn_memory and say that.")
@@ -28931,6 +28974,11 @@ class Bot:
         box = self._outbox.get(room_id, [])
         held = [item for item in box if item.get("held")]
         linked = bool(_ISSUE_LINK_RE.search(text))
+        if linked:
+            # The desk chose the issue after the reply was written, so the reply can name another one.
+            numbers = {link.rsplit("/", 1)[1] for link in _ISSUE_LINK_RE.findall(text)}
+            for item in held:
+                item["content"]["body"] = without_other_issues(item["content"]["body"], numbers)
         if not linked:
             box[:] = [item for item in box if not item.get("noted")]
             for item in held:
