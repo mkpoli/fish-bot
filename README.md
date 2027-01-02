@@ -1,6 +1,6 @@
 # fish-bot (大肥魚)
 
-Community Matrix bot and companion worker suite (`fish_bot.py`, `bookget_worker.py`, `han2ids_bridge.py`, `codex_vision_bridge.py`) serving the Glyph Atlas and Philology community across Matrix, Discord, Telegram, QQ, and IRC bridges.
+Community Matrix bot and companion worker suite (`fish_bot.py`, `bookget_worker.py`, `han2ids_bridge.py`, `codex_vision_bridge.py`, `browser_page_bridge.mjs`) serving the Glyph Atlas and Philology community across Matrix, Discord, Telegram, QQ, and IRC bridges.
 
 ## Development
 
@@ -8,6 +8,7 @@ Community Matrix bot and companion worker suite (`fish_bot.py`, `bookget_worker.
 
 ```sh
 uv run pytest -q
+node --test
 ```
 
 ## Issues
@@ -27,6 +28,20 @@ Pages of the project's own sites are read as a visitor sees them, with the filte
 With `tell_dianxia = true` a member's matter can go to 殿下 in private. The bot writes it into its own account data (`io.github.mkpoli.fish_say.tell`), which no room gets; the listener of fish-say sends it and notes in `io.github.mkpoli.fish_say.told` what has arrived. The receiver and the key are known to the listener alone.
 
 With `job_progress = true` she says how far a job of the agents is. The listener writes one line per job into `io.github.mkpoli.fish_say.jobs`; a line older than two hours is asked about by an event `io.github.mkpoli.fish_say.progress`, and the answer comes in `io.github.mkpoli.fish_say.progress_state`. News on a job comes in the same event with `news: milestone` and is posted once per room: a copy within 12 hours of the first stays out, and so does a `sent` line on something the room has already been given.
+
+## Pages that a plain fetch cannot show
+
+With `[page_browser]` set, a page is read once more by `browser_page_bridge.mjs` (Node 22 or later) when it is blank, needs JavaScript, shows a check for humans, answers 403/406, or lacks the word given in `find`. The bridge runs on the maintainer's computer and starts a Vivaldi of its own: the Linux build, without a window, with a new empty profile at each start and a fresh context for each page. It starts when a page is wanted and ends after five idle minutes. The Vivaldi of the desktop is never touched. `fetch_vivaldi.sh` brings the browser; `browser-page-bridge.service` is the user unit, and its token file is required. `~/.config/browser-page-bridge.env` names the one address it listens on (`BRIDGE_HOST`) and the one client it answers (`BRIDGE_ALLOW`). `systemctl --user disable --now browser-page-bridge` turns it off, `enable --now` turns it on.
+
+The members choose the addresses, so `browser_pages.mjs` holds these limits:
+
+- Every connection of the browser goes through a proxy. It looks the name up, refuses it when one of its addresses is not public, and connects to the addresses it checked. The public addresses of the home network count as private; they are asked anew every ten seconds, so a changed one is unknown for that long.
+- Only GET goes out of a page. Frames, workers, sockets, forms, new windows and downloads are blocked, and nothing is clicked or typed.
+- A check for humans ends the reading. The browser keeps its own name (`HeadlessChrome`), so a site can tell it from a person and refuse it.
+- One page at a time, 50 seconds for a page once its turn has come, 30 pages an hour, 8 of them from one site. An answer is kept for ten minutes.
+- Bridge, proxy and browser share 1.5 GB of memory. The browser does not start while less than 7 GB of the computer are available.
+
+When the page does not open there, 大肥魚 says so.
 
 ## Posts by agents
 
