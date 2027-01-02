@@ -2500,6 +2500,15 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
         faults.append("You say that everything someone sent is in use, and chat lines do not show that. List what they sent "
                       "with list_received_files, look up the issue or pull request of each file with the GitHub tools or "
                       "site_state, and name which ones you found in use and which you could not confirm.")
+    theirs = getattr(lookup, "their_jobs", None)
+    if theirs is not None and asks_own_jobs(request):
+        told = [(repo.casefold(), number) for found in _ISSUE_NAMED_RE.findall(text) for repo, number in (found[:2] if found[1] else found[2:],)]
+        known = {tuple(str(one["ref"]).casefold().rpartition("#")[::2]) for one in theirs if one["ref"]}
+        if told and not _OF_OTHERS_RE.search(own) and not any((repo, number) in known if "/" in repo else number in {one for _, one in known} for repo, number in told):
+            faults.append("They ask about what they gave you to do, and you tell of other work: none of "
+                          f"{', '.join(dict.fromkeys('#' + number for _, number in told[:REPLY_FAULTS_SHOWN]))} came from them. "
+                          + (f"Theirs are {', '.join(str(one['ref']) for one in theirs[:8] if one['ref'])} (`room.jobs_of_this_member`)." if known else
+                             "Nothing is on record for them: say so, and ask which matter they mean."))
     unfinished = list(dict.fromkeys(getattr(lookup, "searches_unfinished", [])))
     if unfinished and "珍" in own and _says_missing(_QUOTED_RE.sub("", _unchecked_part(text, getattr(lookup, "forms_looked_up", set())))):
         faults.append("You say something is not in 珍字集覽, but the search did not cover every record or failed for: "
@@ -3357,6 +3366,26 @@ BOARD_OFF_MS = 7 * 3_600_000
 PROGRESS_WAIT_MS, PROGRESS_LATE_MS = 600_000, 86_400_000
 PROGRESS_PAUSES = (1.0, 1.0, 2.0, 2.0)
 _JOB_ENDS = ("sent", "stopped")
+# What a member asked for: how far back it is looked up, how many are told, and in how many repositories their state is read.
+THEIR_JOBS_MS, THEIR_JOBS, THEIR_JOBS_REPOS = 21 * 86_400_000, 20, 5
+THEIR_JOBS_NOTE = ("This is what the member who speaks asked for, newest first. Tell of these and of nobody else's, the newest and the ones still open first. An issue that is closed "
+                   "may have been closed without all they wanted, and closed or merged is not live. An empty list means that nothing is on record for them: say so, and ask which matter they mean.")
+# 「前幾天讓你做的事怎麼樣了」, 「我讓你辦那幾樁呢」: what they gave her to do, and no new request.
+_OWN_JOBS_RE = re.compile(
+    r"(?<![他她它誰谁人])[要讓让叫托請请][你妳您魚鱼][^，。！？\n]{0,4}?[做辦办弄搞](?:的|個|个|過的|过的|那|许|許)[^，。！？\n]{0,4}(?:事|活|[樁桩件]|任[务務])"
+    r"|(?:我|我[們们])[^，。！？\n]{0,4}(?:[交給给]你|提|開|开)[過过]?(?:的|那)[^，。！？\n]{0,6}(?:事|活|[樁桩件]|任[务務]|issues?|[單单])"
+    r"|\b(?:how|what|any|where|status|progress|news)\b[^.!?\n]{0,40}\bmy (?:jobs|tasks|requests|issues)\b|\b(?:what|things?|jobs?|tasks?|stuff) (?:that )?I(?:'ve| have)? (?:asked|gave|given) (?:you|for)\b"
+    r"|(?:頼んだ|お願いした)[^。！？\n]{0,4}(?:件|こと|やつ|もの)|(?:부탁한|맡긴) ?(?:일|것|거)|việc (?:tôi|mình|tớ|em|anh|chị) (?:đã )?(?:nhờ|giao)", re.IGNORECASE)
+
+
+# An issue as a reply names it: by link, or by number with or without its repository.
+_ISSUE_NAMED_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)|((?:[\w.-]+/[\w.-]+)?)#(\d{2,})(?!\d)", re.ASCII)
+_OF_OTHERS_RE = re.compile(r"[別别]人|[別别]的成[員员]|其他(?:人|成[員员])|他人|ほかの(?:人|方)|다른 (?:분|사람)|người khác|\b(?:another|other) (?:member|person|people)|\bsomeone else", re.IGNORECASE)
+
+
+def asks_own_jobs(line: str) -> bool:
+    """Whether a member asks about what they gave her to do."""
+    return bool(_OWN_JOBS_RE.search(_QUOTED_RE.sub("", _own_lines(line))))
 JOB_STATES = ("waiting", "running", "ready", *_JOB_ENDS)
 # So many questions of one room are passed on in an hour.
 PROGRESS_ASKS_PER_HOUR = 6
@@ -9290,6 +9319,21 @@ class Store:
             (room_id, since_ms),
         ).fetchone()
         return int(row["number"]) if row is not None else None
+
+    def accounts_of(self, user_id: str) -> list[str]:
+        """The accounts a member has named as theirs, this one first. Nothing is guessed from names."""
+        found = self.find_identity(user_id) if user_id else None
+        return list(dict.fromkeys([user_id, *(found["mxids"] if found is not None and user_id in found["mxids"] else [])]))
+
+    def asked_for_by(self, accounts: Sequence[str], since_ms: int) -> list[sqlite3.Row]:
+        """The issues that were opened for these accounts since then, and those that got a comment for them, newest first, with their own line."""
+        marks = ",".join("?" * len(accounts))
+        return self.db.execute(
+            "SELECT i.repo || '#' || i.number AS place, i.title, i.room_id, i.event_id, i.created_at, e.body AS line FROM issues i JOIN events e ON e.event_id=i.event_id "
+            f"WHERE e.sender IN ({marks}) AND i.created_at>=? UNION ALL "
+            "SELECT x.repo, '', x.room_id, x.event_id, x.created_at, e.body FROM elsewhere x JOIN events e ON e.event_id=x.event_id "
+            f"WHERE e.sender IN ({marks}) AND x.created_at>=? AND x.state='opened' AND instr(x.repo, '#')>0 ORDER BY created_at DESC",
+            (*accounts, since_ms, *accounts, since_ms)).fetchall()
 
     def talk_issues(self, room_id: str, since_ms: int) -> list[sqlite3.Row]:
         """The issues opened from a room since then, oldest first, with who wrote the line each came from."""
@@ -18013,6 +18057,8 @@ class Lookup:
         self.nothing_asked = ""
         self.unasked_with = None
         self.caller = ""
+        # What the member asked for, once it was looked up in this turn; None before.
+        self.their_jobs: list[dict[str, Any]] | None = None
         self.told = False
         self._library_told = False
         self.library_writes_succeeded: set[str] = set()
@@ -18549,6 +18595,7 @@ class Lookup:
                 {
                     "about": {"type": "string", "description": "What the job is about, in the words the talk has for it: the book, the page, the feature."},
                     "ref": {"type": "string", "description": "The issue or pull request, such as mkpoli/glyph-atlas#12, when the talk names one."},
+                    "mine": {"type": "boolean", "description": "True when the member asks about everything they gave you to do and names no single job: the answer lists what they asked for, and only that."},
                 },
                 ["about"],
             ))
@@ -23170,9 +23217,59 @@ class Lookup:
                 break
         return prs
 
+    def jobs_of(self, user_id: str, room_id: str) -> list[dict[str, Any]]:
+        """What a member has asked for in the last three weeks, newest first, with how it stands. What began in a
+        room that is none of the community's is told only there."""
+        if self.progress is None or not user_id:
+            return []
+        board = [job for job in self.progress.board().get("jobs", []) if job["room_id"] in ("", room_id) or self.progress.shared(job["room_id"])]
+        shown: dict[str, dict[str, Any]] = {}
+        by_ref = {job["ref"].casefold(): job for job in board if job["ref"]}
+        accounts = self.store.accounts_of(user_id)
+        for row in self.store.asked_for_by(accounts, now_ms() - THEIR_JOBS_MS):
+            place = str(row["place"])
+            if str(row["room_id"]) != room_id and not self.progress.shared(str(row["room_id"])):
+                continue
+            one = shown.setdefault(place.casefold(), {"ref": place, "title": "", "their_words": " ".join(_own_lines(str(row["line"])).split())[:120], "asked": stamp(int(row["created_at"])), "_at": int(row["created_at"]), "_issue": True})
+            one["title"] = one["title"] or str(row["title"])
+        # A job may have begun with their line and have no issue.
+        for job in board:
+            if job["event_id"] and job["ref"].casefold() not in shown:
+                line = self.store.db.execute("SELECT sender, body, ts FROM events WHERE event_id=?", (job["event_id"],)).fetchone()
+                if line is not None and line["sender"] in accounts and int(line["ts"]) >= now_ms() - THEIR_JOBS_MS:
+                    shown[job["ref"].casefold() or job["id"]] = {"ref": job["ref"], "title": job["title"], "their_words": " ".join(_own_lines(str(line["body"])).split())[:120],
+                                                                 "asked": stamp(int(line["ts"])), "_at": int(line["ts"]), "_job": job}
+        found = sorted(shown.values(), key=lambda one: -one["_at"])[:THEIR_JOBS]
+        opened: dict[str, dict[int, str]] = {}
+        # One list for each repository. After a failure nothing more is read, since an answer waits for this.
+        for repo in dict.fromkeys(one["ref"].partition("#")[0] for one in found if one.get("_issue")):
+            if self.github is None or len(opened) >= THEIR_JOBS_REPOS:
+                break
+            try:
+                opened[repo] = dict(self.github.open_in(repo))
+            except GitHubError as error:
+                log.warning("how the jobs of a member stand in %s: %s", repo, error)
+                break
+        for one in found:
+            del one["_at"]
+            job = one.pop("_job", None) or by_ref.get(one["ref"].casefold())
+            if job:
+                one["title"] = one["title"] or job["title"]
+                one |= {name: job[name] for name in ("state", "line") if job[name]} | ({"line_written": stamp(job["at"])} if job["line"] and job["at"] else {})
+            repo, _, number = one["ref"].partition("#")
+            if one.pop("_issue", False):
+                titles = opened.get(repo)
+                # The list ends after five pages.
+                one["issue"] = "unknown" if titles is None or int(number) not in titles and len(titles) >= 400 else "open" if int(number) in titles else "closed"
+                one["title"] = one["title"] or (titles or {}).get(int(number), "")
+        return found
+
     def _job_progress(self, args: dict[str, Any]) -> dict[str, Any]:
         if self.progress is None or not self.here or not self.asked_in:
             raise ValueError("nobody can be asked from here")
+        if args.get("mine") is True:
+            self.their_jobs = self.jobs_of(self.caller, self.here)
+            return {"jobs_of_this_member": self.their_jobs, "note": THEIR_JOBS_NOTE}
         about, ref = _one_line(args.get("about"), 200), str(args.get("ref") or "").strip()
         if ref and not re.fullmatch(r"[\w.-]+/[\w.-]+#\d{1,7}", ref):
             ref = ""
@@ -27237,6 +27334,10 @@ class Bot:
                 facts = {**facts, "issues_not_open_yet": waiting[-5:]}
             if self.lookup is not None:
                 self.lookup.elsewhere, self.lookup.changes, self.lookup.asked_in = self.elsewhere, self.changes, event_id
+                self.lookup.their_jobs = None
+                if trigger is not None and trigger < len(events) and asks_own_jobs(str(events[trigger]["body"])) and self.progress is not None:
+                    self.lookup.their_jobs = self.lookup.jobs_of(str(events[trigger]["sender"]), room_id)
+                    facts = {**facts, "jobs_of_this_member": self.lookup.their_jobs, "jobs_of_this_member_note": THEIR_JOBS_NOTE}
             if self.tells is not None:
                 self.lookup.told_before = any(row["room_id"] == room_id and row["sent_version"] >= row["version"] for row in self.store.tells(now_ms() - TELL_OPEN_MS))
             if self.tells is not None and (told := [row for row in self.store.tells(now_ms() - TELL_OPEN_MS) if row["room_id"] == room_id]):
