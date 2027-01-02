@@ -753,10 +753,20 @@ _QUOTED_RE = re.compile(r"「[^」]*」|『[^』]*』|“[^”]*”|《[^》]*�
 _CLAUSE_RE = re.compile(r"[^。！？!?；;\n，,～~]+[。！？!?；;\n，,～~]?")
 # A clause that offers, asks, denies or supposes is no statement that something was done.
 _NOT_A_CLAIM_RE = re.compile(
-    r"[？?]|可以|能不能|要不要|需要|如果|要是|若|的[话話]|[吗嗎]|[没沒]|未|别|別|不[会會能用必]|不[亂乱](?![说說])|[誰谁](?:叫|[讓让])|之前|上次|昨天"
+    r"[？?]|可以|能不能|要不要|要勿要|嘸|弗[曾要會会]|[头頭]回|まだ|[てで]い?ない|ません|なかった|\b(?:chưa|không)\b|않|못 |需要|如果|要是|若|[的個][话話]|[吗嗎]|[没沒]|未|别|別|不[会會能用必]|不[亂乱](?![说說])|[誰谁](?:叫|[讓让])|之前|上次|昨天"
     r"|[请請](?!求)|麻[烦煩]|[您你](?:可|把|自己|直接)|ください|\bplease\b"
     r"|\b(?:can|could|if|would|should|not|never|shall)\b|n't", re.IGNORECASE)
+# 「本鯨記勒 #805 裡向」, 「一併添到 #742 裏去」: she writes to an issue, whatever small word of whatever dialect stands between. Somebody
+# else's record (「吏讀記勒 #833」) names what was recorded first.
+_TO_ISSUE = (
+    r"(?:(?:本[鲸鯨]|我)[^，。！？\n#]{0,12}?|^|[，,：:、\s]|一[并並併齊齐起]|[顺順][带帶便]|也|再|已[经經]?|先|就)[记記添加补補写寫挂掛并並併][^，。！？\n#]{0,4}#\d{2,}(?!\d)"
+    r"|(?:本[鲸鯨]|我)[^，。！？\n#]{0,8}[在到往]\s*#\d{2,}[^，。！？\n#]{0,6}[记記添加补補写寫]"
+    r"|#\d{2,}[^。！？!?\n]{0,12}(?:に|へ)[^。！？!?\n]{0,10}(?:書い|書き|残し|追記|メモし|記録し|伝え|渡し)"
+    r"|#\d{2,}\s?에(?:도|다가?)?[^.!?\n]{0,10}(?:적어|적었|남겨|남겼|전달|기록)|\b(?:ghi|thêm|chuyển)\b[^.!?\n]{0,16}#\d{2,}"
+    r"|\bI(?:['’](?:ve|ll|m))?(?: (?:have|will|am|just|also|already|now)){0,3} (?:not(?:ed?|ing)|add(?:ed|ing)?|put(?:ting)?|record(?:ed|ing)?|pass(?:ed|ing)?)\b[^.!?\n]{0,40}#\d{2,}")
+_TO_ISSUE_RE = re.compile(_TO_ISSUE, re.IGNORECASE)
 _HANDOVER_RE = re.compile(
+    _TO_ISSUE + "|"
     r"(?:[记記][下录錄]?|[报報]|[转轉]|[反][馈饋]|[补補]|提交|交)(?:[来來]|[进進]|到|成)?[给給][^，。！？\n]{0,6}(?:殿下|[维維][护護])"
     r"|(?:[记記]|[写寫]|[补補]|[录錄]|加|[开開]|建|提)(?:[进進]|[开開]|好|到|成|了|[个個]|一|[条條]|\s){0,4}\s*(?:issue|[遗遺][书書])"
     r"|(?:[挂掛补補记記写寫贴貼]|加)(?:[到进進上在入]|好|[给給])[^，。！？\n]{0,10}#\d{2,}"
@@ -772,12 +782,14 @@ _TO_AGENT_RE = re.compile(
     r"(?:更新|[处處]理|[补補]|改|核[对對]|接手|跟[进進]|[录錄]入|[挂掛]|搬|[确確][认認]|[检檢]查|修正|[审審]核|看一下|整理)"
     r"|(?:[转轉]告|[转轉][达達]給?|通知|告[诉訴知]|提醒|(?:[转轉]交?|交|整理|[传傳發发]|[报報]|[记記])(?:好|一下|[来來]|[过過]去)?[给給])"
     rf"[^，。！？\n]{{0,36}}{_AGENTS}"
+    rf"|(?:移|[转轉])?交(?:代|[撥拨]|畀)?(?:[给給])?[^，。！？\n]{{0,16}}{_AGENTS}"
+    r"|担当(?:の人|者)?(?:さん)?に[^。！？\n]{0,12}(?:伝え|渡し|お願い|頼ん)"
     r"|本[鲸鯨][^，。！？\n]{0,20}(?:整理|[转轉]交?|交|[传傳發发])好?[给給][他她]"
     r"|\b(?:passed|handed|forwarded|sent|told|asked)\b[^.!?\n]{0,40}\bagents?\b"
     r"|(?:仲間|エージェント|agent)に[^。！？\n]{0,12}(?:伝え|渡し|お願い|頼ん)|(?:동료|에이전트)(?:에게|한테)[^.!?\n]{0,12}(?:전했|전해|전달|넘겼|넘길)", re.IGNORECASE)
 # Here a 請 asks the agent. A question, a condition, advice, a habit or a refusal keeps the clause from being a promise.
 _NOT_TO_AGENT_RE = re.compile(
-    r"[？?吗嗎]|可以|能不能|要不要|如果|要是|(?<![说說])的[话話]|怎[么麼]|哪些|通常|平[时時]|一般|一向|[这這]類|建[议議]|最好|就好|直接|各位|新[夥伙]伴|之前|上次|昨天|前天"
+    r"[？?吗嗎]|ください|てね|ない|ません|可以|能不能|要不要|如果|要是|(?<![说說])的[话話]|怎[么麼]|哪些|通常|平[时時]|一般|一向|[这這]類|建[议議]|最好|就好|直接|各位|新[夥伙]伴|之前|上次|昨天|前天"
     r"|(?:不|(?<![区區特分错錯识識类類个個级級])[别別]|勿|[無无]|[没沒]有?|未)[^，。！？\n]{0,4}(?:[请請]|麻[烦煩]|[转轉]|交|通知|告|提醒|整理|[传傳發发]|[让讓叫])"
     r"|(?:[请請]|麻[烦煩])?[您你][^，。！？\n]{0,4}(?:[转轉]|交|通知|告|提醒|[请請])|\b(?:if|can|could|would|should|not|never)\b|n['’]t", re.IGNORECASE)
 # 「這張表請負責的夥伴來更新，可以嗎？」 offers in its first clause what it asks in its last.
@@ -789,8 +801,18 @@ _NO_ISSUE_RE = re.compile(
     r"|(?:issue|イシュー)[^。！!?？\n]{0,8}(?:いらない|不要|必要(?:は|も)?(?:ない|ありません))"
     r"|\b(?:no need|(?:do|does)(?: not|n['’]t) need)\b[^.!?\n]{0,30}\b(?:an? issue|(?:file|track) (?:it|this|that))\b", re.IGNORECASE)
 _NOTED_RE = re.compile(
-    r"[记記]下(?:[来來]?了|啦|[来來])|(?:本[鲸鯨]|我)[^，。！？\n]{0,6}(?:已[经經]?|先)(?:把[^，。！？\n]{0,8})?(?:[记記]下|[记記][录錄][了在到])|(?:本[鲸鯨]|我)[^，。！？：:\n]{0,6}[记記]下[：:]|\bnoted (?:it|this|that) (?:down\b|(?:in|on|under) [^.!?\n]{0,20}#\d)"
+    r"[记記]下(?:[来來]?了|啦|[来來])|[记記][落下][来來]?[爻哉]|(?:本[鲸鯨]|我)[^，。！？\n]{0,6}(?:已[经經]?|先)(?:把[^，。！？\n]{0,8})?(?:[记記]下|[记記][录錄][了在到])|(?:本[鲸鯨]|我)[^，。！？：:\n]{0,6}[记記]下[：:]|\bnoted (?:it|this|that) (?:down\b|(?:in|on|under) [^.!?\n]{0,20}#\d)"
     r"|(?:本[鲸鯨]|我)[^，。！？\n]{0,4}#\d+[^，。！？\n]{0,14}(?:[注註]明|[写寫]明|[补補]充|[补補加添]上)[^，。！？\n]{0,3}了", re.IGNORECASE)
+# Work she sets out to do in the chat, where nothing but a write or an issue brings it about.
+_SETS_OUT_RE = re.compile(
+    r"[这這]就(?:去|[来來])?[^，。！？\n]{0,12}(?:[改修换換][^，。！？\n]{0,3}|[补補][上充]|更正)[！!。，,～~\s]*$|本[鲸鯨][^，。！？\n]{0,2}把[^，。！？\n]{1,10}(?:改|[换換])(?:[过過][来來]|掉|成)")
+# Work of her own told as just done or half done.
+_OWN_DEED_RE = re.compile(
+    r"(?:^|(?:本[鲸鯨]|我)[^，。！？\n您你他她]{0,8})(?:改|做|修|核|[寫写]|[录錄]|[讀读])到一半"
+    r"|(?:^|(?:本[鲸鯨]|我|[时時候])[^，。！？\n您你他她]{0,3})[剛刚](?:[剛刚才])?(?:把[^，。！？\n您你]{1,12})?(?:翻|[讀读]|改|修|核|校|[寫写]|[录錄]|切|整理|[補补])[完好](?![^，。！？\n]*[您你])"
+    r"|(?:本[鲸鯨]|我)[^，。！？\n您你他她]{0,4}正(?:在|忙[着著])(?:改|修|核|校|[录錄]|切|整理|[補补]|做)|\bI(?:['’]m| am) (?:still |now |just )?(?:working on|fixing|editing)\b", re.IGNORECASE)
+# What may run in any turn and shows nothing of a work.
+_IDLE_TOOLS = frozenset({"random_draw", "calculate", "learn_memory"})
 _DONE = (r"(?:已[经經]?[^，。！？\n]{0,8}(?:改|更正|修正|加|添|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)"
          r"|(?:改|加|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)(?:好|上|[进進]去?|完)[^，。！？\n]{0,6}[了啦])")
 _ROADMAP_DONE_RE = re.compile(
@@ -1036,6 +1058,23 @@ def names_somebody_else(text: str) -> bool:
 
 def _agrees_to_name(text: str) -> bool:
     return any(_NAME_AGREED_RE.search(clause) and not _NAME_REFUSED_RE.search(clause) for clause in _CLAUSE_RE.findall(text))
+
+
+def without_other_issues(text: str, numbers: set[str]) -> str:
+    """A reply without the clauses that say she wrote to an issue that is none of these. The number behind the verb counts,
+    so that "from #1 to #2" is about #2."""
+    kept = ""
+    for clause in re.findall(rf"{_CLAUSE_RE.pattern}|[\s\S]", text):
+        found = _TO_ISSUE_RE.search(clause)
+        if not found or _NOT_A_CLAIM_RE.search(clause) or re.findall(r"#(\d{2,})", found[0])[-1] in numbers:
+            kept += clause
+        elif clause[-1] in "。！!；;\n" and kept[-1:] in ("，", ","):
+            kept = kept[:-1] + clause[-1]
+    return kept.strip()
+
+
+# The places a turn can write to, as the lookup counts them.
+WRITERS = ("library", "roadmap", "han_input", "compendium", "local")
 
 
 def says_noted(text: str) -> bool:
@@ -2487,12 +2526,16 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if not (act.issue or act.feedback or act.proposal == "file" or told
             or getattr(lookup, "bookget_issues_created", None)) and (
             promises_handover(act.say)
+            or (_claims(_SETS_OUT_RE, _QUOTED_RE.sub("", own)) and not any(getattr(lookup, f"{name}_writes_succeeded", None) for name in WRITERS if name != "local"))
             or (says_noted(own) and (not getattr(lookup, "local_writes_succeeded", None)
                                      or _NOTED_THING_RE.search(own)
                                      or (_NOTED_THING_RE.search(asked) and not _TEACHES_RE.search(asked))))):
         faults.append('You say something was noted, filed or passed to 殿下 or an agent, but nothing is recorded, and no agent reads this chat for it. For a picture, a correction, a '
                       'missing entry or a fault, set "issue" to true: the reply then goes out with the number of the issue. '
                       "learn_memory keeps only what someone taught you, and nobody works from it. Otherwise drop the claim.")
+    if not set(ran) - _IDLE_TOOLS and _claims(_OWN_DEED_RE, _QUOTED_RE.sub("", own)):
+        faults.append("You tell of work that you just did or are in the middle of, and nothing ran in this turn. Say only what a tool, the log or an issue shows. "
+                      "Asked what you are doing, call job_progress or say that you are here and reading along.")
     if vows(own) and (not getattr(lookup, "local_writes_succeeded", None) or _admits_mistake(text)):
         faults.append("You promise how you will behave from now on, and a sentence in the chat changes nothing in how you work. Say what "
                       "was wrong and what is right now, without a promise. When someone taught you something, save it with learn_memory and say that.")
@@ -3385,6 +3428,7 @@ MILESTONE_LINES: dict[str, dict[str, str]] = {
 }
 
 
+
 def format_milestone(lang: str, line: str, state: str = "", ref: str = "") -> str:
     """Format a proactive milestone event into one concise, natural chat bubble."""
     templates = MILESTONE_LINES.get(lang) or MILESTONE_LINES["en"]
@@ -3431,6 +3475,157 @@ def _is_redundant_progress_followup(prev_state: str, prev_line: str, new_state: 
     if p_pieces and n_pieces and len(p_pieces & n_pieces) / max(1, len(p_pieces | n_pieces)) >= 0.6:
         return True
     return False
+
+
+# A line that repeats one posted in the room is left out for so long after it. Lines of the evening wait through the eight
+# quiet hours of the night, so a copy can come that much later; a report that comes every day stays outside.
+SAME_NEWS_MS = 12 * 3_600_000
+# Two jobs of one piece of work get their lines in one go. Within this time a detail that only one of them has is no later news.
+WRITTEN_TOGETHER_MS = 600_000
+# A post in the room that already told of a job is looked for so far before the line on it.
+TOLD_BEFORE_MS = 86_400_000
+_NEWS_FACT_RE = re.compile(
+    rf"https?://[^\s<>()（）「」『』《》，。、！？；]+|《[^》]+》|〈[^〉]+〉|「[^」]+」|『[^』]+』|[a-z0-9_.-]+/[a-z0-9_.-]+#\d+|#\d+|[ur]\+[0-9a-f]{{4,6}}"
+    rf"|[a-z0-9]+(?:[._+-][a-z0-9]+)*|[⿰-⿿][⿰-⿿{HAN}]+|[\u3400-\u4dbf\U00020000-\U0003347f]|第?[一二三四五六七八九十百千]{{2,}}|第[一二三四五六七八九十]")
+_NEWS_TOKEN_RE = re.compile(r"[a-z0-9]+(?:[._+#/-]+[a-z0-9]+)*|[^\W_]|[⿰-⿿]")
+# Words that say nothing of what a line is about.
+_NEWS_FILLER_RE = re.compile(
+    r"已[经經]?|[将將]|[并並]且?|[现現]在|全部|都|也|了|的|[这這][个個]|[问問][题題]|[页頁]面|[网網]站|功能|可以|正在|重新整理|重新|[刷更]新|就能|看到|[试試]|[请請]|再"
+    r"|(?:修|做|改|弄)(?:好|正|完)?|完成|上[线線]|部署|合[并併]入?|[发發]布|[测測][试試]|[审審複复][查审審]|通[过過]"
+    r"|\b(?:is|are|was|has|been|the|an?|now|and|done|fixed|finished|live|deployed|merged|on|site|page|issue|bug|problem)\b")
+_NEWS_NOT_RE = re.compile(r"[未没沒不非仅僅限]|[测測][试試]|[试試]|[预預][览覽]|草稿|部分|初版|待|[暂暫]|まだ|ない|\b(?:not|no|never|except|without|partly|only|pending|test|staging|preview|beta|draft)\b|n't")
+_NEWS_LIVE_RE = re.compile(r"上[线線]|部署|公開|公开|반영|\b(?:live|deployed|released|published)\b")
+_NEWS_DONE_RE = re.compile(r"上[线線]|部署|完成|[做修改]好|修正|改正|附上|[发發](?:布|出|送)|[补補][上齐齊]|合[并併]|公開|公开|できた|しました|완료|\b(?:live|done|fixed|ready|posted|sent|deployed|released|published|finished)\b")
+_NEWS_UNDONE_RE = re.compile(r"[没沒]有?(?:[上成能做修]|[发發])|未能|失[败敗]|撤[回下]|[删刪移]除|回[滚滾退]|[暂暫]停|下[线線]|\b(?:failed|reverted|withdrawn|removed|deleted|rolled back|offline)\b")
+_NEWS_PENDING_RE = re.compile(
+    r"排[队隊]|待|要不要|(?:可以?|能)(?:上[线線]|部署|公[开開])|是否|同意|[过過]目|上[线線]了?[吗嗎?？]|等[^等\n]{0,12}(?:[后後]|再)|尚未|[还還][没沒](?:上|做|修|[开開]|合|[发發])|未(?:上|完|[开開])|正在|[准準][备備]|即[将將]|下一步|之[后後](?:再|[会會]|上)|[会會]上[线線]|[后後][会會上]"
+    r"|これから|まだ|\b(?:queued|waiting|pending|soon|will|not yet|in progress|next step)\b")
+# Editions of one thing that go live one after the other.
+_NEWS_EDITION_RE = re.compile(r"手[机機]|桌面|[电電][脑腦]|平板|深色|[浅淺]色|夜[间間]|[简簡][体體]|繁[体體]|[测測][试試]|第[一二三四五六七八九十\d]+|\b(?:mobile|desktop|dark|light|staging|beta)\b")
+_TO_COME_RE = re.compile(
+    r"[请請]|ます|する|[未没沒]|尚|(?<!已)(?<!已[经經])[将將]|[会會再待等]|[准準][备備]|打算|[计計][划劃]|下一步|之[后後]|失[败敗]|まだ|予定|\b(?:not|never|will|cannot|failed|pending|later|soon|before|after|to be)\b|n't")
+
+
+def _news_text(text: str) -> str:
+    """A line as it is compared: one script, one width, and numbers without commas."""
+    return re.sub(r"(?<=\d),(?=\d{3})", "", _fold_cjk(unicodedata.normalize("NFKC", text)))
+
+
+def _is_milestone_post(post: str) -> bool:
+    """Whether a post is a milestone of her own. Those are compared as milestones, by their state."""
+    post = _news_text(post)
+    return any(post.startswith(_news_text(line.partition("{line}")[0]).strip()) for lines in MILESTONE_LINES.values() for line in lines.values())
+
+
+def _news_facts(text: str) -> set[str]:
+    """What names the matter of a line: numbers, works, quoted words, files, links, code points and rare characters."""
+    return {fact.rstrip("/.") for fact in _NEWS_FACT_RE.findall(_news_text(text)) if not fact.isascii() or re.search(r"\d|://|\w\.\w", fact)}
+
+
+def _news_glyphs(text: str) -> set[str]:
+    """The single characters and the sequences a line is about, as they are written: 后 and 後 are two of them."""
+    return set(re.findall(rf"[「『“（(]([{HAN}])[」』”）)]|([⿰-⿿][⿰-⿿{HAN}]+)", text)) - {("", "")}
+
+
+def _news_tokens(text: str) -> list[str]:
+    """The words of a line in their order, without those that only colour it."""
+    return _NEWS_TOKEN_RE.findall(re.sub(r"已[经經]?|了|的|[并並]且?|[现現]在?", "", _news_text(text)).replace("部署", "上线"))
+
+
+_IN_BRACKETS_RE = re.compile(r"[（(][^（）()]*[）)]")
+
+
+def _same_milestone(told: Mapping[str, Any], new: Mapping[str, Any]) -> bool:
+    """Whether a milestone says what another one has told. Two jobs whose equal lines name nothing ("live now") are two
+    matters. Lines may differ in one thing: a count in brackets that only one of them has. Then both must name the same
+    things otherwise, and the lines must have been written together."""
+    if told["state"] != new["state"]:
+        return False
+    first, second = str(told["line"]), str(new["line"])
+    if _news_glyphs(first) != _news_glyphs(second):
+        return False
+    if _news_tokens(first) == _news_tokens(second):
+        return (told["job"], told["ref"]) == (new["job"], new["ref"]) or bool(_news_facts(second)) or len(
+            _NEWS_TOKEN_RE.findall(_NEWS_FILLER_RE.sub(" ", _news_text(second)))) >= 4
+    if _news_tokens(_IN_BRACKETS_RE.sub("", first)) != _news_tokens(_IN_BRACKETS_RE.sub("", second)):
+        return False
+    before, after = collections.Counter(_news_tokens(first)), collections.Counter(_news_tokens(second))
+    less, more = before - after, after - before
+    if (less and more) or len(_news_facts(first) & _news_facts(second)) < 2:
+        return False
+    surplus = "".join((less or more).elements())
+    if not re.search(r"\d", surplus) or any(rule.search(surplus) for rule in (_NEWS_NOT_RE, _NEWS_UNDONE_RE, _NEWS_DONE_RE)):
+        return False
+    return abs(int(new["line_at"]) - int(told["line_at"])) <= WRITTEN_TOGETHER_MS
+
+
+def _clause_tells(clause: str, words: set[str], live: bool, line: str) -> bool:
+    """Whether a clause of a post says that the matter with these words is done, or live. A clause that names no matter goes
+    on from the one before it, and "the help page is live" is about another one."""
+    found = (_NEWS_LIVE_RE if live else _NEWS_DONE_RE).search(clause)
+    if not found or re.search(r"[不未没沒非]|\bnot\b|n't", clause) or any(title not in line for title in re.findall(r"《[^》]+》", clause)):
+        return False
+    about = _pieces(_NEWS_FILLER_RE.sub(" ", clause[:found.start()]))
+    if not about:
+        after = _pieces(_NEWS_FILLER_RE.sub(" ", clause[found.end():]))
+        return not after or bool(after & words)
+    share = len(about & words) / len(about)
+    return share > 0.5 or (share == 0.5 and not live)
+
+
+def _told_by_post(line: str, ref: str, post: str) -> bool:
+    """Whether a post in the room has already told what a line on a finished job says. It has to name everything the line
+    names, to say of that matter that it is done, and live where the line says so, and to speak of nothing that failed or is
+    still to come."""
+    if not _news_glyphs(line) <= _news_glyphs(post):
+        return False
+    line, post = _news_text(line), _news_text(post)
+    if _NEWS_UNDONE_RE.search(line) or _NEWS_PENDING_RE.search(post) or _NEWS_UNDONE_RE.search(post):
+        return False
+    if set(_NEWS_EDITION_RE.findall(line)) - set(_NEWS_EDITION_RE.findall(post)):
+        return False
+    repo, _, number = ref.casefold().partition("#")
+    own = {ref.casefold(), f"#{number}", f"https://github.com/{repo}/issues/{number}", f"https://github.com/{repo}/pull/{number}"} if number else set()
+    facts = _news_facts(line) - own
+    if not all(re.search(rf"(?<![a-z0-9]){re.escape(fact)}(?![a-z0-9]|\.\d)", post) if fact.isascii() else fact in post for fact in facts):
+        return False
+    named = bool(number) and bool(re.search(rf"(?<![\w.-]){re.escape(repo)}(?:#|/(?:issues|pull)/){number}(?!\d)|(?<![\w./-])#{number}(?!\d)|github\.com/{re.escape(repo)}/(?:issues|pull)/{number}(?!\d)", post))
+    words, said = _pieces(_NEWS_FILLER_RE.sub(" ", line)), _pieces(_NEWS_FILLER_RE.sub(" ", post))
+    if not (named or len(facts) >= 2) or not words or len(words & said) / len(words) < 0.5:
+        return False
+    # Every part of the line has to be told as done by itself, so that a second piece of news is not lost behind the first.
+    clauses = re.split(r"[,，。!！;；\n]", post)
+    parts = [(part, found) for part in re.split(r"[,，。!！;；\n]", _IN_BRACKETS_RE.sub("", line)) if (found := _pieces(_NEWS_FILLER_RE.sub(" ", part)))]
+    if len(parts) > 1 and any(len(found & said) / len(found) < 0.4 for _, found in parts):
+        return False
+    finished = [part for part in parts if _NEWS_DONE_RE.search(part[0])] if len(parts) > 1 else []
+    live = bool(_NEWS_LIVE_RE.search(line))
+    return any(_clause_tells(clause, words, live, line) for clause in clauses) and all(
+        any(_clause_tells(clause, found, bool(_NEWS_LIVE_RE.search(part)), line) for clause in clauses) for part, found in finished)
+
+
+def _says_told_in(line: str, names: Iterable[str]) -> bool:
+    """Whether a line ends by saying that the thing was posted in the room of these names. Where the room is only mentioned,
+    or the post is still to come, or something else was posted there, or more is told after it, the line is news."""
+    text = re.sub(r"[\s:：(（]*https?://\S+[\s)）]*$", "", _news_text(line)).rstrip(" 。.!！)）")
+    last = re.split(r"[。！？!?;；\n]|\.(?=\s)", text)[-1]
+    own = "|".join(re.escape(_news_text(name)) for name in names if name)
+    also = r"\s*(?:[,，、&/]|和|与|與|及|and)\s*"
+    rooms = rf"(?:#[^\s#,，、&/]+{also})*#(?:{own})(?![a-z0-9_-]|:[a-z0-9])(?:{also}#[^\s#,，、&/]+)*" if own else r"(?!)"
+    sent, room = r"(?:[发發](?:送|布|出)?|[贴貼]|送|交付|公布|回[复復覆报報]|通知)", r"(?:本|此)?(?:房[间間]?|群[组組]?)[内內里裡裏中]"
+    friends, this_room = "通知群友", "(?:the|this) room"
+    if re.search(r"#[^\W\d]", text):
+        # A line that names its rooms means those.
+        room = friends = this_room = r"(?!)"
+    found = re.search(
+        rf"(?:{sent}\s*(?:至|到|在|[给給])?\s*(?:{rooms}|{room})|在\s*(?:{rooms}|{room})\s*[中内內里裡裏]?\s*{sent}|{friends}|{rooms}\s*に(?:投稿|送信|返信)\S*"
+        rf"|\b(?:posted|sent|replied|delivered|announced|shared)\b[^,;]{{0,80}}?\b(?:to|in)\s+(?:{rooms}|{this_room}))"
+        r"(?:\s*[,，]?\s*[并並]?(?:回[复復覆]|[给給]|as a reply to|in reply to|for)\s*[^,，]{1,40})?了?$", last)
+    if not found or _TO_COME_RE.search(last):
+        return False
+    *earlier, clause = re.split(r"[,，。!！;；\n]", _IN_BRACKETS_RE.sub("", text[:len(text) - len(last) + found.start()]))
+    given = _pieces(re.sub(r"[说說]明|[结結]果|消息|公告|截?[图圖]|[链鏈][接結结]", " ", _NEWS_FILLER_RE.sub(" ", clause)))
+    return not (given and _NEWS_DONE_RE.search(" ".join(earlier)))
 
 
 class Progress:
@@ -6813,6 +7008,8 @@ class Decision:
     # The issue of `elsewhere` this belongs on, and whether it is a subject of its own although the member wants one issue.
     extends: str = ""
     separate: bool = False
+    # A further thing to make, beyond what the issue it follows asks for: "own" gets an issue, "here" stays on that one because the member wants it there.
+    further: str = ""
 
 
 NO_DECISION = Decision(open=False, confidence=0.0, title="", body="", labels=(), reply="", reason="", duplicate_of=None)
@@ -7960,7 +8157,9 @@ class Store:
             if col not in progress_cols:
                 self.db.execute(f"ALTER TABLE progress_asks ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
         self.db.execute("CREATE TABLE IF NOT EXISTS progress_milestones(dedupe_key TEXT PRIMARY KEY, room_id TEXT NOT NULL, job TEXT NOT NULL, state TEXT NOT NULL, line TEXT NOT NULL, "
-                        "ref TEXT NOT NULL, reply_to TEXT NOT NULL, line_at INTEGER NOT NULL, heard_at INTEGER NOT NULL, posted_at INTEGER NOT NULL DEFAULT 0)")
+                        "ref TEXT NOT NULL, reply_to TEXT NOT NULL, line_at INTEGER NOT NULL, heard_at INTEGER NOT NULL, posted_at INTEGER NOT NULL DEFAULT 0, told TEXT NOT NULL DEFAULT '')")
+        if "told" not in {row["name"] for row in self.db.execute("PRAGMA table_info(progress_milestones)")}:
+            self.db.execute("ALTER TABLE progress_milestones ADD COLUMN told TEXT NOT NULL DEFAULT ''")
         self.db.execute("CREATE TABLE IF NOT EXISTS tell_asks(event_id TEXT PRIMARY KEY, tell_id TEXT NOT NULL, version INTEGER NOT NULL, room_id TEXT NOT NULL, sender TEXT NOT NULL, "
                         "lang TEXT NOT NULL, said TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS tell_routes(tell_id TEXT PRIMARY KEY, room_id TEXT NOT NULL, event_id TEXT NOT NULL, lang TEXT NOT NULL)")
@@ -9392,9 +9591,19 @@ class Store:
             (now_ms() - PROGRESS_LATE_MS,),
         ).fetchall()
 
-    def mark_milestone_posted(self, dedupe_key: str, posted_at: int | None = None) -> None:
-        self.db.execute("UPDATE progress_milestones SET posted_at=? WHERE dedupe_key=?", (posted_at if posted_at is not None else now_ms(), dedupe_key))
+    def mark_milestone_posted(self, dedupe_key: str, posted_at: int | None = None, told: str = "") -> None:
+        """A milestone is done with: it was posted, or left out because of what `told` names, the room itself or a copy of it."""
+        self.db.execute("UPDATE progress_milestones SET posted_at=?, told=? WHERE dedupe_key=?", (posted_at if posted_at is not None else now_ms(), told, dedupe_key))
         self.db.commit()
+
+    def milestones_told(self, room_id: str, since: int) -> list[sqlite3.Row]:
+        """The milestones a room has heard, be it by themselves or by an earlier post. Copies that were left out do not count."""
+        return self.db.execute("SELECT * FROM progress_milestones WHERE room_id=? AND posted_at>=? AND posted_at>0 AND told<>'copy'", (room_id, since)).fetchall()
+
+    def account_posts(self, room_id: str, user_id: str, since: int) -> list[str]:
+        """What was posted in a room under the bot's account, by herself and by agents, newest first."""
+        return [str(row["body"]) for row in self.db.execute(
+            "SELECT body FROM events WHERE room_id=? AND sender=? AND msgtype='m.text' AND ts>=? ORDER BY ts DESC", (room_id, user_id, since))]
 
     def keep_change(self, change_id: str, event_id: str, room_id: str, place: str, act: str, wanted: str) -> None:
         self.db.execute("INSERT OR IGNORE INTO issue_changes(change_id, event_id, room_id, place, act, wanted, created_at) VALUES(?,?,?,?,?,?,?)",
@@ -9957,6 +10166,7 @@ def _decision_from_dict(data: dict[str, Any]) -> Decision:
         if isinstance(data.get("notes"), dict) else (),
         extends=str(data.get("extends") or "").strip(),
         separate=data.get("separate") is True,
+        further=data["further"] if data.get("further") in ("own", "here") else "",
     )
 
 
@@ -10109,9 +10319,14 @@ def similar_title(left: str, right: str) -> bool:
     return jaccard >= 0.6 or ratio >= 0.8
 
 
-def find_duplicate(title: str, issues: Iterable[IssueRef]) -> IssueRef | None:
+def same_request(title: str, known: str, *, further: bool = False) -> bool:
+    """Whether two titles ask for the same. A further item of a series has nearly the title of the last one, so only the very same title counts for it."""
+    return normalize_title(title) == normalize_title(known) != "" if further else similar_title(title, known)
+
+
+def find_duplicate(title: str, issues: Iterable[IssueRef], *, further: bool = False) -> IssueRef | None:
     for issue in issues:
-        if similar_title(title, issue.title):
+        if same_request(title, issue.title, further=further):
             return issue
     return None
 
@@ -10225,9 +10440,9 @@ Open an issue only when all of these hold:
   3. **Bug report (`bug`):** `## Symptom` (page/book/crop/platform) + `## Expected Behavior` + `## Evidence` (exact error text, URL, or up to 3 short quotes).
   4. **Feature / UX request (`enhancement`):** `## Goal` + `## Proposed Behavior` (concrete details from the discussion).
 
-Do not open an issue for questions already answered in the log, casual chat, links without a request, something described as already done or planned elsewhere, personal disputes, moderation matters, or a duplicate of an open issue (give its number in duplicate_of). When an open issue already tracks the topic (duplicate_of is set) AND the discussion adds concrete new requirements, edge cases, repro steps, or explicitly asks to append details to that issue, set "open": false, set "duplicate_of" to that issue number, and put the concise new details in "comment" so the bot posts a follow-up comment on it; leave "comment" empty when nothing new should be appended. When the discussion confirms an open issue from open_issues is already resolved, fixed, or implemented on the live site/roadmap, or explicitly asks to close it as no longer needed, set "open": false, set "close_issue" to that open issue number, set "close_reason" to "completed" (or "not_planned"), and put a concise English Markdown closing note summarizing the community feedback in "comment". Never close an issue unless the log clearly confirms it is already resolved or explicitly requested to be closed.
+Do not open an issue for questions already answered in the log, casual chat, links without a request, something described as already done or planned elsewhere, personal disputes, moderation matters, or a duplicate of an open issue (give its number in duplicate_of). When an open issue already tracks the topic (duplicate_of is set) AND the discussion adds details to the very thing it asks for (requirements, edge cases, repro steps, a correction, a source), or explicitly asks to append to that issue, set "open": false, set "duplicate_of" to that issue number, and put the concise new details in "comment" so the bot posts a follow-up comment on it; leave "comment" empty when nothing new should be appended. When the discussion confirms an open issue from open_issues is already resolved, fixed, or implemented on the live site/roadmap, or explicitly asks to close it as no longer needed, set "open": false, set "close_issue" to that open issue number, set "close_reason" to "completed" (or "not_planned"), and put a concise English Markdown closing note summarizing the community feedback in "comment". Never close an issue unless the log clearly confirms it is already resolved or explicitly requested to be closed.
 
-"issues_elsewhere" lists open issues of the other repositories, and any issue of ours that fits when the caller speaks of one without its number. One marked "(closed)" is closed: choose it only when the caller wants something added to that one. When the caller wants something added to an issue that is there and none of the given ones is it, open nothing and ask in "reply" which one is meant. When one of them covers the subject, or the wish adds a further item to it (another dynasty for the same table, another case of the same fault), do not open a second issue: set "open" false, "extends" to its "issue" value, and put what is new in "comment" as English Markdown, with the member's words as evidence. When "call"."one_issue" is given, the member asked to keep this talk in that one issue: put every further item there the same way. Only when the wish is about another subject altogether, open an issue and set "separate" to true. Do not put access tokens, passwords, private contact details, @mentions, HTML or images in the issue or comment; quote only short lines from the log.
+"issues_elsewhere" lists open issues of the other repositories, and any issue of ours that fits when the caller speaks of one without its number. One marked "(closed)" is closed: choose it only when the caller wants something added to that one. When the caller wants something added to an issue that is there and none of the given ones is it, open nothing and ask in "reply" which one is meant. When one of them covers the very thing asked for, or the wish adds a detail to it (a source, a correction, another case of the same fault), do not open a second issue: set "open" false, "extends" to its "issue" value, and put what is new in "comment" as English Markdown, with the member's words as evidence. A further item (another character or dynasty for a table, another source, another page) is work of its own, and whoever finishes the first issue closes it without reading what came later: set "open" true with a title and a body that stand alone, "further" to "own", and the issue it follows in "extends", or in "duplicate_of" when it is one of open_issues. Several further items of one message make one issue. When the member wants it on that very issue, comment there as above with "further" set to "here". When "call"."one_issue" is given, the member asked to keep this talk in that one issue: put every further item there the same way, with "further" set to "here". Only when the wish is about another subject altogether, open an issue and set "separate" to true. Do not put access tokens, passwords, private contact details, @mentions, HTML or images in the issue or comment; quote only short lines from the log.
 
 When "call"."mode" is "auto", 大肥魚 has already taken the request in the chat. Open the issue whenever the log says what should change; an open question for the maintainer to decide is a fine issue too. When you are not sure whether the person wants an issue, set "open" true with "confidence" below 0.7; when a detail is missing without which nobody could act on it, set "open" false. In both cases "reply" is one short, natural question that settles it, and never says that anything was filed. When "call"."request" says they confirmed the issue, open it.
 
@@ -10255,6 +10470,7 @@ Return only JSON with this shape:
   "repo": "" or "owner/name from allowed_repos — the project the wish is about. How the chat bot 大肥魚 or its agents behave = mkpoli/fish-bot, whatever page the example shows. Otherwise a link in the talk to one of our sites decides first. Then the subject: topic pages, tables and charts (樂譜, 度量衡, 避諱, 族名, 聲韻, 方言字, 訓讀, 諧聲, 本字, 略字, 部首, the converter, anything under han.mkpo.li, and a new page or chart of that kind) = mkpoli/han-input; records and search of 珍字集覽/珍字/rare.glyphatlas.org = mkpoli/unencoded-db; IDS lookup and IDS工坊/IDS Workshop/ids.mkpo.li = mkpoli/ids-input; 組字器 and how a composed glyph is drawn = mkpoli/han-compose; mkpoli/writing-fails for Writing fails/文字事故集/글자 참사집/writing-fails.mkpo.li, mkpoli/matrix-relay-hub for QQ/Discord/Telegram/WeCom bridges & parenbot, mkpoli/glyph-cutter for 切圖器, mkpoli/han2ids for han2ids, mkpoli/tangut-input or khitan-input or jurchen-input for those IMEs; leave empty ONLY when it belongs to {repo}: glyphatlas.org itself, its roadmap, books and crops, and ids-bot",
   "extends": "" or the "issue" value from issues_elsewhere, or call.one_issue, that this belongs on,
   "separate": true only when call.one_issue is given and this is another subject altogether,
+  "further": "" or, when this asks for a thing beyond what the issue in extends or duplicate_of asks for, "own" for an issue of its own or "here" when the member wants it on that one,
   "close_issue": null or an integer open issue number to close,
   "close_reason": "" or "completed" or "not_planned"
 }"""
@@ -13221,7 +13437,7 @@ class GitHub:
         reason = state_reason if state_reason in ("completed", "not_planned") else "completed"
         comment_url = ""
         if body.strip():
-            comment_url = self.comment_issue(number, body, repo=target)
+            comment_url = self.comment_issue(number, f"{CLOSING_MARK}\n{body}", repo=target)
         try:
             answer = self._call("PATCH", f"/repos/{target}/issues/{number}", {
                 "state": "closed",
@@ -20002,7 +20218,9 @@ class Lookup:
             number = args.get("number")
             if not isinstance(number, int) or isinstance(number, bool) or number <= 0:
                 raise ValueError("number must be a positive integer")
-            return self.github.item(target, number)
+            found = self.github.item(target, number)
+            later = asked_later(found)
+            return {**found, "asked_later_note": ASKED_LATER_NOTE, "asked_later": later} if later else found
         raise ValueError(f"no tool named {name}")
 
     def _change_issue(self, repo: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -23188,7 +23406,8 @@ class Lookup:
         merged = {True: "merged", False: "closed without being merged"}
         ended = merged.get(item.get("merged"), "closed") if item["pull_request"] else item["closed_as"] or "closed"
         return {"title": item["title"], "ref": place, "url": item["url"], "github": ended, **({"closed": item["closed"]} if item["closed"] else {}),
-                "last_comments": [comment["body"] for comment in item["comments"] if not comment["author"].endswith("[bot]")][-2:]}
+                "last_comments": [comment["body"] for comment in item["comments"] if not comment["author"].endswith("[bot]")][-2:],
+                **({"asked_later": later, "asked_later_note": ASKED_LATER_NOTE} if (later := asked_later(item)) else {})}
 
     def _linked_prs(self, place: str) -> list[dict[str, Any]]:
         """Open or merged pull requests in the same repository referencing an issue."""
@@ -23275,7 +23494,7 @@ class Lookup:
             if job["state"] in _JOB_ENDS or now - job["at"] < LINE_FRESH_MS:
                 if linked := self._linked_prs(place):
                     known["linked_prs"] = linked
-                return {**known, "confirmed": True, "note": "Say it in your own words with the time of the line. Merged is not live, and only \"sent\" means it is there. Promise no date."}
+                return {**known, "confirmed": True, "note": "Say it in your own words with the time of the line. Merged is not live, and only \"sent\" means it is there, for what the line names and nothing else. Promise no date."}
         if closed := self._closed_issue(place):
             if not (job and job["line"]):
                 # Nobody wrote about it, and the board calls it waiting for want of a line. GitHub knows how it ended.
@@ -24134,6 +24353,30 @@ def issue_body(decision: Decision, room_id: str, room_name: str, events: list[sq
     if footer.strip() not in body:
         body = body[:max(0, MAX_BODY - len(footer))].rstrip() + footer
     return body[:MAX_BODY]
+
+
+# Whoever works on an issue reads its text and may close it with what that asks. These stand on a wish that came later.
+FURTHER_MARK = "**This asks for more than the issue did before.** Please keep the issue open until this is made too, or open one for it first."
+
+
+def further_note(text: str) -> str:
+    """A wish that is written on an issue for something else, with the request to keep that issue open for it."""
+    return text if not text.strip() or FURTHER_MARK in text else f"{FURTHER_MARK}\n\n{text.strip()}"
+
+
+def asked_later(item: Mapping[str, Any]) -> list[str]:
+    """What members had written on an issue that is closed by now. Her closing notes open with a mark of their own."""
+    if item.get("state") != "closed" or item.get("pull_request"):
+        return []
+    return [str(comment["body"]).removeprefix(COMMENT_OPENING).strip()[:300] for comment in item.get("comments") or []
+            if str(comment.get("body") or "").startswith(COMMENT_OPENING)]
+
+
+_FOLLOWS_RE = re.compile(r"\n\nFollows on \S+#\d+, which can be closed without this\.")
+# Stands before a note of hers that closes an issue, so that it is not taken for a wish.
+CLOSING_MARK = "<!-- closing note -->"
+ASKED_LATER_NOTE = ("asked_later is what members had written on the issue after it was opened. That it is closed does not show that a wish among them was made: "
+                    "never call such a wish done, and say that it is not confirmed.")
 
 
 # The account belongs to the project, so its name does not tell a reader who wrote a comment.
@@ -28921,10 +29164,12 @@ class Bot:
             elif left := self._left_place(event_id):
                 place = left if left.partition("#")[0] == repo else ""
             elif repo != home:
-                place = next((place for place, title in elsewhere if place.partition("#")[0] == repo and similar_title(decision.title, title)), "")
+                place = next((place for place, title in elsewhere if place.partition("#")[0] == repo and same_request(decision.title, title, further=decision.further == "own")), "")
         note, taken = "", bool(place)
         if place:
-            note = f"**{decision.title.strip()}**\n\n{decision.body.strip()}" if decision.open else decision.comment.strip()
+            further = decision.open or bool(decision.further)
+            note = f"**{decision.title.strip()}**\n\n{_FOLLOWS_RE.sub('', decision.body).strip()}" if decision.open else decision.comment.strip()
+            note = further_note(note) if further else note
         line = self.store.db.execute("SELECT body, reply_to FROM events WHERE event_id=?", (wish or event_id,)).fetchone()
         told = self._doubles_told()
         fresh = [number for number in doubles if f"{keeper}{number}" not in told and self._still_open(f"{keeper.partition('#')[0]}{number}")]
@@ -29019,6 +29264,11 @@ class Bot:
         box = self._outbox.get(room_id, [])
         held = [item for item in box if item.get("held")]
         linked = bool(_ISSUE_LINK_RE.search(text))
+        if linked:
+            # The desk chose the issue after the reply was written, so the reply can name another one.
+            numbers = {link.rsplit("/", 1)[1] for link in _ISSUE_LINK_RE.findall(text)}
+            for item in held:
+                item["content"]["body"] = without_other_issues(item["content"]["body"], numbers)
         if not linked:
             box[:] = [item for item in box if not item.get("noted")]
             for item in held:
@@ -29222,6 +29472,7 @@ class Bot:
                 log.warning("%s issue desk unavailable, falling back to %s: %s",
                             prov_name, decide_cands[idx + 1][0], error)
         assert decision is not None
+        decision = self._followed(decision, call)
         after_chat = getattr(self, "_after_chat_event", "") == event_id
         if (decision.open or decision.title or decision.comment or decision.note or decision.notes or decision.extends) and self._kept_private(
                 room_id, event_id, decision, quiet=quiet):
@@ -29230,6 +29481,7 @@ class Bot:
             own = dict(decision.notes)
             notes = [(place, text) for place in call.linked if (text := own.get(place) or decision.note)]
             if notes:
+                notes = [(place, further_note(text) if decision.further else text) for place, text in notes]
                 asked = dataclasses.replace(decision, open=False, duplicate_of=None, close_issue=None, extends=notes[0][0], comment=notes[0][1])
                 if len(notes) > 1 or not self._on_the_one_issue(room_id, event_id, asked, names, ((notes[0][0], ""),)):
                     self._notes_on(room_id, event_id, notes, names)
@@ -29243,6 +29495,16 @@ class Bot:
                                  after_chat=after_chat, direct=direct, promised=promised)
             return
         self._decide(room_id, event_id, call, decision, events, names, open_issues, after_chat=after_chat, owed=owed)
+
+    def _followed(self, decision: Decision, call: Call) -> Decision:
+        """A further wish as an issue of its own that names the one it follows, or as a comment that asks to keep that one open when it has to stay there."""
+        before = decision.extends or (f"{self.github.repo}#{decision.duplicate_of}" if decision.duplicate_of is not None and self.github is not None else "")
+        if not decision.further or not before or decision.close_issue is not None:
+            return decision
+        if decision.further == "own" and decision.open and not call.one_issue:
+            return dataclasses.replace(decision, extends="", duplicate_of=None, comment="",
+                                       body=f"{decision.body.strip()}\n\nFollows on {before}, which can be closed without this.")
+        return dataclasses.replace(decision, comment=further_note(decision.comment))
 
     def _decide_quietly(self, room_id: str, event_id: str, decision: Decision, events: list[sqlite3.Row],
                         names: dict[str, str], open_issues: list[IssueRef], *,
@@ -29269,7 +29531,7 @@ class Bot:
                 return
         duplicate = next((item for item in open_issues if item.number == decision.duplicate_of), None)
         if duplicate is None and decision.open:
-            duplicate = find_duplicate(decision.title, open_issues)
+            duplicate = find_duplicate(decision.title, open_issues, further=decision.further == "own")
         if duplicate is not None:
             if decision.comment.strip() and self.github is not None:
                 url = self._comment_here(room_id, event_id, duplicate.number, decision.comment, names)
@@ -29335,7 +29597,7 @@ class Bot:
                 return
         duplicate = next((item for item in open_issues if item.number == decision.duplicate_of), None)
         if duplicate is None and decision.open:
-            duplicate = find_duplicate(decision.title, open_issues)
+            duplicate = find_duplicate(decision.title, open_issues, further=decision.further == "own")
         if duplicate is not None:
             if decision.comment.strip() and self.github is not None:
                 url = self._comment_here(room_id, event_id, duplicate.number, decision.comment, names)
@@ -29512,7 +29774,7 @@ class Bot:
         body = re.sub(r"(\nFrom the Matrix discussion in [^\n]*?) Participants: [^\n]*$", r"\1", body)
         # A second line on a matter whose issue is still on its way is no second issue. The first line keeps its own number.
         kept = next((one for one in self.store.elsewheres(room_id) if one["repo"] == repo and one["event_id"] != event_id
-                     and one["state"] != "refused" and similar_title(decision.title, str(one["title"]))), None)
+                     and one["state"] != "refused" and same_request(decision.title, str(one["title"]), further=decision.further == "own")), None)
         row = kept or self.elsewhere.open(room_id, event_id, repo, decision.title, body, lang, names=names.values())
         if kept is None:
             self.store.set_elsewhere(event_id, repo, told={"opened": "number", "refused": "given up"}.get(row["state"], "later"))
@@ -29555,6 +29817,10 @@ class Bot:
             room_id = str(ms["room_id"])
             if room_id not in self.active_rooms or self._outbox.get(room_id) or self.store.setting(f"quiet:{room_id}") or not agents_may_answer(now):
                 continue
+            if told := self._milestone_told(ms):
+                log.info("milestone %s in %s is left out: %s", ms["job"] or ms["ref"], room_id, told)
+                self.store.mark_milestone_posted(str(ms["dedupe_key"]), now, told)
+                continue
             reply_to = str(ms["reply_to"] or "")
             lang = self._language(room_id, reply_to)
             text = format_milestone(lang, str(ms["line"]), str(ms["state"]), str(ms["ref"]))
@@ -29564,6 +29830,21 @@ class Bot:
                 log.warning("posting progress milestone in %s: %s", room_id, error)
                 continue
             self.store.mark_milestone_posted(str(ms["dedupe_key"]), now)
+
+    def _milestone_told(self, ms: sqlite3.Row) -> str:
+        """What has already told a room of a milestone: "copy" for a line like it, "room" for the thing itself, or nothing.
+        The time for a copy counts from when it was heard, so that one that had to wait does not come out later."""
+        room_id, line = str(ms["room_id"]), str(ms["line"])
+        if any(_same_milestone(dict(told), dict(ms)) for told in self.store.milestones_told(room_id, int(ms["heard_at"]) - SAME_NEWS_MS)):
+            return "copy"
+        if ms["state"] != "sent":
+            return ""
+        # A name after # is looked up only when the line has one.
+        alias = self.matrix.canonical_alias(room_id).lstrip("#") if re.search(r"[#＃][^\W\d]", line) else ""
+        if _says_told_in(line, (self._room(room_id)[0], alias, alias.partition(":")[0])):
+            return "room"
+        posts = self.store.account_posts(room_id, self.user_id, min(int(ms["line_at"]), int(ms["heard_at"])) - TOLD_BEFORE_MS)
+        return "room" if any(_told_by_post(line, str(ms["ref"]), post) for post in posts if not _is_milestone_post(post)) else ""
 
     @property
     def tells(self) -> Tells | None:
@@ -29682,7 +29963,7 @@ class Bot:
             if decision.duplicate_of is not None:
                 duplicate = next((item for item in open_issues if item.number == decision.duplicate_of), None)
             if duplicate is None:
-                duplicate = find_duplicate(decision.title, open_issues)
+                duplicate = find_duplicate(decision.title, open_issues, further=decision.further == "own")
             if duplicate is not None:
                 link = f"#{duplicate.number}: {duplicate.url}"
                 lang = self._language(room_id, event_id)
