@@ -753,10 +753,20 @@ _QUOTED_RE = re.compile(r"「[^」]*」|『[^』]*』|“[^”]*”|《[^》]*�
 _CLAUSE_RE = re.compile(r"[^。！？!?；;\n，,～~]+[。！？!?；;\n，,～~]?")
 # A clause that offers, asks, denies or supposes is no statement that something was done.
 _NOT_A_CLAIM_RE = re.compile(
-    r"[？?]|可以|能不能|要不要|需要|如果|要是|若|的[话話]|[吗嗎]|[没沒]|未|别|別|不[会會能用必]|不[亂乱](?![说說])|[誰谁](?:叫|[讓让])|之前|上次|昨天"
+    r"[？?]|可以|能不能|要不要|要勿要|嘸|弗[曾要會会]|[头頭]回|まだ|[てで]い?ない|ません|なかった|\b(?:chưa|không)\b|않|못 |需要|如果|要是|若|[的個][话話]|[吗嗎]|[没沒]|未|别|別|不[会會能用必]|不[亂乱](?![说說])|[誰谁](?:叫|[讓让])|之前|上次|昨天"
     r"|[请請](?!求)|麻[烦煩]|[您你](?:可|把|自己|直接)|ください|\bplease\b"
     r"|\b(?:can|could|if|would|should|not|never|shall)\b|n't", re.IGNORECASE)
+# 「本鯨記勒 #805 裡向」, 「一併添到 #742 裏去」: she writes to an issue, whatever small word of whatever dialect stands between. Somebody
+# else's record (「吏讀記勒 #833」) names what was recorded first.
+_TO_ISSUE = (
+    r"(?:(?:本[鲸鯨]|我)[^，。！？\n#]{0,12}?|^|[，,：:、\s]|一[并並併齊齐起]|[顺順][带帶便]|也|再|已[经經]?|先|就)[记記添加补補写寫挂掛并並併][^，。！？\n#]{0,4}#\d{2,}(?!\d)"
+    r"|(?:本[鲸鯨]|我)[^，。！？\n#]{0,8}[在到往]\s*#\d{2,}[^，。！？\n#]{0,6}[记記添加补補写寫]"
+    r"|#\d{2,}[^。！？!?\n]{0,12}(?:に|へ)[^。！？!?\n]{0,10}(?:書い|書き|残し|追記|メモし|記録し|伝え|渡し)"
+    r"|#\d{2,}\s?에(?:도|다가?)?[^.!?\n]{0,10}(?:적어|적었|남겨|남겼|전달|기록)|\b(?:ghi|thêm|chuyển)\b[^.!?\n]{0,16}#\d{2,}"
+    r"|\bI(?:['’](?:ve|ll|m))?(?: (?:have|will|am|just|also|already|now)){0,3} (?:not(?:ed?|ing)|add(?:ed|ing)?|put(?:ting)?|record(?:ed|ing)?|pass(?:ed|ing)?)\b[^.!?\n]{0,40}#\d{2,}")
+_TO_ISSUE_RE = re.compile(_TO_ISSUE, re.IGNORECASE)
 _HANDOVER_RE = re.compile(
+    _TO_ISSUE + "|"
     r"(?:[记記][下录錄]?|[报報]|[转轉]|[反][馈饋]|[补補]|提交|交)(?:[来來]|[进進]|到|成)?[给給][^，。！？\n]{0,6}(?:殿下|[维維][护護])"
     r"|(?:[记記]|[写寫]|[补補]|[录錄]|加|[开開]|建|提)(?:[进進]|[开開]|好|到|成|了|[个個]|一|[条條]|\s){0,4}\s*(?:issue|[遗遺][书書])"
     r"|(?:[挂掛补補记記写寫贴貼]|加)(?:[到进進上在入]|好|[给給])[^，。！？\n]{0,10}#\d{2,}"
@@ -772,12 +782,14 @@ _TO_AGENT_RE = re.compile(
     r"(?:更新|[处處]理|[补補]|改|核[对對]|接手|跟[进進]|[录錄]入|[挂掛]|搬|[确確][认認]|[检檢]查|修正|[审審]核|看一下|整理)"
     r"|(?:[转轉]告|[转轉][达達]給?|通知|告[诉訴知]|提醒|(?:[转轉]交?|交|整理|[传傳發发]|[报報]|[记記])(?:好|一下|[来來]|[过過]去)?[给給])"
     rf"[^，。！？\n]{{0,36}}{_AGENTS}"
+    rf"|(?:移|[转轉])?交(?:代|[撥拨]|畀)?(?:[给給])?[^，。！？\n]{{0,16}}{_AGENTS}"
+    r"|担当(?:の人|者)?(?:さん)?に[^。！？\n]{0,12}(?:伝え|渡し|お願い|頼ん)"
     r"|本[鲸鯨][^，。！？\n]{0,20}(?:整理|[转轉]交?|交|[传傳發发])好?[给給][他她]"
     r"|\b(?:passed|handed|forwarded|sent|told|asked)\b[^.!?\n]{0,40}\bagents?\b"
     r"|(?:仲間|エージェント|agent)に[^。！？\n]{0,12}(?:伝え|渡し|お願い|頼ん)|(?:동료|에이전트)(?:에게|한테)[^.!?\n]{0,12}(?:전했|전해|전달|넘겼|넘길)", re.IGNORECASE)
 # Here a 請 asks the agent. A question, a condition, advice, a habit or a refusal keeps the clause from being a promise.
 _NOT_TO_AGENT_RE = re.compile(
-    r"[？?吗嗎]|可以|能不能|要不要|如果|要是|(?<![说說])的[话話]|怎[么麼]|哪些|通常|平[时時]|一般|一向|[这這]類|建[议議]|最好|就好|直接|各位|新[夥伙]伴|之前|上次|昨天|前天"
+    r"[？?吗嗎]|ください|てね|ない|ません|可以|能不能|要不要|如果|要是|(?<![说說])的[话話]|怎[么麼]|哪些|通常|平[时時]|一般|一向|[这這]類|建[议議]|最好|就好|直接|各位|新[夥伙]伴|之前|上次|昨天|前天"
     r"|(?:不|(?<![区區特分错錯识識类類个個级級])[别別]|勿|[無无]|[没沒]有?|未)[^，。！？\n]{0,4}(?:[请請]|麻[烦煩]|[转轉]|交|通知|告|提醒|整理|[传傳發发]|[让讓叫])"
     r"|(?:[请請]|麻[烦煩])?[您你][^，。！？\n]{0,4}(?:[转轉]|交|通知|告|提醒|[请請])|\b(?:if|can|could|would|should|not|never)\b|n['’]t", re.IGNORECASE)
 # 「這張表請負責的夥伴來更新，可以嗎？」 offers in its first clause what it asks in its last.
@@ -789,8 +801,18 @@ _NO_ISSUE_RE = re.compile(
     r"|(?:issue|イシュー)[^。！!?？\n]{0,8}(?:いらない|不要|必要(?:は|も)?(?:ない|ありません))"
     r"|\b(?:no need|(?:do|does)(?: not|n['’]t) need)\b[^.!?\n]{0,30}\b(?:an? issue|(?:file|track) (?:it|this|that))\b", re.IGNORECASE)
 _NOTED_RE = re.compile(
-    r"[记記]下(?:[来來]?了|啦|[来來])|(?:本[鲸鯨]|我)[^，。！？\n]{0,6}(?:已[经經]?|先)(?:把[^，。！？\n]{0,8})?(?:[记記]下|[记記][录錄][了在到])|(?:本[鲸鯨]|我)[^，。！？：:\n]{0,6}[记記]下[：:]|\bnoted (?:it|this|that) (?:down\b|(?:in|on|under) [^.!?\n]{0,20}#\d)"
+    r"[记記]下(?:[来來]?了|啦|[来來])|[记記][落下][来來]?[爻哉]|(?:本[鲸鯨]|我)[^，。！？\n]{0,6}(?:已[经經]?|先)(?:把[^，。！？\n]{0,8})?(?:[记記]下|[记記][录錄][了在到])|(?:本[鲸鯨]|我)[^，。！？：:\n]{0,6}[记記]下[：:]|\bnoted (?:it|this|that) (?:down\b|(?:in|on|under) [^.!?\n]{0,20}#\d)"
     r"|(?:本[鲸鯨]|我)[^，。！？\n]{0,4}#\d+[^，。！？\n]{0,14}(?:[注註]明|[写寫]明|[补補]充|[补補加添]上)[^，。！？\n]{0,3}了", re.IGNORECASE)
+# Work she sets out to do in the chat, where nothing but a write or an issue brings it about.
+_SETS_OUT_RE = re.compile(
+    r"[这這]就(?:去|[来來])?[^，。！？\n]{0,12}(?:[改修换換][^，。！？\n]{0,3}|[补補][上充]|更正)[！!。，,～~\s]*$|本[鲸鯨][^，。！？\n]{0,2}把[^，。！？\n]{1,10}(?:改|[换換])(?:[过過][来來]|掉|成)")
+# Work of her own told as just done or half done.
+_OWN_DEED_RE = re.compile(
+    r"(?:^|(?:本[鲸鯨]|我)[^，。！？\n您你他她]{0,8})(?:改|做|修|核|[寫写]|[录錄]|[讀读])到一半"
+    r"|(?:^|(?:本[鲸鯨]|我|[时時候])[^，。！？\n您你他她]{0,3})[剛刚](?:[剛刚才])?(?:把[^，。！？\n您你]{1,12})?(?:翻|[讀读]|改|修|核|校|[寫写]|[录錄]|切|整理|[補补])[完好](?![^，。！？\n]*[您你])"
+    r"|(?:本[鲸鯨]|我)[^，。！？\n您你他她]{0,4}正(?:在|忙[着著])(?:改|修|核|校|[录錄]|切|整理|[補补]|做)|\bI(?:['’]m| am) (?:still |now |just )?(?:working on|fixing|editing)\b", re.IGNORECASE)
+# What may run in any turn and shows nothing of a work.
+_IDLE_TOOLS = frozenset({"random_draw", "calculate", "learn_memory"})
 _DONE = (r"(?:已[经經]?[^，。！？\n]{0,8}(?:改|更正|修正|加|添|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)"
          r"|(?:改|加|[补補]|[录錄]|提交|存|[写寫]|[删刪]|更新|登)(?:好|上|[进進]去?|完)[^，。！？\n]{0,6}[了啦])")
 _ROADMAP_DONE_RE = re.compile(
@@ -1036,6 +1058,23 @@ def names_somebody_else(text: str) -> bool:
 
 def _agrees_to_name(text: str) -> bool:
     return any(_NAME_AGREED_RE.search(clause) and not _NAME_REFUSED_RE.search(clause) for clause in _CLAUSE_RE.findall(text))
+
+
+def without_other_issues(text: str, numbers: set[str]) -> str:
+    """A reply without the clauses that say she wrote to an issue that is none of these. The number behind the verb counts,
+    so that "from #1 to #2" is about #2."""
+    kept = ""
+    for clause in re.findall(rf"{_CLAUSE_RE.pattern}|[\s\S]", text):
+        found = _TO_ISSUE_RE.search(clause)
+        if not found or _NOT_A_CLAIM_RE.search(clause) or re.findall(r"#(\d{2,})", found[0])[-1] in numbers:
+            kept += clause
+        elif clause[-1] in "。！!；;\n" and kept[-1:] in ("，", ","):
+            kept = kept[:-1] + clause[-1]
+    return kept.strip()
+
+
+# The places a turn can write to, as the lookup counts them.
+WRITERS = ("library", "roadmap", "han_input", "compendium", "local")
 
 
 def says_noted(text: str) -> bool:
@@ -2483,12 +2522,16 @@ def reply_faults(act: Act, lookup: Any, *, request: str = "", room_name: str = "
     if not (act.issue or act.feedback or act.proposal == "file" or told
             or getattr(lookup, "bookget_issues_created", None)) and (
             promises_handover(act.say)
+            or (_claims(_SETS_OUT_RE, _QUOTED_RE.sub("", own)) and not any(getattr(lookup, f"{name}_writes_succeeded", None) for name in WRITERS if name != "local"))
             or (says_noted(own) and (not getattr(lookup, "local_writes_succeeded", None)
                                      or _NOTED_THING_RE.search(own)
                                      or (_NOTED_THING_RE.search(asked) and not _TEACHES_RE.search(asked))))):
         faults.append('You say something was noted, filed or passed to 殿下 or an agent, but nothing is recorded, and no agent reads this chat for it. For a picture, a correction, a '
                       'missing entry or a fault, set "issue" to true: the reply then goes out with the number of the issue. '
                       "learn_memory keeps only what someone taught you, and nobody works from it. Otherwise drop the claim.")
+    if not set(ran) - _IDLE_TOOLS and _claims(_OWN_DEED_RE, _QUOTED_RE.sub("", own)):
+        faults.append("You tell of work that you just did or are in the middle of, and nothing ran in this turn. Say only what a tool, the log or an issue shows. "
+                      "Asked what you are doing, call job_progress or say that you are here and reading along.")
     if vows(own) and (not getattr(lookup, "local_writes_succeeded", None) or _admits_mistake(text)):
         faults.append("You promise how you will behave from now on, and a sentence in the chat changes nothing in how you work. Say what "
                       "was wrong and what is right now, without a promise. When someone taught you something, save it with learn_memory and say that.")
@@ -3381,6 +3424,7 @@ MILESTONE_LINES: dict[str, dict[str, str]] = {
 }
 
 
+
 def format_milestone(lang: str, line: str, state: str = "", ref: str = "") -> str:
     """Format a proactive milestone event into one concise, natural chat bubble."""
     templates = MILESTONE_LINES.get(lang) or MILESTONE_LINES["en"]
@@ -3427,6 +3471,157 @@ def _is_redundant_progress_followup(prev_state: str, prev_line: str, new_state: 
     if p_pieces and n_pieces and len(p_pieces & n_pieces) / max(1, len(p_pieces | n_pieces)) >= 0.6:
         return True
     return False
+
+
+# A line that repeats one posted in the room is left out for so long after it. Lines of the evening wait through the eight
+# quiet hours of the night, so a copy can come that much later; a report that comes every day stays outside.
+SAME_NEWS_MS = 12 * 3_600_000
+# Two jobs of one piece of work get their lines in one go. Within this time a detail that only one of them has is no later news.
+WRITTEN_TOGETHER_MS = 600_000
+# A post in the room that already told of a job is looked for so far before the line on it.
+TOLD_BEFORE_MS = 86_400_000
+_NEWS_FACT_RE = re.compile(
+    rf"https?://[^\s<>()（）「」『』《》，。、！？；]+|《[^》]+》|〈[^〉]+〉|「[^」]+」|『[^』]+』|[a-z0-9_.-]+/[a-z0-9_.-]+#\d+|#\d+|[ur]\+[0-9a-f]{{4,6}}"
+    rf"|[a-z0-9]+(?:[._+-][a-z0-9]+)*|[⿰-⿿][⿰-⿿{HAN}]+|[\u3400-\u4dbf\U00020000-\U0003347f]|第?[一二三四五六七八九十百千]{{2,}}|第[一二三四五六七八九十]")
+_NEWS_TOKEN_RE = re.compile(r"[a-z0-9]+(?:[._+#/-]+[a-z0-9]+)*|[^\W_]|[⿰-⿿]")
+# Words that say nothing of what a line is about.
+_NEWS_FILLER_RE = re.compile(
+    r"已[经經]?|[将將]|[并並]且?|[现現]在|全部|都|也|了|的|[这這][个個]|[问問][题題]|[页頁]面|[网網]站|功能|可以|正在|重新整理|重新|[刷更]新|就能|看到|[试試]|[请請]|再"
+    r"|(?:修|做|改|弄)(?:好|正|完)?|完成|上[线線]|部署|合[并併]入?|[发發]布|[测測][试試]|[审審複复][查审審]|通[过過]"
+    r"|\b(?:is|are|was|has|been|the|an?|now|and|done|fixed|finished|live|deployed|merged|on|site|page|issue|bug|problem)\b")
+_NEWS_NOT_RE = re.compile(r"[未没沒不非仅僅限]|[测測][试試]|[试試]|[预預][览覽]|草稿|部分|初版|待|[暂暫]|まだ|ない|\b(?:not|no|never|except|without|partly|only|pending|test|staging|preview|beta|draft)\b|n't")
+_NEWS_LIVE_RE = re.compile(r"上[线線]|部署|公開|公开|반영|\b(?:live|deployed|released|published)\b")
+_NEWS_DONE_RE = re.compile(r"上[线線]|部署|完成|[做修改]好|修正|改正|附上|[发發](?:布|出|送)|[补補][上齐齊]|合[并併]|公開|公开|できた|しました|완료|\b(?:live|done|fixed|ready|posted|sent|deployed|released|published|finished)\b")
+_NEWS_UNDONE_RE = re.compile(r"[没沒]有?(?:[上成能做修]|[发發])|未能|失[败敗]|撤[回下]|[删刪移]除|回[滚滾退]|[暂暫]停|下[线線]|\b(?:failed|reverted|withdrawn|removed|deleted|rolled back|offline)\b")
+_NEWS_PENDING_RE = re.compile(
+    r"排[队隊]|待|要不要|(?:可以?|能)(?:上[线線]|部署|公[开開])|是否|同意|[过過]目|上[线線]了?[吗嗎?？]|等[^等\n]{0,12}(?:[后後]|再)|尚未|[还還][没沒](?:上|做|修|[开開]|合|[发發])|未(?:上|完|[开開])|正在|[准準][备備]|即[将將]|下一步|之[后後](?:再|[会會]|上)|[会會]上[线線]|[后後][会會上]"
+    r"|これから|まだ|\b(?:queued|waiting|pending|soon|will|not yet|in progress|next step)\b")
+# Editions of one thing that go live one after the other.
+_NEWS_EDITION_RE = re.compile(r"手[机機]|桌面|[电電][脑腦]|平板|深色|[浅淺]色|夜[间間]|[简簡][体體]|繁[体體]|[测測][试試]|第[一二三四五六七八九十\d]+|\b(?:mobile|desktop|dark|light|staging|beta)\b")
+_TO_COME_RE = re.compile(
+    r"[请請]|ます|する|[未没沒]|尚|(?<!已)(?<!已[经經])[将將]|[会會再待等]|[准準][备備]|打算|[计計][划劃]|下一步|之[后後]|失[败敗]|まだ|予定|\b(?:not|never|will|cannot|failed|pending|later|soon|before|after|to be)\b|n't")
+
+
+def _news_text(text: str) -> str:
+    """A line as it is compared: one script, one width, and numbers without commas."""
+    return re.sub(r"(?<=\d),(?=\d{3})", "", _fold_cjk(unicodedata.normalize("NFKC", text)))
+
+
+def _is_milestone_post(post: str) -> bool:
+    """Whether a post is a milestone of her own. Those are compared as milestones, by their state."""
+    post = _news_text(post)
+    return any(post.startswith(_news_text(line.partition("{line}")[0]).strip()) for lines in MILESTONE_LINES.values() for line in lines.values())
+
+
+def _news_facts(text: str) -> set[str]:
+    """What names the matter of a line: numbers, works, quoted words, files, links, code points and rare characters."""
+    return {fact.rstrip("/.") for fact in _NEWS_FACT_RE.findall(_news_text(text)) if not fact.isascii() or re.search(r"\d|://|\w\.\w", fact)}
+
+
+def _news_glyphs(text: str) -> set[str]:
+    """The single characters and the sequences a line is about, as they are written: 后 and 後 are two of them."""
+    return set(re.findall(rf"[「『“（(]([{HAN}])[」』”）)]|([⿰-⿿][⿰-⿿{HAN}]+)", text)) - {("", "")}
+
+
+def _news_tokens(text: str) -> list[str]:
+    """The words of a line in their order, without those that only colour it."""
+    return _NEWS_TOKEN_RE.findall(re.sub(r"已[经經]?|了|的|[并並]且?|[现現]在?", "", _news_text(text)).replace("部署", "上线"))
+
+
+_IN_BRACKETS_RE = re.compile(r"[（(][^（）()]*[）)]")
+
+
+def _same_milestone(told: Mapping[str, Any], new: Mapping[str, Any]) -> bool:
+    """Whether a milestone says what another one has told. Two jobs whose equal lines name nothing ("live now") are two
+    matters. Lines may differ in one thing: a count in brackets that only one of them has. Then both must name the same
+    things otherwise, and the lines must have been written together."""
+    if told["state"] != new["state"]:
+        return False
+    first, second = str(told["line"]), str(new["line"])
+    if _news_glyphs(first) != _news_glyphs(second):
+        return False
+    if _news_tokens(first) == _news_tokens(second):
+        return (told["job"], told["ref"]) == (new["job"], new["ref"]) or bool(_news_facts(second)) or len(
+            _NEWS_TOKEN_RE.findall(_NEWS_FILLER_RE.sub(" ", _news_text(second)))) >= 4
+    if _news_tokens(_IN_BRACKETS_RE.sub("", first)) != _news_tokens(_IN_BRACKETS_RE.sub("", second)):
+        return False
+    before, after = collections.Counter(_news_tokens(first)), collections.Counter(_news_tokens(second))
+    less, more = before - after, after - before
+    if (less and more) or len(_news_facts(first) & _news_facts(second)) < 2:
+        return False
+    surplus = "".join((less or more).elements())
+    if not re.search(r"\d", surplus) or any(rule.search(surplus) for rule in (_NEWS_NOT_RE, _NEWS_UNDONE_RE, _NEWS_DONE_RE)):
+        return False
+    return abs(int(new["line_at"]) - int(told["line_at"])) <= WRITTEN_TOGETHER_MS
+
+
+def _clause_tells(clause: str, words: set[str], live: bool, line: str) -> bool:
+    """Whether a clause of a post says that the matter with these words is done, or live. A clause that names no matter goes
+    on from the one before it, and "the help page is live" is about another one."""
+    found = (_NEWS_LIVE_RE if live else _NEWS_DONE_RE).search(clause)
+    if not found or re.search(r"[不未没沒非]|\bnot\b|n't", clause) or any(title not in line for title in re.findall(r"《[^》]+》", clause)):
+        return False
+    about = _pieces(_NEWS_FILLER_RE.sub(" ", clause[:found.start()]))
+    if not about:
+        after = _pieces(_NEWS_FILLER_RE.sub(" ", clause[found.end():]))
+        return not after or bool(after & words)
+    share = len(about & words) / len(about)
+    return share > 0.5 or (share == 0.5 and not live)
+
+
+def _told_by_post(line: str, ref: str, post: str) -> bool:
+    """Whether a post in the room has already told what a line on a finished job says. It has to name everything the line
+    names, to say of that matter that it is done, and live where the line says so, and to speak of nothing that failed or is
+    still to come."""
+    if not _news_glyphs(line) <= _news_glyphs(post):
+        return False
+    line, post = _news_text(line), _news_text(post)
+    if _NEWS_UNDONE_RE.search(line) or _NEWS_PENDING_RE.search(post) or _NEWS_UNDONE_RE.search(post):
+        return False
+    if set(_NEWS_EDITION_RE.findall(line)) - set(_NEWS_EDITION_RE.findall(post)):
+        return False
+    repo, _, number = ref.casefold().partition("#")
+    own = {ref.casefold(), f"#{number}", f"https://github.com/{repo}/issues/{number}", f"https://github.com/{repo}/pull/{number}"} if number else set()
+    facts = _news_facts(line) - own
+    if not all(re.search(rf"(?<![a-z0-9]){re.escape(fact)}(?![a-z0-9]|\.\d)", post) if fact.isascii() else fact in post for fact in facts):
+        return False
+    named = bool(number) and bool(re.search(rf"(?<![\w.-]){re.escape(repo)}(?:#|/(?:issues|pull)/){number}(?!\d)|(?<![\w./-])#{number}(?!\d)|github\.com/{re.escape(repo)}/(?:issues|pull)/{number}(?!\d)", post))
+    words, said = _pieces(_NEWS_FILLER_RE.sub(" ", line)), _pieces(_NEWS_FILLER_RE.sub(" ", post))
+    if not (named or len(facts) >= 2) or not words or len(words & said) / len(words) < 0.5:
+        return False
+    # Every part of the line has to be told as done by itself, so that a second piece of news is not lost behind the first.
+    clauses = re.split(r"[,，。!！;；\n]", post)
+    parts = [(part, found) for part in re.split(r"[,，。!！;；\n]", _IN_BRACKETS_RE.sub("", line)) if (found := _pieces(_NEWS_FILLER_RE.sub(" ", part)))]
+    if len(parts) > 1 and any(len(found & said) / len(found) < 0.4 for _, found in parts):
+        return False
+    finished = [part for part in parts if _NEWS_DONE_RE.search(part[0])] if len(parts) > 1 else []
+    live = bool(_NEWS_LIVE_RE.search(line))
+    return any(_clause_tells(clause, words, live, line) for clause in clauses) and all(
+        any(_clause_tells(clause, found, bool(_NEWS_LIVE_RE.search(part)), line) for clause in clauses) for part, found in finished)
+
+
+def _says_told_in(line: str, names: Iterable[str]) -> bool:
+    """Whether a line ends by saying that the thing was posted in the room of these names. Where the room is only mentioned,
+    or the post is still to come, or something else was posted there, or more is told after it, the line is news."""
+    text = re.sub(r"[\s:：(（]*https?://\S+[\s)）]*$", "", _news_text(line)).rstrip(" 。.!！)）")
+    last = re.split(r"[。！？!?;；\n]|\.(?=\s)", text)[-1]
+    own = "|".join(re.escape(_news_text(name)) for name in names if name)
+    also = r"\s*(?:[,，、&/]|和|与|與|及|and)\s*"
+    rooms = rf"(?:#[^\s#,，、&/]+{also})*#(?:{own})(?![a-z0-9_-]|:[a-z0-9])(?:{also}#[^\s#,，、&/]+)*" if own else r"(?!)"
+    sent, room = r"(?:[发發](?:送|布|出)?|[贴貼]|送|交付|公布|回[复復覆报報]|通知)", r"(?:本|此)?(?:房[间間]?|群[组組]?)[内內里裡裏中]"
+    friends, this_room = "通知群友", "(?:the|this) room"
+    if re.search(r"#[^\W\d]", text):
+        # A line that names its rooms means those.
+        room = friends = this_room = r"(?!)"
+    found = re.search(
+        rf"(?:{sent}\s*(?:至|到|在|[给給])?\s*(?:{rooms}|{room})|在\s*(?:{rooms}|{room})\s*[中内內里裡裏]?\s*{sent}|{friends}|{rooms}\s*に(?:投稿|送信|返信)\S*"
+        rf"|\b(?:posted|sent|replied|delivered|announced|shared)\b[^,;]{{0,80}}?\b(?:to|in)\s+(?:{rooms}|{this_room}))"
+        r"(?:\s*[,，]?\s*[并並]?(?:回[复復覆]|[给給]|as a reply to|in reply to|for)\s*[^,，]{1,40})?了?$", last)
+    if not found or _TO_COME_RE.search(last):
+        return False
+    *earlier, clause = re.split(r"[,，。!！;；\n]", _IN_BRACKETS_RE.sub("", text[:len(text) - len(last) + found.start()]))
+    given = _pieces(re.sub(r"[说說]明|[结結]果|消息|公告|截?[图圖]|[链鏈][接結结]", " ", _NEWS_FILLER_RE.sub(" ", clause)))
+    return not (given and _NEWS_DONE_RE.search(" ".join(earlier)))
 
 
 class Progress:
@@ -7958,7 +8153,9 @@ class Store:
             if col not in progress_cols:
                 self.db.execute(f"ALTER TABLE progress_asks ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
         self.db.execute("CREATE TABLE IF NOT EXISTS progress_milestones(dedupe_key TEXT PRIMARY KEY, room_id TEXT NOT NULL, job TEXT NOT NULL, state TEXT NOT NULL, line TEXT NOT NULL, "
-                        "ref TEXT NOT NULL, reply_to TEXT NOT NULL, line_at INTEGER NOT NULL, heard_at INTEGER NOT NULL, posted_at INTEGER NOT NULL DEFAULT 0)")
+                        "ref TEXT NOT NULL, reply_to TEXT NOT NULL, line_at INTEGER NOT NULL, heard_at INTEGER NOT NULL, posted_at INTEGER NOT NULL DEFAULT 0, told TEXT NOT NULL DEFAULT '')")
+        if "told" not in {row["name"] for row in self.db.execute("PRAGMA table_info(progress_milestones)")}:
+            self.db.execute("ALTER TABLE progress_milestones ADD COLUMN told TEXT NOT NULL DEFAULT ''")
         self.db.execute("CREATE TABLE IF NOT EXISTS tell_asks(event_id TEXT PRIMARY KEY, tell_id TEXT NOT NULL, version INTEGER NOT NULL, room_id TEXT NOT NULL, sender TEXT NOT NULL, "
                         "lang TEXT NOT NULL, said TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS tell_routes(tell_id TEXT PRIMARY KEY, room_id TEXT NOT NULL, event_id TEXT NOT NULL, lang TEXT NOT NULL)")
@@ -9390,9 +9587,19 @@ class Store:
             (now_ms() - PROGRESS_LATE_MS,),
         ).fetchall()
 
-    def mark_milestone_posted(self, dedupe_key: str, posted_at: int | None = None) -> None:
-        self.db.execute("UPDATE progress_milestones SET posted_at=? WHERE dedupe_key=?", (posted_at if posted_at is not None else now_ms(), dedupe_key))
+    def mark_milestone_posted(self, dedupe_key: str, posted_at: int | None = None, told: str = "") -> None:
+        """A milestone is done with: it was posted, or left out because of what `told` names, the room itself or a copy of it."""
+        self.db.execute("UPDATE progress_milestones SET posted_at=?, told=? WHERE dedupe_key=?", (posted_at if posted_at is not None else now_ms(), told, dedupe_key))
         self.db.commit()
+
+    def milestones_told(self, room_id: str, since: int) -> list[sqlite3.Row]:
+        """The milestones a room has heard, be it by themselves or by an earlier post. Copies that were left out do not count."""
+        return self.db.execute("SELECT * FROM progress_milestones WHERE room_id=? AND posted_at>=? AND posted_at>0 AND told<>'copy'", (room_id, since)).fetchall()
+
+    def account_posts(self, room_id: str, user_id: str, since: int) -> list[str]:
+        """What was posted in a room under the bot's account, by herself and by agents, newest first."""
+        return [str(row["body"]) for row in self.db.execute(
+            "SELECT body FROM events WHERE room_id=? AND sender=? AND msgtype='m.text' AND ts>=? ORDER BY ts DESC", (room_id, user_id, since))]
 
     def keep_change(self, change_id: str, event_id: str, room_id: str, place: str, act: str, wanted: str) -> None:
         self.db.execute("INSERT OR IGNORE INTO issue_changes(change_id, event_id, room_id, place, act, wanted, created_at) VALUES(?,?,?,?,?,?,?)",
@@ -28969,6 +29176,11 @@ class Bot:
         box = self._outbox.get(room_id, [])
         held = [item for item in box if item.get("held")]
         linked = bool(_ISSUE_LINK_RE.search(text))
+        if linked:
+            # The desk chose the issue after the reply was written, so the reply can name another one.
+            numbers = {link.rsplit("/", 1)[1] for link in _ISSUE_LINK_RE.findall(text)}
+            for item in held:
+                item["content"]["body"] = without_other_issues(item["content"]["body"], numbers)
         if not linked:
             box[:] = [item for item in box if not item.get("noted")]
             for item in held:
@@ -29517,6 +29729,10 @@ class Bot:
             room_id = str(ms["room_id"])
             if room_id not in self.active_rooms or self._outbox.get(room_id) or self.store.setting(f"quiet:{room_id}") or not agents_may_answer(now):
                 continue
+            if told := self._milestone_told(ms):
+                log.info("milestone %s in %s is left out: %s", ms["job"] or ms["ref"], room_id, told)
+                self.store.mark_milestone_posted(str(ms["dedupe_key"]), now, told)
+                continue
             reply_to = str(ms["reply_to"] or "")
             lang = self._language(room_id, reply_to)
             text = format_milestone(lang, str(ms["line"]), str(ms["state"]), str(ms["ref"]))
@@ -29526,6 +29742,21 @@ class Bot:
                 log.warning("posting progress milestone in %s: %s", room_id, error)
                 continue
             self.store.mark_milestone_posted(str(ms["dedupe_key"]), now)
+
+    def _milestone_told(self, ms: sqlite3.Row) -> str:
+        """What has already told a room of a milestone: "copy" for a line like it, "room" for the thing itself, or nothing.
+        The time for a copy counts from when it was heard, so that one that had to wait does not come out later."""
+        room_id, line = str(ms["room_id"]), str(ms["line"])
+        if any(_same_milestone(dict(told), dict(ms)) for told in self.store.milestones_told(room_id, int(ms["heard_at"]) - SAME_NEWS_MS)):
+            return "copy"
+        if ms["state"] != "sent":
+            return ""
+        # A name after # is looked up only when the line has one.
+        alias = self.matrix.canonical_alias(room_id).lstrip("#") if re.search(r"[#＃][^\W\d]", line) else ""
+        if _says_told_in(line, (self._room(room_id)[0], alias, alias.partition(":")[0])):
+            return "room"
+        posts = self.store.account_posts(room_id, self.user_id, min(int(ms["line_at"]), int(ms["heard_at"])) - TOLD_BEFORE_MS)
+        return "room" if any(_told_by_post(line, str(ms["ref"]), post) for post in posts if not _is_milestone_post(post)) else ""
 
     @property
     def tells(self) -> Tells | None:
