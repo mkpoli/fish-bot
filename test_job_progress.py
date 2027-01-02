@@ -524,7 +524,7 @@ def test_a_line_that_names_this_room_as_the_receiver_is_enough(news, line):
 
 @pytest.mark.parametrize("line", [
     "發送至 #zh 的圖片現在都附說明，已上線", "#zh 的回覆規則已修好並上線", "修好後會發到 #zh", "還沒發到 #zh", "尚未發送至 #zh", "未能發到 #zh",
-    "聲韻圖已發到群裡了。現在也可以直接叫大肥魚把某一頁的表格發成一張圖。", "圖已發到 #zh-archive", "《廣韻》35 條已上線，舊版勘誤已發到 #zh", "已將《字貫》勘誤 41 條發送至 #atlas，並通知群友", "Not yet posted to #zh", "Will be posted to #zh",
+    "聲韻圖已發到群裡了。現在也可以直接叫大肥魚把某一頁的表格發成一張圖。", "圖已發到 #zh-archive", "《廣韻》35 條已上線，舊版勘誤已發到 #zh", "《廣韻》的字頭索引已修好，索引的錯誤截圖已發到 #zh", "《廣韻》35 條已上線，《廣韻》舊版勘誤已發到 #zh", "已將《字貫》勘誤 41 條發送至 #atlas，並通知群友", "Not yet posted to #zh", "Will be posted to #zh",
 ])
 def test_a_line_that_only_mentions_the_room_is_posted(news, line):
     news.hear(line)
@@ -551,6 +551,10 @@ def test_a_delivery_to_another_room_silences_only_that_room(news):
     "《廣韻》的 35 條避諱字沒有上線，部署失敗了（#820）",
     "《廣韻》的 35 條避諱字已做好，《集韻》已上線（#820）",
     "《廣韻》的 35 條避諱字已做好，首頁已上線（#820）",
+    "《廣韻》的 35 條避諱字還不能上線（#820）",
+    "《廣韻》的 35 條避諱字可以上線了（#820）",
+    "《廣韻》的 35 條避諱字已做好，已部署首頁（#820）",
+    "《廣韻》的 35 條避諱字已做好，避諱字說明頁已上線（#820）",
     "《廣韻》的 35 條反切已上線（#819）",                  # another matter of the same book
 ])
 def test_a_fix_that_went_live_and_was_not_announced_is_posted(news, post):
@@ -565,6 +569,18 @@ def test_a_fix_that_was_announced_as_live_is_not_posted_again(news):
     news.agent("@甲老師，《廣韻》的 35 條避諱字上線了，謝謝您 https://github.com/mkpoli/han-input/issues/820")
     news.hear("《廣韻》的 35 條避諱字已上線", "mkpoli/han-input#820")
     assert news.told() == []
+
+
+@pytest.mark.parametrize("post, line", [
+    ("《廣韻》的 35 條避諱字已上線（#820）", "《廣韻》的 35 條避諱字已上線，手機版的顯示也已修好"),
+    ("《廣韻》的 35 條避諱字已上線，手機版的顯示仍有錯誤（#820）", "《廣韻》的 35 條避諱字已上線，手機版的顯示也已修好"),
+    ("《廣韻》的 35 條避諱字已上線（#820）", "《廣韻》的 35 條避諱字已撤回"),
+    ("《廣韻》的 35 條避諱字已上線（#820）", "《廣韻》的 35 條避諱字已刪除"),
+])
+def test_what_an_earlier_post_did_not_tell_is_posted(news, post, line):
+    news.agent(post)
+    news.hear(line, "mkpoli/han-input#820")
+    assert len(news.told()) == 1
 
 
 def test_her_own_line_that_it_is_ready_does_not_hide_that_it_is_live(news):
@@ -607,6 +623,8 @@ def test_near_copies_of_two_jobs_are_posted_once(room, news, first, second, toge
     ("《廣韻》35 條避諱字已上線", "《廣韻》35 條避諱字已上線，撤回 2 條"),
     ("《廣韻》35 條避諱字已上線", "《廣韻》35 條避諱字（撤回 2 條）已上線"),
     ("「後」的切圖已補上並上線", "「后」的切圖已補上並上線"),
+    ("《廣韻》35 條避諱字（測試站）已上線", "《廣韻》35 條避諱字已上線"),
+    ("《廣韻》35 條避諱字（僅限管理員）已上線", "《廣韻》35 條避諱字已上線"),
     ("《字彙》3 條的 ⿰亻後 已上線", "《字彙》3 條的 ⿰亻后 已上線"),
 ])
 def test_lines_that_share_words_and_differ_in_substance_are_both_posted(room, news, first, second):

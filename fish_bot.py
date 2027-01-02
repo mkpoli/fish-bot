@@ -3446,12 +3446,12 @@ _NEWS_FILLER_RE = re.compile(
     r"已[经經]?|[将將]|[并並]且?|[现現]在|全部|都|也|了|的|[这這][个個]|[问問][题題]|[页頁]面|[网網]站|功能|可以|正在|重新整理|重新|[刷更]新|就能|看到|[试試]|[请請]|再"
     r"|(?:修|做|改|弄)(?:好|正|完)?|完成|上[线線]|部署|合[并併]入?|[发發]布|[测測][试試]|[审審複复][查审審]|通[过過]"
     r"|\b(?:is|are|was|has|been|the|an?|now|and|done|fixed|finished|live|deployed|merged|on|site|page|issue|bug|problem)\b")
-_NEWS_NOT_RE = re.compile(r"[未没沒不非]|待|[暂暫]|まだ|ない|\b(?:not|no|never|except|without|partly|only|pending)\b|n't")
+_NEWS_NOT_RE = re.compile(r"[未没沒不非仅僅限]|[测測][试試]|[试試]|[预預][览覽]|草稿|部分|初版|待|[暂暫]|まだ|ない|\b(?:not|no|never|except|without|partly|only|pending|test|staging|preview|beta|draft)\b|n't")
 _NEWS_LIVE_RE = re.compile(r"上[线線]|部署|公開|公开|반영|\b(?:live|deployed|released|published)\b")
 _NEWS_DONE_RE = re.compile(r"上[线線]|部署|完成|[做修改]好|修正|改正|附上|[发發](?:布|出|送)|[补補][上齐齊]|合[并併]|公開|公开|できた|しました|완료|\b(?:live|done|fixed|ready|posted|sent|deployed|released|published|finished)\b")
-_NEWS_UNDONE_RE = re.compile(r"[没沒]有?(?:[上成能做修]|[发發])|未能|失[败敗]|撤[回下]|回[滚滾退]|[暂暫]停|下[线線]|\b(?:failed|reverted|withdrawn|rolled back|offline)\b")
+_NEWS_UNDONE_RE = re.compile(r"[没沒]有?(?:[上成能做修]|[发發])|未能|失[败敗]|撤[回下]|[删刪移]除|回[滚滾退]|[暂暫]停|下[线線]|\b(?:failed|reverted|withdrawn|removed|deleted|rolled back|offline)\b")
 _NEWS_PENDING_RE = re.compile(
-    r"排[队隊]|待|要不要|是否|同意|[过過]目|上[线線]了?[吗嗎?？]|等[^等\n]{0,12}(?:[后後]|再)|尚未|[还還][没沒](?:上|做|修|[开開]|合|[发發])|未(?:上|完|[开開])|正在|[准準][备備]|即[将將]|下一步|之[后後](?:再|[会會]|上)|[会會]上[线線]|[后後][会會上]"
+    r"排[队隊]|待|要不要|(?:可以?|能)(?:上[线線]|部署|公[开開])|是否|同意|[过過]目|上[线線]了?[吗嗎?？]|等[^等\n]{0,12}(?:[后後]|再)|尚未|[还還][没沒](?:上|做|修|[开開]|合|[发發])|未(?:上|完|[开開])|正在|[准準][备備]|即[将將]|下一步|之[后後](?:再|[会會]|上)|[会會]上[线線]|[后後][会會上]"
     r"|これから|まだ|\b(?:queued|waiting|pending|soon|will|not yet|in progress|next step)\b")
 _TO_COME_RE = re.compile(
     r"[未没沒]|尚|(?<!已)(?<!已[经經])[将將]|[会會再待等]|[准準][备備]|打算|[计計][划劃]|下一步|之[后後]|失[败敗]|まだ|予定|\b(?:not|never|will|cannot|failed|pending|later|soon|before|after|to be)\b|n't")
@@ -3488,8 +3488,8 @@ _IN_BRACKETS_RE = re.compile(r"[（(][^（）()]*[）)]")
 
 def _same_milestone(told: Mapping[str, Any], new: Mapping[str, Any]) -> bool:
     """Whether a milestone says what another one has told. Two jobs whose equal lines name nothing ("live now") are two
-    matters. Lines may differ in one thing: a detail in brackets that only one of them has. Then both must name the same
-    things otherwise, and the detail must be known already or have been written together with the other line."""
+    matters. Lines may differ in one thing: a count in brackets that only one of them has. Then both must name the same
+    things otherwise, and the lines must have been written together."""
     if told["state"] != new["state"]:
         return False
     first, second = str(told["line"]), str(new["line"])
@@ -3505,9 +3505,23 @@ def _same_milestone(told: Mapping[str, Any], new: Mapping[str, Any]) -> bool:
     if (less and more) or len(_news_facts(first) & _news_facts(second)) < 2:
         return False
     surplus = "".join((less or more).elements())
-    if any(rule.search(surplus) for rule in (_NEWS_NOT_RE, _NEWS_UNDONE_RE, _NEWS_DONE_RE)):
+    if not re.search(r"\d", surplus) or any(rule.search(surplus) for rule in (_NEWS_NOT_RE, _NEWS_UNDONE_RE, _NEWS_DONE_RE)):
         return False
-    return bool(less) or abs(int(new["line_at"]) - int(told["line_at"])) <= WRITTEN_TOGETHER_MS
+    return abs(int(new["line_at"]) - int(told["line_at"])) <= WRITTEN_TOGETHER_MS
+
+
+def _clause_tells(clause: str, words: set[str], live: bool, line: str) -> bool:
+    """Whether a clause of a post says that the matter with these words is done, or live. A clause that names no matter goes
+    on from the one before it, and "the help page is live" is about another one."""
+    found = (_NEWS_LIVE_RE if live else _NEWS_DONE_RE).search(clause)
+    if not found or re.search(r"[不未没沒非]|\bnot\b|n't", clause) or any(title not in line for title in re.findall(r"《[^》]+》", clause)):
+        return False
+    about = _pieces(_NEWS_FILLER_RE.sub(" ", clause[:found.start()]))
+    if not about:
+        after = _pieces(_NEWS_FILLER_RE.sub(" ", clause[found.end():]))
+        return not after or bool(after & words)
+    share = len(about & words) / len(about)
+    return share > 0.5 or (share == 0.5 and not live)
 
 
 def _told_by_post(line: str, ref: str, post: str) -> bool:
@@ -3517,7 +3531,7 @@ def _told_by_post(line: str, ref: str, post: str) -> bool:
     if not _news_glyphs(line) <= _news_glyphs(post):
         return False
     line, post = _news_text(line), _news_text(post)
-    if _NEWS_PENDING_RE.search(post) or _NEWS_UNDONE_RE.search(post):
+    if _NEWS_UNDONE_RE.search(line) or _NEWS_PENDING_RE.search(post) or _NEWS_UNDONE_RE.search(post):
         return False
     repo, _, number = ref.casefold().partition("#")
     own = {ref.casefold(), f"#{number}", f"https://github.com/{repo}/issues/{number}", f"https://github.com/{repo}/pull/{number}"} if number else set()
@@ -3525,18 +3539,18 @@ def _told_by_post(line: str, ref: str, post: str) -> bool:
     if not all(re.search(rf"(?<![a-z0-9]){re.escape(fact)}(?![a-z0-9]|\.\d)", post) if fact.isascii() else fact in post for fact in facts):
         return False
     named = bool(number) and bool(re.search(rf"(?<![\w.-]){re.escape(repo)}(?:#|/(?:issues|pull)/){number}(?!\d)|(?<![\w./-])#{number}(?!\d)|github\.com/{re.escape(repo)}/(?:issues|pull)/{number}(?!\d)", post))
-    words = _pieces(_NEWS_FILLER_RE.sub(" ", line))
-    if not (named or len(facts) >= 2) or not words or len(words & _pieces(_NEWS_FILLER_RE.sub(" ", post))) / len(words) < 0.5:
+    words, said = _pieces(_NEWS_FILLER_RE.sub(" ", line)), _pieces(_NEWS_FILLER_RE.sub(" ", post))
+    if not (named or len(facts) >= 2) or not words or len(words & said) / len(words) < 0.5:
         return False
-    done = _NEWS_LIVE_RE if _NEWS_LIVE_RE.search(line) else _NEWS_DONE_RE
-    for clause in re.split(r"[,，。!！;；\n]", post):
-        if not done.search(clause):
-            continue
-        # The clause that says so speaks of this matter, or names none and goes on from the one before.
-        about = _pieces(_NEWS_FILLER_RE.sub(" ", clause))
-        if (not about or about & words) and not {title for title in re.findall(r"《[^》]+》", clause) if title not in line}:
-            return True
-    return False
+    # Every part of the line has to be told as done by itself, so that a second piece of news is not lost behind the first.
+    clauses = re.split(r"[,，。!！;；\n]", post)
+    parts = [(part, found) for part in re.split(r"[,，。!！;；\n]", _IN_BRACKETS_RE.sub("", line)) if (found := _pieces(_NEWS_FILLER_RE.sub(" ", part)))]
+    if len(parts) > 1 and any(len(found & said) / len(found) < 0.4 for _, found in parts):
+        return False
+    finished = [part for part in parts if _NEWS_DONE_RE.search(part[0])] if len(parts) > 1 else []
+    live = bool(_NEWS_LIVE_RE.search(line))
+    return any(_clause_tells(clause, words, live, line) for clause in clauses) and all(
+        any(_clause_tells(clause, found, bool(_NEWS_LIVE_RE.search(part)), line) for clause in clauses) for part, found in finished)
 
 
 def _says_told_in(line: str, names: Iterable[str]) -> bool:
@@ -3560,7 +3574,7 @@ def _says_told_in(line: str, names: Iterable[str]) -> bool:
         return False
     *earlier, clause = re.split(r"[,，。!！;；\n]", _IN_BRACKETS_RE.sub("", text[:len(text) - len(last) + found.start()]))
     given = _pieces(re.sub(r"[说說]明|[结結]果|消息|公告|截?[图圖]|[链鏈][接結结]", " ", _NEWS_FILLER_RE.sub(" ", clause)))
-    return not (given and _NEWS_DONE_RE.search(" ".join(earlier)) and not given & _pieces(" ".join(earlier)))
+    return not (given and _NEWS_DONE_RE.search(" ".join(earlier)))
 
 
 class Progress:
