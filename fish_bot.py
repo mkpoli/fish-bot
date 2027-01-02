@@ -1314,6 +1314,10 @@ def poem_verdict(act: Act, request: str) -> verse.Verdict:
                        meant=in_traditional(act.poem_meant))
 
 
+# 「漢字苑（汉字苑）」 says both forms of a name, and in one script it says the same twice.
+_SAME_TWICE_RE = re.compile(r"([\u3400-\u9fff]{3,})\s?[（(]\1[)）]")
+
+
 def in_traditional(text: str) -> str:
     return chinese_scripts().write(text, "zh-Hant") if chinese_scripts().script(text) == "zh-Hans" else text
 
@@ -10864,12 +10868,62 @@ def format_recap(episodes: list[dict[str, str]], notes: list[str], request: str)
     return json.dumps({"request": request[-500:], "episodes": episodes, "notes": notes}, ensure_ascii=False)
 
 
+_PULL_SUMMARY_RE = re.compile(r"^\W*TL;?DR\b\W*(.+)$", re.IGNORECASE | re.MULTILINE)
+
+
+def pull_summary(body: str) -> str:
+    """The line that says what a pull request does. A title alone reads "1169 Jusong Guangyun forms", and nobody can tell that 1169 is a year."""
+    found = _PULL_SUMMARY_RE.search(body)
+    return " ".join(found[1].replace("*", "").replace("`", "").split())[:400] if found else ""
+
+
+# What the repositories are called in front of readers.
+PROJECT_NAMES = {
+    "glyph-atlas": "字形大圖譜 (Glyph Atlas)", "han-compose": "組字器 (han-compose)", "ids-input": "IDS工坊 (IDS Workshop)", "unencoded-db": "珍字集覽",
+    "han-input": "漢字苑 (Han Input)", "tangut-input": "西夏文輸入法 (Tangut Input)", "khitan-input": "契丹文輸入法 (Khitan Input)", "jurchen-input": "女真文輸入法 (Jurchen Input)",
+}
+
 DIGEST_TASK = """Write today's community digest for the room in the user message, as 大肥魚. Write every line in {language}: the greeting, your name for yourself and the closing line too. The other rooms talk in other languages, so put what you take from them into {language}.
-- First, what changed in our projects since yesterday: the merged pull requests and releases in "changes", grouped by project, each in plain words a non-programmer follows. Name the significant ones; fold small fixes into a few words. Keep a PR number where it helps; no URLs except at most one per project.
+- First, what changed in our projects since yesterday: the merged pull requests and releases in "changes", grouped by project, each in plain words a non-programmer follows. Name the significant ones; fold small fixes into a few words. "title" and "about" both say what a change is, and "about" has the real counts. Each change belongs to the "project" it stands under, and to no other. Keep a PR number where it helps; no URLs except at most one per project.
 - Then, briefly, what the other rooms talked about ("other_rooms"), one short line per lively room. Mention no one by name and quote nothing private. Never inflate a handful of test posts or single-topic images into a lively group debate; summarize them plainly or omit quiet rooms.
+- A year before the name of a book ("1169 Jusong Guangyun", a print of 1169) is its date and never a count.
+- Write the name of an old book in Chinese characters as "about" or the rooms give it, inside 《》, in every language: no reading of it in Hangul or in Vietnamese. When only a romanized name is given, keep that.
 - Leave out a part with nothing in it. Use only facts in the message; never guess what a change does beyond its title. When writing in Chinese, translate "locale" / "i18n" as 語言/界面語言/語言版本 — never 語系/语系 (which means language family).
-- 4 to 12 short lines, plain text, one item per line; open with a cute one-line greeting and end with a short cheerful line. Readers live in many time zones, so the greeting fits any time of day.
+- 4 to 12 short lines, plain text, one item per line; open with a cute one-line greeting and end with a short cheerful line. Readers live in many time zones, so the greeting names no time of day: no "good morning", 早, おはよう, 좋은 아침 or chào buổi sáng, and no "good evening" either.
 Return only json: {{"text": "the digest"}}"""
+
+
+_TIME_GREETING_RE = re.compile(
+    r"(?:大家|各位[^，。！\n]{0,4}|老[师師][们們]?|^)[，, ]?早(?:[呀啊安上哦喔！!，,～~]|$)|早安|早上好|晚上好|晚安|おはよう|こんばん[はわ]|좋은 (?:아침|저녁)|good (?:morning|evening)|chào buổi (?:sáng|tối)", re.IGNORECASE)
+_DATED_NAME_RE = re.compile(r"(?<![\d#.,])(1[0-9]\d\d|[6-9]\d\d|20\d\d)(?=\s+(?:[A-Z][a-z]|[《\u3400-\u9fff]))|[（(](1[0-9]\d\d|[6-9]\d\d|20\d\d)[)）]")
+_YEAR_COUNTED = r"\s*(?:余|餘|多)?\s*(?:[條条個个種种件字頁页項项点點組组]|개|종|건|자\b|가지|점|(?:[a-z]+ ){0,2}?(?:forms|entries|characters|glyphs|rows|records)\b|(?:hình|chữ|mục|dạng|bản)\b)"
+_NAMED_BOOK_RE = re.compile(r"[『《]([^『』《》\n]{2,30})[』》]\s*([（(][^（）()\n]*[)）])?")
+
+
+def digest_faults(text: str, changes: Iterable[Mapping[str, Any]], language: str, shown: str = "") -> list[str]:
+    """What in a digest goes against the day's changes or the rooms it is for. `shown` is the whole message it was written from."""
+    faults = []
+    first = text.strip().split("\n")[0]
+    if _TIME_GREETING_RE.search(first):
+        faults.append("The greeting names a time of day. Readers live in many time zones, so greet without one.")
+    given = "\n".join(f"{one.get('title') or ''}\n{one.get('about') or ''}" for change in changes for one in change.get("merged") or [] if isinstance(one, Mapping))
+    years = {year for found in _DATED_NAME_RE.findall(given) for year in found if year}
+    for year in sorted(years):
+        if re.search(rf"(?<!\d){year} (?:[A-Z]\w+ )?(?:v?\d+(?:\.\d+)+ )?(?:[a-z]+ )?(?:forms|entries|characters|glyphs|rows|records)\b", given):
+            # "1200 Unicode characters" is a count.
+            continue
+        if re.search(rf"(?<!\d){year[:-3]},?{year[-3:]}{_YEAR_COUNTED}", text):
+            faults.append(f"{year} is the year of a book, and the digest counts with it. Take the count from \"about\", or give none.")
+    if language.casefold() in ("korean", "vietnamese"):
+        read = [found[1] for found in _NAMED_BOOK_RE.finditer(text) if not re.search(r"[\u3400-\u9fff]", found[0]) and found[1] not in given and found[1] not in shown]
+        if read:
+            faults.append(f"These books are named by a reading of yours: {', '.join(dict.fromkeys(read))}. Write the name in Chinese characters inside 《》, as the message gives it.")
+    return faults
+
+
+def digest_again(faults: Sequence[str]) -> str:
+    """What is added to the request when a digest goes back."""
+    return "\n\nYour last digest had these faults. Write it again without them:\n" + "\n".join(f"- {fault}" for fault in faults)
 
 
 def format_digest(room_name: str, changes: list[dict[str, Any]], other_rooms: dict[str, list[sqlite3.Row]]) -> str:
@@ -10885,7 +10939,8 @@ def format_digest(room_name: str, changes: list[dict[str, Any]], other_rooms: di
     payload = {
         "room": room_name[:200],
         "date": local_day(now_ms()),
-        "changes": [change for change in changes if change["merged"] or change["released"]],
+        "changes": [{"project": PROJECT_NAMES.get(str(change.get("repo") or "").rpartition("/")[2], str(change.get("repo") or "")), **change}
+                    for change in changes if change["merged"] or change["released"]],
         "other_rooms": others,
     }
     return json.dumps(payload, ensure_ascii=False)
@@ -12366,25 +12421,40 @@ class DeepSeek(Model):
                other_rooms: dict[str, list[sqlite3.Row]]) -> str:
         """Fallback daily digest using DeepSeek when Gemini is unavailable."""
         system = f"{PERSONA_CORE}\n\n{DIGEST_TASK.format(language=language)}"
-        user = format_digest(room_name, changes, other_rooms)
+        user = asked = format_digest(room_name, changes, other_rooms)
+        first, worst = "", 0
         last: Exception | None = None
-        for _ in range(2):
+        for attempt in range(2):
             try:
-                content = self._ask(system, user, [], kind="digest", timeout=MEMORY_TIMEOUT)
+                content = self._ask(system, asked, [], kind="digest", timeout=MEMORY_TIMEOUT)
                 text = _json_object(content).get("text") if content.strip() else None
                 if not isinstance(text, str) or not text.strip():
                     raise TypeError("the digest has no text")
+                if faults := digest_faults(text, changes, language, user):
+                    log.warning("a digest in %s has faults: %s", language, faults)
+                    if first and len(faults) > worst:
+                        return first
+                    if attempt == 0:
+                        worst = len(faults)
+                        first, asked = text.strip()[:MAX_REPLY], user + digest_again(faults)
+                        continue
                 return text.strip()[:MAX_REPLY]
             except SpendError:
+                if first:
+                    return first
                 raise
             except (TypeError, ValueError, ModelError) as error:
                 if isinstance(error, ModelError) and (
                     error.status in (429, 502, 503, 504)
                     or "circuit breaker" in str(error).lower()
                 ):
+                    if first:
+                        return first
                     raise
                 last = error
                 log.warning("DeepSeek digest answer unusable: %s", error)
+        if first:
+            return first
         raise ModelError(str(last or "no digest"))
 
     def recap(self, language: str, episodes: list[dict[str, str]], notes: list[str], request: str = "") -> str:
@@ -13108,24 +13178,40 @@ class Gemini(Model):
             "store": False,
         }
         last: Exception | None = None
-        for _ in range(2):
+        first, worst = "", 0
+        user = body["input"]
+        for attempt in range(2):
             try:
                 answer = self._post(body, timeout=MEMORY_TIMEOUT, kind="digest")
                 content = _interaction_text(answer)
                 text = _json_object(content).get("text") if content.strip() else None
                 if not isinstance(text, str) or not text.strip():
                     raise TypeError("the digest has no text")
+                if faults := digest_faults(text, changes, language, user):
+                    log.warning("a digest in %s has faults: %s", language, faults)
+                    if first and len(faults) > worst:
+                        return first
+                    if attempt == 0:
+                        worst = len(faults)
+                        first, body["input"] = text.strip()[:MAX_REPLY], user + digest_again(faults)
+                        continue
                 return text.strip()[:MAX_REPLY]
             except SpendError:
+                if first:
+                    return first
                 raise
             except (TypeError, ValueError, ModelError) as error:
                 if isinstance(error, ModelError) and (
                     error.status in (429, 502, 503, 504)
                     or "circuit breaker" in str(error).lower()
                 ):
+                    if first:
+                        return first
                     raise
                 last = error
                 log.warning("digest answer unusable: %s", error)
+        if first:
+            return first
         raise ModelError(str(last or "no digest"))
 
     def recap(self, language: str, episodes: list[dict[str, str]], notes: list[str], request: str = "") -> str:
@@ -13370,7 +13456,7 @@ class GitHub:
             at = pull.get("merged_at") if isinstance(pull, dict) else None
             if isinstance(at, str) and datetime.datetime.fromisoformat(at) >= since:
                 merged.append({"number": pull.get("number"), "title": str(pull.get("title") or "")[:200],
-                               "url": pull.get("html_url")})
+                               "about": pull_summary(str(pull.get("body") or "")), "url": pull.get("html_url")})
         released = []
         releases = self._call("GET", f"/repos/{repo}/releases?per_page=10")
         for release in releases if isinstance(releases, list) else []:
@@ -26844,6 +26930,8 @@ class Bot:
         called = self._resolve_mentions(room_id, text) if as_dianxia(text) != text else []
         text = self._in_writers_script(room_id, answers or reply_to or "", [text])[0]
         text = _replace_idc_table_headers(text)
+        if (extra_content or {}).get("org.glyphatlas.digest"):
+            text = _SAME_TWICE_RE.sub(r"\1", text)
         for number, part in enumerate(_split_for_sign(text)):
             signed = with_own_sign(part)
             content: dict[str, Any] = {**(extra_content or {}), "msgtype": "m.text", "body": signed}
