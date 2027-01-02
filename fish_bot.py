@@ -4355,24 +4355,33 @@ _COUNT_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7
 _ZH_ABOVE = r"(?:以上|上面|上[邊边頭头方]|前面|[剛刚]才|[剛刚][發发傳传]?)"
 _ZH_PICTURE = r"(?:[圖图](?![書书])|[畫画][片像]|照片|相片|截[圖图]|影像)"
 _PICTURES_ABOVE_RES = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    rf"{_ZH_ABOVE}(?:的|[這这那]|[發发]的|共|全部|所有){{0,3}}{_COUNT}(?:[張张幅枚](?!口)|[個个]?{_ZH_PICTURE})",
+    rf"{_ZH_ABOVE}(?:的|[這这那]|[發发]的|共|全部|所有){{0,3}}{_COUNT}(?:[張张幅枚]?的?{_ZH_PICTURE}|[個个]{_ZH_PICTURE}|[張张幅枚](?=$|[^\u3400-\u9fff]|[均都全也皆加入補补收錄录放掛挂存請请一]))",
     rf"(?:[這这]){_COUNT}(?:[張张幅枚][^，,。！？\n]{{0,2}}|[個个]?){_ZH_PICTURE}",
     rf"{_ZH_ABOVE}(?:的|[這这那]|[發发]的)*(?:[幾几些]|所有|全部)(?:[張张幅枚])?的?{_ZH_PICTURE}|以上{_ZH_PICTURE}片?(?:均|都|全)",
-    rf"(?:上|さっき|先ほど|この)(?:の|にある)?{_COUNT}\s?枚|(?:上|さっき|先ほど)の(?:画像|写真)\s?{_COUNT}\s?枚",
+    rf"(?:上|さっき|先ほど|この)(?:の|にある)?{_COUNT}\s?枚(?=$|[^\w]|の(?:画像|写真)|[をはもと全])|(?:上|さっき|先ほど)の(?:画像|写真)\s?{_COUNT}\s?枚",
     rf"위(?:의|에 있는)?\s?(?:(?:사진|그림|이미지)\s?)?{_COUNT}\s?장",
     rf"{_COUNT} (?:bức |tấm |cái )?(?:ảnh|hình)(?: ở)? (?:phía |bên )?trên",
-    rf"\b{_COUNT} (?:pictures?|photos?|images?|scans?) (?:right |just )?above\b|\b(?:above|last|previous) {_COUNT} (?:pictures|photos|images|scans)\b",
+    rf"\b{_COUNT} (?:pictures?|photos?|images?|scans?) (?:right |just )?above\b|\b(?:the above|(?:the |these |those )?(?:last|previous)) {_COUNT} (?:pictures|photos|images|scans)\b",
     r"\b(?:all )?(?:the|these|those) (?:pictures|photos|images|scans) above\b|\bthe above (?:pictures|photos|images|scans)\b",
+    r"上の(?:画像|写真)(?:たち)?[をは]?(?:全部|全て|すべて|みんな)|上の(?:全部|全て|すべて)の(?:画像|写真)",
+    r"위(?:의|에 있는)?\s?(?:사진|그림|이미지)(?:들|[을를]?\s?(?:모두|전부|다)(?=\s|$))",
+    r"\b(?:tất cả|các|những) (?:các |những )?(?:bức |tấm )?(?:ảnh|hình)(?: ở)? (?:phía |bên )?trên",
 ))
+
+
+def _clause_around(text: str, match: re.Match[str]) -> str:
+    """The part of a text between two punctuation marks that holds a match."""
+    start = max((found.end() for found in re.finditer(r"[，,。；;！!？?\n]|\.(?=\s)", text[:match.start()])), default=0)
+    return text[start:match.end()] + re.split(r"[，,。；;！!？?\n]|\.(?=\s|$)", text[match.end():], maxsplit=1)[0]
 
 
 def pictures_pointed_at(text: str) -> int:
     """How many of the pictures above a message points at: a number, -1 for several without a number, 0 for none."""
     text = _QUOTED_RE.sub("", _own_lines(text))
-    if EARLIER_TALK.search(text):
-        return 0
     for pattern in _PICTURES_ABOVE_RES:
-        if match := pattern.search(text):
+        for match in pattern.finditer(text):
+            if EARLIER_TALK.search(_clause_around(text, match)):
+                continue
             given = next((one for one in match.groups() if one), "").casefold()
             if not given:
                 return -1
@@ -4382,18 +4391,24 @@ def pictures_pointed_at(text: str) -> int:
 
 # A note that says of its own picture that the character is not in it.
 _NO_GLYPH_RE = re.compile(
-    r"(?:[圖图畫画]|照片|相片)[^，,。；;]{0,6}?[並并]?(?:[沒没]有?|[無无])(?:任何|[寫写]|出[現现]|[這这此該该本])*(?:文?字|字形)(?=[，,。；;、.）)」]|$)"
-    r"|[並并]?(?:不|未|[沒没]有?)(?:[寫写含帶带]|[顯显]示|出[現现]|[見见])(?:有|出|任何|[這这此該该本])*(?:文?字|字形)(?=[，,。；;、.）)」]|$)"
+    r"(?:[圖图畫画]|照片|相片)[^，,。；;]{0,6}?[並并]?(?:[沒没]有?|[無无])(?:任何|[寫写]|出[現现]|[這这此該该本])*(?:文?字|字形)(?=[，,。；;、.！!？?~～…）)」]|$)"
+    r"|[並并]?(?:不|未|[沒没]有?)(?:[寫写含帶带]|[顯显]示|出[現现]|[見见])(?:有|出|任何|[這这此該该本])*(?:文?字|字形)(?=[，,。；;、.！!？?~～…）)」]|$)"
     r"|\b(?:shows?|contains?|has|with) no (?:characters?|writing|text|glyphs?)\b|\bdoes(?: not|n['’]t) (?:show|contain) (?:the|this|any) (?:character|glyph)"
     r"|字(?:は|が)(?:写って|書かれて|見え)(?:い)?ない", re.IGNORECASE)
+# Said of a picture that does show something: a double negation, or a character that is only hard to see.
+_GLYPH_AFTER_ALL_RE = re.compile(r"[並并]非|不是|わけ(?:では|じゃ)|\b(?:clearly|fully|entirely|completely|well|not (?:that|true))\b", re.IGNORECASE)
 NO_GLYPH_NOTE = ("not written: your own note says that the picture shows no character, so it is no evidence for a record. Leave this picture out, also when the member "
                  "asked for it, and say in one short line which picture shows no character. If it does show the character, mark the place and correct the note.")
+
+
+def _says_no_glyph(note: str) -> bool:
+    return any(not _GLYPH_AFTER_ALL_RE.search(_clause_around(note, match)) for match in _NO_GLYPH_RE.finditer(note))
 
 
 def without_glyph(args: dict[str, Any]) -> bool:
     """Whether a sighting to be written has pictures, no mark on any, and a note that says they show no character."""
     given = args.get("sightings") if isinstance(args.get("sightings"), list) else [args.get("sighting") or args]
-    return any(isinstance(one, dict) and _has_compendium_pictures({"sighting": one}) and _NO_GLYPH_RE.search(str(one.get("note") or ""))
+    return any(isinstance(one, dict) and _has_compendium_pictures({"sighting": one}) and _says_no_glyph(str(one.get("note") or ""))
                and not any(isinstance(picture, dict) and picture.get("marks") for picture in one["pictures"]) for one in given)
 
 
@@ -8676,8 +8691,8 @@ class Store:
                 at_tail = False
                 run_sender = ""
                 run_images = 0
-                if str(row["msgtype"] or "") == "m.text" and not str(row["reply_to"] or "") and (many := pictures_pointed_at(str(row["body"]))):
-                    pointed = min(many, IMAGES_POINTED_AT) if many > 0 else IMAGES_POINTED_AT
+                if str(row["msgtype"] or "") in ("m.text", "") and not str(row["reply_to"] or "") and (many := pictures_pointed_at(str(row["body"]))):
+                    pointed = max(pointed, min(many, IMAGES_POINTED_AT) if many > 0 else IMAGES_POINTED_AT)
             selected.append(row)
             if len(selected) >= limit:
                 break
@@ -8791,6 +8806,10 @@ class Store:
             return [str(row["media"]) for row in
                     lines("sender=? AND ts BETWEEN ? AND ? AND msgtype='m.image' AND media<>'' ORDER BY ts", sender, start, end)]
 
+        def answered_by(row: sqlite3.Row) -> list[str]:
+            linked = re.findall(r"matrix\.to/#/[^\s/]+/(\$[^\s/?#<>()（）「」，。]+)", urllib.parse.unquote(str(row["body"])))
+            return [event_id for event_id in (str(row["reply_to"] or ""), *linked) if event_id]
+
         def of(todo: list[sqlite3.Row]) -> list[str]:
             """The pictures of messages and of all they answer or link."""
             found, seen = [], set[str]()
@@ -8803,8 +8822,7 @@ class Store:
                     found += [str(row["media"])] if row["media"] else []
                 else:
                     found += together(str(row["sender"]), int(row["ts"]) - PICTURES_NEAR_MS, int(row["ts"]) + PICTURES_NEAR_MS)
-                linked = re.findall(r"matrix\.to/#/[^\s/]+/(\$[^\s/?#<>()（）「」，。]+)", urllib.parse.unquote(str(row["body"])))
-                todo[:0] = [one for event_id in (str(row["reply_to"] or ""), *linked) if event_id for one in lines("event_id=?", event_id)]
+                todo[:0] = [one for event_id in answered_by(row) for one in lines("event_id=?", event_id)]
             return found
 
         belong: list[str] = []
@@ -8812,6 +8830,8 @@ class Store:
             sender, at = str(row["sender"]), int(row["ts"])
             if above := self.pictures_above(room_id, str(row["event_id"]), bot_user_id):
                 belong += [*above, *together(sender, at, at + TALK_MS)]
+                for later in lines("sender=? AND ts BETWEEN ? AND ? AND event_id<>? ORDER BY ts LIMIT 12", sender, at, at + TALK_MS, row["event_id"]):
+                    belong += of([one for event_id in answered_by(later) for one in lines("event_id=?", event_id)])
                 continue
             # What the asker wrote since, such as the link to the source, is part of the request.
             found = of([row, *lines("sender=? AND ts BETWEEN ? AND ? ORDER BY ts LIMIT 12", sender, at, at + TALK_MS)])

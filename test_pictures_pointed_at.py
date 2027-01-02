@@ -18,7 +18,9 @@ JOKE, STICKER = "mxc://example/joke", "mxc://example/sticker"
     ("add the four pictures above", 4), ("add the last 3 images", 3), ("add the pictures above", -1),
     ("上の4枚を追加して", 4), ("위 사진 네 장 추가", 4), ("thêm 4 ảnh ở trên", 4),
     ("以上四個字都加", 0), ("昨天的以上四张", 0), ("这张图", 0), ("桌上两张图", 0), ("这两个图书馆", 0), ("以上三點", 0), ("马上三张", 0), ("last two weeks", 0),
-    ("他说「以上四张」", 0),
+    ("他说「以上四张」", 0), ("以上四张均加入", 4), ("the above two pictures", 2), ("上の写真を全部追加して", -1), ("위 사진들을 모두 추가해 줘", -1),
+    ("thêm tất cả ảnh ở trên", -1), ("Add the four pictures above; the earlier photo is unrelated.", 4), ("上面四张图加入，之前那张不要", 4),
+    ("Put the caption above two pictures on the webpage.", 0), ("以上三張表格請填完", 0), ("この二枚の切符の値段を教えて", 0),
 ])
 def test_a_message_says_how_many_pictures_above_it_means(text, many):
     assert fish_bot.pictures_pointed_at(text) == many
@@ -73,6 +75,12 @@ def test_with_fewer_pictures_than_named_she_sees_what_she_saw_before(logged):
     assert JOKE in ask("把以上九张图加入") and store.pictures_above(ROOM, "$ask", USER) == []
 
 
+def test_an_older_request_for_fewer_does_not_take_pictures_away(logged):
+    ask, _, store = logged
+    store.add_event("$two", ROOM, OTHER, fish_bot.now_ms() - 60_000, "上面两张图加一下", "", backfilled=False)
+    assert ask() == FOUR
+
+
 def test_a_question_that_points_at_nothing_keeps_the_askers_own_picture(logged):
     ask, _, _ = logged
     assert JOKE in ask("大肥鱼，这是什么字")
@@ -88,10 +96,14 @@ def test_only_the_pictures_pointed_at_go_on_the_record(desk):  # noqa: F811
     assert written is None and JOKE in answer["error"] and all(media in answer["error"] for media in FOUR)
     answer, written = write("$four", pictures=[{"url": FOUR[0]}])
     assert "error" not in answer and written["pictures"] == [{"url": FOUR[0]}]
+    say("$extra", OTHER, MORNING - 600 * MINUTE, "[image] e.jpg", media="mxc://example/extra")
+    say("$link", ASKER, MORNING + 3 * MINUTE, f"還有這個 https://matrix.to/#/{ROOM}/$extra")
+    answer, written = write("$four", pictures=[{"url": "mxc://example/extra"}])
+    assert "error" not in answer and written["pictures"] == [{"url": "mxc://example/extra"}]
 
 
 @pytest.mark.parametrize("note", [
-    "渚所貼之戲圖，丫頭捧桶傾油入口，取「油」之意，並不寫字形；依渚所命並附為證。", "圖中無字", "The picture shows no character."])
+    "渚所貼之戲圖，丫頭捧桶傾油入口，取「油」之意，並不寫字形；依渚所命並附為證。", "圖中無字", "圖中無字！", "The picture shows no character."])
 def test_a_picture_that_shows_no_character_by_its_own_note_is_no_evidence(desk, note):  # noqa: F811
     _, _, say, write = desk
     say("$page", ASKER, MORNING + MINUTE, "[image] p.jpg", media=JOKE)
@@ -99,7 +111,8 @@ def test_a_picture_that_shows_no_character_by_its_own_note_is_no_evidence(desk, 
     assert answer == {"error": fish_bot.NO_GLYPH_NOTE} and written is None
 
 
-@pytest.mark.parametrize("note, marks", [("攤車招牌上的「旋」仍作通行寫法，未寫飠旁", None), ("此頁無字頭，釋義在下", None), ("左圖無字，右圖見此字", [[0.1, 0.1, 0.2, 0.2]])])
+@pytest.mark.parametrize("note, marks", [("攤車招牌上的「旋」仍作通行寫法，未寫飠旁", None), ("此頁無字頭，釋義在下", None), ("圖中並非沒有字。", None), ("文字が見えないわけではない。", None),
+    ("This does not show the character clearly, but the strokes are legible.", None), ("左圖無字，右圖見此字", [[0.1, 0.1, 0.2, 0.2]])])
 def test_a_note_about_something_else_keeps_its_picture(desk, note, marks):  # noqa: F811
     _, _, say, write = desk
     say("$page", ASKER, MORNING + MINUTE, "[image] p.jpg", media=JOKE)
