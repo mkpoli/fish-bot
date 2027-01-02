@@ -395,7 +395,7 @@ test('Vivaldi does not start while the memory is short, and a running one goes o
 })
 
 test('the bridge listens on one address and answers one client', async () => {
-  for (const host of ['0.0.0.0', '::', '0:0:0:0:0:0:0:0', '', undefined, 'localhost', '*']) assert.throws(() => oneAddress(host), undefined, host)
+  for (const host of ['0.0.0.0', '::', '0:0:0:0:0:0:0:0', '::ffff:0.0.0.0', '2001:db8::1', '', undefined, 'localhost', '*']) assert.throws(() => oneAddress(host), undefined, host)
   assert.equal(oneAddress('100.64.0.1'), '100.64.0.1')
   const server = makeServer({ reader: reader(fakeBrowser()), token: 'secret', allow: '100.64.0.2' })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -412,7 +412,7 @@ test('a Vivaldi that does not start is said to be missing', async () => {
 
 test('the bridge needs its token', async () => {
   assert.throws(() => makeServer({ reader: {}, token: '', allow: '127.0.0.1' }))
-  assert.throws(() => makeServer({ reader: {}, token: 'secret' }))
+  for (const allow of [undefined, '', '2001:0db8:0:0:0:0:0:1', 'localhost']) assert.throws(() => makeServer({ reader: {}, token: 'secret', allow }))
   const server = makeServer({ reader: reader(fakeBrowser()), token: 'secret', allow: '127.0.0.1' })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const ask = async (authorization, body) => {

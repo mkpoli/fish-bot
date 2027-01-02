@@ -15,7 +15,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { isIP, isIPv6 } from 'node:net'
+import { isIPv4, isIPv6 } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
@@ -145,7 +145,7 @@ export function homeNetwork({ run = promisify(execFile), resolver, now = Date.no
 
 export function makeServer({ reader, token, allow }) {
   if (!token) throw new Error('a token is needed')
-  if (!isIP(allow ?? '')) throw new Error('the address of the one client is needed')
+  if (!isIPv4(allow ?? '')) throw new Error('the address of the one client is needed')
   const wanted = Buffer.from(`Bearer ${token}`)
   return createServer(async (request, answer) => {
     const send = (status, body) => {
@@ -179,9 +179,9 @@ export function makeServer({ reader, token, allow }) {
   })
 }
 
-/** One address of this computer. Never all of them, which is what an empty host or a wildcard means to Node. */
+/** One IPv4 address of this computer. Never all of them, which is what an empty host or a wildcard means to Node. */
 export function oneAddress(host) {
-  if (!isIP(host ?? '') || /^[0:.]+$/.test(host)) throw new Error('--host must be one address of this computer')
+  if (!isIPv4(host ?? '') || host.startsWith('0.')) throw new Error('--host must be one IPv4 address of this computer')
   return host
 }
 
